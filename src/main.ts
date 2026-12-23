@@ -165,6 +165,18 @@ function bootstrap(): void {
       bus.emit('toast', { text: `${def.title}: ${def.subtitle}`, tone: 'gold' });
     }
 
+    if (events.decisionSpawned) {
+      bus.emit('toast', { text: 'Yeni yönetici kararı bekliyor!', tone: 'gold' });
+    }
+
+    if (events.decisionExpired) {
+      bus.emit('toast', { text: 'Yönetici kararının süresi doldu.', tone: 'info' });
+    }
+
+    if (events.contractExpired) {
+      bus.emit('toast', { text: 'Filo kontratının süresi doldu.', tone: 'warn' });
+    }
+
     if (events.shouldAutoDispatchTanker) {
       dispatchTanker(events.autoTankerTarget, true);
     }

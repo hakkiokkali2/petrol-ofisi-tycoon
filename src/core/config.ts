@@ -6,6 +6,7 @@ import type {
   FacilityId,
   FuelMarketTier,
   FuelType,
+  ManagerDecisionOption,
   MissionDef,
   PricingPolicy,
   RuntimeGameState,
@@ -444,6 +445,181 @@ export const DYNAMIC_EVENTS: Record<DynamicEventId, DynamicEventDef> = {
     accent: '#22c55e',
   },
 };
+
+export interface ManagerDecisionTemplate {
+  id: string;
+  title: string;
+  body: string;
+  icon: string;
+  durationSec: number;
+  options: [ManagerDecisionOption, ManagerDecisionOption];
+}
+
+export const DECISION_POOL: ManagerDecisionTemplate[] = [
+  {
+    id: 'tour_bus_deal',
+    title: 'Tur Otobüsü Anlaşması',
+    body: 'Bir tur şirketi indirim karşılığında istasyonunuza 3 tur otobüsü yönlendirmek istiyor.',
+    icon: 'bus',
+    durationSec: 25,
+    options: [
+      {
+        id: 'accept',
+        label: 'Anlaşmayı İmzala',
+        effectSummary: '3 tur otobüsü gelir • %15 indirimli fiyat → yüksek hacim',
+      },
+      {
+        id: 'decline',
+        label: 'Standart Tarife',
+        effectSummary: '+0.10★ prestij • kasaya +₺120',
+      },
+    ],
+  },
+  {
+    id: 'spot_fuel_offer',
+    title: 'Spot Toptan Yakıt',
+    body: 'Bölge dağıtıcısı fazla Dizel stokunu piyasanın altında hızlıca devretmek istiyor.',
+    icon: 'truck',
+    durationSec: 25,
+    options: [
+      {
+        id: 'buy',
+        label: 'Ucuz Al (+120 L Dizel)',
+        effectSummary: '₺140 öde • Dizel deposunu doldur',
+      },
+      {
+        id: 'pass',
+        label: 'Teklifi Geç',
+        effectSummary: '+₺90 danışmanlık komisyonu',
+      },
+    ],
+  },
+  {
+    id: 'night_inspection',
+    title: 'Hızlı Kalite Denetimi',
+    body: 'Bölge müfettişi temizlik ve pompa güvenliği için ani bir kalite kontrolü başlattı.',
+    icon: 'clipboard',
+    durationSec: 25,
+    options: [
+      {
+        id: 'inspect',
+        label: 'Temizlik & Kontrol Yap',
+        effectSummary: '+0.30★ puan • ₺90 bakım maliyeti',
+      },
+      {
+        id: 'skip',
+        label: 'Sadece Evrak Onayı',
+        effectSummary: 'Ücretsiz • +₺110 tasarruf',
+      },
+    ],
+  },
+  {
+    id: 'lpg_promo',
+    title: 'LPG Kampanyası',
+    body: 'LPG tedarikçisi hafta sonuna özel ikmal ve tanıtım desteği teklif ediyor.',
+    icon: 'drop',
+    durationSec: 25,
+    options: [
+      {
+        id: 'promo',
+        label: 'Kampanya Başlat',
+        effectSummary: '+100 L LPG • +0.15★ müşteri puanı',
+      },
+      {
+        id: 'hold',
+        label: 'Mevcut Fiyatlar',
+        effectSummary: '+₺180 nakit kâr',
+      },
+    ],
+  },
+  {
+    id: 'ev_fleet_pilot',
+    title: 'Kurumsal EV Filo Testi',
+    body: 'Bir teknoloji firması elektrikli araç filosunu istasyonunuzda tanıtmak istiyor.',
+    icon: 'bolt',
+    durationSec: 25,
+    options: [
+      {
+        id: 'host',
+        label: 'İstasyonda Ağırla',
+        effectSummary: '+0.25★ prestij • +₺320 sponsorluk',
+      },
+      {
+        id: 'standard',
+        label: 'Kısa Destek',
+        effectSummary: '+₺140 hızlı ödeme',
+      },
+    ],
+  },
+  {
+    id: 'vip_detour',
+    title: 'Özel VIP Konvoy Talebi',
+    body: 'Şehir merkezine ilerleyen özel bir konvoy hızlı ve öncelikli yakıt molası istiyor.',
+    icon: 'crown',
+    durationSec: 25,
+    options: [
+      {
+        id: 'priority',
+        label: 'Öncelikli Hizmet',
+        effectSummary: 'Altın Saat etkisi • +0.20★ prestij',
+      },
+      {
+        id: 'normal',
+        label: 'Sırayı Koru',
+        effectSummary: '+0.05★ puan • +₺150 bonus',
+      },
+    ],
+  },
+];
+
+export interface FleetContractTemplate {
+  id: string;
+  title: string;
+  metric: 'cars' | 'liters' | 'special';
+  target: number;
+  durationSec: number;
+  rewardBase: number;
+  buffDurationSec: number;
+}
+
+export const CONTRACT_TEMPLATES: FleetContractTemplate[] = [
+  {
+    id: 'express_rush',
+    title: 'Ekspres Servis',
+    metric: 'cars',
+    target: 6,
+    durationSec: 120,
+    rewardBase: 650,
+    buffDurationSec: 120,
+  },
+  {
+    id: 'bulk_fuel',
+    title: 'Büyük Yakıt Siparişi',
+    metric: 'liters',
+    target: 220,
+    durationSec: 150,
+    rewardBase: 900,
+    buffDurationSec: 120,
+  },
+  {
+    id: 'night_fleet',
+    title: 'Şehirlerarası Filo',
+    metric: 'cars',
+    target: 10,
+    durationSec: 180,
+    rewardBase: 1400,
+    buffDurationSec: 150,
+  },
+  {
+    id: 'service_pro',
+    title: 'Tam Hizmet Uzmanı',
+    metric: 'special',
+    target: 4,
+    durationSec: 180,
+    rewardBase: 1200,
+    buffDurationSec: 120,
+  },
+];
 
 export const BRANCHES: BranchDef[] = [
   {

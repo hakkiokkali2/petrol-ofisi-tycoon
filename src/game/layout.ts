@@ -57,7 +57,7 @@ export const EXIT_X = 684;
 
 export const TANKER_LANE_X = 72;
 export const TANKER_STOP_Y = 346;
-export const TANK_HATCH_X = 32;
+export const TANK_HATCH_X = 38;
 export const TANK_HATCH_Y = 346;
 export const TANK_HATCH_YS: Record<FuelType, number> = {
   benzin: 316,
@@ -72,7 +72,7 @@ export const CANOPY_RECT: RectBox = {
   h: 132,
 };
 
-export const TOTEM_POS: Vec2 = { x: 64, y: 474 };
+export const TOTEM_POS: Vec2 = { x: 64, y: 468 };
 export const LED_SIGN_POS: Vec2 = { x: 742, y: 474 };
 
 export const PUMP_BAYS: PumpBayLayout[] = [0, 1, 2, 3].map((index) => {

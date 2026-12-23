@@ -1,14 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FUEL_MARKET_TIERS, createInitialSaveData, createRuntimeState } from '../src/core/config.ts';
 import {
+  CONTRACT_TEMPLATES,
+  DECISION_POOL,
+  FUEL_MARKET_TIERS,
+  FUEL_TYPE_LIST,
+  createInitialSaveData,
+  createRuntimeState,
+} from '../src/core/config.ts';
+import {
+  acceptContract,
   addCash,
+  adjustStarRating,
   buyFacilityUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
   canExpandToNextBranch,
   expandToNextBranch,
+  getAvailableContracts,
+  getSpillCleanBonus,
+  getStarRatingModifiers,
   getTankerRefillQuote,
+  maybeSpawnDecision,
+  recordContractProgress,
+  resolveDecision,
+  stepEconomy,
 } from '../src/core/economy.ts';
 import {
   LEGACY_V1_PRIMARY_KEY,
@@ -362,3 +378,233 @@ test('Economy upgrades and expandToNextBranch resets 3 tanks & upgrades while ke
   assert.deepEqual(state.facilities, fresh.facilities);
   assert.equal(state.cash, Math.round(450 * 1.6));
 });
+
+test('adjustStarRating clamps [1.0, 5.0] and getStarRatingModifiers returns expected multipliers', () => {
+  const state = createRuntimeState(createInitialSaveData('Yıldız Test'), false);
+  assert.equal(state.starRating, 3.5);
+
+  assert.equal(adjustStarRating(state, 10), 5.0);
+  assert.equal(state.starRating, 5.0);
+  const high = getStarRatingModifiers(state);
+  assert.equal(Number(high.profitMult.toFixed(4)), 1.16);
+  assert.equal(Number(high.vipMult.toFixed(4)), 1.5);
+  assert.equal(Number(high.spawnRateMult.toFixed(4)), 1.24);
+
+  assert.equal(adjustStarRating(state, -10), 1.0);
+  assert.equal(state.starRating, 1.0);
+  const low = getStarRatingModifiers(state);
+  assert.equal(low.profitMult, 0.85);
+  assert.equal(low.vipMult, 0.6);
+  assert.equal(low.spawnRateMult, 0.8);
+
+  state.starRating = 3.0;
+  const mid = getStarRatingModifiers(state);
+  assert.equal(mid.profitMult, 1.0);
+  assert.equal(mid.vipMult, 1.0);
+  assert.equal(mid.spawnRateMult, 1.0);
+
+  // Rounding & non-finite safety
+  assert.equal(adjustStarRating(state, 0.126), 3.13);
+  assert.equal(adjustStarRating(state, Number.NaN), 3.13);
+  assert.equal(adjustStarRating(state, Number.POSITIVE_INFINITY), 3.13);
+});
+
+test('getSpillCleanBonus scales positively with pumps and branchMultiplier', () => {
+  const state = createRuntimeState(createInitialSaveData('Temizlik Test'), false);
+
+  state.branchIndex = 0; // 1.0x
+  state.upgrades.pumps = 1;
+  const b0p1 = getSpillCleanBonus(state);
+  state.upgrades.pumps = 2;
+  const b0p2 = getSpillCleanBonus(state);
+  state.upgrades.pumps = 4;
+  const b0p4 = getSpillCleanBonus(state);
+
+  assert.equal(b0p1, 75);
+  assert.equal(b0p2, 95);
+  assert.equal(b0p4, 135);
+  assert.ok(b0p1 > 0 && b0p2 > b0p1 && b0p4 > b0p2);
+
+  state.branchIndex = 1; // 1.6x
+  const b1p4 = getSpillCleanBonus(state);
+  assert.equal(b1p4, Math.round(135 * 1.6));
+  assert.ok(b1p4 > b0p4);
+
+  state.branchIndex = 2; // 2.4x
+  const b2p4 = getSpillCleanBonus(state);
+  assert.equal(b2p4, Math.round(135 * 2.4));
+  assert.ok(b2p4 > b1p4);
+});
+
+test('maybeSpawnDecision and resolveDecision cover cash=0 safety, tour_bus_deal, vip_detour, invalid guard, counter, and cooldown', () => {
+  const state = createRuntimeState(createInitialSaveData('Karar Test'), false);
+  const idxOf = (id: string) => DECISION_POOL.findIndex((d) => d.id === id);
+  const rngFor = (id: string) => () => (idxOf(id) + 0.1) / DECISION_POOL.length;
+
+  // Guard: resolving with no pending decision fails
+  assert.equal(resolveDecision(state, 'accept').ok, false);
+
+  // Guard: spawning while pending returns null
+  const spawnedSpot = maybeSpawnDecision(state, rngFor('spot_fuel_offer'));
+  assert.ok(spawnedSpot);
+  assert.equal(spawnedSpot.id, 'spot_fuel_offer');
+  assert.equal(maybeSpawnDecision(state, rngFor('tour_bus_deal')), null);
+
+  // Invalid option guard preserves pending decision and stats
+  state.nextDecisionCooldownSec = 9;
+  const badOpt = resolveDecision(state, 'nonexistent_option');
+  assert.equal(badOpt.ok, false);
+  assert.equal(state.pendingDecision?.id, 'spot_fuel_offer');
+  assert.equal(state.stats.decisionsMade, 0);
+  assert.equal(state.nextDecisionCooldownSec, 9);
+
+  // cash=0 safety on spot_fuel_offer buy fails safely, pass succeeds
+  state.cash = 0;
+  state.fuels.dizel = 100;
+  const cantBuy = resolveDecision(state, 'buy');
+  assert.equal(cantBuy.ok, false);
+  assert.equal(state.cash, 0);
+  assert.equal(state.fuels.dizel, 100);
+  assert.equal(state.pendingDecision?.id, 'spot_fuel_offer');
+  assert.equal(state.stats.decisionsMade, 0);
+
+  const passed = resolveDecision(state, 'pass', () => 0.4);
+  assert.equal(passed.ok, true);
+  assert.equal(state.cash, 90);
+  assert.equal(state.pendingDecision, null);
+  assert.equal(state.stats.decisionsMade, 1);
+  assert.equal(state.nextDecisionCooldownSec, 55 + 0.4 * 25);
+
+  // cash=0 safety on night_inspection inspect fails safely, skip succeeds
+  maybeSpawnDecision(state, rngFor('night_inspection'));
+  state.cash = 0;
+  const cantInspect = resolveDecision(state, 'inspect');
+  assert.equal(cantInspect.ok, false);
+  assert.equal(state.cash, 0);
+  assert.equal(state.pendingDecision?.id, 'night_inspection');
+  const skipped = resolveDecision(state, 'skip', () => 0.2);
+  assert.equal(skipped.ok, true);
+  assert.equal(state.cash, 110);
+  assert.equal(state.stats.decisionsMade, 2);
+  assert.equal(state.nextDecisionCooldownSec, 55 + 0.2 * 25);
+
+  // tour_bus_deal accept returns spawnBuses: 3 and resets cooldown
+  maybeSpawnDecision(state, rngFor('tour_bus_deal'));
+  const busDeal = resolveDecision(state, 'accept', () => 0.8);
+  assert.equal(busDeal.ok, true);
+  assert.equal(busDeal.spawnBuses, 3);
+  assert.equal(state.pendingDecision, null);
+  assert.equal(state.stats.decisionsMade, 3);
+  assert.equal(state.nextDecisionCooldownSec, 55 + 0.8 * 25);
+
+  // vip_detour priority triggers golden_hour and boosts starRating
+  state.starRating = 3.5;
+  state.activeEvent = null;
+  maybeSpawnDecision(state, rngFor('vip_detour'));
+  const vipDeal = resolveDecision(state, 'priority', () => 0.5);
+  assert.equal(vipDeal.ok, true);
+  assert.equal(vipDeal.triggeredEvent, 'golden_hour');
+  assert.equal(state.activeEvent?.id, 'golden_hour');
+  assert.ok((state.activeEvent?.remainingSec ?? 0) > 0);
+  assert.equal(state.starRating, 3.7);
+  assert.equal(state.pendingDecision, null);
+  assert.equal(state.stats.decisionsMade, 4);
+  assert.equal(state.nextDecisionCooldownSec, 55 + 0.5 * 25);
+});
+
+test('Fleet contracts listing, acceptance guards, and completion payout/buff/counter', () => {
+  const state = createRuntimeState(createInitialSaveData('Kontrat Test'), false);
+  const baseContracts = getAvailableContracts(state);
+  assert.equal(baseContracts.length, 3);
+  assert.equal(new Set(baseContracts.map((c) => c.id)).size, 3);
+
+  // Special facility unlocks service_pro in available list and branch multiplier scales rewardCash
+  state.branchIndex = 1; // 1.6x
+  state.facilities.carWash = 1;
+  const specContracts = getAvailableContracts(state);
+  assert.equal(specContracts.length, 3);
+  assert.ok(specContracts.some((c) => c.id === 'service_pro'));
+  const expressTpl = CONTRACT_TEMPLATES.find((t) => t.id === 'express_rush')!;
+  const listedExpress = specContracts.find((c) => c.id === 'express_rush')!;
+  assert.equal(listedExpress.rewardCash, Math.round(expressTpl.rewardBase * 1.6));
+
+  // Invalid contract ID rejected
+  assert.equal(acceptContract(state, 'unknown_contract').ok, false);
+  assert.equal(state.activeContract, null);
+
+  // Accept valid contract
+  const accepted = acceptContract(state, 'express_rush');
+  assert.equal(accepted.ok, true);
+  assert.equal(state.activeContract?.id, 'express_rush');
+  const expectedReward = Math.round(expressTpl.rewardBase * 1.6);
+  assert.equal(state.activeContract?.rewardCash, expectedReward);
+
+  // Cannot accept second contract while one is active
+  assert.equal(acceptContract(state, 'bulk_fuel').ok, false);
+
+  // Mismatched metric and non-positive/NaN deltas ignored
+  assert.equal(recordContractProgress(state, 'liters', 50).completed, false);
+  assert.equal(recordContractProgress(state, 'cars', 0).completed, false);
+  assert.equal(recordContractProgress(state, 'cars', Number.NaN).completed, false);
+  assert.equal(state.activeContract?.progress, 0);
+
+  // Partial progress
+  const p1 = recordContractProgress(state, 'cars', 4);
+  assert.equal(p1.completed, false);
+  assert.equal(state.activeContract?.progress, 4);
+
+  // Complete contract
+  const cashBefore = state.cash;
+  const totalBefore = state.stats.totalEarned;
+  const done = recordContractProgress(state, 'cars', 3);
+  assert.equal(done.completed, true);
+  assert.equal(done.reward, expectedReward);
+  assert.equal(state.cash, cashBefore + expectedReward);
+  assert.equal(state.stats.totalEarned, totalBefore + expectedReward);
+  assert.equal(state.contractBuffSec, expressTpl.buffDurationSec);
+  assert.equal(state.stats.contractsCompleted, 1);
+  assert.equal(state.activeContract, null);
+});
+
+test('stepEconomy oscillates 3-fuel marketHistory (capped at 16) and handles decision/contract expiry', () => {
+  const state = createRuntimeState(createInitialSaveData('Tick Test'), false);
+  state.started = true;
+  state.stats.carsServed = 3;
+
+  // Fill marketHistory to cap (16) and force oscillation on next tick
+  for (const ft of FUEL_TYPE_LIST) {
+    state.marketHistory[ft] = new Array(16).fill(1.0);
+  }
+  state.marketTimerSec = 0.05;
+  state.nextDecisionCooldownSec = 0.05;
+
+  const ev1 = stepEconomy(state, 0.2, () => 0.15);
+  assert.ok(ev1.marketChanged.length >= 1);
+  for (const ft of FUEL_TYPE_LIST) {
+    assert.equal(state.marketHistory[ft].length, 16, `${ft} history must stay capped at 16`);
+    const last = state.marketHistory[ft].at(-1)!;
+    assert.ok(last >= 0.62 && last <= 1.44, `${ft} sample out of bounds: ${last}`);
+  }
+  assert.ok(state.marketTimerSec >= 24 && state.marketTimerSec <= 36);
+  assert.equal(ev1.decisionSpawned, true);
+  assert.ok(state.pendingDecision);
+
+  // Also check growth from shorter array (e.g., 12 -> 13)
+  state.marketHistory.benzin = new Array(12).fill(1.0);
+  state.marketTimerSec = 0.05;
+  stepEconomy(state, 0.2, () => 0.6);
+  assert.equal(state.marketHistory.benzin.length, 13);
+
+  // Decision expiry & contract expiry
+  state.pendingDecision!.remainingSec = 0.05;
+  assert.equal(acceptContract(state, 'express_rush').ok, true);
+  state.activeContract!.remainingSec = 0.05;
+
+  const ev2 = stepEconomy(state, 0.2, () => 0.3);
+  assert.equal(ev2.decisionExpired, true);
+  assert.equal(state.pendingDecision, null);
+  assert.equal(state.nextDecisionCooldownSec, 52 + 0.3 * 25);
+  assert.equal(ev2.contractExpired, true);
+  assert.equal(state.activeContract, null);
+});
+

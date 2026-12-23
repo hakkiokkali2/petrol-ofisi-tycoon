@@ -148,12 +148,55 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
+.hud-brand-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .hud-branch-badge {
   font-size: 0.7rem;
   font-weight: 700;
   color: var(--gold);
   line-height: 1.2;
   white-space: nowrap;
+}
+
+.hud-star-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(15, 23, 42, 0.75);
+  color: #e2e8f0;
+  flex-shrink: 0;
+}
+
+.hud-star-pill.is-gold {
+  border-color: rgba(245, 184, 65, 0.65);
+  background: rgba(245, 184, 65, 0.18);
+  color: var(--gold-bright);
+  box-shadow: 0 0 10px rgba(245, 184, 65, 0.22);
+}
+
+.hud-star-pill.is-neutral {
+  border-color: rgba(148, 163, 184, 0.38);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+}
+
+.hud-star-pill.is-low {
+  border-color: rgba(239, 68, 68, 0.68);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
 }
 
 .hud-center {
@@ -594,8 +637,9 @@ button:disabled {
 .stage-bottom-row {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .event-banner {
@@ -649,6 +693,96 @@ button:disabled {
   background: var(--ev-accent, var(--gold));
 }
 
+.contract-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: rgba(7, 13, 25, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  max-width: min(215px, 100%);
+  min-width: 0;
+}
+
+.contract-pill.is-urgent {
+  border-color: rgba(249, 115, 22, 0.82);
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.28);
+}
+
+.contract-pill-icon {
+  color: var(--cyan);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.contract-pill.is-urgent .contract-pill-icon {
+  color: #fdba74;
+}
+
+.contract-pill-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 112px;
+  flex: 1 1 auto;
+}
+
+.contract-pill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.68rem;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.contract-pill-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
+.contract-pill-head span {
+  font-weight: 800;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-pill.is-urgent .contract-pill-head span {
+  color: #fdba74;
+}
+
+.contract-pill-prog {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.contract-pill-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(51, 65, 85, 0.8);
+  overflow: hidden;
+}
+
+.contract-pill-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--emerald));
+}
+
+.contract-pill-prog span {
+  font-size: 0.62rem;
+  font-weight: 800;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .combo-pill {
   margin-left: auto;
   display: inline-flex;
@@ -672,6 +806,156 @@ button:disabled {
   background: linear-gradient(180deg, rgba(10, 18, 36, 0.97), #070d19);
   border-top: 1px solid var(--border-gold);
   z-index: 15;
+}
+
+/* Persistent Manager Decision Banner docked above #tab-content */
+.decision-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px 9px;
+  background: linear-gradient(180deg, rgba(26, 37, 66, 0.98), rgba(14, 24, 46, 0.98));
+  border-bottom: 1px solid rgba(245, 184, 65, 0.5);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.decision-card.is-urgent {
+  border-bottom-color: rgba(239, 68, 68, 0.8);
+  background: linear-gradient(180deg, rgba(56, 22, 34, 0.96), rgba(16, 24, 46, 0.98));
+}
+
+.decision-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.decision-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(245, 184, 65, 0.16);
+  border: 1px solid rgba(245, 184, 65, 0.48);
+  color: var(--gold-bright);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.decision-card.is-urgent .decision-icon {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fca5a5;
+}
+
+.decision-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.decision-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.decision-kicker {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 184, 65, 0.2);
+  color: var(--gold-bright);
+  font-size: 0.6rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.decision-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.2;
+}
+
+.decision-body {
+  margin: 2px 0 0;
+  font-size: 0.7rem;
+  line-height: 1.26;
+  color: #cbd5e1;
+}
+
+.decision-timer {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(245, 184, 65, 0.4);
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.decision-card.is-urgent .decision-timer {
+  border-color: rgba(239, 68, 68, 0.75);
+  color: #fca5a5;
+}
+
+.decision-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  overflow: hidden;
+}
+
+.decision-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold), var(--crimson));
+  transition: width 0.22s linear;
+}
+
+.decision-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.decision-opt-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-block-size: 44px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid var(--border-subtle);
+  text-align: center;
+  line-height: 1.18;
+}
+
+.decision-opt-btn.is-primary {
+  background: linear-gradient(135deg, rgba(229, 57, 70, 0.3), rgba(245, 184, 65, 0.2));
+  border-color: rgba(245, 184, 65, 0.65);
+}
+
+.decision-opt-label {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #fff;
+}
+
+.decision-opt-effect {
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: #cbd5e1;
 }
 
 .tab-content {
@@ -826,7 +1110,98 @@ button:disabled {
 
 .policy-desc {
   font-size: 0.67rem;
+  line-height: 1.25;
   color: var(--text-muted);
+  text-wrap: balance;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Fuel Market Multi-Series Trend Chart */
+.market-chart-card {
+  margin-bottom: 8px;
+  padding: 9px 11px 8px;
+}
+
+.market-chart-header {
+  margin-bottom: 5px;
+}
+
+.market-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.market-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.market-chart-plot {
+  position: relative;
+  width: 100%;
+  height: 92px;
+}
+
+.market-chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.market-endpoint-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 1.5px solid #070d19;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.market-ref-label {
+  position: absolute;
+  right: 2px;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(7, 13, 25, 0.85);
+  border: 1px solid rgba(245, 184, 65, 0.42);
+  color: var(--gold-bright);
+  font-size: 0.58rem;
+  font-weight: 800;
+  line-height: 1.15;
+  pointer-events: none;
+}
+
+.market-axis-tag {
+  position: absolute;
+  left: 2px;
+  transform: translateY(-50%);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(7, 13, 25, 0.72);
+  font-size: 0.56rem;
+  font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.market-axis-tag.is-expensive {
+  color: #f87171;
+}
+
+.market-axis-tag.is-cheap {
+  color: #4ade80;
 }
 
 /* 3-Tank Fuel Market Cards */
@@ -956,6 +1331,209 @@ button:disabled {
   min-block-size: 44px;
 }
 
+/* Fleet Contracts Section */
+.contract-active-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(145deg, rgba(16, 39, 64, 0.9), rgba(14, 24, 46, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.14);
+}
+
+.contract-active-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.contract-active-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: #fff;
+}
+
+.contract-active-title svg {
+  color: var(--cyan);
+}
+
+.contract-timer-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  font-size: 0.68rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-active-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: #cbd5e1;
+}
+
+.contract-reward-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.contract-reward-cash {
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-buff-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.5);
+  color: #4ade80;
+  font-size: 0.64rem;
+  font-weight: 800;
+}
+
+.contract-prog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.contract-bar-track {
+  flex: 1 1 auto;
+}
+
+.contract-prog-count {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.contract-buff-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(20, 83, 45, 0.45);
+  border: 1px solid rgba(74, 222, 128, 0.68);
+  color: #86efac;
+  font-size: 0.78rem;
+  font-weight: 800;
+  box-shadow: 0 0 16px rgba(34, 197, 94, 0.25);
+  animation: buffGlow 1.8s ease-in-out infinite;
+}
+
+.contract-buff-banner strong {
+  color: #dcfce7;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes buffGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 14px rgba(34, 197, 94, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(74, 222, 128, 0.44);
+  }
+}
+
+.contracts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.contract-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.contract-card.is-current {
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.contract-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.contract-card-title {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #f8fafc;
+  line-height: 1.22;
+}
+
+.contract-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.contract-dot-sep {
+  opacity: 0.6;
+}
+
+.contract-card-reward {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.contract-card-reward strong {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-buff-mini {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #4ade80;
+  white-space: nowrap;
+}
+
+.contract-accept-btn {
+  width: 100%;
+  min-block-size: 44px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+}
+
 /* Upgrade / Staff / Facility Cards */
 .cards-grid {
   display: grid;
@@ -967,8 +1545,8 @@ button:disabled {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 10px 11px;
+  gap: 9px;
+  padding: 10px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
@@ -1008,26 +1586,28 @@ button:disabled {
 
 .card-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
 }
 
 .card-head h3 {
   margin: 0;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   font-weight: 800;
+  line-height: 1.22;
   color: #f8fafc;
 }
 
 .level-tag {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 800;
   color: var(--gold);
   background: rgba(245, 184, 65, 0.14);
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 999px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .card-desc {
@@ -1047,17 +1627,37 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 8px 12px;
+  gap: 4px;
+  padding: 6px 10px;
   border-radius: 10px;
-  min-inline-size: 86px;
+  min-inline-size: 78px;
   min-block-size: 44px;
   background: rgba(30, 41, 59, 0.9);
   border: 1px solid var(--border-subtle);
   color: #cbd5e1;
   font-size: 0.78rem;
   font-weight: 800;
+  line-height: 1.15;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.buy-btn.buy-btn-stacked {
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 10px;
+}
+
+.buy-btn-label {
+  font-size: 0.67rem;
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+.buy-btn-cost {
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .buy-btn.can-buy {
@@ -1179,6 +1779,13 @@ button:disabled {
   font-weight: 800;
   color: #fff;
   font-variant-numeric: tabular-nums;
+}
+
+.stat-box strong.stat-star-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--gold-bright);
 }
 
 .prestige-card {
@@ -1734,7 +2341,7 @@ dialog.game-dialog::backdrop {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-content: space-between;
-    gap: 6px;
+    gap: 5px;
   }
 
   .hud-money-group {
@@ -1742,32 +2349,52 @@ dialog.game-dialog::backdrop {
     flex-shrink: 0;
   }
 
+  .hud-cash {
+    font-size: clamp(0.9rem, 3.7vw, 1.04rem);
+  }
+
+  .hud-rate {
+    font-size: 0.66rem;
+  }
+
   .fuel-tri-group {
-    flex: 1 1 132px;
-    min-width: 0;
+    flex: 1 1 0;
+    min-width: 132px;
+    max-width: none;
     gap: 3px;
   }
 
   .fuel-mini {
     padding: 3px 4px;
+    overflow: visible;
   }
 
   .fuel-mini-label {
-    font-size: 0.62rem;
+    font-size: 0.6rem;
   }
 
   .fuel-mini-val {
-    font-size: 0.58rem;
+    font-size: 0.56rem;
   }
 
   .hud-station-name {
-    max-width: 190px;
+    max-width: 185px;
   }
 
   .tanker-btn {
-    padding: 5px 8px;
-    font-size: 0.72rem;
+    padding: 5px 7px;
+    font-size: 0.69rem;
+    gap: 4px;
     flex-shrink: 0;
+  }
+
+  .policy-btn {
+    padding: 7px 4px;
+  }
+
+  .policy-desc {
+    font-size: 0.62rem;
+    line-height: 1.24;
   }
 
   .fuel-market-grid {
@@ -1804,12 +2431,72 @@ dialog.game-dialog::backdrop {
     font-size: 0.73rem;
   }
 
+  .contracts-grid {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  .contract-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+  }
+
+  .contract-accept-btn {
+    width: auto;
+    min-inline-size: 92px;
+    padding: 6px 10px;
+    font-size: 0.73rem;
+  }
+
+  .decision-card {
+    padding: 7px 9px 8px;
+    gap: 5px;
+  }
+
+  .decision-icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .decision-title {
+    font-size: 0.77rem;
+  }
+
+  .decision-body {
+    font-size: 0.66rem;
+    line-height: 1.2;
+  }
+
+  .decision-opt-btn {
+    padding: 5px 6px;
+    min-block-size: 44px;
+  }
+
+  .decision-opt-label {
+    font-size: 0.69rem;
+  }
+
+  .decision-opt-effect {
+    font-size: 0.6rem;
+  }
+
   .cards-grid {
     grid-template-columns: 1fr;
   }
 
   .mission-pill {
     max-width: 170px;
+  }
+
+  .event-banner {
+    max-width: min(240px, 100%);
+  }
+
+  .contract-pill {
+    max-width: min(195px, 100%);
   }
 
   .env-pill {
@@ -1826,7 +2513,8 @@ dialog.game-dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fuel-mini.is-low {
+  .fuel-mini.is-low,
+  .contract-buff-banner {
     animation: none;
   }
 }

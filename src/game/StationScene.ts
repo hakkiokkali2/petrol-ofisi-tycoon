@@ -5,6 +5,7 @@ import { soundEngine } from '../core/audio';
 import { DYNAMIC_EVENTS, FUEL_TYPES, FUEL_TYPE_LIST, PRICING_POLICIES, VEHICLE_SPECS } from '../core/config';
 import {
   addCash,
+  adjustStarRating,
   getBaseFillRatePerSec,
   getCarWashPayout,
   getEvChargePayout,
@@ -14,10 +15,12 @@ import {
   getPedestrianShopPayout,
   getRepairBonus,
   getSpawnIntervalSec,
+  getSpillCleanBonus,
   getTapFillBoost,
   getTapTipAmount,
   getTireServicePayout,
   pickFuelVehicleAndType,
+  recordContractProgress,
   registerComboTap,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
@@ -87,6 +90,15 @@ function getVehicleHeadlightOffset(kind: VehicleKind): number {
   return 24;
 }
 
+const OIL_SPILL_CANDIDATES: readonly { x: number; y: number }[] = [
+  { x: 144, y: 432 },
+  { x: 662, y: 428 },
+  { x: 662, y: 264 },
+  { x: 280, y: 434 },
+  { x: 465, y: 434 },
+  { x: 136, y: 262 },
+];
+
 interface PumpEntity {
   index: number;
   sprite: Phaser.GameObjects.Image;
@@ -115,12 +127,15 @@ interface CustomerVehicle {
   waitTimer: number;
   fuelNeeded: number;
   fuelProgress: number; // 0..1
+  patience: number; // 1..0
   baseScale: number;
   sprite: Phaser.GameObjects.Image;
   fuelBadge: Phaser.GameObjects.Image;
   headlight: Phaser.GameObjects.Image;
   barBg: Phaser.GameObjects.Rectangle;
   barFill: Phaser.GameObjects.Rectangle;
+  patBarBg: Phaser.GameObjects.Rectangle;
+  patBarFill: Phaser.GameObjects.Rectangle;
   hitZone: Phaser.GameObjects.Zone;
   x: number;
   y: number;
@@ -231,6 +246,16 @@ interface FacilityVisual {
   level: number;
 }
 
+interface OilSpillEntity {
+  id: number;
+  x: number;
+  y: number;
+  ageSec: number;
+  sprite: Phaser.GameObjects.Image;
+  ring: Phaser.GameObjects.Arc;
+  hitZone: Phaser.GameObjects.Zone;
+}
+
 export class StationScene extends Phaser.Scene {
   private state!: RuntimeGameState;
   private bus!: EventBus;
@@ -251,6 +276,7 @@ export class StationScene extends Phaser.Scene {
   private ambientCars: AmbientCar[] = [];
   private attendants: AttendantEntity[] = [];
   private facilities = new Map<FacilityId, FacilityVisual>();
+  private spills: OilSpillEntity[] = [];
   private particles: FloatingParticle[] = [];
   private rainDrops: RainDrop[] = [];
 
@@ -276,12 +302,16 @@ export class StationScene extends Phaser.Scene {
   private nextVehicleId = 1;
   private nextFacilityVehicleId = 1;
   private nextPedestrianId = 1;
+  private nextSpillId = 1;
   private spawnTimer = 1.4;
+  private pendingBonusBuses = 0;
+  private bonusBusSpawnTimer = 0;
   private carWashSpawnTimer = 2.6;
   private tireSpawnTimer = 3.4;
   private evSpawnTimer = 2.8;
   private ambientSpawnTimer = 0.8;
   private breakdownTimer = 42;
+  private spillSpawnTimer = 26;
   private foamTimer = 0;
   private overdriveSparkTimer = 0;
   private clockSec = 0;
@@ -305,8 +335,12 @@ export class StationScene extends Phaser.Scene {
     this.ambientCars = [];
     this.attendants = [];
     this.facilities.clear();
+    this.spills = [];
     this.particles = [];
     this.rainDrops = [];
+    this.pendingBonusBuses = 0;
+    this.bonusBusSpawnTimer = 0;
+    this.spillSpawnTimer = 26;
     this.unsubscribers = [];
 
     generateStationTextures(this);
@@ -584,18 +618,18 @@ export class StationScene extends Phaser.Scene {
 
     this.add.image(WORLD_W / 2, WORLD_H / 2, 'world_ground_baked').setDepth(0);
 
-    // Decorative corner greenery (kept strictly outside all vehicle paths)
-    const treeCoords: [number, number][] = [
-      [16, 480],
-      [212, 488],
-      [330, 488],
-      [472, 488],
-      [590, 488],
-      [784, 416],
-      [784, 244],
+    // Decorative corner greenery (kept strictly outside all vehicle paths and unclipped on 800x640 view)
+    const treeCoords: [number, number, number][] = [
+      [22, 427, 0.44],
+      [212, 486, 0.48],
+      [330, 486, 0.48],
+      [472, 486, 0.48],
+      [590, 486, 0.48],
+      [774, 416, 0.44],
+      [774, 244, 0.44],
     ];
-    for (const [tx, ty] of treeCoords) {
-      this.add.image(tx, ty, 'tree_round').setScale(0.54).setDepth(16);
+    for (const [tx, ty, scale] of treeCoords) {
+      this.add.image(tx, ty, 'tree_round').setScale(scale).setDepth(16);
     }
   }
 
@@ -751,26 +785,28 @@ export class StationScene extends Phaser.Scene {
   }
 
   private createRoadsideSigns(): void {
-    // Left Illuminated Price Totem (height 48px centered at TOTEM_POS.y=474 -> y=450..498, clear of highway curb y=500)
+    // Left Illuminated Price Totem (height 56px centered at TOTEM_POS.y=468 -> y=440..496, clear of highway curb y=500)
     const g = this.add.graphics().setDepth(18);
     g.fillStyle(0x0b1426, 0.96);
-    g.fillRoundedRect(TOTEM_POS.x - 44, TOTEM_POS.y - 24, 88, 48, 8);
+    g.fillRoundedRect(TOTEM_POS.x - 44, TOTEM_POS.y - 28, 88, 56, 8);
     g.lineStyle(2, 0xdc2626, 1);
-    g.strokeRoundedRect(TOTEM_POS.x - 44, TOTEM_POS.y - 24, 88, 48, 8);
+    g.strokeRoundedRect(TOTEM_POS.x - 44, TOTEM_POS.y - 28, 88, 56, 8);
     g.fillStyle(0xf5b841, 1);
-    g.fillRect(TOTEM_POS.x - 42, TOTEM_POS.y - 24, 84, 3);
+    g.fillRect(TOTEM_POS.x - 42, TOTEM_POS.y - 28, 84, 3);
+    g.fillStyle(0xf5b841, 0.28);
+    g.fillRect(TOTEM_POS.x - 36, TOTEM_POS.y - 11, 72, 1);
 
     this.totemGlow = this.add
       .image(TOTEM_POS.x, TOTEM_POS.y, 'p_glow')
-      .setScale(1.15, 0.78)
+      .setScale(1.18, 0.9)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0.15)
       .setDepth(17);
 
     this.totemPolicyText = this.add
-      .text(TOTEM_POS.x, TOTEM_POS.y - 16, 'DENGELİ', {
+      .text(TOTEM_POS.x, TOTEM_POS.y - 18, 'DENGELİ', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '7.5px',
+        fontSize: '8px',
         fontStyle: '800',
         color: '#f5b841',
       })
@@ -789,9 +825,9 @@ export class StationScene extends Phaser.Scene {
         .setDepth(19);
 
     this.totemFuelTexts = {
-      benzin: makeFuelLine(-5, FUEL_TYPES.benzin.color),
-      dizel: makeFuelLine(6, FUEL_TYPES.dizel.color),
-      lpg: makeFuelLine(17, FUEL_TYPES.lpg.color),
+      benzin: makeFuelLine(-4, FUEL_TYPES.benzin.color),
+      dizel: makeFuelLine(8, FUEL_TYPES.dizel.color),
+      lpg: makeFuelLine(20, FUEL_TYPES.lpg.color),
     };
 
     // Right LED Billboard
@@ -1062,6 +1098,8 @@ export class StationScene extends Phaser.Scene {
     car.headlight.destroy();
     car.barBg.destroy();
     car.barFill.destroy();
+    car.patBarBg.destroy();
+    car.patBarFill.destroy();
     car.hitZone.destroy();
   }
 
@@ -1090,6 +1128,13 @@ export class StationScene extends Phaser.Scene {
     }
     this.pedestrians = [];
 
+    for (const sp of this.spills) {
+      sp.sprite.destroy();
+      sp.ring.destroy();
+      sp.hitZone.destroy();
+    }
+    this.spills = [];
+
     for (const p of this.pumps) {
       p.broken = false;
       p.repairProgress = 0;
@@ -1108,9 +1153,12 @@ export class StationScene extends Phaser.Scene {
     this.state.tankerActive = false;
     this.state.tankerStage = 'idle';
     this.spawnTimer = 1.1;
+    this.pendingBonusBuses = 0;
+    this.bonusBusSpawnTimer = 0;
     this.carWashSpawnTimer = 2.6;
     this.tireSpawnTimer = 3.4;
     this.evSpawnTimer = 2.8;
+    this.spillSpawnTimer = 26;
 
     this.syncAllVisualsFromState(false);
   }
@@ -1209,6 +1257,25 @@ export class StationScene extends Phaser.Scene {
     this.bus.emit('hud:tick');
   }
 
+  private handleContractResult(
+    res: { completed: boolean; reward: number; title: string },
+    x: number,
+    y: number
+  ): void {
+    if (!res.completed) return;
+    const isBattery = this.state.settings.quality === 'battery';
+    soundEngine.playEventStart();
+    this.burstParticles(x, y, 'p_spark', isBattery ? 6 : 14);
+    this.spawnFloatingText(x, y - 22, `KONTRAT +${formatTL(res.reward)}`, '#fde047', {
+      pill: true,
+      pillColor: 0xf5b841,
+    });
+    this.bus.emit('toast', {
+      text: `Kontrat tamamlandı: ${res.title} (+${formatTL(res.reward)})`,
+      tone: 'gold',
+    });
+  }
+
   private finishPumpRepair(pump: PumpEntity, playerBonus: boolean): void {
     pump.broken = false;
     pump.repairProgress = 0;
@@ -1220,6 +1287,9 @@ export class StationScene extends Phaser.Scene {
     this.state.stats.pumpsRepaired += 1;
     const bonus = getRepairBonus(this.state);
     addCash(this.state, bonus);
+    if (playerBonus) {
+      adjustStarRating(this.state, 0.06);
+    }
     soundEngine.playRepairDone();
     this.addTrauma(0.22);
     this.burstParticles(pump.sprite.x, pump.sprite.y, 'p_spark', 14);
@@ -1229,6 +1299,13 @@ export class StationScene extends Phaser.Scene {
       playerBonus ? `TAMİR +${formatTL(bonus)}` : `MÜDÜR TAMİR +${formatTL(bonus)}`,
       '#4ade80'
     );
+    if (this.state.started) {
+      this.handleContractResult(
+        recordContractProgress(this.state, 'special', 1),
+        pump.sprite.x,
+        pump.sprite.y - 34
+      );
+    }
     this.bus.emit('state:changed');
   }
 
@@ -1240,8 +1317,12 @@ export class StationScene extends Phaser.Scene {
 
   private spawnBonusBuses(count: number): void {
     const qty = Math.max(1, Math.min(4, Math.floor(count)));
-    for (let i = 0; i < qty; i++) {
-      this.spawnCustomerVehicle(i * 105, 'bus', 'dizel', true);
+    this.pendingBonusBuses = Math.min(6, this.pendingBonusBuses + qty);
+    if (this.spawnCustomerVehicle(0, 'bus', 'dizel', false)) {
+      this.pendingBonusBuses -= 1;
+      this.bonusBusSpawnTimer = 2.4;
+    } else {
+      this.bonusBusSpawnTimer = 0.25;
     }
   }
 
@@ -1250,14 +1331,14 @@ export class StationScene extends Phaser.Scene {
     forcedKind?: VehicleKind,
     forcedFuelType?: FuelType,
     ignoreEntranceCheck = false
-  ): void {
+  ): boolean {
     const freeBays = this.pumps.filter((p) => p.unlocked && !p.broken && p.reservedVehicleId === null);
-    if (freeBays.length === 0) return;
+    if (freeBays.length === 0) return false;
 
     const stockedFuels = FUEL_TYPE_LIST.filter((ft) => this.state.fuels[ft] >= 15);
-    if (this.state.started && !forcedFuelType && stockedFuels.length === 0) return;
+    if (this.state.started && !forcedFuelType && stockedFuels.length === 0) return false;
 
-    if (!ignoreEntranceCheck && !this.isEntranceClear()) return;
+    if (!ignoreEntranceCheck && !this.isEntranceClear()) return false;
 
     let kind: VehicleKind;
     let fuelType: FuelType;
@@ -1317,6 +1398,18 @@ export class StationScene extends Phaser.Scene {
       .setVisible(false)
       .setDepth(27);
 
+    const patBarBg = this.add
+      .rectangle(startPose.x, startPose.y + 34, 38, 5, 0x0b1426, 0.92)
+      .setStrokeStyle(1, 0x7f1d1d, 0.95)
+      .setVisible(false)
+      .setDepth(27);
+
+    const patBarFill = this.add
+      .rectangle(startPose.x - 18, startPose.y + 34, 36, 3, 0xef4444, 1)
+      .setOrigin(0, 0.5)
+      .setVisible(false)
+      .setDepth(27);
+
     const hitZone = this.add
       .zone(startPose.x, startPose.y, 58, 62)
       .setInteractive({ useHandCursor: true })
@@ -1337,12 +1430,15 @@ export class StationScene extends Phaser.Scene {
       waitTimer: 0,
       fuelNeeded,
       fuelProgress: 0,
+      patience: 1,
       baseScale,
       sprite,
       fuelBadge,
       headlight,
       barBg,
       barFill,
+      patBarBg,
+      patBarFill,
       hitZone,
       x: startPose.x,
       y: startPose.y,
@@ -1358,6 +1454,7 @@ export class StationScene extends Phaser.Scene {
     });
 
     this.vehicles.push(car);
+    return true;
   }
 
   private spawnFacilityVehicle(facility: ServiceFacilityKind, evSlot: 0 | 1 | null = null): void {
@@ -1547,6 +1644,7 @@ export class StationScene extends Phaser.Scene {
     this.updateTanker(simDt, lightsOn);
     this.updateAttendants(simDt);
     this.updateBreakdowns(simDt);
+    this.updateOilSpills(simDt);
     this.updateDynamicOverlayArt(simDt, nightFactor, isRain);
     this.updateParticles(dt);
     this.updateAtmosphereAndRain(dt, nightFactor, isRain);
@@ -1594,6 +1692,20 @@ export class StationScene extends Phaser.Scene {
     this.lowFuelBanner.setVisible(showBanner);
     if (showBanner) {
       this.lowFuelBannerText.setText(allEmpty ? 'YAKIT TÜKENDİ • TANKER ÇAĞIR' : 'DÜŞÜK YAKIT • TANKER ÇAĞIR');
+    }
+
+    if (this.pendingBonusBuses > 0) {
+      this.bonusBusSpawnTimer -= simDt;
+      if (this.bonusBusSpawnTimer <= 0) {
+        if (this.spawnCustomerVehicle(0, 'bus', 'dizel', false)) {
+          this.pendingBonusBuses -= 1;
+          this.bonusBusSpawnTimer = 2.4;
+        } else {
+          this.bonusBusSpawnTimer = 0.5;
+        }
+      }
+      this.spawnTimer = Math.max(this.spawnTimer, 1.2);
+      return;
     }
 
     this.spawnTimer -= simDt;
@@ -1698,8 +1810,9 @@ export class StationScene extends Phaser.Scene {
         }
       } else if (car.stage === 'fueling') {
         const hasFuel = this.state.fuels[car.fuelType] > 0.5 || !this.state.started;
+        const stalled = this.state.started && (!hasFuel || pump.broken);
         const hasAttendant = this.attendants.some((a) => a.assignedBay === car.bayIndex);
-        if (hasFuel && !pump.broken) {
+        if (!stalled) {
           const fillRate = getBaseFillRatePerSec(this.state, hasAttendant) * overdriveSpeedMult;
           const deltaProgress = fillRate * simDt;
           car.fuelProgress = Math.min(1, car.fuelProgress + deltaProgress);
@@ -1709,6 +1822,9 @@ export class StationScene extends Phaser.Scene {
               this.state.fuels[car.fuelType] - car.fuelNeeded * deltaProgress
             );
           }
+          car.patience = Math.min(1, car.patience + 0.1 * simDt);
+        } else {
+          car.patience = Math.max(0, car.patience - 0.055 * simDt);
         }
 
         // Fuel badge + progress bar aligned neatly above vehicle
@@ -1718,13 +1834,49 @@ export class StationScene extends Phaser.Scene {
         car.barFill.setPosition(car.x - 12, barY);
         car.barFill.width = Math.round(40 * car.fuelProgress);
 
-        if (car.fuelProgress >= 1) {
+        // Tiny red patience bar below vehicle when stalled
+        if (stalled) {
+          const patY = car.y + (car.kind === 'truck' ? 42 : car.kind === 'bus' ? 40 : 34);
+          car.patBarBg.setVisible(true).setPosition(car.x, patY);
+          car.patBarFill.setVisible(true).setPosition(car.x - 18, patY);
+          car.patBarFill.width = Math.max(0, Math.round(36 * car.patience));
+          if (car.patience < 0.35 && !this.state.settings.reduceMotion) {
+            car.patBarFill.setAlpha(0.6 + Math.sin(this.clockSec * 14) * 0.4);
+          } else {
+            car.patBarFill.setAlpha(1);
+          }
+        } else {
+          car.patBarBg.setVisible(false);
+          car.patBarFill.setVisible(false);
+        }
+
+        if (car.patience <= 0) {
           car.stage = 'exiting';
           car.path = this.bayExitPaths[car.bayIndex];
           car.dist = 0;
           car.fuelBadge.setVisible(false);
           car.barBg.setVisible(false);
           car.barFill.setVisible(false);
+          car.patBarBg.setVisible(false);
+          car.patBarFill.setVisible(false);
+          pump.reservedVehicleId = null;
+
+          adjustStarRating(this.state, -0.12);
+          this.spawnFloatingText(car.x, car.y - 34, '-0.12 Puan', '#f87171');
+          this.bus.emit('toast', {
+            text: 'Bir müşteri beklemekten sıkılıp ayrıldı (-0.12 Puan).',
+            tone: 'warn',
+          });
+          this.bus.emit('state:changed');
+        } else if (car.fuelProgress >= 1) {
+          car.stage = 'exiting';
+          car.path = this.bayExitPaths[car.bayIndex];
+          car.dist = 0;
+          car.fuelBadge.setVisible(false);
+          car.barBg.setVisible(false);
+          car.barFill.setVisible(false);
+          car.patBarBg.setVisible(false);
+          car.patBarFill.setVisible(false);
           pump.reservedVehicleId = null;
 
           if (this.state.started) {
@@ -1732,6 +1884,7 @@ export class StationScene extends Phaser.Scene {
             addCash(this.state, revenue);
             this.state.stats.carsServed += 1;
             this.state.stats.litersSold += car.fuelNeeded;
+            adjustStarRating(this.state, car.kind === 'vip' ? 0.05 : 0.02);
             if (car.kind === 'vip') {
               this.state.stats.vipServed += 1;
               this.addTrauma(0.24);
@@ -1743,6 +1896,16 @@ export class StationScene extends Phaser.Scene {
               car.y - 34,
               car.kind === 'vip' ? `VIP +${formatTL(revenue)}` : `+${formatTL(revenue)}`,
               car.kind === 'vip' ? '#fde047' : '#4ade80'
+            );
+            this.handleContractResult(
+              recordContractProgress(this.state, 'cars', 1),
+              car.x,
+              car.y - 34
+            );
+            this.handleContractResult(
+              recordContractProgress(this.state, 'liters', car.fuelNeeded),
+              car.x,
+              car.y - 34
             );
             this.bus.emit('state:changed');
           }
@@ -1842,6 +2005,11 @@ export class StationScene extends Phaser.Scene {
               soundEngine.playCashRegister(false);
               this.burstParticles(fv.x, fv.y - 8, 'p_foam', isBattery ? 4 : 10);
               this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} Yıkama`, '#38bdf8');
+              this.handleContractResult(
+                recordContractProgress(this.state, 'special', 1),
+                fv.x,
+                fv.y - 32
+              );
               this.bus.emit('facility:serviceComplete', { facility: 'carWash', amount: payout });
               this.bus.emit('state:changed');
             }
@@ -1854,6 +2022,11 @@ export class StationScene extends Phaser.Scene {
               soundEngine.playCashRegister(false);
               this.burstParticles(fv.x, fv.y - 8, 'p_spark', isBattery ? 4 : 9);
               this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} Bakım`, '#f59e0b');
+              this.handleContractResult(
+                recordContractProgress(this.state, 'special', 1),
+                fv.x,
+                fv.y - 32
+              );
               this.bus.emit('facility:serviceComplete', { facility: 'tireService', amount: payout });
               this.bus.emit('state:changed');
             }
@@ -1867,6 +2040,11 @@ export class StationScene extends Phaser.Scene {
               soundEngine.playCashRegister(false);
               this.burstParticles(fv.x, fv.y - 8, 'p_spark', isBattery ? 4 : 10);
               this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} EV Şarj`, '#22d3ee');
+              this.handleContractResult(
+                recordContractProgress(this.state, 'special', 1),
+                fv.x,
+                fv.y - 32
+              );
               this.bus.emit('facility:serviceComplete', { facility: 'evCharger', amount: payout });
               this.bus.emit('state:changed');
             }
@@ -2038,10 +2216,11 @@ export class StationScene extends Phaser.Scene {
         this.state.tankerStage = 'leaving';
         this.state.stats.tankersCalled += 1;
         this.spawnFloatingText(
-          TANKER_LANE_X,
+          TANKER_LANE_X - 24,
           TANKER_STOP_Y - 46,
           `+${Math.round(t.litersToDeliver)} L DOLDU`,
-          '#38bdf8'
+          '#38bdf8',
+          { originX: 0, pill: true, pillColor: 0x38bdf8 }
         );
         this.bus.emit('tanker:refillComplete', { target: t.target, liters: t.litersToDeliver });
       }
@@ -2165,6 +2344,107 @@ export class StationScene extends Phaser.Scene {
         }
       }
     }
+  }
+
+  private updateOilSpills(simDt: number): void {
+    if (!this.state.started) return;
+
+    if (this.state.stats.carsServed >= 2 && this.spills.length < 2) {
+      this.spillSpawnTimer -= simDt;
+      if (this.spillSpawnTimer <= 0) {
+        this.spawnOilSpill();
+        this.spillSpawnTimer = 38 + Math.random() * 17;
+      }
+    }
+
+    const reduceMotion = this.state.settings.reduceMotion;
+    for (let i = this.spills.length - 1; i >= 0; i--) {
+      const sp = this.spills[i];
+      sp.ageSec += simDt;
+
+      if (!reduceMotion) {
+        const pulse = 0.56 + Math.sin(this.clockSec * 3.4 + sp.id) * 0.035;
+        sp.sprite.setScale(pulse);
+        sp.ring.setScale(0.95 + Math.sin(this.clockSec * 4.2 + sp.id) * 0.08);
+        sp.ring.setAlpha(0.32 + Math.sin(this.clockSec * 4.2 + sp.id) * 0.22);
+      } else {
+        sp.sprite.setScale(0.56);
+        sp.ring.setScale(1);
+        sp.ring.setAlpha(0.45);
+      }
+
+      if (this.state.staff.manager > 0 && sp.ageSec >= 6.0) {
+        this.cleanOilSpill(sp, true);
+      }
+    }
+  }
+
+  private spawnOilSpill(): void {
+    if (this.spills.length >= 2) return;
+    const freeSpots = OIL_SPILL_CANDIDATES.filter((cand) =>
+      this.spills.every((sp) => Math.hypot(sp.x - cand.x, sp.y - cand.y) > 30)
+    );
+    if (freeSpots.length === 0) return;
+
+    const spot = freeSpots[Math.floor(Math.random() * freeSpots.length)];
+    const ring = this.add
+      .circle(spot.x, spot.y, 19, 0xf59e0b, 0.08)
+      .setStrokeStyle(1.6, 0xf59e0b, 0.65)
+      .setDepth(4.8);
+    const sprite = this.add.image(spot.x, spot.y, 'oil_spill').setScale(0.56).setDepth(5);
+    const hitZone = this.add
+      .zone(spot.x, spot.y, 54, 54)
+      .setInteractive({ useHandCursor: true })
+      .setDepth(33);
+
+    const entity: OilSpillEntity = {
+      id: this.nextSpillId++,
+      x: spot.x,
+      y: spot.y,
+      ageSec: 0,
+      sprite,
+      ring,
+      hitZone,
+    };
+
+    hitZone.on('pointerdown', () => this.cleanOilSpill(entity, false));
+    this.spills.push(entity);
+  }
+
+  private cleanOilSpill(spill: OilSpillEntity, byManager: boolean): void {
+    const idx = this.spills.indexOf(spill);
+    if (idx === -1) return;
+    this.spills.splice(idx, 1);
+
+    spill.sprite.destroy();
+    spill.ring.destroy();
+    spill.hitZone.destroy();
+
+    if (!byManager) {
+      soundEngine.unlock();
+    }
+    if (!this.state.started) return;
+
+    const isBattery = this.state.settings.quality === 'battery';
+    this.state.stats.spillsCleaned += 1;
+    const bonus = getSpillCleanBonus(this.state);
+    addCash(this.state, bonus);
+    adjustStarRating(this.state, 0.08);
+    soundEngine.playRepairDone();
+    this.burstParticles(spill.x, spill.y, 'p_spark', isBattery ? 5 : byManager ? 7 : 12);
+    this.spawnFloatingText(
+      spill.x,
+      spill.y - 24,
+      byManager ? `MÜDÜR TEMİZ +${formatTL(bonus)}` : `TEMİZ +${formatTL(bonus)}`,
+      '#4ade80'
+    );
+    this.handleContractResult(
+      recordContractProgress(this.state, 'special', 1),
+      spill.x,
+      spill.y - 24
+    );
+    this.bus.emit('spill:cleaned', { amount: bonus });
+    this.bus.emit('state:changed');
   }
 
   private updateDynamicOverlayArt(simDt: number, nightFactor: number, isRain: boolean): void {
@@ -2418,19 +2698,50 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
-  private spawnFloatingText(x: number, y: number, label: string, color: string): void {
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    label: string,
+    color: string,
+    options?: { originX?: number; pill?: boolean; pillColor?: number }
+  ): void {
+    const originX = options?.originX ?? 0.5;
     const txt = this.add
-      .text(x, y, label, {
+      .text(0, 0, label, {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
         fontSize: '14px',
         fontStyle: '800',
         color,
         stroke: '#070d19',
-        strokeThickness: 4,
+        strokeThickness: options?.pill ? 2.5 : 4,
       })
-      .setOrigin(0.5)
-      .setDepth(36);
+      .setOrigin(originX, 0.5);
 
+    if (options?.pill) {
+      const padX = 8;
+      const padY = 4;
+      const w = txt.width + padX * 2;
+      const h = txt.height + padY * 2;
+      const bgX = originX === 0 ? -padX : originX === 1 ? -w + padX : -w / 2;
+      const g = this.add.graphics();
+      g.fillStyle(0x070d19, 0.9);
+      g.fillRoundedRect(bgX, -h / 2, w, h, 7);
+      g.lineStyle(1.4, options.pillColor ?? 0x38bdf8, 0.72);
+      g.strokeRoundedRect(bgX, -h / 2, w, h, 7);
+
+      const container = this.add.container(x, y, [g, txt]).setDepth(36);
+      this.tweens.add({
+        targets: container,
+        y: y - 34,
+        alpha: 0,
+        duration: 950,
+        ease: 'Cubic.easeOut',
+        onComplete: () => container.destroy(),
+      });
+      return;
+    }
+
+    txt.setPosition(x, y).setDepth(36);
     this.tweens.add({
       targets: txt,
       y: y - 34,
@@ -2491,7 +2802,7 @@ export class StationScene extends Phaser.Scene {
       fuels: { ...this.state.fuels },
       facilityVehicles: this.facilityVehicles.length,
       pedestrians: this.pedestrians.length,
-      spills: 0,
+      spills: this.spills.length,
       starRating: this.state.starRating,
       biomeIndex: this.state.branchIndex,
       overdriveActive: this.state.overdriveTimerSec > 0,

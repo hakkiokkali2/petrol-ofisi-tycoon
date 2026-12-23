@@ -1,6 +1,8 @@
 import {
   ACHIEVEMENTS,
   BRANCHES,
+  CONTRACT_TEMPLATES,
+  DECISION_POOL,
   DYNAMIC_EVENTS,
   FACILITY_UPGRADES,
   FUEL_MARKET_TIERS,
@@ -13,11 +15,14 @@ import {
   VEHICLE_SPECS,
   createInitialSaveData,
 } from './config';
+import { formatTL } from './format';
 import type {
   DynamicEventId,
   FacilityId,
+  FleetContractState,
   FuelMarketTier,
   FuelType,
+  ManagerDecisionState,
   PricingPolicy,
   RuntimeGameState,
   StaffId,
@@ -41,12 +46,31 @@ export function getMaxFuelCapacity(state: RuntimeGameState): number {
   return 300 + state.upgrades.tankCapacity * 150;
 }
 
+export function adjustStarRating(state: RuntimeGameState, delta: number): number {
+  const safeDelta = Number.isFinite(delta) ? delta : 0;
+  const next = Math.min(5.0, Math.max(1.0, state.starRating + safeDelta));
+  state.starRating = Math.round(next * 100) / 100;
+  return state.starRating;
+}
+
+export function getStarRatingModifiers(state: RuntimeGameState): {
+  profitMult: number;
+  vipMult: number;
+  spawnRateMult: number;
+} {
+  return {
+    profitMult: Math.max(0.85, 1 + (state.starRating - 3) * 0.08),
+    vipMult: Math.max(0.6, 1 + (state.starRating - 3) * 0.25),
+    spawnRateMult: Math.max(0.8, 1 + (state.starRating - 3) * 0.12),
+  };
+}
+
 export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const branchMult = getBranchMultiplier(state);
   const managerMult = 1 + state.staff.manager * 0.14;
   const cashierMult = 1 + state.staff.cashier * 0.06;
   const eventMult = state.activeEvent?.id === 'golden_hour' ? 2.0 : 1.0;
-  const starMult = Math.max(0.85, 1 + (state.starRating - 3) * 0.08);
+  const starMult = getStarRatingModifiers(state).profitMult;
   const contractMult = state.contractBuffSec > 0 ? 1.25 : 1.0;
   const overdriveMult = state.overdriveTimerSec > 0 ? 1.35 : 1.0;
   return branchMult * managerMult * cashierMult * eventMult * starMult * contractMult * overdriveMult;
@@ -132,6 +156,10 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
 export function getRepairBonus(state: RuntimeGameState): number {
   const branchMult = getBranchMultiplier(state);
   return Math.round((75 + state.upgrades.pumps * 30 + state.upgrades.fuelQuality * 20) * branchMult);
+}
+
+export function getSpillCleanBonus(state: RuntimeGameState): number {
+  return Math.round((55 + state.upgrades.pumps * 20) * getBranchMultiplier(state));
 }
 
 export function getFuelUnitWholesaleCost(state: RuntimeGameState, fuelType: FuelType): number {
@@ -301,8 +329,9 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const eventMult =
     state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
   const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
+  const starMult = getStarRatingModifiers(state).spawnRateMult;
   const baseSec = 4.2;
-  return Math.max(0.95, baseSec / (policy.spawnRateMult * ledMult * eventMult * pumpsFactor));
+  return Math.max(0.95, baseSec / (policy.spawnRateMult * ledMult * eventMult * pumpsFactor * starMult));
 }
 
 const COMPATIBLE_FUELS: Record<Exclude<VehicleKind, 'ev'>, FuelType[]> = {
@@ -324,7 +353,8 @@ export function pickFuelVehicleAndType(
 
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const ledBonus = state.staff.ledSign * 0.025;
-  const vipChance = Math.min(0.4, (0.065 + ledBonus) * policy.vipChanceMult);
+  const starVipMult = getStarRatingModifiers(state).vipMult;
+  const vipChance = Math.min(0.4, (0.065 + ledBonus) * policy.vipChanceMult * starVipMult);
   const heavyUnlocked = state.upgrades.pumps >= 2;
   const truckChance = heavyUnlocked ? 0.1 : 0.035;
   const busChance = heavyUnlocked ? 0.1 : 0.035;
@@ -541,6 +571,313 @@ export function pickRandomDynamicEvent(rng = Math.random): DynamicEventId {
   return ids[Math.floor(rng() * ids.length)];
 }
 
+const DECISION_BASE_CASH = {
+  tourBusDecline: 120,
+  spotFuelCost: 140,
+  spotFuelPass: 90,
+  inspectionCost: 90,
+  inspectionSkip: 110,
+  lpgHold: 180,
+  evHost: 320,
+  evStandard: 140,
+  vipNormal: 150,
+} as const;
+
+function getScaledDecisionOptionSummary(
+  decisionId: string,
+  optionId: string,
+  branchMult: number,
+  fallback: string
+): string {
+  const tl = (base: number) => formatTL(Math.round(base * branchMult));
+  switch (decisionId) {
+    case 'tour_bus_deal':
+      if (optionId === 'decline') return `+0.10★ prestij • kasaya +${tl(DECISION_BASE_CASH.tourBusDecline)}`;
+      return fallback;
+    case 'spot_fuel_offer':
+      if (optionId === 'buy') return `${tl(DECISION_BASE_CASH.spotFuelCost)} öde • Dizel deposunu doldur`;
+      if (optionId === 'pass') return `+${tl(DECISION_BASE_CASH.spotFuelPass)} danışmanlık komisyonu`;
+      return fallback;
+    case 'night_inspection':
+      if (optionId === 'inspect') return `+0.30★ puan • ${tl(DECISION_BASE_CASH.inspectionCost)} bakım maliyeti`;
+      if (optionId === 'skip') return `Ücretsiz • +${tl(DECISION_BASE_CASH.inspectionSkip)} tasarruf`;
+      return fallback;
+    case 'lpg_promo':
+      if (optionId === 'hold') return `+${tl(DECISION_BASE_CASH.lpgHold)} nakit kâr`;
+      return fallback;
+    case 'ev_fleet_pilot':
+      if (optionId === 'host') return `+0.25★ prestij • +${tl(DECISION_BASE_CASH.evHost)} sponsorluk`;
+      if (optionId === 'standard') return `+${tl(DECISION_BASE_CASH.evStandard)} hızlı ödeme`;
+      return fallback;
+    case 'vip_detour':
+      if (optionId === 'normal') return `+0.05★ puan • +${tl(DECISION_BASE_CASH.vipNormal)} bonus`;
+      return fallback;
+    default:
+      return fallback;
+  }
+}
+
+export function maybeSpawnDecision(state: RuntimeGameState, rng = Math.random): ManagerDecisionState | null {
+  if (state.pendingDecision !== null) return null;
+  if (DECISION_POOL.length === 0) return null;
+
+  const tpl = DECISION_POOL[Math.min(DECISION_POOL.length - 1, Math.floor(rng() * DECISION_POOL.length))];
+  const branchMult = getBranchMultiplier(state);
+  const decision: ManagerDecisionState = {
+    id: tpl.id,
+    title: tpl.title,
+    body: tpl.body,
+    icon: tpl.icon,
+    remainingSec: tpl.durationSec,
+    durationSec: tpl.durationSec,
+    options: [
+      {
+        id: tpl.options[0].id,
+        label: tpl.options[0].label,
+        effectSummary: getScaledDecisionOptionSummary(
+          tpl.id,
+          tpl.options[0].id,
+          branchMult,
+          tpl.options[0].effectSummary
+        ),
+      },
+      {
+        id: tpl.options[1].id,
+        label: tpl.options[1].label,
+        effectSummary: getScaledDecisionOptionSummary(
+          tpl.id,
+          tpl.options[1].id,
+          branchMult,
+          tpl.options[1].effectSummary
+        ),
+      },
+    ],
+  };
+
+  state.pendingDecision = decision;
+  return decision;
+}
+
+export function resolveDecision(
+  state: RuntimeGameState,
+  optionId: string,
+  rng = Math.random
+): { ok: boolean; toast: string; spawnBuses?: number; triggeredEvent?: DynamicEventId } {
+  const decision = state.pendingDecision;
+  if (!decision) {
+    return { ok: false, toast: 'Bekleyen yönetici kararı yok.' };
+  }
+
+  const branchMult = getBranchMultiplier(state);
+  const scaled = (base: number) => Math.round(base * branchMult);
+  let toast = '';
+  let spawnBuses: number | undefined;
+  let triggeredEvent: DynamicEventId | undefined;
+
+  switch (decision.id) {
+    case 'tour_bus_deal': {
+      if (optionId === 'accept') {
+        spawnBuses = 3;
+        toast = 'Tur anlaşması imzalandı! 3 tur otobüsü yolda.';
+      } else if (optionId === 'decline') {
+        const cash = scaled(DECISION_BASE_CASH.tourBusDecline);
+        adjustStarRating(state, 0.1);
+        addCash(state, cash);
+        toast = `Standart tarife korundu: +0.10★ ve +${formatTL(cash)}.`;
+      } else {
+        return { ok: false, toast: 'Geçersiz karar seçeneği.' };
+      }
+      break;
+    }
+    case 'spot_fuel_offer': {
+      if (optionId === 'buy') {
+        const cost = scaled(DECISION_BASE_CASH.spotFuelCost);
+        if (state.cash < cost) {
+          return { ok: false, toast: 'Yetersiz bakiye! Teklifi geçerek komisyon alabilirsin.' };
+        }
+        const cap = getMaxFuelCapacity(state);
+        const space = Math.max(0, cap - state.fuels.dizel);
+        if (space < 1) {
+          return { ok: false, toast: 'Dizel deposu zaten dolu! Teklifi geçebilirsin.' };
+        }
+        const added = Math.min(120, space);
+        state.cash -= cost;
+        state.fuels.dizel = Math.min(cap, state.fuels.dizel + added);
+        toast = `Spot Dizel alındı: +${Math.round(added)} L Dizel (-${formatTL(cost)}).`;
+      } else if (optionId === 'pass') {
+        const cash = scaled(DECISION_BASE_CASH.spotFuelPass);
+        addCash(state, cash);
+        toast = `Teklif geçildi: +${formatTL(cash)} danışmanlık komisyonu.`;
+      } else {
+        return { ok: false, toast: 'Geçersiz karar seçeneği.' };
+      }
+      break;
+    }
+    case 'night_inspection': {
+      if (optionId === 'inspect') {
+        const cost = scaled(DECISION_BASE_CASH.inspectionCost);
+        if (state.cash < cost) {
+          return { ok: false, toast: 'Yetersiz bakiye! Evrak onayını seçebilirsin.' };
+        }
+        state.cash -= cost;
+        adjustStarRating(state, 0.3);
+        toast = `Kalite denetimi tam not aldı! +0.30★ (-${formatTL(cost)}).`;
+      } else if (optionId === 'skip') {
+        const cash = scaled(DECISION_BASE_CASH.inspectionSkip);
+        addCash(state, cash);
+        toast = `Evrak onayı tamamlandı: +${formatTL(cash)} tasarruf.`;
+      } else {
+        return { ok: false, toast: 'Geçersiz karar seçeneği.' };
+      }
+      break;
+    }
+    case 'lpg_promo': {
+      if (optionId === 'promo') {
+        const cap = getMaxFuelCapacity(state);
+        const added = Math.min(100, Math.max(0, cap - state.fuels.lpg));
+        state.fuels.lpg = Math.min(cap, state.fuels.lpg + added);
+        adjustStarRating(state, 0.15);
+        toast =
+          added > 0
+            ? `LPG kampanyası başladı! +${Math.round(added)} L LPG ve +0.15★.`
+            : 'LPG kampanyası başladı! +0.15★ müşteri puanı.';
+      } else if (optionId === 'hold') {
+        const cash = scaled(DECISION_BASE_CASH.lpgHold);
+        addCash(state, cash);
+        toast = `Mevcut fiyatlar korundu: +${formatTL(cash)}.`;
+      } else {
+        return { ok: false, toast: 'Geçersiz karar seçeneği.' };
+      }
+      break;
+    }
+    case 'ev_fleet_pilot': {
+      if (optionId === 'host') {
+        const cash = scaled(DECISION_BASE_CASH.evHost);
+        adjustStarRating(state, 0.25);
+        addCash(state, cash);
+        toast = `EV filo testi tamamlandı: +0.25★ ve +${formatTL(cash)} sponsorluk.`;
+      } else if (optionId === 'standard') {
+        const cash = scaled(DECISION_BASE_CASH.evStandard);
+        addCash(state, cash);
+        toast = `Kısa destek ödemesi alındı: +${formatTL(cash)}.`;
+      } else {
+        return { ok: false, toast: 'Geçersiz karar seçeneği.' };
+      }
+      break;
+    }
+    case 'vip_detour': {
+      if (optionId === 'priority') {
+        adjustStarRating(state, 0.2);
+        const evDef = DYNAMIC_EVENTS.golden_hour;
+        state.activeEvent = {
+          id: 'golden_hour',
+          remainingSec: evDef.durationSec,
+          durationSec: evDef.durationSec,
+        };
+        triggeredEvent = 'golden_hour';
+        toast = 'VIP konvoy ağırlandı! Altın Saat başladı (+0.20★).';
+      } else if (optionId === 'normal') {
+        const cash = scaled(DECISION_BASE_CASH.vipNormal);
+        adjustStarRating(state, 0.05);
+        addCash(state, cash);
+        toast = `Sıra korundu: +0.05★ ve +${formatTL(cash)} bonus.`;
+      } else {
+        return { ok: false, toast: 'Geçersiz karar seçeneği.' };
+      }
+      break;
+    }
+    default:
+      return { ok: false, toast: 'Bilinmeyen yönetici kararı.' };
+  }
+
+  state.stats.decisionsMade += 1;
+  state.pendingDecision = null;
+  state.nextDecisionCooldownSec = 55 + rng() * 25;
+
+  return { ok: true, toast, spawnBuses, triggeredEvent };
+}
+
+export function getAvailableContracts(state: RuntimeGameState): FleetContractState[] {
+  const mult = getBranchMultiplier(state);
+  const hasSpecialFacility =
+    state.facilities.carWash >= 1 || state.facilities.tireService >= 1 || state.facilities.evCharger >= 1;
+
+  const picked = hasSpecialFacility
+    ? [
+        CONTRACT_TEMPLATES[state.stats.contractsCompleted % CONTRACT_TEMPLATES.length],
+        CONTRACT_TEMPLATES[(state.stats.contractsCompleted + 1) % CONTRACT_TEMPLATES.length],
+        CONTRACT_TEMPLATES.find((t) => t.id === 'service_pro')!,
+      ]
+    : [CONTRACT_TEMPLATES[0], CONTRACT_TEMPLATES[1], CONTRACT_TEMPLATES[2]];
+
+  const unique = picked.filter((tpl, idx, arr) => arr.findIndex((x) => x.id === tpl.id) === idx);
+  if (unique.length < 3) {
+    const extra = CONTRACT_TEMPLATES.find((t) => !unique.some((u) => u.id === t.id));
+    if (extra) unique.push(extra);
+  }
+
+  return unique.map((tpl) => ({
+    id: tpl.id,
+    title: tpl.title,
+    metric: tpl.metric,
+    target: tpl.target,
+    progress: 0,
+    remainingSec: tpl.durationSec,
+    durationSec: tpl.durationSec,
+    rewardCash: Math.round(tpl.rewardBase * mult),
+    buffDurationSec: tpl.buffDurationSec,
+  }));
+}
+
+export function acceptContract(
+  state: RuntimeGameState,
+  templateId: string
+): { ok: boolean; contract: FleetContractState | null } {
+  if (state.activeContract !== null) {
+    return { ok: false, contract: null };
+  }
+  const tpl = CONTRACT_TEMPLATES.find((c) => c.id === templateId);
+  if (!tpl) {
+    return { ok: false, contract: null };
+  }
+  const contract: FleetContractState = {
+    id: tpl.id,
+    title: tpl.title,
+    metric: tpl.metric,
+    target: tpl.target,
+    progress: 0,
+    remainingSec: tpl.durationSec,
+    durationSec: tpl.durationSec,
+    rewardCash: Math.round(tpl.rewardBase * getBranchMultiplier(state)),
+    buffDurationSec: tpl.buffDurationSec,
+  };
+  state.activeContract = contract;
+  return { ok: true, contract };
+}
+
+export function recordContractProgress(
+  state: RuntimeGameState,
+  metric: 'cars' | 'liters' | 'special',
+  delta: number
+): { completed: boolean; reward: number; title: string } {
+  const c = state.activeContract;
+  if (!c || c.metric !== metric || !Number.isFinite(delta) || delta <= 0) {
+    return { completed: false, reward: 0, title: '' };
+  }
+  const nextProgress = Math.round((c.progress + delta) * 100) / 100;
+  c.progress = Math.min(c.target, nextProgress);
+  if (c.progress >= c.target) {
+    const reward = c.rewardCash;
+    const title = c.title;
+    addCash(state, reward);
+    state.contractBuffSec = Math.max(state.contractBuffSec, c.buffDurationSec);
+    state.stats.contractsCompleted += 1;
+    state.activeContract = null;
+    return { completed: true, reward, title };
+  }
+  return { completed: false, reward: 0, title: '' };
+}
+
 export interface TickEvents {
   marketChanged: FuelType[];
   weatherChanged: boolean;
@@ -549,6 +886,9 @@ export interface TickEvents {
   shouldAutoDispatchTanker: boolean;
   autoTankerTarget: FuelType | 'all';
   sampleRecorded: boolean;
+  decisionSpawned: boolean;
+  decisionExpired: boolean;
+  contractExpired: boolean;
 }
 
 export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.random): TickEvents {
@@ -560,6 +900,9 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     shouldAutoDispatchTanker: false,
     autoTankerTarget: 'all',
     sampleRecorded: false,
+    decisionSpawned: false,
+    decisionExpired: false,
+    contractExpired: false,
   };
 
   const simDt = Math.min(0.25, Math.max(0, dtSec)) * state.settings.gameSpeed;
@@ -670,6 +1013,33 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
         durationSec: def.durationSec,
       };
       out.eventStarted = evId;
+    }
+  }
+
+  // Manager decisions
+  if (state.pendingDecision) {
+    state.pendingDecision.remainingSec -= simDt;
+    if (state.pendingDecision.remainingSec <= 0) {
+      state.pendingDecision = null;
+      state.nextDecisionCooldownSec = 52 + rng() * 25;
+      out.decisionExpired = true;
+    }
+  } else if (state.stats.carsServed >= 2) {
+    state.nextDecisionCooldownSec -= simDt;
+    if (state.nextDecisionCooldownSec <= 0) {
+      const spawned = maybeSpawnDecision(state, rng);
+      if (spawned) {
+        out.decisionSpawned = true;
+      }
+    }
+  }
+
+  // Fleet contract timer
+  if (state.activeContract) {
+    state.activeContract.remainingSec -= simDt;
+    if (state.activeContract.remainingSec <= 0) {
+      state.activeContract = null;
+      out.contractExpired = true;
     }
   }
 

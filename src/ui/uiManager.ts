@@ -13,6 +13,7 @@ import {
   STATION_UPGRADES,
 } from '../core/config';
 import {
+  acceptContract,
   buyFacilityUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
@@ -21,6 +22,7 @@ import {
   claimActiveMission,
   expandToNextBranch,
   getActiveMission,
+  getAvailableContracts,
   getFuelRetailPrice,
   getMaxFuelCapacity,
   getPassiveIncomePerSec,
@@ -28,6 +30,7 @@ import {
   getUnclaimedAchievementCount,
   getUpgradeCost,
   getUrgentTankTarget,
+  resolveDecision,
   setPricingPolicy,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
@@ -53,7 +56,7 @@ import type {
   TimeLockMode,
   WeatherMode,
 } from '../core/types';
-import { renderIncomeChartSvg } from './incomeChart';
+import { renderFuelMarketChartSvg, renderIncomeChartSvg } from './incomeChart';
 
 export interface UiCallbacks {
   onManualSave: () => void;
@@ -73,6 +76,7 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
 export class UIManager {
   private topHudEl: HTMLElement;
   private stageOverlayEl: HTMLElement;
+  private decisionCardEl: HTMLElement;
   private tabContentEl: HTMLElement;
   private tabBarEl: HTMLElement;
   private startOverlayEl: HTMLElement;
@@ -88,6 +92,7 @@ export class UIManager {
   private lastSoundIconState: boolean | null = null;
   private lastWeatherIconName = '';
   private lastEventIconName = '';
+  private lastDecisionIconName = '';
 
   constructor(
     private state: RuntimeGameState,
@@ -96,6 +101,7 @@ export class UIManager {
   ) {
     this.topHudEl = document.getElementById('top-hud')!;
     this.stageOverlayEl = document.getElementById('stage-overlay')!;
+    this.decisionCardEl = document.getElementById('decision-dock')!;
     this.tabContentEl = document.getElementById('tab-content')!;
     this.tabBarEl = document.getElementById('tab-bar')!;
     this.startOverlayEl = document.getElementById('start-overlay')!;
@@ -123,7 +129,13 @@ export class UIManager {
           <span class="hud-brand-icon">${iconSvg('pump', 17)}</span>
           <div class="hud-brand-meta">
             <div class="hud-station-name" data-bind="station-name"></div>
-            <div class="hud-branch-badge" data-bind="branch-badge"></div>
+            <div class="hud-brand-sub">
+              <div class="hud-branch-badge" data-bind="branch-badge"></div>
+              <div class="hud-star-pill is-neutral" data-bind="star-pill" title="İstasyon yıldız puanı">
+                ${iconSvg('star', 13)}
+                <span data-bind="star-rating">3,5</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -206,10 +218,65 @@ export class UIManager {
           </div>
         </div>
 
+        <div class="contract-pill" data-bind="contract-pill" hidden>
+          <span class="contract-pill-icon">${iconSvg('clipboard', 13)}</span>
+          <div class="contract-pill-body">
+            <div class="contract-pill-head">
+              <strong data-bind="contract-pill-title"></strong>
+              <span data-bind="contract-pill-timer"></span>
+            </div>
+            <div class="contract-pill-prog">
+              <div class="contract-pill-bar">
+                <div class="contract-pill-bar-fill" data-bind="contract-pill-bar-fill" style="width:0%"></div>
+              </div>
+              <span data-bind="contract-pill-count"></span>
+            </div>
+          </div>
+        </div>
+
         <div class="combo-pill" data-bind="combo-pill" hidden>
           ${iconSvg('bolt', 14)}
           <span data-bind="combo-text"></span>
         </div>
+      </div>
+    `;
+
+    this.decisionCardEl.innerHTML = `
+      <div class="decision-head">
+        <span class="decision-icon" data-bind="decision-icon"></span>
+        <div class="decision-meta">
+          <div class="decision-title-row">
+            <span class="decision-kicker">Yönetici Kararı</span>
+            <strong class="decision-title" data-bind="decision-title"></strong>
+          </div>
+          <p class="decision-body" data-bind="decision-body"></p>
+        </div>
+        <span class="decision-timer" data-bind="decision-timer"></span>
+      </div>
+      <div class="decision-bar" aria-hidden="true">
+        <div class="decision-bar-fill" data-bind="decision-bar-fill" style="width:100%"></div>
+      </div>
+      <div class="decision-options">
+        <button
+          type="button"
+          class="decision-opt-btn is-primary"
+          data-action="resolve-decision"
+          data-option-id=""
+          data-bind="decision-opt-0"
+        >
+          <span class="decision-opt-label" data-bind="decision-opt-label-0"></span>
+          <span class="decision-opt-effect" data-bind="decision-opt-effect-0"></span>
+        </button>
+        <button
+          type="button"
+          class="decision-opt-btn"
+          data-action="resolve-decision"
+          data-option-id=""
+          data-bind="decision-opt-1"
+        >
+          <span class="decision-opt-label" data-bind="decision-opt-label-1"></span>
+          <span class="decision-opt-effect" data-bind="decision-opt-effect-1"></span>
+        </button>
       </div>
     `;
 
@@ -264,15 +331,19 @@ export class UIManager {
     this.bus.on('state:changed', () => {
       this.renderTopHud();
       this.renderStageOverlay();
+      this.renderDecisionCard();
       this.renderTabBar();
       this.renderActiveTabIfNeeded(false);
+      this.renderStationLiveTimers();
     });
 
     this.bus.on('hud:tick', () => {
       this.renderTopHud();
       this.renderStageOverlay();
+      this.renderDecisionCard();
       this.renderTabBar();
       this.renderActiveTabIfNeeded(false);
+      this.renderStationLiveTimers();
     });
 
     this.bus.on('toast', ({ text, tone }) => {
@@ -326,6 +397,31 @@ export class UIManager {
       }
     });
 
+    // Persistent Manager Decision Card actions
+    this.decisionCardEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action="resolve-decision"]');
+      if (!btn || btn.disabled) return;
+      soundEngine.unlock();
+      const optId = btn.dataset.optionId ?? '';
+      if (!optId) return;
+      const res = resolveDecision(this.state, optId);
+      if (res.ok) {
+        soundEngine.playUpgradeBuy();
+        this.bus.emit('toast', { text: res.toast, tone: res.triggeredEvent ? 'gold' : 'success' });
+        if (res.spawnBuses) {
+          this.bus.emit('decision:spawnBuses', res.spawnBuses);
+        }
+        if (res.triggeredEvent) {
+          soundEngine.playEventStart();
+          this.bus.emit('event:started', res.triggeredEvent);
+        }
+        this.bus.emit('state:changed');
+      } else {
+        soundEngine.playError();
+        this.bus.emit('toast', { text: res.toast, tone: 'warn' });
+      }
+    });
+
     // Bottom Tab Bar navigation
     this.tabBarEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tab]');
@@ -363,6 +459,17 @@ export class UIManager {
         const target: FuelType | 'all' =
           raw === 'benzin' || raw === 'dizel' || raw === 'lpg' ? raw : 'all';
         this.callbacks.onDispatchTanker(target, false);
+      } else if (action === 'accept-contract') {
+        const id = btn.dataset.id ?? '';
+        const res = acceptContract(this.state, id);
+        if (res.ok && res.contract) {
+          soundEngine.playUpgradeBuy();
+          this.bus.emit('toast', { text: `Kontrat kabul edildi: ${res.contract.title}`, tone: 'success' });
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          this.bus.emit('toast', { text: 'Zaten aktif bir filo kontratı var.', tone: 'warn' });
+        }
       } else if (action === 'buy-station') {
         const id = btn.dataset.id as StationUpgradeId;
         const res = buyStationUpgrade(this.state, id);
@@ -516,8 +623,10 @@ export class UIManager {
     this.renderStartOverlay();
     this.renderTopHud();
     this.renderStageOverlay();
+    this.renderDecisionCard();
     this.renderTabBar();
     this.renderActiveTab(forceTab);
+    this.renderStationLiveTimers();
   }
 
   public renderStartOverlay(): void {
@@ -645,6 +754,18 @@ export class UIManager {
     if (nameEl) nameEl.textContent = this.state.stationName;
     const branchEl = q('branch-badge');
     if (branchEl) branchEl.textContent = `${branch.city} • ${branch.multiplier.toFixed(1)}x`;
+    const starVal = Number.isFinite(this.state.starRating) ? this.state.starRating : 3.5;
+    const starFormatted = starVal.toFixed(1).replace('.', ',');
+    const starTextEl = q('star-rating');
+    if (starTextEl) starTextEl.textContent = starFormatted;
+    const starPillEl = q('star-pill');
+    if (starPillEl) {
+      const tone = starVal >= 4.0 ? 'is-gold' : starVal >= 3.0 ? 'is-neutral' : 'is-low';
+      starPillEl.className = `hud-star-pill ${tone}`;
+      const label = `İstasyon yıldız puanı ${starFormatted}`;
+      starPillEl.title = label;
+      starPillEl.setAttribute('aria-label', label);
+    }
     const cashEl = q('cash');
     if (cashEl) cashEl.textContent = formatTL(this.state.cash);
     const rateEl = q('passive-rate');
@@ -783,6 +904,29 @@ export class UIManager {
       }
     }
 
+    // Active fleet contract pill
+    const contract = this.state.activeContract;
+    const contractPill = q('contract-pill');
+    if (contractPill) {
+      if (!contract) {
+        contractPill.hidden = true;
+      } else {
+        contractPill.hidden = false;
+        contractPill.classList.toggle('is-urgent', contract.remainingSec <= 20);
+        const cur = Math.min(contract.target, Math.floor(contract.progress));
+        const unit = contract.metric === 'liters' ? ' L' : '';
+        const pct = Math.max(0, Math.min(100, (contract.progress / Math.max(1, contract.target)) * 100));
+        const ct = q('contract-pill-title');
+        if (ct) ct.textContent = contract.title;
+        const ctm = q('contract-pill-timer');
+        if (ctm) ctm.textContent = `${Math.ceil(contract.remainingSec)}sn`;
+        const cc = q('contract-pill-count');
+        if (cc) cc.textContent = `${cur}/${contract.target}${unit}`;
+        const cbf = q('contract-pill-bar-fill');
+        if (cbf) cbf.style.width = `${pct.toFixed(1)}%`;
+      }
+    }
+
     // Turbo Combo pill
     const comboPill = q('combo-pill');
     if (comboPill) {
@@ -793,6 +937,71 @@ export class UIManager {
       } else {
         comboPill.hidden = true;
       }
+    }
+  }
+
+  private renderDecisionCard(): void {
+    const decision = this.state.pendingDecision;
+    if (!decision) {
+      this.decisionCardEl.hidden = true;
+      return;
+    }
+
+    this.decisionCardEl.hidden = false;
+    this.decisionCardEl.classList.toggle('is-urgent', decision.remainingSec <= 6);
+
+    const q = <T extends HTMLElement>(bind: string) =>
+      this.decisionCardEl.querySelector<T>(`[data-bind="${bind}"]`);
+
+    if (this.lastDecisionIconName !== decision.icon) {
+      this.lastDecisionIconName = decision.icon;
+      const ic = q('decision-icon');
+      if (ic) ic.innerHTML = iconSvg(decision.icon, 18);
+    }
+
+    const titleEl = q('decision-title');
+    if (titleEl && titleEl.textContent !== decision.title) titleEl.textContent = decision.title;
+    const bodyEl = q('decision-body');
+    if (bodyEl && bodyEl.textContent !== decision.body) bodyEl.textContent = decision.body;
+    const timerEl = q('decision-timer');
+    if (timerEl) timerEl.textContent = `${Math.ceil(decision.remainingSec)}sn`;
+
+    const pct = Math.max(0, Math.min(100, (decision.remainingSec / Math.max(1, decision.durationSec)) * 100));
+    const fillEl = q('decision-bar-fill');
+    if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+
+    for (let i = 0; i < 2; i += 1) {
+      const opt = decision.options[i];
+      const btn = q<HTMLButtonElement>(`decision-opt-${i}`);
+      if (btn && btn.dataset.optionId !== opt.id) {
+        btn.dataset.optionId = opt.id;
+      }
+      const lbl = q(`decision-opt-label-${i}`);
+      if (lbl && lbl.textContent !== opt.label) lbl.textContent = opt.label;
+      const eff = q(`decision-opt-effect-${i}`);
+      if (eff && eff.textContent !== opt.effectSummary) eff.textContent = opt.effectSummary;
+    }
+  }
+
+  private renderStationLiveTimers(): void {
+    if (this.state.activeTab !== 'station') return;
+    const c = this.state.activeContract;
+    if (c) {
+      const timerEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-timer"]');
+      if (timerEl) timerEl.textContent = `${Math.ceil(c.remainingSec)}sn`;
+      const cur = Math.min(c.target, Math.floor(c.progress));
+      const unit = c.metric === 'liters' ? ' L' : '';
+      const countEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-count"]');
+      if (countEl) countEl.textContent = `${cur}/${c.target}${unit}`;
+      const barEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-bar-fill"]');
+      if (barEl) {
+        const pct = Math.max(0, Math.min(100, (c.progress / Math.max(1, c.target)) * 100));
+        barEl.style.width = `${pct.toFixed(1)}%`;
+      }
+    }
+    if (this.state.contractBuffSec > 0) {
+      const buffEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="contract-buff-timer"]');
+      if (buffEl) buffEl.textContent = `${Math.ceil(this.state.contractBuffSec)}sn`;
     }
   }
 
@@ -838,7 +1047,17 @@ export class UIManager {
       const allQ = getTankerRefillQuote(s, 'all');
       const allAff =
         allQ.affordableLiters > 0 ? (allQ.isEmergencyFree ? 'E' : '1') : allQ.missingLiters < 15 ? 'F' : '0';
-      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|${Object.values(s.upgrades).join(',')}`;
+      const histSig = FUEL_TYPE_LIST.map((ft) => {
+        const h = s.marketHistory[ft] ?? [];
+        return `${h.length}:${h[h.length - 1] ?? 0}`;
+      }).join(',');
+      const c = s.activeContract;
+      const contractSig = c
+        ? `${c.id}:${Math.floor(c.progress)}:${Math.floor(c.remainingSec / 5)}`
+        : 'none';
+      const buffActive = s.contractBuffSec > 0 ? '1' : '0';
+      const starTenths = Math.round(s.starRating * 10);
+      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
@@ -855,7 +1074,8 @@ export class UIManager {
       return `fc|${afford}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
-      return `stat|${s.stats.carsServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
+      const starTenths = Math.round(s.starRating * 10);
+      return `stat|${s.stats.carsServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
     }
     return `set|${s.settings.soundEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.stationName}`;
   }
@@ -906,11 +1126,15 @@ export class UIManager {
       .map((pid) => {
         const p = PRICING_POLICIES[pid];
         const active = this.state.pricingPolicy === pid;
+        const descHtml =
+          pid === 'premium'
+            ? '+%28 kâr • <span class="nowrap">2.2x&nbsp;VIP</span>'
+            : escapeHtml(p.shortDesc);
         return `
           <button type="button" class="policy-btn ${active ? 'is-active' : ''}" data-action="set-policy" data-policy="${pid}">
             <span class="policy-name">${p.label}</span>
             <span class="policy-price">${formatPriceDecimal(p.totemPrice)}</span>
-            <span class="policy-desc">${p.shortDesc}</span>
+            <span class="policy-desc">${descHtml}</span>
           </button>
         `;
       })
@@ -1031,6 +1255,81 @@ export class UIManager {
       `;
     }).join('');
 
+    const activeContract = this.state.activeContract;
+    const availableContracts = getAvailableContracts(this.state);
+    const goalText = (metric: 'cars' | 'liters' | 'special', target: number) =>
+      metric === 'cars' ? `${target} araç` : metric === 'liters' ? `${target} L yakıt` : `${target} özel hizmet`;
+
+    const activeContractHtml = activeContract
+      ? (() => {
+          const cur = Math.min(activeContract.target, Math.floor(activeContract.progress));
+          const unit = activeContract.metric === 'liters' ? ' L' : '';
+          const pct = Math.max(0, Math.min(100, (activeContract.progress / Math.max(1, activeContract.target)) * 100));
+          return `
+            <div class="contract-active-card">
+              <div class="contract-active-head">
+                <div class="contract-active-title">
+                  ${iconSvg('clipboard', 15)}
+                  <strong>${escapeHtml(activeContract.title)}</strong>
+                </div>
+                <span class="contract-timer-tag" data-bind="active-contract-timer">${Math.ceil(activeContract.remainingSec)}sn</span>
+              </div>
+              <div class="contract-active-meta">
+                <span>Hedef: ${goalText(activeContract.metric, activeContract.target)}</span>
+                <span class="contract-reward-group">
+                  <strong class="contract-reward-cash">+${formatTL(activeContract.rewardCash)}</strong>
+                  <span class="contract-buff-tag">+%25 Buff</span>
+                </span>
+              </div>
+              <div class="contract-prog-row">
+                <div class="fuel-bar-track contract-bar-track">
+                  <div class="fuel-bar-fill tone-gold" data-bind="active-contract-bar-fill" style="width:${pct.toFixed(1)}%"></div>
+                </div>
+                <span class="contract-prog-count" data-bind="active-contract-count">${cur}/${activeContract.target}${unit}</span>
+              </div>
+            </div>
+          `;
+        })()
+      : this.state.contractBuffSec > 0
+        ? `
+          <div class="contract-buff-banner">
+            ${iconSvg('flame', 16)}
+            <span>Kontrat Bonusu +%25 • <strong data-bind="contract-buff-timer">${Math.ceil(this.state.contractBuffSec)}sn</strong></span>
+          </div>
+        `
+        : '';
+
+    const contractCardsHtml = availableContracts
+      .map((c) => {
+        const isCurrent = activeContract?.id === c.id;
+        return `
+          <article class="contract-card ${isCurrent ? 'is-current' : ''}">
+            <div class="contract-card-main">
+              <div class="contract-card-title">${escapeHtml(c.title)}</div>
+              <div class="contract-card-meta">
+                <span>${goalText(c.metric, c.target)}</span>
+                <span class="contract-dot-sep">•</span>
+                <span>${formatDuration(c.durationSec)}</span>
+              </div>
+              <div class="contract-card-reward">
+                <strong>+${formatTL(c.rewardCash)}</strong>
+                <span class="contract-buff-mini">+%25 / ${formatDuration(c.buffDurationSec)}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="btn ${activeContract ? 'btn-secondary' : 'btn-gold'} contract-accept-btn"
+              data-action="accept-contract"
+              data-id="${c.id}"
+              ${activeContract ? 'disabled' : ''}
+            >
+              ${isCurrent ? 'Aktif' : 'Kabul Et'}
+            </button>
+          </article>
+        `;
+      })
+      .join('');
+
     return `
       <div id="policy-section" class="panel-section">
         <div class="section-row">
@@ -1045,6 +1344,7 @@ export class UIManager {
           <h2 class="section-title">${iconSvg('drop', 16)} Yakıt Borsası &amp; 3 Depo Yönetimi</h2>
           <span class="section-hint">${isDiscount ? '%50 Tanker İndirimi Aktif!' : 'Ucuz dönemde depo doldur'}</span>
         </div>
+        ${renderFuelMarketChartSvg(this.state.marketHistory)}
         <div class="fuel-market-grid">${fuelCardsHtml}</div>
         <button
           type="button"
@@ -1056,6 +1356,15 @@ export class UIManager {
           ${iconSvg('truck', 18)}
           <span>${allBtnText}</span>
         </button>
+      </div>
+
+      <div id="contracts-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('clipboard', 16)} Filo Kontratları</h2>
+          <span class="section-hint">Tamamla: Nakit + %25 gelir bonusu</span>
+        </div>
+        ${activeContractHtml}
+        <div class="contracts-grid">${contractCardsHtml}</div>
       </div>
 
       <div class="panel-section">
@@ -1129,7 +1438,7 @@ export class UIManager {
           </div>
           <button
             type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn buy-btn-stacked ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-facility"
             data-id="${def.id}"
             ${!canBuy ? 'disabled' : ''}
@@ -1137,7 +1446,7 @@ export class UIManager {
             ${
               maxed
                 ? `${iconSvg('check', 16)} <span>MAKS</span>`
-                : `<span>${isNew ? 'İnşa Et' : 'Yükselt'} • ${formatTL(cost)}</span>`
+                : `<span class="buy-btn-label">${isNew ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
             }
           </button>
         </article>
@@ -1203,6 +1512,10 @@ export class UIManager {
           <div class="stat-box"><span>Yıkanan Araç</span><strong>${this.state.stats.carsWashed}</strong></div>
           <div class="stat-box"><span>EV Şarj</span><strong>${this.state.stats.evCharged}</strong></div>
           <div class="stat-box"><span>Lastik Bakım</span><strong>${this.state.stats.tiresServiced}</strong></div>
+          <div class="stat-box"><span>Temizlenen Leke</span><strong>${this.state.stats.spillsCleaned}</strong></div>
+          <div class="stat-box"><span>Tamamlanan Kontrat</span><strong>${this.state.stats.contractsCompleted}</strong></div>
+          <div class="stat-box"><span>Alınan Karar</span><strong>${this.state.stats.decisionsMade}</strong></div>
+          <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${this.state.starRating.toFixed(1).replace('.', ',')}</strong></div>
           <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
         </div>
       </div>
