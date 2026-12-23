@@ -1,9 +1,23 @@
-import { SAVE_VERSION, createInitialSaveData } from './config';
-import type { RuntimeGameState, SaveDataV1 } from './types';
+import {
+  FUEL_MARKET_TIERS,
+  FUEL_TYPE_LIST,
+  SAVE_VERSION,
+  createInitialSaveData,
+  createSeededMarketHistory,
+} from './config';
+import type {
+  FleetContractState,
+  FuelMarketTier,
+  FuelType,
+  RuntimeGameState,
+  SaveDataV2,
+} from './types';
 
-export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v1';
-export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v1_bak';
-export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v1_tmp';
+export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v2';
+export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v2_bak';
+export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v2_tmp';
+export const LEGACY_V1_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v1';
+export const LEGACY_V1_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v1_bak';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -13,15 +27,18 @@ export interface StorageLike {
 
 interface SaveEnvelope {
   checksum: string;
-  payload: SaveDataV1;
+  payload: Record<string, unknown>;
 }
 
 export interface LoadSaveResult {
-  data: SaveDataV1;
+  data: SaveDataV2;
   found: boolean;
   recoveredFromBackup: boolean;
+  migratedFromV1: boolean;
   refusedNewerVersion: boolean;
 }
+
+type MigrationFn = (d: Record<string, unknown>) => Record<string, unknown>;
 
 function fnv1aHash(str: string): string {
   let hash = 0x811c9dc5;
@@ -42,27 +59,148 @@ function clampInt(val: unknown, fallback: number, min: number, max: number): num
   return Math.floor(clampFinite(val, fallback, min, max));
 }
 
-export function extractSaveData(state: RuntimeGameState): SaveDataV1 {
+function normalizeMarketTier(val: unknown, fallback: FuelMarketTier): FuelMarketTier {
+  if (val === 'cheap' || val === 'normal' || val === 'expensive') return val;
+  return fallback;
+}
+
+function normalizeContract(raw: unknown): FleetContractState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.id !== 'string' || typeof c.title !== 'string') return null;
+  const metric =
+    c.metric === 'cars' || c.metric === 'liters' || c.metric === 'special' ? c.metric : null;
+  if (!metric) return null;
+
+  const durationSec = clampFinite(c.durationSec, 90, 5, 3600);
+  const target = clampInt(c.target, 1, 1, 100000);
+  return {
+    id: c.id.slice(0, 64),
+    title: c.title.slice(0, 80),
+    metric,
+    target,
+    progress: clampFinite(c.progress, 0, 0, target),
+    remainingSec: clampFinite(c.remainingSec, durationSec, 0, durationSec),
+    durationSec,
+    rewardCash: clampInt(c.rewardCash, 100, 0, 1e9),
+    buffDurationSec: clampFinite(c.buffDurationSec, 30, 0, 600),
+  };
+}
+
+function asRecord(val: unknown): Record<string, unknown> {
+  return val && typeof val === 'object' ? (val as Record<string, unknown>) : {};
+}
+
+export function migrateV1ToV2(d: Record<string, unknown>): Record<string, unknown> {
+  const upg = asRecord(d.upgrades);
+  const stats = asRecord(d.stats);
+  const settings = asRecord(d.settings);
+
+  const tankLevel = clampInt(upg.tankCapacity, 0, 0, 8);
+  const maxCap = 300 + tankLevel * 150;
+  const oldFuel = clampFinite(d.fuel, 420, 0, 5000);
+
+  const fuels: Record<FuelType, number> = {
+    benzin: Math.min(maxCap, Math.round(oldFuel * 0.6)),
+    dizel: Math.min(maxCap, Math.round(oldFuel * 0.55)),
+    lpg: Math.min(maxCap, Math.round(oldFuel * 0.5)),
+  };
+
+  const oldTier = normalizeMarketTier(d.marketTier, 'normal');
+  const marketTiers: Record<FuelType, FuelMarketTier> = {
+    benzin: oldTier,
+    dizel: oldTier,
+    lpg: oldTier,
+  };
+
+  const seeded = createSeededMarketHistory();
+  const tierCostMult = FUEL_MARKET_TIERS[oldTier].costMult;
+  const marketHistory: Record<FuelType, number[]> = {
+    benzin: [...seeded.benzin.slice(0, 11), tierCostMult],
+    dizel: [...seeded.dizel.slice(0, 11), tierCostMult],
+    lpg: [...seeded.lpg.slice(0, 11), tierCostMult],
+  };
+
+  const migrated: Record<string, unknown> = { ...d };
+  delete migrated.fuel;
+  delete migrated.marketTier;
+
+  return {
+    ...migrated,
+    version: 2,
+    fuels,
+    marketTiers,
+    marketHistory,
+    starRating: 3.5,
+    activeContract: null,
+    contractBuffSec: 0,
+    stats: {
+      ...stats,
+      evCharged: 0,
+      carsWashed: 0,
+      tiresServiced: 0,
+      spillsCleaned: 0,
+      contractsCompleted: 0,
+      decisionsMade: 0,
+    },
+    settings: {
+      ...settings,
+      ambientVolume: 0.45,
+      hapticsEnabled: true,
+      orientationMode: 'auto',
+    },
+  };
+}
+
+export const MIGRATIONS: Record<number, MigrationFn> = {
+  1: migrateV1ToV2,
+};
+
+export function extractSaveData(state: RuntimeGameState): SaveDataV2 {
+  const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
+  const maxCap = 300 + tankCapLvl * 150;
+
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
     stationName: (state.stationName || 'Yıldız Petrol').trim().slice(0, 24) || 'Yıldız Petrol',
     branchIndex: clampInt(state.branchIndex, 0, 0, 4),
     cash: clampFinite(state.cash, 350, 0),
-    fuel: clampFinite(state.fuel, 420, 0, 10000),
+    fuels: {
+      benzin: clampFinite(state.fuels.benzin, 250, 0, maxCap),
+      dizel: clampFinite(state.fuels.dizel, 250, 0, maxCap),
+      lpg: clampFinite(state.fuels.lpg, 220, 0, maxCap),
+    },
     pricingPolicy:
       state.pricingPolicy === 'economic' || state.pricingPolicy === 'premium' ? state.pricingPolicy : 'balanced',
-    marketTier:
-      state.marketTier === 'cheap' || state.marketTier === 'expensive' ? state.marketTier : 'normal',
+    marketTiers: {
+      benzin: normalizeMarketTier(state.marketTiers.benzin, 'normal'),
+      dizel: normalizeMarketTier(state.marketTiers.dizel, 'cheap'),
+      lpg: normalizeMarketTier(state.marketTiers.lpg, 'normal'),
+    },
+    marketHistory: {
+      benzin: Array.isArray(state.marketHistory.benzin)
+        ? state.marketHistory.benzin.slice(-16).map((n) => clampFinite(n, 1, 0.5, 1.8))
+        : createSeededMarketHistory().benzin,
+      dizel: Array.isArray(state.marketHistory.dizel)
+        ? state.marketHistory.dizel.slice(-16).map((n) => clampFinite(n, 0.68, 0.5, 1.8))
+        : createSeededMarketHistory().dizel,
+      lpg: Array.isArray(state.marketHistory.lpg)
+        ? state.marketHistory.lpg.slice(-16).map((n) => clampFinite(n, 1, 0.5, 1.8))
+        : createSeededMarketHistory().lpg,
+    },
     marketTimerSec: clampFinite(state.marketTimerSec, 30, 1, 120),
     dayTimeHours: clampFinite(state.dayTimeHours, 10.5, 0, 24),
     activeWeather: state.activeWeather === 'rain' ? 'rain' : 'sunny',
     weatherTimerSec: clampFinite(state.weatherTimerSec, 60, 1, 240),
+    starRating: clampFinite(state.starRating, 3.5, 1.0, 5.0),
+    activeContract: state.activeContract ? normalizeContract(state.activeContract) : null,
+    contractBuffSec: clampFinite(state.contractBuffSec, 0, 0, 3600),
     upgrades: {
       pumps: clampInt(state.upgrades.pumps, 1, 1, 4),
       turboNozzle: clampInt(state.upgrades.turboNozzle, 0, 0, 10),
       fuelQuality: clampInt(state.upgrades.fuelQuality, 0, 0, 10),
-      tankCapacity: clampInt(state.upgrades.tankCapacity, 0, 0, 8),
+      tankCapacity: tankCapLvl,
       solarRoof: clampInt(state.upgrades.solarRoof, 0, 0, 5),
       autoTanker: clampInt(state.upgrades.autoTanker, 0, 0, 3),
     },
@@ -96,10 +234,19 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV1 {
       incomeHistory: Array.isArray(state.stats.incomeHistory)
         ? state.stats.incomeHistory.slice(-60).map((n) => clampFinite(n, 0, 0))
         : new Array(30).fill(0),
+      evCharged: clampInt(state.stats.evCharged, 0, 0, 1e9),
+      carsWashed: clampInt(state.stats.carsWashed, 0, 0, 1e9),
+      tiresServiced: clampInt(state.stats.tiresServiced, 0, 0, 1e9),
+      spillsCleaned: clampInt(state.stats.spillsCleaned, 0, 0, 1e9),
+      contractsCompleted: clampInt(state.stats.contractsCompleted, 0, 0, 1e9),
+      decisionsMade: clampInt(state.stats.decisionsMade, 0, 0, 1e9),
     },
     settings: {
       soundEnabled: Boolean(state.settings.soundEnabled),
       soundVolume: clampFinite(state.settings.soundVolume, 0.65, 0, 1),
+      ambientVolume: clampFinite(state.settings.ambientVolume, 0.45, 0, 1),
+      hapticsEnabled: Boolean(state.settings.hapticsEnabled),
+      orientationMode: state.settings.orientationMode === 'portrait' ? 'portrait' : 'auto',
       quality:
         state.settings.quality === 'balanced' || state.settings.quality === 'battery'
           ? state.settings.quality
@@ -116,21 +263,64 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV1 {
   };
 }
 
-function validateAndNormalize(raw: unknown): { data: SaveDataV1 | null; newerVersion: boolean } {
-  if (!raw || typeof raw !== 'object') return { data: null, newerVersion: false };
-  const record = raw as Record<string, unknown>;
-  const ver = Math.floor(Number(record.version ?? 0));
-  if (!Number.isFinite(ver) || ver < 1) return { data: null, newerVersion: false };
-  if (ver > SAVE_VERSION) return { data: null, newerVersion: true };
+interface ValidationOutcome {
+  data: SaveDataV2 | null;
+  newerVersion: boolean;
+  migratedFromV1: boolean;
+}
+
+function validateAndNormalize(raw: unknown): ValidationOutcome {
+  if (!raw || typeof raw !== 'object') {
+    return { data: null, newerVersion: false, migratedFromV1: false };
+  }
+  const initialRecord = raw as Record<string, unknown>;
+  let ver = Math.floor(Number(initialRecord.version ?? 0));
+  if (!Number.isFinite(ver) || ver < 1) {
+    return { data: null, newerVersion: false, migratedFromV1: false };
+  }
+  if (ver > SAVE_VERSION) {
+    return { data: null, newerVersion: true, migratedFromV1: false };
+  }
+
+  let record: Record<string, unknown> = initialRecord;
+  let migratedFromV1 = false;
+  while (ver < SAVE_VERSION) {
+    const migrate = MIGRATIONS[ver];
+    if (!migrate) {
+      return { data: null, newerVersion: false, migratedFromV1: false };
+    }
+    if (ver === 1) migratedFromV1 = true;
+    record = migrate(record);
+    ver += 1;
+    record.version = ver;
+  }
 
   const defaults = createInitialSaveData();
-  const upg = (record.upgrades as Record<string, unknown>) ?? {};
-  const stf = (record.staff as Record<string, unknown>) ?? {};
-  const fac = (record.facilities as Record<string, unknown>) ?? {};
-  const stats = (record.stats as Record<string, unknown>) ?? {};
-  const settings = (record.settings as Record<string, unknown>) ?? {};
+  const upg = asRecord(record.upgrades);
+  const stf = asRecord(record.staff);
+  const fac = asRecord(record.facilities);
+  const stats = asRecord(record.stats);
+  const settings = asRecord(record.settings);
+  const fuelsRaw = asRecord(record.fuels);
+  const marketTiersRaw = asRecord(record.marketTiers);
+  const marketHistoryRaw = asRecord(record.marketHistory);
 
-  const normalized: SaveDataV1 = {
+  const tankCapLvl = clampInt(upg.tankCapacity, 0, 0, 8);
+  const maxCap = 300 + tankCapLvl * 150;
+
+  const marketHistory: Record<FuelType, number[]> = {
+    benzin: defaults.marketHistory.benzin,
+    dizel: defaults.marketHistory.dizel,
+    lpg: defaults.marketHistory.lpg,
+  };
+  for (const ft of FUEL_TYPE_LIST) {
+    const arr = marketHistoryRaw[ft];
+    if (Array.isArray(arr) && arr.length > 0) {
+      marketHistory[ft] = arr.slice(-16).map((n) => clampFinite(n, 1, 0.5, 1.8));
+    }
+  }
+
+  const normalized: SaveDataV2 = {
     version: SAVE_VERSION,
     savedAt: clampFinite(record.savedAt, Date.now(), 0),
     stationName:
@@ -139,19 +329,31 @@ function validateAndNormalize(raw: unknown): { data: SaveDataV1 | null; newerVer
         : defaults.stationName,
     branchIndex: clampInt(record.branchIndex, 0, 0, 4),
     cash: clampFinite(record.cash, defaults.cash, 0),
-    fuel: clampFinite(record.fuel, defaults.fuel, 0, 10000),
+    fuels: {
+      benzin: clampFinite(fuelsRaw.benzin, defaults.fuels.benzin, 0, maxCap),
+      dizel: clampFinite(fuelsRaw.dizel, defaults.fuels.dizel, 0, maxCap),
+      lpg: clampFinite(fuelsRaw.lpg, defaults.fuels.lpg, 0, maxCap),
+    },
     pricingPolicy:
       record.pricingPolicy === 'economic' || record.pricingPolicy === 'premium' ? record.pricingPolicy : 'balanced',
-    marketTier: record.marketTier === 'cheap' || record.marketTier === 'expensive' ? record.marketTier : 'normal',
+    marketTiers: {
+      benzin: normalizeMarketTier(marketTiersRaw.benzin, defaults.marketTiers.benzin),
+      dizel: normalizeMarketTier(marketTiersRaw.dizel, defaults.marketTiers.dizel),
+      lpg: normalizeMarketTier(marketTiersRaw.lpg, defaults.marketTiers.lpg),
+    },
+    marketHistory,
     marketTimerSec: clampFinite(record.marketTimerSec, defaults.marketTimerSec, 1, 120),
     dayTimeHours: clampFinite(record.dayTimeHours, defaults.dayTimeHours, 0, 24),
     activeWeather: record.activeWeather === 'rain' ? 'rain' : 'sunny',
     weatherTimerSec: clampFinite(record.weatherTimerSec, defaults.weatherTimerSec, 1, 240),
+    starRating: clampFinite(record.starRating, defaults.starRating, 1.0, 5.0),
+    activeContract: normalizeContract(record.activeContract),
+    contractBuffSec: clampFinite(record.contractBuffSec, 0, 0, 3600),
     upgrades: {
       pumps: clampInt(upg.pumps, 1, 1, 4),
       turboNozzle: clampInt(upg.turboNozzle, 0, 0, 10),
       fuelQuality: clampInt(upg.fuelQuality, 0, 0, 10),
-      tankCapacity: clampInt(upg.tankCapacity, 0, 0, 8),
+      tankCapacity: tankCapLvl,
       solarRoof: clampInt(upg.solarRoof, 0, 0, 5),
       autoTanker: clampInt(upg.autoTanker, 0, 0, 3),
     },
@@ -186,10 +388,19 @@ function validateAndNormalize(raw: unknown): { data: SaveDataV1 | null; newerVer
         Array.isArray(stats.incomeHistory) && stats.incomeHistory.length > 0
           ? stats.incomeHistory.slice(-60).map((n) => clampFinite(n, 0, 0))
           : new Array(30).fill(0),
+      evCharged: clampInt(stats.evCharged, 0, 0, 1e9),
+      carsWashed: clampInt(stats.carsWashed, 0, 0, 1e9),
+      tiresServiced: clampInt(stats.tiresServiced, 0, 0, 1e9),
+      spillsCleaned: clampInt(stats.spillsCleaned, 0, 0, 1e9),
+      contractsCompleted: clampInt(stats.contractsCompleted, 0, 0, 1e9),
+      decisionsMade: clampInt(stats.decisionsMade, 0, 0, 1e9),
     },
     settings: {
       soundEnabled: settings.soundEnabled !== false,
       soundVolume: clampFinite(settings.soundVolume, 0.65, 0, 1),
+      ambientVolume: clampFinite(settings.ambientVolume, 0.45, 0, 1),
+      hapticsEnabled: settings.hapticsEnabled !== false,
+      orientationMode: settings.orientationMode === 'portrait' ? 'portrait' : 'auto',
       quality:
         settings.quality === 'balanced' || settings.quality === 'battery' ? settings.quality : 'high',
       timeLock:
@@ -201,32 +412,32 @@ function validateAndNormalize(raw: unknown): { data: SaveDataV1 | null; newerVer
     },
   };
 
-  return { data: normalized, newerVersion: false };
+  return { data: normalized, newerVersion: false, migratedFromV1 };
 }
 
-function parseEnvelope(rawText: string | null): { data: SaveDataV1 | null; newerVersion: boolean } {
-  if (!rawText) return { data: null, newerVersion: false };
+function parseEnvelope(rawText: string | null): ValidationOutcome {
+  if (!rawText) return { data: null, newerVersion: false, migratedFromV1: false };
   try {
     const parsed = JSON.parse(rawText) as Partial<SaveEnvelope>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.checksum !== 'string' || !parsed.payload) {
-      return { data: null, newerVersion: false };
+      return { data: null, newerVersion: false, migratedFromV1: false };
     }
     const serializedPayload = JSON.stringify(parsed.payload);
     if (fnv1aHash(serializedPayload) !== parsed.checksum) {
-      return { data: null, newerVersion: false };
+      return { data: null, newerVersion: false, migratedFromV1: false };
     }
     return validateAndNormalize(parsed.payload);
   } catch {
-    return { data: null, newerVersion: false };
+    return { data: null, newerVersion: false, migratedFromV1: false };
   }
 }
 
-export function saveGameAtomic(data: SaveDataV1, storage: StorageLike = window.localStorage): boolean {
+export function saveGameAtomic(data: SaveDataV2, storage: StorageLike = window.localStorage): boolean {
   try {
     const payloadJson = JSON.stringify(data);
     const envelope: SaveEnvelope = {
       checksum: fnv1aHash(payloadJson),
-      payload: data,
+      payload: data as unknown as Record<string, unknown>,
     };
     const serialized = JSON.stringify(envelope);
 
@@ -249,31 +460,34 @@ export function saveGameAtomic(data: SaveDataV1, storage: StorageLike = window.l
 }
 
 export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSaveResult {
+  const refuseResult: LoadSaveResult = {
+    data: createInitialSaveData(),
+    found: false,
+    recoveredFromBackup: false,
+    migratedFromV1: false,
+    refusedNewerVersion: true,
+  };
+
+  // 1. V2 primary
   const primary = parseEnvelope(storage.getItem(SAVE_PRIMARY_KEY));
-  if (primary.newerVersion) {
-    return {
-      data: createInitialSaveData(),
-      found: false,
-      recoveredFromBackup: false,
-      refusedNewerVersion: true,
-    };
-  }
+  if (primary.newerVersion) return refuseResult;
   if (primary.data) {
     return {
       data: primary.data,
       found: true,
       recoveredFromBackup: false,
+      migratedFromV1: primary.migratedFromV1,
       refusedNewerVersion: false,
     };
   }
 
-  // Fallback to backup slot if primary is missing or corrupted
-  const backup = parseEnvelope(storage.getItem(SAVE_BACKUP_KEY));
+  // 2. V2 backup (with primary self-heal)
+  const backupRaw = storage.getItem(SAVE_BACKUP_KEY);
+  const backup = parseEnvelope(backupRaw);
+  if (backup.newerVersion) return refuseResult;
   if (backup.data) {
-    // Self-heal primary slot from valid backup
     try {
-      const bakRaw = storage.getItem(SAVE_BACKUP_KEY);
-      if (bakRaw) storage.setItem(SAVE_PRIMARY_KEY, bakRaw);
+      if (backupRaw) storage.setItem(SAVE_PRIMARY_KEY, backupRaw);
     } catch {
       // ignore storage quota errors on self-heal
     }
@@ -281,6 +495,31 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
       data: backup.data,
       found: true,
       recoveredFromBackup: true,
+      migratedFromV1: backup.migratedFromV1,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 3. Legacy V1 primary
+  const legacyPrimary = parseEnvelope(storage.getItem(LEGACY_V1_PRIMARY_KEY));
+  if (legacyPrimary.data) {
+    return {
+      data: legacyPrimary.data,
+      found: true,
+      recoveredFromBackup: false,
+      migratedFromV1: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 4. Legacy V1 backup
+  const legacyBackup = parseEnvelope(storage.getItem(LEGACY_V1_BACKUP_KEY));
+  if (legacyBackup.data) {
+    return {
+      data: legacyBackup.data,
+      found: true,
+      recoveredFromBackup: true,
+      migratedFromV1: true,
       refusedNewerVersion: false,
     };
   }
@@ -289,6 +528,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     data: createInitialSaveData(),
     found: false,
     recoveredFromBackup: false,
+    migratedFromV1: false,
     refusedNewerVersion: false,
   };
 }
@@ -298,6 +538,8 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
     storage.removeItem(SAVE_PRIMARY_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);
     storage.removeItem(SAVE_TEMP_KEY);
+    storage.removeItem(LEGACY_V1_PRIMARY_KEY);
+    storage.removeItem(LEGACY_V1_BACKUP_KEY);
   } catch {
     // ignore
   }

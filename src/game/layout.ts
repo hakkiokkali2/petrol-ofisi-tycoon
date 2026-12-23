@@ -1,4 +1,4 @@
-import type { FacilityId } from '../core/types';
+import type { FacilityId, FuelType } from '../core/types';
 
 export const WORLD_W = 800;
 export const WORLD_H = 640;
@@ -50,13 +50,20 @@ export const HIGHWAY_BOTTOM_Y = 628;
 
 export const ENTRY_X = 128;
 export const LOWER_ROAD_Y = 448;
-export const UPPER_EXIT_Y = 238;
+export const UPPER_EXIT_Y = 236;
+export const SERVICE_APRON_Y = 186;
+export const WALKWAY_Y = 169;
 export const EXIT_X = 684;
 
 export const TANKER_LANE_X = 72;
 export const TANKER_STOP_Y = 346;
 export const TANK_HATCH_X = 32;
 export const TANK_HATCH_Y = 346;
+export const TANK_HATCH_YS: Record<FuelType, number> = {
+  benzin: 316,
+  dizel: 346,
+  lpg: 376,
+};
 
 export const CANOPY_RECT: RectBox = {
   x: 156,
@@ -88,12 +95,25 @@ export const PUMP_BAYS: PumpBayLayout[] = [0, 1, 2, 3].map((index) => {
 });
 
 export const FACILITY_PLOTS: FacilityPlot[] = [
-  { id: 'market', label: '7/24 Market', x: 98, y: 120, w: 136, h: 118, bounds: { x: 30, y: 61, w: 136, h: 118 } },
-  { id: 'carWash', label: 'Oto Yıkama', x: 249, y: 120, w: 136, h: 118, bounds: { x: 181, y: 61, w: 136, h: 118 } },
-  { id: 'tireService', label: 'Lastik & Bakım', x: 400, y: 120, w: 136, h: 118, bounds: { x: 332, y: 61, w: 136, h: 118 } },
-  { id: 'evCharger', label: 'EV Hızlı Şarj', x: 551, y: 120, w: 136, h: 118, bounds: { x: 483, y: 61, w: 136, h: 118 } },
-  { id: 'highwayCafe', label: 'Otoyol Kafe', x: 702, y: 120, w: 136, h: 118, bounds: { x: 634, y: 61, w: 136, h: 118 } },
+  { id: 'market', label: '7/24 Market', x: 98, y: 108, w: 136, h: 104, bounds: { x: 30, y: 56, w: 136, h: 104 } },
+  { id: 'carWash', label: 'Oto Yıkama', x: 249, y: 108, w: 136, h: 104, bounds: { x: 181, y: 56, w: 136, h: 104 } },
+  { id: 'tireService', label: 'Lastik & Bakım', x: 400, y: 108, w: 136, h: 104, bounds: { x: 332, y: 56, w: 136, h: 104 } },
+  { id: 'evCharger', label: 'EV Hızlı Şarj', x: 551, y: 108, w: 136, h: 104, bounds: { x: 483, y: 56, w: 136, h: 104 } },
+  { id: 'highwayCafe', label: 'Otoyol Kafe', x: 702, y: 108, w: 136, h: 104, bounds: { x: 634, y: 56, w: 136, h: 104 } },
 ];
+
+export const FACILITY_SERVICE_SLOTS: {
+  carWash: Vec2;
+  tireService: Vec2;
+  evSlots: [Vec2, Vec2];
+} = {
+  carWash: { x: 249, y: SERVICE_APRON_Y },
+  tireService: { x: 400, y: SERVICE_APRON_Y },
+  evSlots: [
+    { x: 528, y: SERVICE_APRON_Y },
+    { x: 574, y: SERVICE_APRON_Y },
+  ],
+};
 
 export interface SampledPath {
   points: Vec2[];
@@ -232,6 +252,57 @@ export function getTankerExitPath(): SampledPath {
     ],
     24
   );
+}
+
+function buildFacilityEntryPath(slot: Vec2): SampledPath {
+  // Always travel up ENTRY_X to UPPER_EXIT_Y (well below market plot), head east, then turn north onto apron
+  return buildSmoothPath(
+    [
+      { x: -70, y: HIGHWAY_EAST_Y },
+      { x: ENTRY_X, y: HIGHWAY_EAST_Y },
+      { x: ENTRY_X, y: UPPER_EXIT_Y },
+      { x: slot.x, y: UPPER_EXIT_Y },
+      { x: slot.x, y: slot.y },
+    ],
+    18
+  );
+}
+
+function buildFacilityExitPath(slot: Vec2): SampledPath {
+  return buildSmoothPath(
+    [
+      { x: slot.x, y: slot.y },
+      { x: slot.x, y: UPPER_EXIT_Y },
+      { x: EXIT_X, y: UPPER_EXIT_Y },
+      { x: EXIT_X, y: HIGHWAY_EAST_Y },
+      { x: WORLD_W + 90, y: HIGHWAY_EAST_Y },
+    ],
+    18
+  );
+}
+
+export function getCarWashEntryPath(): SampledPath {
+  return buildFacilityEntryPath(FACILITY_SERVICE_SLOTS.carWash);
+}
+
+export function getCarWashExitPath(): SampledPath {
+  return buildFacilityExitPath(FACILITY_SERVICE_SLOTS.carWash);
+}
+
+export function getTireServiceEntryPath(): SampledPath {
+  return buildFacilityEntryPath(FACILITY_SERVICE_SLOTS.tireService);
+}
+
+export function getTireServiceExitPath(): SampledPath {
+  return buildFacilityExitPath(FACILITY_SERVICE_SLOTS.tireService);
+}
+
+export function getEvEntryPath(slot: 0 | 1): SampledPath {
+  return buildFacilityEntryPath(FACILITY_SERVICE_SLOTS.evSlots[slot]);
+}
+
+export function getEvExitPath(slot: 0 | 1): SampledPath {
+  return buildFacilityExitPath(FACILITY_SERVICE_SLOTS.evSlots[slot]);
 }
 
 export function pointInRect(x: number, y: number, rect: RectBox, pad = 0): boolean {

@@ -5,20 +5,80 @@ import type {
   DynamicEventId,
   FacilityId,
   FuelMarketTier,
+  FuelType,
   MissionDef,
   PricingPolicy,
   RuntimeGameState,
-  SaveDataV1,
+  SaveDataV2,
   StaffId,
   StationUpgradeId,
   UpgradeDef,
   VehicleKind,
 } from './types';
 
-export const SAVE_VERSION = 1 as const;
+export const SAVE_VERSION = 2 as const;
 export const BASE_FUEL_PRICE_PER_LITER = 44.5; // ₺ display price for totem
 export const BASE_REVENUE_PER_LITER = 2.85; // Balanced gameplay cash/liter
 export const BASE_WHOLESALE_COST_PER_LITER = 0.55; // Tanker refill cost/liter
+
+export const FUEL_TYPE_LIST: FuelType[] = ['benzin', 'dizel', 'lpg'];
+
+export const FUEL_TYPES: Record<
+  FuelType,
+  {
+    id: FuelType;
+    label: string;
+    short: string;
+    color: string;
+    hex: number;
+    baseRetail: number;
+    baseRevenuePerLiter: number;
+    baseWholesale: number;
+    hatchY: number;
+  }
+> = {
+  benzin: {
+    id: 'benzin',
+    label: 'Benzin',
+    short: 'B',
+    color: '#22c55e',
+    hex: 0x22c55e,
+    baseRetail: 44.9,
+    baseRevenuePerLiter: 2.95,
+    baseWholesale: 0.56,
+    hatchY: 316,
+  },
+  dizel: {
+    id: 'dizel',
+    label: 'Dizel',
+    short: 'D',
+    color: '#f59e0b',
+    hex: 0xf59e0b,
+    baseRetail: 43.8,
+    baseRevenuePerLiter: 2.8,
+    baseWholesale: 0.52,
+    hatchY: 346,
+  },
+  lpg: {
+    id: 'lpg',
+    label: 'LPG',
+    short: 'L',
+    color: '#38bdf8',
+    hex: 0x38bdf8,
+    baseRetail: 26.4,
+    baseRevenuePerLiter: 2.15,
+    baseWholesale: 0.36,
+    hatchY: 376,
+  },
+};
+
+export function createSeededMarketHistory(): Record<FuelType, number[]> {
+  return {
+    benzin: [0.96, 1.02, 1.08, 1.04, 0.99, 0.94, 0.91, 0.96, 1.03, 1.05, 1.01, 1.0],
+    dizel: [1.06, 1.01, 0.94, 0.88, 0.82, 0.79, 0.74, 0.71, 0.72, 0.7, 0.69, 0.68],
+    lpg: [0.92, 0.95, 1.01, 1.07, 1.12, 1.09, 1.04, 0.98, 0.95, 0.97, 0.99, 1.0],
+  };
+}
 
 export const PRICING_POLICIES: Record<
   PricingPolicy,
@@ -156,6 +216,39 @@ export const VEHICLE_SPECS: Record<
     length: 56,
     width: 27,
   },
+  bus: {
+    kind: 'bus',
+    label: 'Tur Otobüsü',
+    fuelMin: 70,
+    fuelMax: 95,
+    revenueBonus: 1.55,
+    tipBonus: 1.4,
+    speed: 98,
+    length: 78,
+    width: 32,
+  },
+  truck: {
+    kind: 'truck',
+    label: 'Ağır TIR',
+    fuelMin: 85,
+    fuelMax: 115,
+    revenueBonus: 1.75,
+    tipBonus: 1.5,
+    speed: 92,
+    length: 84,
+    width: 33,
+  },
+  ev: {
+    kind: 'ev',
+    label: 'Elektrikli Araç',
+    fuelMin: 0,
+    fuelMax: 0,
+    revenueBonus: 1.4,
+    tipBonus: 1.35,
+    speed: 144,
+    length: 54,
+    width: 27,
+  },
 };
 
 export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
@@ -192,12 +285,12 @@ export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
   {
     id: 'tankCapacity',
     name: 'Yeraltı Yakıt Tankı',
-    description: 'Ana yakıt deposu kapasitesini artırır, yoğun saatlerde kesintisiz çalış.',
+    description: 'Benzin, Dizel ve LPG depolarının her birinin kapasitesini artırır.',
     icon: 'tank',
     baseCost: 210,
     costMultiplier: 1.75,
     maxLevel: 8,
-    effectText: (lvl) => `${500 + lvl * 250} L Kapasite`,
+    effectText: (lvl) => `${300 + lvl * 150} L x 3 Depo`,
   },
   {
     id: 'solarRoof',
@@ -212,7 +305,7 @@ export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
   {
     id: 'autoTanker',
     name: 'Otomatik Tanker Sevk',
-    description: 'Yakıt %28 altına inince tankeri otomatik çağırır ve toptan indirim sağlar.',
+    description: 'Herhangi bir depo %28 altına inince tankeri otomatik çağırır ve toptan indirim sağlar.',
     icon: 'truck',
     baseCost: 650,
     costMultiplier: 2.6,
@@ -439,11 +532,25 @@ export const MISSIONS: MissionDef[] = [
     progress: (s) => s.stats.tankersCalled,
   },
   {
+    id: 'm_tank_cap_1',
+    title: '3 yakıt deposunu genişlet',
+    reward: 560,
+    target: 1,
+    progress: (s) => s.upgrades.tankCapacity,
+  },
+  {
     id: 'm_carwash_1',
     title: 'Köpüklü Oto Yıkama inşa et',
     reward: 750,
     target: 1,
     progress: (s) => s.facilities.carWash,
+  },
+  {
+    id: 'm_wash_3',
+    title: '3 aracı oto yıkamada temizle',
+    reward: 850,
+    target: 3,
+    progress: (s) => s.stats.carsWashed,
   },
   {
     id: 'm_pump_3',
@@ -479,6 +586,13 @@ export const MISSIONS: MissionDef[] = [
     reward: 2400,
     target: 1,
     progress: (s) => s.facilities.evCharger,
+  },
+  {
+    id: 'm_ev_3',
+    title: '3 elektrikli aracı şarj et',
+    reward: 2800,
+    target: 3,
+    progress: (s) => s.stats.evCharged,
   },
   {
     id: 'm_pump_4',
@@ -552,6 +666,62 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     check: (s) => s.stats.pumpsRepaired >= 3,
   },
   {
+    id: 'ach_wash_15',
+    title: 'Pırıl Pırıl',
+    description: '15 aracı köpüklü oto yıkamada temizle.',
+    icon: 'carwash',
+    reward: 1100,
+    check: (s) => s.stats.carsWashed >= 15,
+  },
+  {
+    id: 'ach_tires_10',
+    title: 'Balans Ustası',
+    description: '10 araca lastik ve bakım servisi ver.',
+    icon: 'wrench',
+    reward: 1400,
+    check: (s) => s.stats.tiresServiced >= 10,
+  },
+  {
+    id: 'ach_ev_10',
+    title: 'Yeşil Enerji Öncüsü',
+    description: '10 elektrikli aracı hızlı şarj et.',
+    icon: 'ev',
+    reward: 1600,
+    check: (s) => s.stats.evCharged >= 10,
+  },
+  {
+    id: 'ach_spills_5',
+    title: 'Tertemiz Saha',
+    description: '5 yakıt dökülmesini hızla temizle.',
+    icon: 'drop',
+    reward: 700,
+    check: (s) => s.stats.spillsCleaned >= 5,
+  },
+  {
+    id: 'ach_rating_45',
+    title: 'Beş Yıldız Yolunda',
+    description: 'İstasyon puanını 4,5 yıldız üzerine çıkar.',
+    icon: 'star',
+    reward: 2000,
+    check: (s) => s.starRating >= 4.5,
+  },
+  {
+    id: 'ach_contracts_3',
+    title: 'Filo Ortağı',
+    description: '3 filo sözleşmesini başarıyla tamamla.',
+    icon: 'contract',
+    reward: 1800,
+    check: (s) => s.stats.contractsCompleted >= 3,
+  },
+  {
+    id: 'ach_decisions_5',
+    title: 'Usta Yönetici',
+    description: '5 yönetici kararı ver.',
+    icon: 'manager',
+    reward: 1200,
+    check: (s) => s.stats.decisionsMade >= 5,
+  },
+  {
     id: 'ach_full_canopy',
     title: 'Tam Kapasite',
     description: 'Tüm 4 pompa peronunu aktif et.',
@@ -598,20 +768,32 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
 ];
 
-export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV1 {
+export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV2 {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
     stationName,
     branchIndex: 0,
     cash: 350,
-    fuel: 420,
+    fuels: {
+      benzin: 250,
+      dizel: 250,
+      lpg: 220,
+    },
     pricingPolicy: 'balanced',
-    marketTier: 'normal',
+    marketTiers: {
+      benzin: 'normal',
+      dizel: 'cheap',
+      lpg: 'normal',
+    },
+    marketHistory: createSeededMarketHistory(),
     marketTimerSec: 32,
     dayTimeHours: 10.5, // Start in bright late morning
     activeWeather: 'sunny',
     weatherTimerSec: 75,
+    starRating: 3.5,
+    activeContract: null,
+    contractBuffSec: 0,
     upgrades: {
       pumps: 1,
       turboNozzle: 0,
@@ -646,10 +828,19 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       tankersCalled: 0,
       playTimeSec: 0,
       incomeHistory: new Array(30).fill(0),
+      evCharged: 0,
+      carsWashed: 0,
+      tiresServiced: 0,
+      spillsCleaned: 0,
+      contractsCompleted: 0,
+      decisionsMade: 0,
     },
     settings: {
       soundEnabled: true,
       soundVolume: 0.65,
+      ambientVolume: 0.45,
+      hapticsEnabled: true,
+      orientationMode: 'auto',
       quality: 'high',
       timeLock: 'auto',
       weatherMode: 'auto',
@@ -659,7 +850,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
   };
 }
 
-export function createRuntimeState(save: SaveDataV1, hasExistingSave: boolean): RuntimeGameState {
+export function createRuntimeState(save: SaveDataV2, hasExistingSave: boolean): RuntimeGameState {
   return {
     ...save,
     started: false,
@@ -668,8 +859,13 @@ export function createRuntimeState(save: SaveDataV1, hasExistingSave: boolean): 
     nextEventCooldownSec: 38,
     comboCount: 0,
     comboTimerSec: 0,
+    overdriveCharge: 0,
+    overdriveTimerSec: 0,
+    pendingDecision: null,
+    nextDecisionCooldownSec: 55,
     tankerActive: false,
     tankerStage: 'idle',
+    tankerFuelTarget: 'all',
     currentIncomePerSec: 0,
     recentRevenueBucket: 0,
     offlineEarnedPending: 0,

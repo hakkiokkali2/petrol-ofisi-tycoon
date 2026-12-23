@@ -45,6 +45,18 @@ const SVG_PATHS: Record<string, string> = {
   save: `<path d="M5 4h11l3 3v13H5V4Z" /><rect x="8" y="4" width="6" height="5" /><rect x="8" y="13" width="8" height="7" />`,
   alert: `<path d="M12 3.5L21 19H3L12 3.5Z" fill="currentColor" fill-opacity="0.2" /><path d="M12 9.5v4.5M12 16.5h.01" />`,
   speed: `<path d="M4.5 17a8.5 8.5 0 1 1 15 0" /><path d="M12 13l4-4" /><circle cx="12" cy="13.5" r="1.5" fill="currentColor" />`,
+  bus: `<rect x="4" y="4.5" width="16" height="13" rx="2.5" /><path d="M4 11h16M7 17.5v2M17 17.5v2" /><path d="M6.5 7.5h11" fill="currentColor" fill-opacity="0.2" /><circle cx="8" cy="14.5" r="1" fill="currentColor" /><circle cx="16" cy="14.5" r="1" fill="currentColor" />`,
+  truckHeavy: `<rect x="2" y="6.5" width="13.5" height="9" rx="1.6" fill="currentColor" fill-opacity="0.18" /><path d="M15.5 9.5h3.5l2.5 3v3h-6v-6Z" /><path d="M5 12h7" /><circle cx="6" cy="17.5" r="1.8" /><circle cx="11.2" cy="17.5" r="1.8" /><circle cx="18.2" cy="17.5" r="1.8" />`,
+  star: `<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8L12 3.5Z" fill="currentColor" fill-opacity="0.24" />`,
+  broom: `<path d="M14.5 3.5l6 6-2 2-6-6 2-2Z" /><path d="M13 6.5l-4.5 4.5" /><path d="M4.5 19.5l3.8-8.2 4.4 4.4-8.2 3.8Z" fill="currentColor" fill-opacity="0.22" /><path d="M7 16l1.5-1.5" />`,
+  clipboard: `<rect x="5" y="5" width="14" height="16" rx="2" /><path d="M9 3.5h6a1 1 0 0 1 1 1V6H8V4.5a1 1 0 0 1 1-1Z" fill="currentColor" fill-opacity="0.22" /><path d="M8.5 10.5h7M8.5 14h7M8.5 17.5h4.5" />`,
+  flame: `<path d="M12 2.8c1.2 3.2 4.8 4.8 5.4 8.7A5.6 5.6 0 0 1 12 20.5a5.6 5.6 0 0 1-5.5-6.6c.4-2.3 1.9-3.9 2.9-5.4-.1 1.4.4 2.4 1.3 2.9-.2-2.9.6-6.2 1.3-8.6Z" fill="currentColor" fill-opacity="0.24" /><path d="M12 13.5c.9 1.3 2 2.2 2 3.6a2 2 0 1 1-4 0c0-1.4 1.1-2.3 2-3.6Z" />`,
+  copy: `<rect x="8.5" y="8.5" width="11" height="12" rx="2" fill="currentColor" fill-opacity="0.18" /><path d="M6 15.5H5.5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h7.5a2 2 0 0 1 2 2V6" />`,
+  upload: `<path d="M12 15.5V4.5M7.5 9L12 4.5 16.5 9" /><path d="M4.5 15.5v2.5A2 2 0 0 0 6.5 20h11a2 2 0 0 0 2-2v-2.5" />`,
+  phoneRotate: `<rect x="6" y="4" width="9" height="14" rx="1.8" fill="currentColor" fill-opacity="0.16" /><path d="M10.5 15h.01" /><path d="M18 9a6.5 6.5 0 0 1 0 9M19.5 15.5L18 18l-2.5-1.2" />`,
+  vibrate: `<rect x="7.5" y="4" width="9" height="16" rx="2" fill="currentColor" fill-opacity="0.18" /><path d="M12 17h.01M4.2 8.5L2.5 10.5l1.7 2-1.7 2M19.8 8.5l1.7 2-1.7 2 1.7 2" />`,
+  coffee: `<path d="M4.5 8.5h11.5v5.8a4.8 4.8 0 0 1-4.8 4.8H9.3a4.8 4.8 0 0 1-4.8-4.8V8.5Z" fill="currentColor" fill-opacity="0.2" /><path d="M16 10h2a2.2 2.2 0 0 1 0 4.4h-2" /><path d="M7.8 3.5c0 1.2 1 1.6 1 2.8M11.8 3.5c0 1.2 1 1.6 1 2.8" />`,
+  bag: `<path d="M5.5 8.5h13l-1 11.5a1.5 1.5 0 0 1-1.5 1.4H8a1.5 1.5 0 0 1-1.5-1.4l-1-11.5Z" fill="currentColor" fill-opacity="0.2" /><path d="M9 8.5V6.8a3 3 0 0 1 6 0v1.7" /><path d="M9.5 12.5a2.5 2.5 0 0 0 5 0" />`,
 };
 
 export function iconSvg(name: string, size = 20, className = ''): string {

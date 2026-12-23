@@ -13,6 +13,9 @@
   --gold-bright: #fde047;
   --cyan: #38bdf8;
   --emerald: #22c55e;
+  --fuel-benzin: #22c55e;
+  --fuel-dizel: #f59e0b;
+  --fuel-lpg: #38bdf8;
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
   --radius-md: 14px;
@@ -187,24 +190,127 @@ button:disabled {
   white-space: nowrap;
 }
 
-.hud-fuel-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1 1 110px;
-  max-width: 175px;
-  min-width: 88px;
+.fuel-tri-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  flex: 1 1 150px;
+  max-width: 240px;
+  min-width: 118px;
 }
 
-.fuel-bar-head {
+.fuel-mini {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 5px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  min-width: 0;
+}
+
+.fuel-mini.is-low {
+  border-color: rgba(239, 68, 68, 0.85);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.35);
+  animation: lowFuelPulse 1.15s ease-in-out infinite;
+}
+
+.fuel-mini-head {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 0.68rem;
-  font-weight: 700;
-  color: #cbd5e1;
+  gap: 2px;
+  line-height: 1;
   white-space: nowrap;
+}
+
+.fuel-mini-label {
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.fuel-label-benzin {
+  color: var(--fuel-benzin);
+}
+
+.fuel-label-dizel {
+  color: var(--fuel-dizel);
+}
+
+.fuel-label-lpg {
+  color: var(--fuel-lpg);
+}
+
+.fuel-mini-val {
+  font-size: 0.6rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.fuel-mini-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(7, 13, 25, 0.95);
+  overflow: hidden;
+}
+
+.fuel-mini-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.fuel-mini-fill.fill-benzin {
+  background: linear-gradient(90deg, #16a34a, var(--fuel-benzin));
+}
+
+.fuel-mini-fill.fill-dizel {
+  background: linear-gradient(90deg, #d97706, var(--fuel-dizel));
+}
+
+.fuel-mini-fill.fill-lpg {
+  background: linear-gradient(90deg, #0284c7, var(--fuel-lpg));
+}
+
+.fuel-mini-fill.is-low {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.fuel-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.fuel-dot-benzin {
+  background: var(--fuel-benzin);
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
+}
+
+.fuel-dot-dizel {
+  background: var(--fuel-dizel);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
+}
+
+.fuel-dot-lpg {
+  background: var(--fuel-lpg);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.6);
+}
+
+@keyframes lowFuelPulse {
+  0%,
+  100% {
+    opacity: 1;
+    border-color: rgba(239, 68, 68, 0.92);
+  }
+  50% {
+    opacity: 0.78;
+    border-color: rgba(248, 113, 113, 0.45);
+  }
 }
 
 .market-dot {
@@ -380,6 +486,28 @@ button:disabled {
   background: rgba(148, 163, 184, 0.28);
 }
 
+.env-market-group {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.env-market-prefix {
+  color: #cbd5e1;
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.env-mkt-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
 .market-text-cheap {
   color: #4ade80;
 }
@@ -453,9 +581,10 @@ button:disabled {
 }
 
 .mission-claim-btn {
-  min-block-size: 32px;
-  padding: 4px 10px;
-  border-radius: 8px;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 6px 12px;
+  border-radius: 9px;
   background: linear-gradient(135deg, #fde047, #f59e0b);
   color: #09101f;
   font-size: 0.74rem;
@@ -700,57 +829,131 @@ button:disabled {
   color: var(--text-muted);
 }
 
-/* Market & Tanker Card */
-.market-card {
+/* 3-Tank Fuel Market Cards */
+.fuel-market-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fuel-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 10px 11px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-}
-
-.market-card-left {
-  flex: 1 1 200px;
+  border-top: 3px solid var(--border-subtle);
   min-width: 0;
 }
 
-.market-card-head {
+.fuel-card-benzin {
+  border-top-color: var(--fuel-benzin);
+}
+
+.fuel-card-dizel {
+  border-top-color: var(--fuel-dizel);
+}
+
+.fuel-card-lpg {
+  border-top-color: var(--fuel-lpg);
+}
+
+.fuel-card.is-low {
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.55);
+}
+
+.fuel-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fuel-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fuel-card-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #f8fafc;
 }
 
 .market-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
+  gap: 3px;
+  padding: 2px 7px;
   border-radius: 999px;
-  font-size: 0.74rem;
+  font-size: 0.68rem;
   font-weight: 800;
+  white-space: nowrap;
 }
 
-.market-tank-text {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #e2e8f0;
-}
-
-.market-desc {
-  margin: 0;
-  font-size: 0.73rem;
+.fuel-card-stock {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 0.72rem;
   color: var(--text-muted);
-  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
 }
 
-.market-tanker-btn {
-  flex-shrink: 0;
+.fuel-card-stock strong {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #fff;
+}
+
+.fuel-card-track {
+  height: 7px;
+}
+
+.fuel-card-price {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.fuel-card-price strong {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.fuel-refill-btn {
+  width: 100%;
+  min-block-size: 44px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.fuel-refill-btn.is-active {
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+
+.fuel-refill-all-btn {
+  width: 100%;
+  margin-top: 8px;
+  min-block-size: 44px;
 }
 
 /* Upgrade / Staff / Facility Cards */
@@ -1357,6 +1560,30 @@ button:disabled {
   color: #fff;
 }
 
+.start-fuel-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(7, 13, 25, 0.55);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.start-fuel-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.start-fuel-item strong {
+  color: #f8fafc;
+}
+
 .offline-pill {
   display: flex;
   align-items: center;
@@ -1507,11 +1734,30 @@ dialog.game-dialog::backdrop {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
   }
 
   .hud-money-group {
     align-items: flex-start;
+    flex-shrink: 0;
+  }
+
+  .fuel-tri-group {
+    flex: 1 1 132px;
+    min-width: 0;
+    gap: 3px;
+  }
+
+  .fuel-mini {
+    padding: 3px 4px;
+  }
+
+  .fuel-mini-label {
+    font-size: 0.62rem;
+  }
+
+  .fuel-mini-val {
+    font-size: 0.58rem;
   }
 
   .hud-station-name {
@@ -1521,6 +1767,41 @@ dialog.game-dialog::backdrop {
   .tanker-btn {
     padding: 5px 8px;
     font-size: 0.72rem;
+    flex-shrink: 0;
+  }
+
+  .fuel-market-grid {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  .fuel-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    border-top: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--border-subtle);
+  }
+
+  .fuel-card-benzin {
+    border-left-color: var(--fuel-benzin);
+  }
+
+  .fuel-card-dizel {
+    border-left-color: var(--fuel-dizel);
+  }
+
+  .fuel-card-lpg {
+    border-left-color: var(--fuel-lpg);
+  }
+
+  .fuel-refill-btn {
+    width: auto;
+    min-inline-size: 104px;
+    padding: 6px 10px;
+    font-size: 0.73rem;
   }
 
   .cards-grid {
@@ -1534,12 +1815,18 @@ dialog.game-dialog::backdrop {
   .env-pill {
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
+    gap: 3px;
     padding: 5px 8px;
     font-size: 0.68rem;
   }
 
   .env-sep {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fuel-mini.is-low {
+    animation: none;
   }
 }

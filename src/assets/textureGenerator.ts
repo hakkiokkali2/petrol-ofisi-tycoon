@@ -390,6 +390,423 @@ function drawTankerTruck(ctx: CanvasRenderingContext2D, w: number, h: number): v
   ctx.fill();
 }
 
+function drawTourBus(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cy = h / 2;
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.48)';
+  roundRect(ctx, 10, 15, w - 16, h - 22, 13);
+  ctx.fill();
+
+  // Rear twin axles + front steering axle
+  drawVehicleWheels(ctx, w - 30, 30, 29, cy, 19, 7);
+  drawVehicleWheels(ctx, 54, 54, 29, cy, 17, 7);
+
+  // Main coach shell (pearl white roof with deep navy flanks)
+  const bodyGrad = ctx.createLinearGradient(0, 10, 0, h - 10);
+  bodyGrad.addColorStop(0, '#0f2547');
+  bodyGrad.addColorStop(0.18, '#f8fafc');
+  bodyGrad.addColorStop(0.82, '#e2e8f0');
+  bodyGrad.addColorStop(1, '#0b1930');
+  ctx.fillStyle = bodyGrad;
+  roundRect(ctx, 8, 10, w - 16, h - 20, 12);
+  ctx.fill();
+  ctx.strokeStyle = '#1e3a5f';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Navy window perimeter strip
+  ctx.fillStyle = '#10264a';
+  ctx.fillRect(14, 13, w - 36, 5);
+  ctx.fillRect(14, h - 18, w - 36, 5);
+
+  // Crimson & gold dynamic livery stripes
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(16, 20, w - 42, 4);
+  ctx.fillRect(16, h - 24, w - 42, 4);
+  ctx.fillStyle = '#f5b841';
+  ctx.fillRect(24, 25, w - 58, 2.5);
+  ctx.fillRect(24, h - 27.5, w - 58, 2.5);
+
+  // Panoramic front windshield (right = +X)
+  const glass = ctx.createLinearGradient(w - 30, 14, w - 10, h - 14);
+  glass.addColorStop(0, '#38bdf8');
+  glass.addColorStop(0.45, '#1e3a5f');
+  glass.addColorStop(1, '#0b1528');
+  ctx.fillStyle = glass;
+  roundRect(ctx, w - 28, 13, 19, h - 26, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Extended coach side mirrors
+  ctx.fillStyle = '#0f172a';
+  roundRect(ctx, w - 20, 5, 9, 5, 2);
+  ctx.fill();
+  roundRect(ctx, w - 20, h - 10, 9, 5, 2);
+  ctx.fill();
+
+  // Dual roof AC pods + emergency skylights
+  ctx.fillStyle = '#cbd5e1';
+  roundRect(ctx, 32, cy - 11, 28, 22, 5);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  roundRect(ctx, w - 66, cy - 11, 24, 22, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // AC fan grilles
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.arc(41, cy, 5.5, 0, Math.PI * 2);
+  ctx.arc(52, cy, 5.5, 0, Math.PI * 2);
+  ctx.arc(w - 54, cy, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Dark sunroof hatch in middle
+  ctx.fillStyle = '#1e293b';
+  roundRect(ctx, 72, cy - 8, 14, 16, 3);
+  ctx.fill();
+
+  // LED headlights & rear taillights
+  ctx.fillStyle = '#fef9c3';
+  roundRect(ctx, w - 12, 15, 5, 10, 2);
+  ctx.fill();
+  roundRect(ctx, w - 12, h - 25, 5, 10, 2);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  roundRect(ctx, 8, 14, 4, 11, 2);
+  ctx.fill();
+  roundRect(ctx, 8, h - 25, 4, 11, 2);
+  ctx.fill();
+}
+
+function drawHeavyTruck(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cy = h / 2;
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.5)';
+  roundRect(ctx, 9, 15, w - 15, h - 22, 10);
+  ctx.fill();
+
+  // 3-axle trailer wheels + cab axles
+  drawVehicleWheels(ctx, w - 24, 26, 30, cy, 18, 7.5);
+  drawVehicleWheels(ctx, 48, 48, 30, cy, 18, 7.5);
+  drawVehicleWheels(ctx, w - 58, 70, 30, cy, 17, 7.5);
+
+  // Fifth-wheel coupling hitch
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(w - 60, cy - 11, 18, 22);
+
+  // Long freight cargo trailer (rear = left)
+  const trGrad = ctx.createLinearGradient(0, 10, 0, h - 10);
+  trGrad.addColorStop(0, '#f8fafc');
+  trGrad.addColorStop(0.5, '#e2e8f0');
+  trGrad.addColorStop(0.88, '#cbd5e1');
+  trGrad.addColorStop(1, '#94a3b8');
+  ctx.fillStyle = trGrad;
+  roundRect(ctx, 8, 11, w - 64, h - 22, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Subtle ribbed roof reinforcement lines
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.14)';
+  ctx.lineWidth = 2;
+  for (let rx = 22; rx < w - 64; rx += 14) {
+    ctx.beginPath();
+    ctx.moveTo(rx, 14);
+    ctx.lineTo(rx, h - 14);
+    ctx.stroke();
+  }
+
+  // Crimson & gold freight livery stripes along trailer
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(14, 15, w - 76, 6);
+  ctx.fillRect(14, h - 21, w - 76, 6);
+  ctx.fillStyle = '#f5b841';
+  ctx.fillRect(14, 22, w - 76, 3.5);
+  ctx.fillRect(14, h - 25.5, w - 76, 3.5);
+
+  // Center metallic stripe logo bar
+  ctx.fillStyle = '#0f2547';
+  roundRect(ctx, 32, cy - 5, 58, 10, 3);
+  ctx.fill();
+  ctx.fillStyle = '#f5b841';
+  ctx.fillRect(38, cy - 1.5, 46, 3);
+
+  // Metallic silver/slate semi-truck cab (front = right)
+  const cabGrad = ctx.createLinearGradient(0, 14, 0, h - 14);
+  cabGrad.addColorStop(0, '#94a3b8');
+  cabGrad.addColorStop(0.35, '#64748b');
+  cabGrad.addColorStop(0.8, '#334155');
+  cabGrad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = cabGrad;
+  roundRect(ctx, w - 48, 14, 40, h - 28, 9);
+  ctx.fill();
+  ctx.strokeStyle = '#f5b841';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Cab roof fairing trim
+  ctx.fillStyle = '#dc2626';
+  roundRect(ctx, w - 46, 17, 10, h - 34, 4);
+  ctx.fill();
+
+  // Wide cab windshield
+  const glass = ctx.createLinearGradient(w - 28, 18, w - 12, h - 18);
+  glass.addColorStop(0, '#38bdf8');
+  glass.addColorStop(0.4, '#1e3a5f');
+  glass.addColorStop(1, '#0b1528');
+  ctx.fillStyle = glass;
+  roundRect(ctx, w - 26, 19, 13, h - 38, 4);
+  ctx.fill();
+
+  // Dual heavy side mirrors
+  ctx.fillStyle = '#0f172a';
+  roundRect(ctx, w - 20, 8, 7, 5, 2);
+  ctx.fill();
+  roundRect(ctx, w - 20, h - 13, 7, 5, 2);
+  ctx.fill();
+
+  // Amber marker lights
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(w - 30, 19, 2.6, 0, Math.PI * 2);
+  ctx.arc(w - 30, h - 19, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Headlights & trailer taillights
+  ctx.fillStyle = '#fef9c3';
+  roundRect(ctx, w - 12, 18, 5, 11, 2);
+  ctx.fill();
+  roundRect(ctx, w - 12, h - 29, 5, 11, 2);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  roundRect(ctx, 8, 15, 4, 11, 2);
+  ctx.fill();
+  roundRect(ctx, 8, h - 26, 4, 11, 2);
+  ctx.fill();
+}
+
+function drawEvSedan(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  body: string,
+  roof: string,
+  accent: string
+): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  // Subtle electric glow halo
+  ctx.fillStyle = accent === '#22d3ee' ? 'rgba(34, 211, 238, 0.14)' : 'rgba(16, 185, 129, 0.14)';
+  roundRect(ctx, 8, 10, w - 14, h - 20, 20);
+  ctx.fill();
+
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.42)';
+  roundRect(ctx, 12, 16, w - 20, h - 24, 18);
+  ctx.fill();
+
+  drawVehicleWheels(ctx, w - 34, 34, 24, cy, 18, 6.5);
+
+  // Sleek aerodynamic body
+  const grad = ctx.createLinearGradient(0, 12, 0, h - 12);
+  grad.addColorStop(0, roof);
+  grad.addColorStop(0.55, body);
+  grad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = grad;
+  roundRect(ctx, 10, 13, w - 20, h - 26, 19);
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Flush side mirrors
+  ctx.fillStyle = body;
+  roundRect(ctx, cx + 12, 9, 8, 5, 2);
+  ctx.fill();
+  roundRect(ctx, cx + 12, h - 14, 8, 5, 2);
+  ctx.fill();
+
+  // Full panoramic glass canopy roof
+  const glass = ctx.createLinearGradient(cx - 28, 18, cx + 26, h - 18);
+  glass.addColorStop(0, '#0f172a');
+  glass.addColorStop(0.5, '#1e3a5f');
+  glass.addColorStop(1, '#38bdf8');
+  ctx.fillStyle = glass;
+  roundRect(ctx, cx - 26, 18, 52, h - 36, 10);
+  ctx.fill();
+
+  // Glossy roof specular highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  roundRect(ctx, cx - 10, 21, 20, 6, 3);
+  ctx.fill();
+
+  // Subtle accent side trim strips
+  ctx.fillStyle = accent;
+  ctx.fillRect(cx - 16, 14, 32, 2.5);
+  ctx.fillRect(cx - 16, h - 16.5, 32, 2.5);
+
+  // Full-width glowing front EV LED lightbar (front = right)
+  ctx.fillStyle = '#e0f2fe';
+  roundRect(ctx, w - 15, 18, 4.5, h - 36, 2);
+  ctx.fill();
+  ctx.fillStyle = '#22d3ee';
+  roundRect(ctx, w - 17, 20, 3, h - 40, 1.5);
+  ctx.fill();
+
+  // Sleek rear LED taillight bar (rear = left)
+  ctx.fillStyle = '#ef4444';
+  roundRect(ctx, 11, 19, 3.5, h - 38, 1.8);
+  ctx.fill();
+}
+
+function drawPedestrian(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  jacket: string,
+  hair: string
+): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  // Drop shadow
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
+  ctx.beginPath();
+  ctx.arc(cx + 1, cy + 2, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Shoulders / jacket (facing +X)
+  ctx.fillStyle = jacket;
+  roundRect(ctx, cx - 5.5, cy - 10, 11, 20, 5.5);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Head
+  ctx.fillStyle = '#f1c27d';
+  ctx.beginPath();
+  ctx.arc(cx + 1.2, cy, 5.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Hair / cap covering rear half
+  ctx.fillStyle = hair;
+  ctx.beginPath();
+  ctx.arc(cx - 0.3, cy, 5.2, Math.PI * 0.45, Math.PI * 1.55);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawMudOverlay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const splatters: [number, number, number, number, number][] = [
+    [22, 18, 14, 7, 0.48],
+    [34, 52, 16, 8, 0.52],
+    [52, 15, 11, 6, 0.42],
+    [68, 56, 13, 6.5, 0.44],
+    [88, 22, 12, 6, 0.38],
+    [94, 48, 14, 7, 0.46],
+    [26, 36, 10, 5, 0.34],
+    [62, 34, 9, 4.5, 0.3],
+    [45, 23, 6, 3, 0.4],
+    [79, 42, 8, 4, 0.35],
+    [104, 34, 5, 3, 0.38],
+  ];
+  for (const [x, y, rx, ry, alpha] of splatters) {
+    ctx.fillStyle = `rgba(92, 58, 33, ${alpha})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, ((x * 7 + y * 3) % 10) * 0.1 - 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Tiny speck droplets
+  ctx.fillStyle = 'rgba(69, 41, 20, 0.52)';
+  const dots: [number, number, number][] = [
+    [18, 28, 2.5], [40, 14, 2.2], [58, 50, 2.8], [76, 16, 2.1],
+    [98, 26, 2.4], [84, 58, 2.6], [30, 60, 2], [48, 44, 2.1],
+    [70, 26, 1.9], [106, 46, 2.2],
+  ];
+  for (const [dx, dy, r] of dots) {
+    ctx.beginPath();
+    ctx.arc(dx, dy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  void w;
+  void h;
+}
+
+function drawOilSpill(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  // Dark organic multi-lobed spill base
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.88)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 20, 14, 0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx - 12, cy + 5, 11, 8, -0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx + 13, cy - 5, 10, 7, 0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx + 6, cy + 10, 9, 6, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle iridescent rainbow sheen
+  const sheen = ctx.createRadialGradient(cx - 4, cy - 3, 2, cx, cy, 22);
+  sheen.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
+  sheen.addColorStop(0.35, 'rgba(168, 85, 247, 0.26)');
+  sheen.addColorStop(0.68, 'rgba(16, 185, 129, 0.18)');
+  sheen.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = sheen;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 18, 12, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Glossy liquid specular streak
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(cx - 6, cy - 5, 6, 2.2, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawFuelBadge(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  color: string,
+  letter: string
+): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  // Subtle dark outer halo for legibility over asphalt & vehicles
+  ctx.fillStyle = 'rgba(7, 13, 25, 0.85)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 16.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Vivid fuel circle
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#07101d';
+  ctx.font = '800 18px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(letter, cx, cy + 1);
+}
+
 export function generateStationTextures(scene: Phaser.Scene): void {
   // 1. Sedans (4 refined colors)
   const sedanPalettes: [string, string][] = [
@@ -421,6 +838,41 @@ export function generateStationTextures(scene: Phaser.Scene): void {
 
   // 5. Fuel Tanker Truck
   makeCanvasTexture(scene, 'tanker_truck', 204, 80, (ctx, w, h) => drawTankerTruck(ctx, w, h));
+
+  // 5b. Tour Coach Bus, Heavy Semi-Truck (TIR), and EV Sedans
+  makeCanvasTexture(scene, 'car_bus', 156, 76, (ctx, w, h) => drawTourBus(ctx, w, h));
+  makeCanvasTexture(scene, 'car_truck', 176, 80, (ctx, w, h) => drawHeavyTruck(ctx, w, h));
+  makeCanvasTexture(scene, 'car_ev_0', 116, 68, (ctx, w, h) =>
+    drawEvSedan(ctx, w, h, '#e2e8f0', '#f8fafc', '#22d3ee')
+  );
+  makeCanvasTexture(scene, 'car_ev_1', 116, 68, (ctx, w, h) =>
+    drawEvSedan(ctx, w, h, '#334155', '#64748b', '#10b981')
+  );
+
+  // 5c. Stylized Top-Down Walking Pedestrians
+  const pedPalettes: [string, string][] = [
+    ['#dc2626', '#1e293b'],
+    ['#0284c7', '#78350f'],
+    ['#16a34a', '#334155'],
+  ];
+  pedPalettes.forEach(([jacket, hair], i) => {
+    makeCanvasTexture(scene, `pedestrian_${i}`, 28, 28, (ctx, w, h) => drawPedestrian(ctx, w, h, jacket, hair));
+  });
+
+  // 5d. Dirty Car Mud Overlay & Phase 2 Oil Spill Puddle
+  makeCanvasTexture(scene, 'mud_overlay', 120, 70, (ctx, w, h) => drawMudOverlay(ctx, w, h));
+  makeCanvasTexture(scene, 'oil_spill', 64, 64, (ctx, w, h) => drawOilSpill(ctx, w, h));
+
+  // 5e. Crisp Fuel Type Badges
+  makeCanvasTexture(scene, 'fuel_badge_benzin', 36, 36, (ctx, w, h) =>
+    drawFuelBadge(ctx, w, h, '#22c55e', 'B')
+  );
+  makeCanvasTexture(scene, 'fuel_badge_dizel', 36, 36, (ctx, w, h) =>
+    drawFuelBadge(ctx, w, h, '#f59e0b', 'D')
+  );
+  makeCanvasTexture(scene, 'fuel_badge_lpg', 36, 36, (ctx, w, h) =>
+    drawFuelBadge(ctx, w, h, '#38bdf8', 'L')
+  );
 
   // 6. Soft Headlight Beam Cone (pointing +X)
   makeCanvasTexture(scene, 'headlight_cone', 150, 84, (ctx, w, h) => {

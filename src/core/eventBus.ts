@@ -1,4 +1,4 @@
-import type { DynamicEventId, FacilityId, PricingPolicy, StaffId, StationUpgradeId } from './types';
+import type { DynamicEventId, FacilityId, FuelType, PricingPolicy, StaffId, StationUpgradeId, TabId } from './types';
 
 export interface GameEvents {
   'state:changed': void;
@@ -6,8 +6,22 @@ export interface GameEvents {
   'station:nameChanged': string;
   'policy:changed': PricingPolicy;
   'upgrade:bought': { category: 'station' | 'staff' | 'facility'; id: StationUpgradeId | StaffId | FacilityId; level: number };
-  'tanker:dispatch': { liters: number; cost: number; auto: boolean };
-  'tanker:refillComplete': { liters: number };
+  'tanker:dispatch': {
+    target: FuelType | 'all';
+    deliveries: Partial<Record<FuelType, number>>;
+    liters: number;
+    cost: number;
+    auto: boolean;
+  };
+  'tanker:refillComplete': { target: FuelType | 'all'; liters: number };
+  'scene:focusUpgrade': { tab: TabId; selector: string };
+  'facility:serviceComplete': {
+    facility: 'carWash' | 'tireService' | 'evCharger' | 'market' | 'highwayCafe';
+    amount: number;
+  };
+  'decision:spawnBuses': number;
+  'overdrive:started': void;
+  'spill:cleaned': { amount: number };
   'event:started': DynamicEventId;
   'event:ended': DynamicEventId;
   'toast': { text: string; tone?: 'info' | 'success' | 'warn' | 'gold' };

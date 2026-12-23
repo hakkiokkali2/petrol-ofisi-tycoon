@@ -1,11 +1,11 @@
 import {
   ACHIEVEMENTS,
-  BASE_REVENUE_PER_LITER,
-  BASE_WHOLESALE_COST_PER_LITER,
   BRANCHES,
   DYNAMIC_EVENTS,
   FACILITY_UPGRADES,
   FUEL_MARKET_TIERS,
+  FUEL_TYPES,
+  FUEL_TYPE_LIST,
   MISSIONS,
   PRICING_POLICIES,
   STAFF_UPGRADES,
@@ -17,10 +17,12 @@ import type {
   DynamicEventId,
   FacilityId,
   FuelMarketTier,
+  FuelType,
   PricingPolicy,
   RuntimeGameState,
   StaffId,
   StationUpgradeId,
+  TankerQuote,
   UpgradeDef,
   VehicleKind,
 } from './types';
@@ -36,7 +38,7 @@ export function getBranchMultiplier(state: RuntimeGameState): number {
 }
 
 export function getMaxFuelCapacity(state: RuntimeGameState): number {
-  return 500 + state.upgrades.tankCapacity * 250;
+  return 300 + state.upgrades.tankCapacity * 150;
 }
 
 export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
@@ -44,7 +46,10 @@ export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const managerMult = 1 + state.staff.manager * 0.14;
   const cashierMult = 1 + state.staff.cashier * 0.06;
   const eventMult = state.activeEvent?.id === 'golden_hour' ? 2.0 : 1.0;
-  return branchMult * managerMult * cashierMult * eventMult;
+  const starMult = Math.max(0.85, 1 + (state.starRating - 3) * 0.08);
+  const contractMult = state.contractBuffSec > 0 ? 1.25 : 1.0;
+  const overdriveMult = state.overdriveTimerSec > 0 ? 1.35 : 1.0;
+  return branchMult * managerMult * cashierMult * eventMult * starMult * contractMult * overdriveMult;
 }
 
 export function getPassiveIncomePerSec(state: RuntimeGameState): number {
@@ -62,15 +67,53 @@ export function getPassiveIncomePerSec(state: RuntimeGameState): number {
   return raw * getGlobalProfitMultiplier(state);
 }
 
-export function getFuelRevenueForVehicle(state: RuntimeGameState, kind: VehicleKind, liters: number): number {
+export function getFuelRetailPrice(state: RuntimeGameState, fuelType: FuelType): number {
+  return FUEL_TYPES[fuelType].baseRetail * (PRICING_POLICIES[state.pricingPolicy].totemPrice / 44.9);
+}
+
+export function getFuelRevenueForVehicle(
+  state: RuntimeGameState,
+  kind: VehicleKind,
+  fuelType: FuelType,
+  liters: number
+): number {
   const spec = VEHICLE_SPECS[kind];
+  const fuelDef = FUEL_TYPES[fuelType];
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const qualityMult = 1 + state.upgrades.fuelQuality * 0.2;
   const marketBonus = 1 + state.facilities.market * 0.06 + state.facilities.tireService * 0.04;
   const globalMult = getGlobalProfitMultiplier(state);
 
-  const amount = liters * BASE_REVENUE_PER_LITER * spec.revenueBonus * policy.revenueMult * qualityMult * marketBonus * globalMult;
+  const amount =
+    liters * fuelDef.baseRevenuePerLiter * spec.revenueBonus * policy.revenueMult * qualityMult * marketBonus * globalMult;
   return Math.max(5, Math.round(amount));
+}
+
+export function getCarWashPayout(state: RuntimeGameState): number {
+  const level = Math.max(1, state.facilities.carWash);
+  const raw = (48 + level * 28) * getGlobalProfitMultiplier(state);
+  return Math.max(15, Math.round(raw));
+}
+
+export function getEvChargePayout(state: RuntimeGameState): number {
+  const level = Math.max(1, state.facilities.evCharger);
+  const raw = (115 + level * 58) * VEHICLE_SPECS.ev.revenueBonus * getGlobalProfitMultiplier(state);
+  return Math.max(40, Math.round(raw));
+}
+
+export function getTireServicePayout(state: RuntimeGameState): number {
+  const level = Math.max(1, state.facilities.tireService);
+  const raw = (78 + level * 42) * getGlobalProfitMultiplier(state);
+  return Math.max(25, Math.round(raw));
+}
+
+export function getPedestrianShopPayout(
+  state: RuntimeGameState,
+  facility: 'market' | 'highwayCafe'
+): number {
+  const level = Math.max(1, state.facilities[facility]);
+  const base = facility === 'market' ? 24 + level * 14 : 68 + level * 36;
+  return Math.max(10, Math.round(base * getGlobalProfitMultiplier(state)));
 }
 
 export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, combo: number): number {
@@ -80,7 +123,10 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
   const qualityMult = 1 + state.upgrades.fuelQuality * 0.15;
   const branchMult = getBranchMultiplier(state);
   const comboMult = 1 + Math.min(combo, 5) * 0.25;
-  return Math.max(2, Math.round(3.5 * spec.tipBonus * policy.tipMult * qualityMult * branchMult * comboMult * vipConvoyMult));
+  return Math.max(
+    2,
+    Math.round(3.5 * spec.tipBonus * policy.tipMult * qualityMult * branchMult * comboMult * vipConvoyMult)
+  );
 }
 
 export function getRepairBonus(state: RuntimeGameState): number {
@@ -88,64 +134,161 @@ export function getRepairBonus(state: RuntimeGameState): number {
   return Math.round((75 + state.upgrades.pumps * 30 + state.upgrades.fuelQuality * 20) * branchMult);
 }
 
-export function getFuelUnitWholesaleCost(state: RuntimeGameState): number {
-  const market = FUEL_MARKET_TIERS[state.marketTier];
+export function getFuelUnitWholesaleCost(state: RuntimeGameState, fuelType: FuelType): number {
+  const fuelDef = FUEL_TYPES[fuelType];
+  const market = FUEL_MARKET_TIERS[state.marketTiers[fuelType]];
   const solarDiscount = Math.max(0.65, 1 - state.upgrades.solarRoof * 0.06);
   const autoDiscount = Math.max(0.75, 1 - state.upgrades.autoTanker * 0.07);
   const eventDiscount = state.activeEvent?.id === 'tanker_discount' ? 0.5 : 1.0;
-  return BASE_WHOLESALE_COST_PER_LITER * market.costMult * solarDiscount * autoDiscount * eventDiscount;
+  return fuelDef.baseWholesale * market.costMult * solarDiscount * autoDiscount * eventDiscount;
 }
 
-export function getTankerRefillQuote(state: RuntimeGameState): {
-  missingLiters: number;
-  fullCost: number;
-  affordableLiters: number;
-  actualCost: number;
-  isEmergencyFree: boolean;
-} {
+export function getUrgentTankTarget(state: RuntimeGameState): FuelType | 'all' {
+  const maxCap = Math.max(1, getMaxFuelCapacity(state));
+  const ratios = FUEL_TYPE_LIST.map((ft) => ({
+    ft,
+    ratio: state.fuels[ft] / maxCap,
+  })).sort((a, b) => a.ratio - b.ratio);
+
+  if (ratios[0].ratio < 0.3) {
+    return ratios[0].ft;
+  }
+  const below75 = ratios.filter((r) => r.ratio < 0.75).length;
+  if (below75 >= 2) {
+    return 'all';
+  }
+  if (ratios[0].ratio < 0.95) {
+    return ratios[0].ft;
+  }
+  return 'all';
+}
+
+export function getTankerRefillQuote(state: RuntimeGameState, target: FuelType | 'all' = 'all'): TankerQuote {
   const maxCap = getMaxFuelCapacity(state);
-  const missingLiters = Math.max(0, Math.round(maxCap - state.fuel));
-  const unitCost = getFuelUnitWholesaleCost(state);
-  const fullCost = Math.max(0, Math.round(missingLiters * unitCost));
+  const targets: FuelType[] = target === 'all' ? FUEL_TYPE_LIST : [target];
+
+  const missingByFuel: Record<FuelType, number> = { benzin: 0, dizel: 0, lpg: 0 };
+  const unitCosts: Record<FuelType, number> = { benzin: 0, dizel: 0, lpg: 0 };
+  const rawCostByFuel: Record<FuelType, number> = { benzin: 0, dizel: 0, lpg: 0 };
+
+  let missingLiters = 0;
+  let rawFullCost = 0;
+
+  for (const ft of targets) {
+    const missing = Math.max(0, Math.round(maxCap - state.fuels[ft]));
+    const unit = getFuelUnitWholesaleCost(state, ft);
+    missingByFuel[ft] = missing;
+    unitCosts[ft] = unit;
+    rawCostByFuel[ft] = missing * unit;
+    missingLiters += missing;
+    rawFullCost += rawCostByFuel[ft];
+  }
+
+  const fullCost = Math.max(0, Math.round(rawFullCost));
 
   if (missingLiters < 15) {
-    return { missingLiters: 0, fullCost: 0, affordableLiters: 0, actualCost: 0, isEmergencyFree: false };
+    return {
+      target,
+      missingLiters: 0,
+      fullCost: 0,
+      affordableLiters: 0,
+      actualCost: 0,
+      isEmergencyFree: false,
+      deliveries: {},
+    };
   }
 
   if (state.cash >= fullCost) {
-    return { missingLiters, fullCost, affordableLiters: missingLiters, actualCost: fullCost, isEmergencyFree: false };
-  }
-
-  // Partial refill with available cash so player never gets stuck
-  const partialLiters = Math.floor(state.cash / Math.max(0.05, unitCost));
-  if (partialLiters >= 40) {
+    const deliveries: Partial<Record<FuelType, number>> = {};
+    for (const ft of targets) {
+      if (missingByFuel[ft] > 0) deliveries[ft] = missingByFuel[ft];
+    }
     return {
+      target,
       missingLiters,
       fullCost,
-      affordableLiters: Math.min(missingLiters, partialLiters),
-      actualCost: Math.min(Math.floor(state.cash), Math.round(partialLiters * unitCost)),
+      affordableLiters: missingLiters,
+      actualCost: fullCost,
       isEmergencyFree: false,
+      deliveries,
     };
   }
 
-  // Emergency subsidy if fuel is critically low and player is broke
-  if (state.fuel < 45) {
+  // Partial refill distributed proportionally across targeted tanks so player never gets stuck
+  const cashAvail = Math.max(0, state.cash);
+  const deliveries: Partial<Record<FuelType, number>> = {};
+  let affordableLiters = 0;
+  let rawPartialCost = 0;
+
+  if (targets.length === 1) {
+    const ft = targets[0];
+    const qty = Math.min(missingByFuel[ft], Math.floor(cashAvail / Math.max(0.05, unitCosts[ft])));
+    if (qty > 0) {
+      deliveries[ft] = qty;
+      affordableLiters = qty;
+      rawPartialCost = qty * unitCosts[ft];
+    }
+  } else {
+    const ratio = rawFullCost > 0 ? cashAvail / rawFullCost : 0;
+    for (const ft of targets) {
+      if (missingByFuel[ft] <= 0) continue;
+      const qty = Math.min(missingByFuel[ft], Math.floor(missingByFuel[ft] * ratio));
+      if (qty > 0) {
+        deliveries[ft] = qty;
+        affordableLiters += qty;
+        rawPartialCost += qty * unitCosts[ft];
+      }
+    }
+  }
+
+  if (affordableLiters >= 30) {
     return {
+      target,
       missingLiters,
       fullCost,
-      affordableLiters: Math.min(missingLiters, 140),
+      affordableLiters,
+      actualCost: Math.min(Math.floor(cashAvail), Math.round(rawPartialCost)),
+      isEmergencyFree: false,
+      deliveries,
+    };
+  }
+
+  // Emergency free refill if any targeted tank is critically low (< 30 L) and player cannot afford 30 L
+  const criticalTanks = targets.filter((ft) => state.fuels[ft] < 30 && missingByFuel[ft] > 0);
+  if (criticalTanks.length > 0) {
+    const emergencyDeliveries: Partial<Record<FuelType, number>> = {};
+    let totalEmergency = 0;
+    for (const ft of criticalTanks) {
+      const qty = Math.min(missingByFuel[ft], 100);
+      emergencyDeliveries[ft] = qty;
+      totalEmergency += qty;
+    }
+    return {
+      target,
+      missingLiters,
+      fullCost,
+      affordableLiters: totalEmergency,
       actualCost: 0,
       isEmergencyFree: true,
+      deliveries: emergencyDeliveries,
     };
   }
 
-  return { missingLiters, fullCost, affordableLiters: 0, actualCost: fullCost, isEmergencyFree: false };
+  return {
+    target,
+    missingLiters,
+    fullCost,
+    affordableLiters: 0,
+    actualCost: fullCost,
+    isEmergencyFree: false,
+    deliveries: {},
+  };
 }
 
 export function getBaseFillRatePerSec(state: RuntimeGameState, hasAttendant: boolean): number {
   const turboMult = 1 + state.upgrades.turboNozzle * 0.18;
   const attendantMult = hasAttendant ? 1.55 : 1.0;
-  return 0.19 * turboMult * attendantMult; // ~5.2s base without upgrades, faster with upgrades/attendant
+  return 0.19 * turboMult * attendantMult;
 }
 
 export function getTapFillBoost(state: RuntimeGameState): number {
@@ -155,24 +298,56 @@ export function getTapFillBoost(state: RuntimeGameState): number {
 export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const ledMult = 1 + state.staff.ledSign * 0.14;
-  const eventMult = state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
+  const eventMult =
+    state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
   const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
   const baseSec = 4.2;
   return Math.max(0.95, baseSec / (policy.spawnRateMult * ledMult * eventMult * pumpsFactor));
 }
 
-export function pickVehicleKind(state: RuntimeGameState, rng = Math.random): VehicleKind {
+const COMPATIBLE_FUELS: Record<Exclude<VehicleKind, 'ev'>, FuelType[]> = {
+  sedan: ['benzin', 'lpg', 'dizel'],
+  suv: ['dizel', 'benzin'],
+  minibus: ['dizel', 'lpg'],
+  vip: ['benzin'],
+  bus: ['dizel'],
+  truck: ['dizel'],
+};
+
+export function pickFuelVehicleAndType(
+  state: RuntimeGameState,
+  rng = Math.random
+): { kind: VehicleKind; fuelType: FuelType } {
   if (state.activeEvent?.id === 'vip_convoy') {
-    return 'vip';
+    return { kind: 'vip', fuelType: 'benzin' };
   }
+
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const ledBonus = state.staff.ledSign * 0.025;
-  const vipChance = Math.min(0.45, (0.07 + ledBonus) * policy.vipChanceMult);
+  const vipChance = Math.min(0.4, (0.065 + ledBonus) * policy.vipChanceMult);
+  const heavyUnlocked = state.upgrades.pumps >= 2;
+  const truckChance = heavyUnlocked ? 0.1 : 0.035;
+  const busChance = heavyUnlocked ? 0.1 : 0.035;
+  const minibusChance = 0.14;
+  const suvChance = 0.24;
+
   const r = rng();
-  if (r < vipChance) return 'vip';
-  if (r < vipChance + 0.19) return 'minibus';
-  if (r < vipChance + 0.48) return 'suv';
-  return 'sedan';
+  let kind: Exclude<VehicleKind, 'ev'> = 'sedan';
+  if (r < vipChance) kind = 'vip';
+  else if (r < vipChance + truckChance) kind = 'truck';
+  else if (r < vipChance + truckChance + busChance) kind = 'bus';
+  else if (r < vipChance + truckChance + busChance + minibusChance) kind = 'minibus';
+  else if (r < vipChance + truckChance + busChance + minibusChance + suvChance) kind = 'suv';
+
+  const compatible = COMPATIBLE_FUELS[kind];
+  const stocked = compatible.filter((ft) => state.fuels[ft] >= 15);
+  const pool = stocked.length > 0 ? stocked : compatible;
+  const fuelType = pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))];
+  return { kind, fuelType };
+}
+
+export function pickVehicleKind(state: RuntimeGameState, rng = Math.random): VehicleKind {
+  return pickFuelVehicleAndType(state, rng).kind;
 }
 
 export function addCash(state: RuntimeGameState, amount: number): void {
@@ -183,7 +358,10 @@ export function addCash(state: RuntimeGameState, amount: number): void {
   state.recentRevenueBucket += amount;
 }
 
-export function buyStationUpgrade(state: RuntimeGameState, id: StationUpgradeId): { ok: boolean; cost: number; level: number } {
+export function buyStationUpgrade(
+  state: RuntimeGameState,
+  id: StationUpgradeId
+): { ok: boolean; cost: number; level: number } {
   const def = STATION_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.upgrades[id];
@@ -194,12 +372,18 @@ export function buyStationUpgrade(state: RuntimeGameState, id: StationUpgradeId)
   state.cash -= cost;
   state.upgrades[id] = current + 1;
   if (id === 'tankCapacity') {
-    state.fuel = Math.min(getMaxFuelCapacity(state), state.fuel + 150);
+    const cap = getMaxFuelCapacity(state);
+    for (const ft of FUEL_TYPE_LIST) {
+      state.fuels[ft] = Math.min(cap, state.fuels[ft] + 75);
+    }
   }
   return { ok: true, cost, level: state.upgrades[id] };
 }
 
-export function buyStaffUpgrade(state: RuntimeGameState, id: StaffId): { ok: boolean; cost: number; level: number } {
+export function buyStaffUpgrade(
+  state: RuntimeGameState,
+  id: StaffId
+): { ok: boolean; cost: number; level: number } {
   const def = STAFF_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.staff[id];
@@ -212,7 +396,10 @@ export function buyStaffUpgrade(state: RuntimeGameState, id: StaffId): { ok: boo
   return { ok: true, cost, level: state.staff[id] };
 }
 
-export function buyFacilityUpgrade(state: RuntimeGameState, id: FacilityId): { ok: boolean; cost: number; level: number } {
+export function buyFacilityUpgrade(
+  state: RuntimeGameState,
+  id: FacilityId
+): { ok: boolean; cost: number; level: number } {
   const def = FACILITY_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.facilities[id];
@@ -259,7 +446,10 @@ export function claimActiveMission(state: RuntimeGameState): { ok: boolean; rewa
   return { ok: true, reward, title: active.def.title };
 }
 
-export function claimAchievement(state: RuntimeGameState, id: string): { ok: boolean; reward: number; title: string } {
+export function claimAchievement(
+  state: RuntimeGameState,
+  id: string
+): { ok: boolean; reward: number; title: string } {
   if (state.claimedAchievements.includes(id)) return { ok: false, reward: 0, title: '' };
   const def = ACHIEVEMENTS.find((a) => a.id === id);
   if (!def || !def.check(state)) return { ok: false, reward: 0, title: '' };
@@ -308,8 +498,22 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
 
   state.branchIndex = nextIndex;
   state.cash = startingBonus;
-  state.fuel = fresh.fuel;
+  state.fuels = { ...fresh.fuels };
+  state.marketTiers = { ...fresh.marketTiers };
+  state.marketHistory = {
+    benzin: [...fresh.marketHistory.benzin],
+    dizel: [...fresh.marketHistory.dizel],
+    lpg: [...fresh.marketHistory.lpg],
+  };
   state.pricingPolicy = 'balanced';
+  state.starRating = Math.max(3.5, state.starRating);
+  state.activeContract = null;
+  state.contractBuffSec = 0;
+  state.pendingDecision = null;
+  state.nextDecisionCooldownSec = 55;
+  state.overdriveCharge = 0;
+  state.overdriveTimerSec = 0;
+  state.tankerFuelTarget = 'all';
   state.upgrades = { ...fresh.upgrades };
   state.staff = { ...fresh.staff };
   state.facilities = { ...fresh.facilities };
@@ -338,21 +542,23 @@ export function pickRandomDynamicEvent(rng = Math.random): DynamicEventId {
 }
 
 export interface TickEvents {
-  marketChanged: FuelMarketTier | null;
+  marketChanged: FuelType[];
   weatherChanged: boolean;
   eventStarted: DynamicEventId | null;
   eventEnded: DynamicEventId | null;
   shouldAutoDispatchTanker: boolean;
+  autoTankerTarget: FuelType | 'all';
   sampleRecorded: boolean;
 }
 
 export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.random): TickEvents {
   const out: TickEvents = {
-    marketChanged: null,
+    marketChanged: [],
     weatherChanged: false,
     eventStarted: null,
     eventEnded: null,
     shouldAutoDispatchTanker: false,
+    autoTankerTarget: 'all',
     sampleRecorded: false,
   };
 
@@ -396,6 +602,14 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
 
   state.stats.playTimeSec += dtSec;
 
+  // Buff & overdrive timers
+  if (state.contractBuffSec > 0) {
+    state.contractBuffSec = Math.max(0, state.contractBuffSec - simDt);
+  }
+  if (state.overdriveTimerSec > 0) {
+    state.overdriveTimerSec = Math.max(0, state.overdriveTimerSec - simDt);
+  }
+
   // Passive income tick
   const passiveRate = getPassiveIncomePerSec(state);
   if (passiveRate > 0) {
@@ -411,12 +625,30 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     }
   }
 
-  // Fuel market oscillation
+  // 3-fuel market oscillation & sparkline history
   state.marketTimerSec -= simDt;
   if (state.marketTimerSec <= 0) {
-    state.marketTier = rollNextFuelMarket(state.marketTier, rng);
-    state.marketTimerSec = 30 + rng() * 18;
-    out.marketChanged = state.marketTier;
+    const rotateCount = rng() < 0.55 ? 2 : 1;
+    const pool: FuelType[] = [...FUEL_TYPE_LIST];
+    for (let i = 0; i < rotateCount && pool.length > 0; i++) {
+      const idx = Math.floor(rng() * pool.length);
+      const [ft] = pool.splice(idx, 1);
+      state.marketTiers[ft] = rollNextFuelMarket(state.marketTiers[ft], rng);
+      out.marketChanged.push(ft);
+    }
+
+    for (const ft of FUEL_TYPE_LIST) {
+      const baseMult = FUEL_MARKET_TIERS[state.marketTiers[ft]].costMult;
+      const jitter = (rng() * 2 - 1) * 0.06;
+      const sample = Math.round(Math.min(1.44, Math.max(0.62, baseMult + jitter)) * 1000) / 1000;
+      const hist = state.marketHistory[ft];
+      hist.push(sample);
+      while (hist.length > 16) {
+        hist.shift();
+      }
+    }
+
+    state.marketTimerSec = 24 + rng() * 12;
   }
 
   // Dynamic events
@@ -441,13 +673,16 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     }
   }
 
-  // Auto-tanker check
+  // Auto-tanker check across all 3 fuel tanks
   if (state.upgrades.autoTanker > 0 && !state.tankerActive) {
-    const fuelRatio = state.fuel / getMaxFuelCapacity(state);
-    if (fuelRatio < 0.28) {
-      const quote = getTankerRefillQuote(state);
+    const maxCap = Math.max(1, getMaxFuelCapacity(state));
+    const anyLow = FUEL_TYPE_LIST.some((ft) => state.fuels[ft] / maxCap < 0.28);
+    if (anyLow) {
+      const target = getUrgentTankTarget(state);
+      const quote = getTankerRefillQuote(state, target);
       if (quote.affordableLiters > 0) {
         out.shouldAutoDispatchTanker = true;
+        out.autoTankerTarget = target;
       }
     }
   }
@@ -462,7 +697,6 @@ export function recordIncomeSecondSample(state: RuntimeGameState): void {
   if (state.stats.incomeHistory.length > 60) {
     state.stats.incomeHistory.shift();
   }
-  // Smooth moving average over last 5 seconds for stable HUD/chart reading
   const tail = state.stats.incomeHistory.slice(-5);
   const avg = tail.reduce((acc, n) => acc + n, 0) / Math.max(1, tail.length);
   const passive = getPassiveIncomePerSec(state);

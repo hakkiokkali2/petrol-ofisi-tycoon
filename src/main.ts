@@ -2,7 +2,7 @@ import './style.css';
 import { soundEngine } from './core/audio';
 import {
   DYNAMIC_EVENTS,
-  FUEL_MARKET_TIERS,
+  FUEL_TYPES,
   createInitialSaveData,
   createRuntimeState,
 } from './core/config';
@@ -21,6 +21,7 @@ import {
   loadGameSafe,
   saveGameAtomic,
 } from './core/saveSystem';
+import type { FuelType } from './core/types';
 import { createStationGame } from './game/createGame';
 import { UIManager } from './ui/uiManager';
 
@@ -45,14 +46,21 @@ function bootstrap(): void {
     saveGameAtomic(extractSaveData(state));
   };
 
-  const dispatchTanker = (auto: boolean) => {
+  const dispatchTanker = (target: FuelType | 'all', auto: boolean) => {
     if (state.tankerActive) return;
-    const quote = getTankerRefillQuote(state);
+    const quote = getTankerRefillQuote(state, target);
+    const fuelLabel = target === 'all' ? 'Tüm depolar' : FUEL_TYPES[target].label;
+
     if (quote.affordableLiters <= 0) {
       if (!auto) {
         soundEngine.playError();
         bus.emit('toast', {
-          text: quote.missingLiters < 15 ? 'Yakıt deposu zaten dolu.' : 'Tanker çağırmak için yeterli bakiye yok.',
+          text:
+            quote.missingLiters < 15
+              ? target === 'all'
+                ? 'Tüm yakıt depoları zaten dolu.'
+                : `${fuelLabel} deposu zaten dolu.`
+              : 'Tanker çağırmak için yeterli bakiye yok.',
           tone: 'warn',
         });
       }
@@ -62,17 +70,28 @@ function bootstrap(): void {
     if (quote.actualCost > 0) {
       state.cash = Math.max(0, state.cash - quote.actualCost);
     }
+    state.tankerFuelTarget = target;
     bus.emit('tanker:dispatch', {
+      target,
+      deliveries: quote.deliveries,
       liters: quote.affordableLiters,
       cost: quote.actualCost,
       auto,
     });
-    bus.emit('toast', {
-      text: quote.isEmergencyFree
-        ? `Acil yakıt tankeri yola çıktı (+${quote.affordableLiters} L)`
-        : `${auto ? 'Otomatik tanker' : 'Yakıt tankeri'} sevk edildi (+${quote.affordableLiters} L)`,
-      tone: 'info',
-    });
+
+    const toastText = quote.isEmergencyFree
+      ? target === 'all'
+        ? `Acil tüm depolar tankeri yola çıktı (+${quote.affordableLiters} L)`
+        : `Acil ${fuelLabel} tankeri yola çıktı (+${quote.affordableLiters} L)`
+      : auto
+        ? target === 'all'
+          ? `Otomatik tanker tüm depolar için sevk edildi (+${quote.affordableLiters} L)`
+          : `Otomatik ${fuelLabel} tankeri sevk edildi (+${quote.affordableLiters} L)`
+        : target === 'all'
+          ? `Tüm depolar için tanker yola çıktı (+${quote.affordableLiters} L)`
+          : `${fuelLabel} tankeri sevk edildi (+${quote.affordableLiters} L)`;
+
+    bus.emit('toast', { text: toastText, tone: 'info' });
     bus.emit('state:changed');
   };
 
@@ -108,6 +127,9 @@ function bootstrap(): void {
   } else if (loaded.refusedNewerVersion) {
     ui.showToast('Daha yeni bir sürüm kaydı algılandı; yeni istasyon açıldı.', 'warn');
   }
+  if (loaded.migratedFromV1) {
+    ui.showToast('Eski v1 kaydınız 3 depolu (Benzin, Dizel, LPG) yeni sürüme aktarıldı!', 'success');
+  }
 
   const { game, scene } = createStationGame('game-container', state, bus);
 
@@ -126,10 +148,14 @@ function bootstrap(): void {
 
     const events = stepEconomy(state, dt);
 
-    if (events.marketChanged) {
-      const m = FUEL_MARKET_TIERS[events.marketChanged];
-      if (events.marketChanged === 'cheap') {
-        bus.emit('toast', { text: `Yakıt Borsası düştü (${m.label})! Tanker çağırmak için harika fırsat.`, tone: 'success' });
+    if (events.marketChanged.length > 0) {
+      const cheapFuels = events.marketChanged.filter((ft) => state.marketTiers[ft] === 'cheap');
+      if (cheapFuels.length > 0) {
+        const names = cheapFuels.map((ft) => FUEL_TYPES[ft].label).join(', ');
+        bus.emit('toast', {
+          text: `${names} Borsası düştü (Ucuz)! Tanker için harika fırsat.`,
+          tone: 'success',
+        });
       }
     }
 
@@ -140,7 +166,7 @@ function bootstrap(): void {
     }
 
     if (events.shouldAutoDispatchTanker) {
-      dispatchTanker(true);
+      dispatchTanker(events.autoTankerTarget, true);
     }
 
     sampleAccumSec += dt;

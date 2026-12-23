@@ -6,6 +6,8 @@ import {
   DYNAMIC_EVENTS,
   FACILITY_UPGRADES,
   FUEL_MARKET_TIERS,
+  FUEL_TYPES,
+  FUEL_TYPE_LIST,
   PRICING_POLICIES,
   STAFF_UPGRADES,
   STATION_UPGRADES,
@@ -19,11 +21,13 @@ import {
   claimActiveMission,
   expandToNextBranch,
   getActiveMission,
+  getFuelRetailPrice,
   getMaxFuelCapacity,
   getPassiveIncomePerSec,
   getTankerRefillQuote,
   getUnclaimedAchievementCount,
   getUpgradeCost,
+  getUrgentTankTarget,
   setPricingPolicy,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
@@ -38,6 +42,7 @@ import {
 } from '../core/format';
 import type {
   FacilityId,
+  FuelType,
   GameSpeed,
   PricingPolicy,
   QualityPreset,
@@ -53,7 +58,7 @@ import { renderIncomeChartSvg } from './incomeChart';
 export interface UiCallbacks {
   onManualSave: () => void;
   onHardReset: () => void;
-  onDispatchTanker: (auto: boolean) => void;
+  onDispatchTanker: (target: FuelType | 'all', auto: boolean) => void;
   onStartGame: (stationName: string) => void;
 }
 
@@ -82,7 +87,6 @@ export class UIManager {
   private lastStartVisible = true;
   private lastSoundIconState: boolean | null = null;
   private lastWeatherIconName = '';
-  private lastTrendIconName = '';
   private lastEventIconName = '';
 
   constructor(
@@ -133,14 +137,20 @@ export class UIManager {
           </div>
         </div>
 
-        <div class="hud-fuel-group">
-          <div class="fuel-bar-head">
-            <span>${iconSvg('drop', 12)} <span data-bind="fuel-text"></span></span>
-            <span class="market-dot" data-bind="market-dot"></span>
-          </div>
-          <div class="fuel-bar-track">
-            <div class="fuel-bar-fill tone-ok" data-bind="fuel-fill" style="width:80%"></div>
-          </div>
+        <div class="fuel-tri-group" role="group" aria-label="Yakıt depoları">
+          ${FUEL_TYPE_LIST.map(
+            (ft) => `
+              <div class="fuel-mini" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80" data-fuel="${ft}" data-bind="fuel-mini-${ft}">
+                <div class="fuel-mini-head">
+                  <span class="fuel-mini-label fuel-label-${ft}">${FUEL_TYPES[ft].short}</span>
+                  <span class="fuel-mini-val" data-bind="fuel-val-${ft}"></span>
+                </div>
+                <div class="fuel-mini-track">
+                  <div class="fuel-mini-fill fill-${ft}" data-bind="fuel-fill-${ft}" style="width:80%"></div>
+                </div>
+              </div>
+            `
+          ).join('')}
         </div>
 
         <button type="button" class="tanker-btn" data-action="call-tanker" data-bind="tanker-btn" aria-label="Yakıt tankeri çağır">
@@ -162,7 +172,12 @@ export class UIManager {
         <div class="env-pill">
           <span class="env-item"><span data-bind="weather-icon"></span> <span data-bind="clock-weather"></span></span>
           <span class="env-sep"></span>
-          <span class="env-item" data-bind="market-wrap"><span data-bind="trend-icon"></span> <span data-bind="market-label"></span></span>
+          <span class="env-item env-market-group" data-bind="market-wrap">
+            <span class="env-market-prefix">Borsa</span>
+            ${FUEL_TYPE_LIST.map(
+              (ft) => `<span class="env-mkt-chip market-normal" data-bind="env-mkt-${ft}"></span>`
+            ).join('')}
+          </span>
         </div>
 
         <div class="mission-pill" data-bind="mission-pill">
@@ -281,7 +296,7 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
       if (action === 'call-tanker') {
-        this.callbacks.onDispatchTanker(false);
+        this.callbacks.onDispatchTanker(getUrgentTankTarget(this.state), false);
       } else if (action === 'toggle-sound') {
         this.state.settings.soundEnabled = !this.state.settings.soundEnabled;
         soundEngine.configure(this.state.settings.soundEnabled, this.state.settings.soundVolume);
@@ -342,7 +357,12 @@ export class UIManager {
           this.bus.emit('state:changed');
         }
       } else if (action === 'call-tanker') {
-        this.callbacks.onDispatchTanker(false);
+        this.callbacks.onDispatchTanker(getUrgentTankTarget(this.state), false);
+      } else if (action === 'call-tanker-fuel') {
+        const raw = btn.dataset.fuel;
+        const target: FuelType | 'all' =
+          raw === 'benzin' || raw === 'dizel' || raw === 'lpg' ? raw : 'all';
+        this.callbacks.onDispatchTanker(target, false);
       } else if (action === 'buy-station') {
         const id = btn.dataset.id as StationUpgradeId;
         const res = buyStationUpgrade(this.state, id);
@@ -541,6 +561,12 @@ export class UIManager {
               <div><span>Tesis</span><strong>${unlockedFacs}/5</strong></div>
               <div><span>Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
             </div>
+            <div class="start-fuel-strip">
+              ${FUEL_TYPE_LIST.map(
+                (ft) =>
+                  `<span class="start-fuel-item"><span class="fuel-dot fuel-dot-${ft}"></span>${FUEL_TYPES[ft].short}: <strong>${formatLiters(this.state.fuels[ft])}</strong></span>`
+              ).join('')}
+            </div>
             ${
               this.state.offlineEarnedPending > 0
                 ? `<div class="offline-pill">${iconSvg('sparkle', 16)} <span>Yokluğunda (${formatDuration(this.state.offlineAwaySec)}) <strong>+${formatTL(this.state.offlineEarnedPending)}</strong> kazanıldı!</span></div>`
@@ -577,28 +603,40 @@ export class UIManager {
 
   private renderTopHud(): void {
     const branch = BRANCHES[Math.min(this.state.branchIndex, BRANCHES.length - 1)];
-    const maxFuel = getMaxFuelCapacity(this.state);
-    const fuelPct = Math.max(0, Math.min(100, (this.state.fuel / maxFuel) * 100));
-    const fuelTone = fuelPct < 22 ? 'danger' : fuelPct < 50 ? 'warn' : 'ok';
-    const quote = getTankerRefillQuote(this.state);
-    const market = FUEL_MARKET_TIERS[this.state.marketTier];
+    const maxFuel = Math.max(1, getMaxFuelCapacity(this.state));
+    const urgentTarget = getUrgentTankTarget(this.state);
+    const quote = getTankerRefillQuote(this.state, urgentTarget);
     const passive = getPassiveIncomePerSec(this.state);
 
-    let tankerLabel = 'Tank Dolu';
+    const anyLow = FUEL_TYPE_LIST.some((ft) => this.state.fuels[ft] / maxFuel < 0.28);
+    const anyCheap = FUEL_TYPE_LIST.some((ft) => this.state.marketTiers[ft] === 'cheap');
+    const targetShort = urgentTarget === 'all' ? 'Tümü' : FUEL_TYPES[urgentTarget].short;
+    const targetFull = urgentTarget === 'all' ? 'Tüm depolar' : FUEL_TYPES[urgentTarget].label;
+
+    let tankerLabel = 'Dolu';
+    let tankerAria = 'Tüm yakıt depoları dolu';
     let tankerDisabled = true;
     let tankerClass = 'tanker-btn';
     if (this.state.tankerActive) {
       tankerLabel = this.state.tankerStage === 'refilling' ? 'Doluyor' : 'Yolda';
+      tankerAria = this.state.tankerStage === 'refilling' ? 'Tanker dolum yapıyor' : 'Tanker yolda';
       tankerDisabled = true;
       tankerClass = 'tanker-btn is-active';
     } else if (quote.affordableLiters > 0) {
       tankerDisabled = false;
-      tankerLabel = quote.isEmergencyFree ? 'Acil Tanker' : `Tanker ${formatTL(quote.actualCost)}`;
-      if (fuelPct < 28 || this.state.marketTier === 'cheap' || this.state.activeEvent?.id === 'tanker_discount') {
+      if (quote.isEmergencyFree) {
+        tankerLabel = `Acil ${targetShort}`;
+        tankerAria = `Acil ücretsiz ${targetFull} tankeri çağır`;
+      } else {
+        tankerLabel = `${targetShort} ${formatTL(quote.actualCost)}`;
+        tankerAria = `${targetFull} tankeri çağır (${formatTL(quote.actualCost)})`;
+      }
+      if (anyLow || anyCheap || this.state.activeEvent?.id === 'tanker_discount') {
         tankerClass = 'tanker-btn is-highlight';
       }
     } else if (quote.missingLiters >= 15) {
-      tankerLabel = `Tanker ${formatTL(quote.fullCost)}`;
+      tankerLabel = `${targetShort} ${formatTL(quote.fullCost)}`;
+      tankerAria = `${targetFull} tankeri için yetersiz bakiye (${formatTL(quote.fullCost)})`;
       tankerDisabled = true;
     }
 
@@ -611,22 +649,34 @@ export class UIManager {
     if (cashEl) cashEl.textContent = formatTL(this.state.cash);
     const rateEl = q('passive-rate');
     if (rateEl) rateEl.textContent = formatRateTL(passive);
-    const fuelTxtEl = q('fuel-text');
-    if (fuelTxtEl) fuelTxtEl.textContent = `${formatLiters(this.state.fuel)} / ${maxFuel}`;
-    const marketDot = q('market-dot');
-    if (marketDot) {
-      marketDot.textContent = market.label;
-      marketDot.className = `market-dot market-${market.id}`;
+
+    for (const ft of FUEL_TYPE_LIST) {
+      const stock = this.state.fuels[ft];
+      const pct = Math.max(0, Math.min(100, (stock / maxFuel) * 100));
+      const isLow = pct < 22;
+      const miniEl = q(`fuel-mini-${ft}`);
+      if (miniEl) {
+        miniEl.classList.toggle('is-low', isLow);
+        const label = `${FUEL_TYPES[ft].label}: ${formatLiters(stock)} / ${maxFuel} L`;
+        miniEl.title = label;
+        miniEl.setAttribute('aria-label', label);
+        miniEl.setAttribute('aria-valuenow', String(Math.round(pct)));
+      }
+      const valEl = q(`fuel-val-${ft}`);
+      if (valEl) valEl.textContent = `%${Math.round(pct)}`;
+      const fillEl = q(`fuel-fill-${ft}`);
+      if (fillEl) {
+        fillEl.classList.toggle('is-low', isLow);
+        fillEl.style.width = `${pct.toFixed(1)}%`;
+      }
     }
-    const fuelFill = q('fuel-fill');
-    if (fuelFill) {
-      fuelFill.className = `fuel-bar-fill tone-${fuelTone}`;
-      fuelFill.style.width = `${fuelPct.toFixed(1)}%`;
-    }
+
     const tankerBtn = q<HTMLButtonElement>('tanker-btn');
     if (tankerBtn) {
       tankerBtn.className = tankerClass;
       tankerBtn.disabled = tankerDisabled;
+      tankerBtn.title = tankerAria;
+      tankerBtn.setAttribute('aria-label', tankerAria);
     }
     const tankerLbl = q('tanker-label');
     if (tankerLbl) tankerLbl.textContent = tankerLabel;
@@ -646,8 +696,6 @@ export class UIManager {
     const isRain = this.state.activeWeather === 'rain';
     const weatherIcon = isRain ? 'rain' : isNight ? 'moon' : 'sun';
     const weatherLabel = isRain ? 'Yağmurlu' : isNight ? 'Gece' : 'Gündüz';
-    const market = FUEL_MARKET_TIERS[this.state.marketTier];
-    const trendIcon = market.trend === 'down' ? 'trendDown' : market.trend === 'up' ? 'trendUp' : 'trendFlat';
 
     const q = <T extends HTMLElement>(bind: string) => this.stageOverlayEl.querySelector<T>(`[data-bind="${bind}"]`);
 
@@ -659,15 +707,23 @@ export class UIManager {
     const cwEl = q('clock-weather');
     if (cwEl) cwEl.textContent = `${formatClock(this.state.dayTimeHours)} • ${weatherLabel}`;
 
-    const marketWrap = q('market-wrap');
-    if (marketWrap) marketWrap.className = `env-item market-text-${market.id}`;
-    if (this.lastTrendIconName !== trendIcon) {
-      this.lastTrendIconName = trendIcon;
-      const el = q('trend-icon');
-      if (el) el.innerHTML = iconSvg(trendIcon, 14);
+    const marketSummaryParts: string[] = [];
+    for (const ft of FUEL_TYPE_LIST) {
+      const tier = this.state.marketTiers[ft];
+      const market = FUEL_MARKET_TIERS[tier];
+      const shortCode = tier === 'cheap' ? 'U' : tier === 'expensive' ? 'P' : 'N';
+      const chip = q(`env-mkt-${ft}`);
+      if (chip) {
+        chip.textContent = `${FUEL_TYPES[ft].short}:${shortCode}`;
+        chip.className = `env-mkt-chip market-${market.id}`;
+        chip.title = `${FUEL_TYPES[ft].label}: ${market.label}`;
+      }
+      marketSummaryParts.push(`${FUEL_TYPES[ft].label} ${market.label}`);
     }
-    const marketLbl = q('market-label');
-    if (marketLbl) marketLbl.textContent = `Borsa: ${market.label}`;
+    const marketWrap = q('market-wrap');
+    if (marketWrap) {
+      marketWrap.setAttribute('aria-label', `Borsa: ${marketSummaryParts.join(', ')}`);
+    }
 
     // Mission pill
     const mission = getActiveMission(this.state);
@@ -771,8 +827,18 @@ export class UIManager {
         const lvl = s.upgrades[u.id];
         return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
-      const q = getTankerRefillQuote(s);
-      return `st|${afford}|${s.pricingPolicy}|${s.marketTier}|${Math.floor(s.fuel / 25)}|${q.affordableLiters > 0 ? 1 : 0}|${s.tankerActive}|${s.activeEvent?.id ?? ''}|${Object.values(s.upgrades).join(',')}`;
+      const maxFuel = Math.max(1, getMaxFuelCapacity(s));
+      const fuelsSig = FUEL_TYPE_LIST.map((ft) => {
+        const stock = s.fuels[ft];
+        const low = stock / maxFuel < 0.22 ? 'L' : 'O';
+        const q = getTankerRefillQuote(s, ft);
+        const aff = q.affordableLiters > 0 ? (q.isEmergencyFree ? 'E' : '1') : q.missingLiters < 15 ? 'F' : '0';
+        return `${ft[0]}${Math.floor(stock / 20)}${low}${s.marketTiers[ft][0]}${aff}`;
+      }).join(',');
+      const allQ = getTankerRefillQuote(s, 'all');
+      const allAff =
+        allQ.affordableLiters > 0 ? (allQ.isEmergencyFree ? 'E' : '1') : allQ.missingLiters < 15 ? 'F' : '0';
+      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
@@ -789,7 +855,7 @@ export class UIManager {
       return `fc|${afford}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
-      return `stat|${s.stats.carsServed}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
+      return `stat|${s.stats.carsServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
     }
     return `set|${s.settings.soundEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.stationName}`;
   }
@@ -832,10 +898,9 @@ export class UIManager {
   }
 
   private buildStationTab(): string {
-    const market = FUEL_MARKET_TIERS[this.state.marketTier];
-    const quote = getTankerRefillQuote(this.state);
-    const maxFuel = getMaxFuelCapacity(this.state);
+    const maxFuel = Math.max(1, getMaxFuelCapacity(this.state));
     const isDiscount = this.state.activeEvent?.id === 'tanker_discount';
+    const allQuote = getTankerRefillQuote(this.state, 'all');
 
     const policiesHtml = (['economic', 'balanced', 'premium'] as PricingPolicy[])
       .map((pid) => {
@@ -851,13 +916,99 @@ export class UIManager {
       })
       .join('');
 
+    const fuelCardsHtml = FUEL_TYPE_LIST.map((ft) => {
+      const def = FUEL_TYPES[ft];
+      const stock = this.state.fuels[ft];
+      const pct = Math.max(0, Math.min(100, (stock / maxFuel) * 100));
+      const isLow = pct < 22;
+      const tier = this.state.marketTiers[ft];
+      const market = FUEL_MARKET_TIERS[tier];
+      const trendIcon = market.trend === 'down' ? 'trendDown' : market.trend === 'up' ? 'trendUp' : 'trendFlat';
+      const retailPrice = getFuelRetailPrice(this.state, ft);
+      const quote = getTankerRefillQuote(this.state, ft);
+      const canRefill = !this.state.tankerActive && quote.affordableLiters > 0;
+      const isTargetActive =
+        this.state.tankerActive && (this.state.tankerFuelTarget === ft || this.state.tankerFuelTarget === 'all');
+
+      let btnText = 'Dolu';
+      let btnClass = 'btn-secondary';
+      if (isTargetActive) {
+        btnText = this.state.tankerStage === 'refilling' ? 'Doluyor...' : 'Yolda...';
+        btnClass = 'is-active';
+      } else if (this.state.tankerActive) {
+        btnText = 'Bekliyor';
+      } else if (quote.affordableLiters > 0) {
+        if (quote.isEmergencyFree) {
+          btnText = 'Acil Doldur';
+          btnClass = 'btn-gold';
+        } else {
+          btnText = `Doldur ${formatTL(quote.actualCost)}`;
+          btnClass = isLow || tier === 'cheap' || isDiscount ? 'btn-gold' : 'btn-primary';
+        }
+      } else if (quote.missingLiters >= 15) {
+        btnText = formatTL(quote.fullCost);
+      }
+
+      return `
+        <article class="fuel-card fuel-card-${ft} ${isLow ? 'is-low' : ''}" data-fuel="${ft}">
+          <div class="fuel-card-main">
+            <div class="fuel-card-head">
+              <span class="fuel-card-name">
+                <span class="fuel-dot fuel-dot-${ft}"></span>
+                ${def.label}
+              </span>
+              <span class="market-badge market-${market.id}">
+                ${iconSvg(trendIcon, 12)}
+                ${market.label}
+              </span>
+            </div>
+            <div class="fuel-card-stock">
+              <strong>${formatLiters(stock)}</strong>
+              <span>/ ${maxFuel} L</span>
+            </div>
+            <div class="fuel-bar-track fuel-card-track">
+              <div class="fuel-mini-fill fill-${ft} ${isLow ? 'is-low' : ''}" style="width:${pct.toFixed(1)}%"></div>
+            </div>
+            <div class="fuel-card-price">
+              <span>Satış Fiyatı</span>
+              <strong>${formatPriceDecimal(retailPrice)}/L</strong>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn fuel-refill-btn ${btnClass}"
+            data-action="call-tanker-fuel"
+            data-fuel="${ft}"
+            aria-label="${def.label} deposunu doldur"
+            ${!canRefill ? 'disabled' : ''}
+          >
+            ${iconSvg('truck', 15)}
+            <span>${btnText}</span>
+          </button>
+        </article>
+      `;
+    }).join('');
+
+    const allCanRefill = !this.state.tankerActive && allQuote.affordableLiters > 0;
+    const allBtnText = this.state.tankerActive
+      ? this.state.tankerStage === 'refilling'
+        ? 'Tanker Dolum Yapıyor...'
+        : 'Tanker Yolda...'
+      : allQuote.affordableLiters > 0
+        ? allQuote.isEmergencyFree
+          ? `Acil Tüm Depoları Doldur (+${allQuote.affordableLiters} L)`
+          : `Tüm Depoları Doldur (+${allQuote.affordableLiters} L • ${formatTL(allQuote.actualCost)})`
+        : allQuote.missingLiters < 15
+          ? 'Tüm Depolar Dolu'
+          : `Yetersiz Bakiye (${formatTL(allQuote.fullCost)})`;
+
     const cardsHtml = STATION_UPGRADES.map((def) => {
       const lvl = this.state.upgrades[def.id];
       const maxed = lvl >= def.maxLevel;
       const cost = getUpgradeCost(def, lvl);
       const canBuy = !maxed && this.state.cash >= cost;
       return `
-        <article class="upgrade-card">
+        <article class="upgrade-card" data-card-id="station-${def.id}">
           <div class="card-icon">${iconSvg(def.icon, 22)}</div>
           <div class="card-info">
             <div class="card-head">
@@ -880,18 +1031,8 @@ export class UIManager {
       `;
     }).join('');
 
-    const tankerBtnText = this.state.tankerActive
-      ? 'Tanker Yolda...'
-      : quote.affordableLiters > 0
-        ? quote.isEmergencyFree
-          ? `Acil Dolum (+${quote.affordableLiters} L)`
-          : `Doldur (+${quote.affordableLiters} L • ${formatTL(quote.actualCost)})`
-        : quote.missingLiters < 15
-          ? 'Depo Dolu'
-          : `Yetersiz Bakiye (${formatTL(quote.fullCost)})`;
-
     return `
-      <div class="panel-section">
+      <div id="policy-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">Fiyat Politikası</h2>
           <span class="section-hint">Yol tabelası anında güncellenir</span>
@@ -899,25 +1040,22 @@ export class UIManager {
         <div class="policy-grid">${policiesHtml}</div>
       </div>
 
-      <div class="panel-section">
-        <div class="market-card">
-          <div class="market-card-left">
-            <div class="market-card-head">
-              <span class="market-badge market-${market.id}">${iconSvg(market.trend === 'down' ? 'trendDown' : market.trend === 'up' ? 'trendUp' : 'trendFlat', 14)} Borsa: ${market.label}${isDiscount ? ' (%50 İNDİRİM)' : ''}</span>
-              <span class="market-tank-text">${formatLiters(this.state.fuel)} / ${maxFuel} L</span>
-            </div>
-            <p class="market-desc">Ucuz dönemlerde tanker çağırarak kâr marjını büyüt. Yakıt bitmeden depoyu dolu tut.</p>
-          </div>
-          <button
-            type="button"
-            class="btn btn-gold market-tanker-btn"
-            data-action="call-tanker"
-            ${this.state.tankerActive || quote.affordableLiters <= 0 ? 'disabled' : ''}
-          >
-            ${iconSvg('truck', 18)}
-            <span>${tankerBtnText}</span>
-          </button>
+      <div id="fuel-market-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('drop', 16)} Yakıt Borsası &amp; 3 Depo Yönetimi</h2>
+          <span class="section-hint">${isDiscount ? '%50 Tanker İndirimi Aktif!' : 'Ucuz dönemde depo doldur'}</span>
         </div>
+        <div class="fuel-market-grid">${fuelCardsHtml}</div>
+        <button
+          type="button"
+          class="btn ${allCanRefill ? 'btn-gold' : 'btn-secondary'} fuel-refill-all-btn"
+          data-action="call-tanker-fuel"
+          data-fuel="all"
+          ${!allCanRefill ? 'disabled' : ''}
+        >
+          ${iconSvg('truck', 18)}
+          <span>${allBtnText}</span>
+        </button>
       </div>
 
       <div class="panel-section">
@@ -937,7 +1075,7 @@ export class UIManager {
       const cost = getUpgradeCost(def, lvl);
       const canBuy = !maxed && this.state.cash >= cost;
       return `
-        <article class="upgrade-card">
+        <article class="upgrade-card" data-card-id="staff-${def.id}">
           <div class="card-icon card-icon-gold">${iconSvg(def.icon, 22)}</div>
           <div class="card-info">
             <div class="card-head">
@@ -979,7 +1117,7 @@ export class UIManager {
       const canBuy = !maxed && this.state.cash >= cost;
       const isNew = lvl === 0;
       return `
-        <article class="upgrade-card ${lvl > 0 ? 'is-built' : ''}">
+        <article class="upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="facility-${def.id}">
           <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 22)}</div>
           <div class="card-info">
             <div class="card-head">
@@ -1062,6 +1200,9 @@ export class UIManager {
           <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
           <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
           <div class="stat-box"><span>Tanker Sevki</span><strong>${this.state.stats.tankersCalled}</strong></div>
+          <div class="stat-box"><span>Yıkanan Araç</span><strong>${this.state.stats.carsWashed}</strong></div>
+          <div class="stat-box"><span>EV Şarj</span><strong>${this.state.stats.evCharged}</strong></div>
+          <div class="stat-box"><span>Lastik Bakım</span><strong>${this.state.stats.tiresServiced}</strong></div>
           <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
         </div>
       </div>
