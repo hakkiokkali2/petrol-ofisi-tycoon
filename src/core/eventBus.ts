@@ -1,0 +1,48 @@
+import type { DynamicEventId, FacilityId, PricingPolicy, StaffId, StationUpgradeId } from './types';
+
+export interface GameEvents {
+  'state:changed': void;
+  'hud:tick': void;
+  'station:nameChanged': string;
+  'policy:changed': PricingPolicy;
+  'upgrade:bought': { category: 'station' | 'staff' | 'facility'; id: StationUpgradeId | StaffId | FacilityId; level: number };
+  'tanker:dispatch': { liters: number; cost: number; auto: boolean };
+  'tanker:refillComplete': { liters: number };
+  'event:started': DynamicEventId;
+  'event:ended': DynamicEventId;
+  'toast': { text: string; tone?: 'info' | 'success' | 'warn' | 'gold' };
+  'game:started': void;
+  'game:branchExpanded': number;
+  'game:reset': void;
+  'settings:changed': void;
+}
+
+type Handler<T> = (payload: T) => void;
+
+export class EventBus {
+  private listeners = new Map<keyof GameEvents, Set<Handler<unknown>>>();
+
+  on<K extends keyof GameEvents>(event: K, handler: Handler<GameEvents[K]>): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(handler as Handler<unknown>);
+    return () => {
+      set?.delete(handler as Handler<unknown>);
+    };
+  }
+
+  emit<K extends keyof GameEvents>(
+    event: K,
+    ...args: GameEvents[K] extends void ? [] : [GameEvents[K]]
+  ): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    const payload = args[0];
+    for (const handler of set) {
+      handler(payload);
+    }
+  }
+}

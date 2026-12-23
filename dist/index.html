@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1426" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="description" content="Petrol Ofisi Tycoon — Modern 2.5D akaryakıt istasyonu yönetim oyunu" />
+    <title>Petrol Ofisi Tycoon</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="/assets/index-BpNl54Ad.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/phaser-eL7LpAS9.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-DycfjXzM.css">
+  <link rel="manifest" href="/manifest.webmanifest"><script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script></head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- TOP HUD (~10%) -->
+      <header id="top-hud" class="top-hud" aria-label="İstasyon Durumu"></header>
+
+      <!-- MIDDLE LIVE PHASER STAGE (~50%) -->
+      <main id="stage-zone" class="stage-zone" aria-label="İstasyon Sahnesi">
+        <div id="game-container" class="game-container"></div>
+        <div id="stage-overlay" class="stage-overlay"></div>
+      </main>
+
+      <!-- BOTTOM MANAGEMENT PANEL (~40%) -->
+      <section id="bottom-panel" class="bottom-panel" aria-label="Yönetim Paneli">
+        <div id="tab-content" class="tab-content"></div>
+        <nav id="tab-bar" class="tab-bar" aria-label="Yönetim Sekmeleri"></nav>
+      </section>
+    </div>
+
+    <!-- START / WELCOME OVERLAY -->
+    <div id="start-overlay" class="start-overlay" aria-label="Başlangıç Menüsü"></div>
+
+    <!-- TOAST STACK -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- NATIVE MODAL DIALOGS -->
+    <dialog id="confirm-dialog" class="game-dialog" closedby="any" aria-labelledby="confirm-dialog-title">
+      <div class="dialog-card">
+        <h1 id="confirm-dialog-title" class="dialog-title"></h1>
+        <p id="confirm-dialog-body" class="dialog-body"></p>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Vazgeç</button>
+          <button type="submit" value="confirm" id="confirm-dialog-ok" class="btn btn-danger">Onayla</button>
+        </form>
+      </div>
+    </dialog>
+
+  </body>
+</html>

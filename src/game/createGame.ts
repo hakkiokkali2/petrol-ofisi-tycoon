@@ -1,0 +1,39 @@
+import Phaser from 'phaser';
+import type { EventBus } from '../core/eventBus';
+import type { RuntimeGameState } from '../core/types';
+import { StationScene } from './StationScene';
+
+export function createStationGame(
+  parentId: string,
+  state: RuntimeGameState,
+  bus: EventBus
+): { game: Phaser.Game; scene: StationScene } {
+  const stationScene = new StationScene();
+  stationScene.bindRuntime(state, bus);
+
+  const parentEl = document.getElementById(parentId);
+  const width = Math.max(320, parentEl?.clientWidth ?? 800);
+  const height = Math.max(240, parentEl?.clientHeight ?? 600);
+
+  const config: Phaser.Types.Core.GameConfig = {
+    type: Phaser.AUTO,
+    parent: parentId,
+    width,
+    height,
+    backgroundColor: '#11241c',
+    antialias: true,
+    roundPixels: false,
+    fps: {
+      target: 60,
+      forceSetTimeOut: false,
+    },
+    scale: {
+      mode: Phaser.Scale.RESIZE,
+      autoCenter: Phaser.Scale.CENTER_BOTH,
+    },
+    scene: [stationScene],
+  };
+
+  const game = new Phaser.Game(config);
+  return { game, scene: stationScene };
+}

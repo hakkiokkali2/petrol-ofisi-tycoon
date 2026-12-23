@@ -1,0 +1,194 @@
+import './style.css';
+import { soundEngine } from './core/audio';
+import {
+  DYNAMIC_EVENTS,
+  FUEL_MARKET_TIERS,
+  createInitialSaveData,
+  createRuntimeState,
+} from './core/config';
+import {
+  addCash,
+  computeOfflineEarnings,
+  getTankerRefillQuote,
+  recordIncomeSecondSample,
+  stepEconomy,
+} from './core/economy';
+import { EventBus } from './core/eventBus';
+import { formatTL } from './core/format';
+import {
+  clearSavedGame,
+  extractSaveData,
+  loadGameSafe,
+  saveGameAtomic,
+} from './core/saveSystem';
+import { createStationGame } from './game/createGame';
+import { UIManager } from './ui/uiManager';
+
+function bootstrap(): void {
+  const loaded = loadGameSafe();
+  const state = createRuntimeState(loaded.data, loaded.found);
+  const bus = new EventBus();
+
+  // Compute offline earnings if returning to an existing save after >= 30s
+  if (loaded.found && loaded.data.savedAt > 0) {
+    const awaySec = Math.max(0, (Date.now() - loaded.data.savedAt) / 1000);
+    const offlineEarned = computeOfflineEarnings(state, awaySec);
+    if (offlineEarned > 0) {
+      state.offlineAwaySec = awaySec;
+      state.offlineEarnedPending = offlineEarned;
+    }
+  }
+
+  soundEngine.configure(state.settings.soundEnabled, state.settings.soundVolume);
+
+  const performSave = () => {
+    saveGameAtomic(extractSaveData(state));
+  };
+
+  const dispatchTanker = (auto: boolean) => {
+    if (state.tankerActive) return;
+    const quote = getTankerRefillQuote(state);
+    if (quote.affordableLiters <= 0) {
+      if (!auto) {
+        soundEngine.playError();
+        bus.emit('toast', {
+          text: quote.missingLiters < 15 ? 'Yakıt deposu zaten dolu.' : 'Tanker çağırmak için yeterli bakiye yok.',
+          tone: 'warn',
+        });
+      }
+      return;
+    }
+
+    if (quote.actualCost > 0) {
+      state.cash = Math.max(0, state.cash - quote.actualCost);
+    }
+    bus.emit('tanker:dispatch', {
+      liters: quote.affordableLiters,
+      cost: quote.actualCost,
+      auto,
+    });
+    bus.emit('toast', {
+      text: quote.isEmergencyFree
+        ? `Acil yakıt tankeri yola çıktı (+${quote.affordableLiters} L)`
+        : `${auto ? 'Otomatik tanker' : 'Yakıt tankeri'} sevk edildi (+${quote.affordableLiters} L)`,
+      tone: 'info',
+    });
+    bus.emit('state:changed');
+  };
+
+  const ui = new UIManager(state, bus, {
+    onManualSave: performSave,
+    onDispatchTanker: dispatchTanker,
+    onStartGame: (stationName: string) => {
+      state.stationName = stationName;
+      state.started = true;
+      state.hasExistingSave = true;
+      if (state.offlineEarnedPending > 0) {
+        const bonus = state.offlineEarnedPending;
+        state.offlineEarnedPending = 0;
+        addCash(state, bonus);
+        bus.emit('toast', { text: `Hoş geldin! Çevrimdışı kazanç +${formatTL(bonus)} kasaya eklendi.`, tone: 'gold' });
+      }
+      bus.emit('station:nameChanged', stationName);
+      bus.emit('game:started');
+      performSave();
+    },
+    onHardReset: () => {
+      clearSavedGame();
+      const fresh = createInitialSaveData('Yıldız Petrol');
+      Object.assign(state, createRuntimeState(fresh, false));
+      soundEngine.configure(state.settings.soundEnabled, state.settings.soundVolume);
+      bus.emit('game:reset');
+      bus.emit('toast', { text: 'Kayıt sıfırlandı. Yeni bir başlangıç hazır!', tone: 'info' });
+    },
+  });
+
+  if (loaded.recoveredFromBackup) {
+    ui.showToast('Kayıt yedeğinden başarıyla kurtarıldı.', 'warn');
+  } else if (loaded.refusedNewerVersion) {
+    ui.showToast('Daha yeni bir sürüm kaydı algılandı; yeni istasyon açıldı.', 'warn');
+  }
+
+  const { game, scene } = createStationGame('game-container', state, bus);
+
+  // Main lightweight simulation ticker (10 Hz economy tick, 1 Hz chart sample, 5s atomic autosave)
+  let lastTickMs = performance.now();
+  let sampleAccumSec = 0;
+  let hudAccumSec = 0;
+  let autosaveAccumSec = 0;
+
+  window.setInterval(() => {
+    const now = performance.now();
+    const dt = Math.min(0.5, (now - lastTickMs) / 1000);
+    lastTickMs = now;
+
+    if (document.hidden) return;
+
+    const events = stepEconomy(state, dt);
+
+    if (events.marketChanged) {
+      const m = FUEL_MARKET_TIERS[events.marketChanged];
+      if (events.marketChanged === 'cheap') {
+        bus.emit('toast', { text: `Yakıt Borsası düştü (${m.label})! Tanker çağırmak için harika fırsat.`, tone: 'success' });
+      }
+    }
+
+    if (events.eventStarted) {
+      const def = DYNAMIC_EVENTS[events.eventStarted];
+      soundEngine.playEventStart();
+      bus.emit('toast', { text: `${def.title}: ${def.subtitle}`, tone: 'gold' });
+    }
+
+    if (events.shouldAutoDispatchTanker) {
+      dispatchTanker(true);
+    }
+
+    sampleAccumSec += dt;
+    if (sampleAccumSec >= 1.0) {
+      sampleAccumSec -= 1.0;
+      if (state.started) {
+        recordIncomeSecondSample(state);
+      }
+    }
+
+    hudAccumSec += dt;
+    if (hudAccumSec >= 0.25) {
+      hudAccumSec = 0;
+      bus.emit('hud:tick');
+    }
+
+    autosaveAccumSec += dt;
+    if (autosaveAccumSec >= 5.0) {
+      autosaveAccumSec = 0;
+      if (state.started) {
+        performSave();
+      }
+    }
+  }, 100);
+
+  // Mobile lifecycle handling: save & pause audio on backgrounding (mobile-game-dev)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (state.started) performSave();
+      soundEngine.setBackgroundPaused(true);
+    } else {
+      lastTickMs = performance.now();
+      soundEngine.setBackgroundPaused(false);
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    if (state.started) performSave();
+  });
+
+  // Expose read-only diagnostic hook for automated playtest verification in dev/test builds
+  if (import.meta.env.DEV || new URLSearchParams(window.location.search).has('playtest')) {
+    (window as unknown as Record<string, unknown>).__POT_DEBUG__ = {
+      getState: () => state,
+      getSceneSnapshot: () => scene.getDebugSnapshot(),
+      isGameRunning: () => game.isRunning,
+    };
+  }
+}
+
+bootstrap();

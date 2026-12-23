@@ -1,0 +1,615 @@
+import Phaser from 'phaser';
+
+/**
+ * Procedural 2x supersampled top-down 2.5D vector sprite generator.
+ * All vehicles face +X (East / 0 rad) so sprite.rotation = atan2(dy, dx) aligns cleanly.
+ */
+
+function makeCanvasTexture(
+  scene: Phaser.Scene,
+  key: string,
+  width: number,
+  height: number,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
+): void {
+  if (scene.textures.exists(key)) return;
+  const canvasTex = scene.textures.createCanvas(key, width, height);
+  if (!canvasTex) return;
+  const ctx = canvasTex.getContext();
+  ctx.clearRect(0, 0, width, height);
+  draw(ctx, width, height);
+  canvasTex.refresh();
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function drawVehicleWheels(
+  ctx: CanvasRenderingContext2D,
+  frontX: number,
+  rearX: number,
+  halfH: number,
+  cy: number,
+  w = 18,
+  h = 7
+): void {
+  ctx.fillStyle = '#0c1018';
+  const ys = [cy - halfH - 2, cy + halfH - h + 2];
+  for (const x of [rearX, frontX]) {
+    for (const y of ys) {
+      roundRect(ctx, x - w / 2, y, w, h, 3);
+      ctx.fill();
+    }
+  }
+}
+
+function drawSedan(ctx: CanvasRenderingContext2D, w: number, h: number, body: string, roof: string): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.42)';
+  roundRect(ctx, 12, 16, w - 20, h - 24, 18);
+  ctx.fill();
+
+  drawVehicleWheels(ctx, w - 34, 34, 24, cy);
+
+  // Main body
+  const grad = ctx.createLinearGradient(0, 12, 0, h - 12);
+  grad.addColorStop(0, roof);
+  grad.addColorStop(0.5, body);
+  grad.addColorStop(1, '#0f172a');
+  ctx.fillStyle = grad;
+  roundRect(ctx, 10, 13, w - 20, h - 26, 17);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Side mirrors
+  ctx.fillStyle = body;
+  roundRect(ctx, cx + 12, 8, 8, 6, 2);
+  ctx.fill();
+  roundRect(ctx, cx + 12, h - 14, 8, 6, 2);
+  ctx.fill();
+
+  // Hood contour
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx + 22, 22);
+  ctx.lineTo(w - 18, 24);
+  ctx.moveTo(cx + 22, h - 22);
+  ctx.lineTo(w - 18, h - 24);
+  ctx.stroke();
+
+  // Windshield (front = right)
+  const glass = ctx.createLinearGradient(cx + 6, 16, cx + 26, h - 16);
+  glass.addColorStop(0, '#38bdf8');
+  glass.addColorStop(0.3, '#1e3a5f');
+  glass.addColorStop(1, '#0b1528');
+  ctx.fillStyle = glass;
+  ctx.beginPath();
+  ctx.moveTo(cx + 8, 19);
+  ctx.lineTo(cx + 25, 22);
+  ctx.lineTo(cx + 25, h - 22);
+  ctx.lineTo(cx + 8, h - 19);
+  ctx.closePath();
+  ctx.fill();
+
+  // Rear window
+  ctx.fillStyle = '#0f1e36';
+  ctx.beginPath();
+  ctx.moveTo(cx - 26, 21);
+  ctx.lineTo(cx - 14, 19);
+  ctx.lineTo(cx - 14, h - 19);
+  ctx.lineTo(cx - 26, h - 21);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cabin roof
+  ctx.fillStyle = roof;
+  roundRect(ctx, cx - 15, 20, 25, h - 40, 7);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  roundRect(ctx, cx - 11, 23, 17, 6, 3);
+  ctx.fill();
+
+  // Headlights (front = right)
+  ctx.fillStyle = '#fef9c3';
+  roundRect(ctx, w - 16, 17, 6, 10, 3);
+  ctx.fill();
+  roundRect(ctx, w - 16, h - 27, 6, 10, 3);
+  ctx.fill();
+
+  // Taillights (rear = left)
+  ctx.fillStyle = '#ef4444';
+  roundRect(ctx, 10, 17, 5, 10, 2);
+  ctx.fill();
+  roundRect(ctx, 10, h - 27, 5, 10, 2);
+  ctx.fill();
+}
+
+function drawSuv(ctx: CanvasRenderingContext2D, w: number, h: number, body: string, accent: string): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.44)';
+  roundRect(ctx, 11, 15, w - 18, h - 22, 16);
+  ctx.fill();
+
+  drawVehicleWheels(ctx, w - 34, 34, 27, cy, 20, 8);
+
+  const grad = ctx.createLinearGradient(0, 12, 0, h - 12);
+  grad.addColorStop(0, accent);
+  grad.addColorStop(0.55, body);
+  grad.addColorStop(1, '#0d1526');
+  ctx.fillStyle = grad;
+  roundRect(ctx, 10, 12, w - 20, h - 24, 14);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Windshield
+  ctx.fillStyle = '#193253';
+  roundRect(ctx, cx + 10, 18, 18, h - 36, 5);
+  ctx.fill();
+
+  // Long SUV cabin roof + silver roof rails
+  ctx.fillStyle = accent;
+  roundRect(ctx, 22, 18, cx - 10, h - 36, 7);
+  ctx.fill();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(26, 22);
+  ctx.lineTo(cx + 8, 22);
+  ctx.moveTo(26, h - 22);
+  ctx.lineTo(cx + 8, h - 22);
+  ctx.stroke();
+
+  // Sunroof glass
+  ctx.fillStyle = '#0f1f3a';
+  roundRect(ctx, cx - 14, 25, 18, h - 50, 4);
+  ctx.fill();
+
+  // Lights
+  ctx.fillStyle = '#fef9c3';
+  roundRect(ctx, w - 15, 16, 6, 11, 2);
+  ctx.fill();
+  roundRect(ctx, w - 15, h - 27, 6, 11, 2);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  roundRect(ctx, 10, 16, 5, 11, 2);
+  ctx.fill();
+  roundRect(ctx, 10, h - 27, 5, 11, 2);
+  ctx.fill();
+}
+
+function drawMinibus(ctx: CanvasRenderingContext2D, w: number, h: number, body: string, stripe: string): void {
+  const cy = h / 2;
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.46)';
+  roundRect(ctx, 10, 15, w - 16, h - 22, 14);
+  ctx.fill();
+
+  drawVehicleWheels(ctx, w - 34, 34, 28, cy, 20, 8);
+
+  ctx.fillStyle = body;
+  roundRect(ctx, 10, 12, w - 20, h - 24, 13);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Accent band along sides
+  ctx.fillStyle = stripe;
+  ctx.fillRect(16, 15, w - 36, 5);
+  ctx.fillRect(16, h - 20, w - 36, 5);
+
+  // Broad windshield
+  ctx.fillStyle = '#1e3a5f';
+  roundRect(ctx, w - 36, 17, 16, h - 34, 5);
+  ctx.fill();
+
+  // Roof AC unit & ribs
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+  roundRect(ctx, 26, 22, w - 70, h - 44, 6);
+  ctx.fill();
+  ctx.fillStyle = '#cbd5e1';
+  roundRect(ctx, w * 0.42, cy - 11, 22, 22, 5);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Headlights & Taillights
+  ctx.fillStyle = '#fef9c3';
+  roundRect(ctx, w - 14, 16, 5, 11, 2);
+  ctx.fill();
+  roundRect(ctx, w - 14, h - 27, 5, 11, 2);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  roundRect(ctx, 10, 16, 5, 11, 2);
+  ctx.fill();
+  roundRect(ctx, 10, h - 27, 5, 11, 2);
+  ctx.fill();
+}
+
+function drawVipSportsCar(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  // Subtle golden ambient shadow
+  ctx.fillStyle = 'rgba(245, 184, 65, 0.16)';
+  roundRect(ctx, 8, 9, w - 12, h - 18, 22);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.5)';
+  roundRect(ctx, 12, 16, w - 20, h - 24, 18);
+  ctx.fill();
+
+  drawVehicleWheels(ctx, w - 32, 34, 25, cy, 20, 7);
+
+  // Sleek obsidian sports chassis
+  const bodyGrad = ctx.createLinearGradient(0, 12, 0, h - 12);
+  bodyGrad.addColorStop(0, '#273449');
+  bodyGrad.addColorStop(0.5, '#0f172a');
+  bodyGrad.addColorStop(1, '#060a14');
+  ctx.fillStyle = bodyGrad;
+  roundRect(ctx, 10, 13, w - 20, h - 26, 20);
+  ctx.fill();
+  ctx.strokeStyle = '#f5b841';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Twin gold racing stripes!
+  ctx.fillStyle = '#f5b841';
+  ctx.fillRect(14, cy - 6, w - 28, 4);
+  ctx.fillRect(14, cy + 2, w - 28, 4);
+
+  // Aerodynamic rear spoiler
+  ctx.fillStyle = '#f5b841';
+  roundRect(ctx, 12, 15, 7, h - 30, 3);
+  ctx.fill();
+
+  // Swept cockpit glass
+  const cockpit = ctx.createLinearGradient(cx - 16, 18, cx + 28, h - 18);
+  cockpit.addColorStop(0, '#0b1322');
+  cockpit.addColorStop(0.55, '#1e3a5f');
+  cockpit.addColorStop(1, '#38bdf8');
+  ctx.fillStyle = cockpit;
+  ctx.beginPath();
+  ctx.moveTo(cx - 18, 21);
+  ctx.lineTo(cx + 26, 20);
+  ctx.quadraticCurveTo(cx + 34, cy, cx + 26, h - 20);
+  ctx.lineTo(cx - 18, h - 21);
+  ctx.quadraticCurveTo(cx - 26, cy, cx - 18, 21);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sharp LED DRL headlights
+  ctx.fillStyle = '#fef08a';
+  roundRect(ctx, w - 18, 16, 8, 9, 3);
+  ctx.fill();
+  roundRect(ctx, w - 18, h - 25, 8, 9, 3);
+  ctx.fill();
+
+  // Full-width crimson LED taillight strip
+  ctx.fillStyle = '#ef4444';
+  roundRect(ctx, 10, 19, 4, h - 38, 2);
+  ctx.fill();
+}
+
+function drawTankerTruck(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cy = h / 2;
+  // Drop shadow
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.48)';
+  roundRect(ctx, 10, 16, w - 16, h - 22, 14);
+  ctx.fill();
+
+  // 3 axles of heavy wheels
+  drawVehicleWheels(ctx, w - 28, 36, 30, cy, 20, 8);
+  drawVehicleWheels(ctx, 74, 74, 30, cy, 20, 8);
+
+  // Trailer coupling
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(w - 64, cy - 10, 18, 20);
+
+  // Metallic cylindrical fuel tank body
+  const tankGrad = ctx.createLinearGradient(0, 12, 0, h - 12);
+  tankGrad.addColorStop(0, '#f8fafc');
+  tankGrad.addColorStop(0.35, '#e2e8f0');
+  tankGrad.addColorStop(0.75, '#94a3b8');
+  tankGrad.addColorStop(1, '#475569');
+  ctx.fillStyle = tankGrad;
+  roundRect(ctx, 12, 12, w - 72, h - 24, 18);
+  ctx.fill();
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Crimson & Gold Petrol Ofisi tanker stripes
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(24, cy - 9, w - 96, 10);
+  ctx.fillStyle = '#f5b841';
+  ctx.fillRect(24, cy + 2, w - 96, 5);
+
+  // 3 Top safety hatches
+  for (const hx of [42, 76, 110]) {
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.arc(hx, cy, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // Crimson Truck Cab (front = right)
+  const cabGrad = ctx.createLinearGradient(0, 14, 0, h - 14);
+  cabGrad.addColorStop(0, '#ef4444');
+  cabGrad.addColorStop(0.6, '#b91c1c');
+  cabGrad.addColorStop(1, '#7f1d1d');
+  ctx.fillStyle = cabGrad;
+  roundRect(ctx, w - 54, 14, 44, h - 28, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#f5b841';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Cab windshield
+  ctx.fillStyle = '#1e3a5f';
+  roundRect(ctx, w - 28, 19, 13, h - 38, 4);
+  ctx.fill();
+
+  // Amber beacon lights on cab roof
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(w - 38, cy - 11, 4, 0, Math.PI * 2);
+  ctx.arc(w - 38, cy + 11, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bright headlights
+  ctx.fillStyle = '#fef9c3';
+  roundRect(ctx, w - 13, 18, 5, 11, 2);
+  ctx.fill();
+  roundRect(ctx, w - 13, h - 29, 5, 11, 2);
+  ctx.fill();
+}
+
+export function generateStationTextures(scene: Phaser.Scene): void {
+  // 1. Sedans (4 refined colors)
+  const sedanPalettes: [string, string][] = [
+    ['#dc2626', '#f87171'], // Crimson
+    ['#2563eb', '#60a5fa'], // Sapphire
+    ['#cbd5e1', '#f8fafc'], // Pearl
+    ['#0d9488', '#2dd4bf'], // Teal
+  ];
+  sedanPalettes.forEach(([body, roof], i) => {
+    makeCanvasTexture(scene, `car_sedan_${i}`, 116, 68, (ctx, w, h) => drawSedan(ctx, w, h, body, roof));
+  });
+
+  // 2. SUVs (3 colors)
+  const suvPalettes: [string, string][] = [
+    ['#1e3a5f', '#3b82f6'],
+    ['#15803d', '#22c55e'],
+    ['#78350f', '#d97706'],
+  ];
+  suvPalettes.forEach(([body, accent], i) => {
+    makeCanvasTexture(scene, `car_suv_${i}`, 126, 74, (ctx, w, h) => drawSuv(ctx, w, h, body, accent));
+  });
+
+  // 3. Minibuses (2 colors)
+  makeCanvasTexture(scene, 'car_minibus_0', 142, 76, (ctx, w, h) => drawMinibus(ctx, w, h, '#f1f5f9', '#dc2626'));
+  makeCanvasTexture(scene, 'car_minibus_1', 142, 76, (ctx, w, h) => drawMinibus(ctx, w, h, '#e2e8f0', '#2563eb'));
+
+  // 4. Gold-striped VIP Sports Car
+  makeCanvasTexture(scene, 'car_vip', 124, 70, (ctx, w, h) => drawVipSportsCar(ctx, w, h));
+
+  // 5. Fuel Tanker Truck
+  makeCanvasTexture(scene, 'tanker_truck', 204, 80, (ctx, w, h) => drawTankerTruck(ctx, w, h));
+
+  // 6. Soft Headlight Beam Cone (pointing +X)
+  makeCanvasTexture(scene, 'headlight_cone', 150, 84, (ctx, w, h) => {
+    const grad = ctx.createRadialGradient(4, h / 2, 4, 24, h / 2, w - 8);
+    grad.addColorStop(0, 'rgba(254, 249, 195, 0.55)');
+    grad.addColorStop(0.45, 'rgba(254, 243, 199, 0.22)');
+    grad.addColorStop(1, 'rgba(254, 243, 199, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.34);
+    ctx.lineTo(w, 2);
+    ctx.lineTo(w, h - 2);
+    ctx.lineTo(0, h * 0.66);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // 7. Active Fuel Pump Island (top-down 2.5D)
+  makeCanvasTexture(scene, 'pump_active', 56, 128, (ctx, w, h) => {
+    // Concrete safety island
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+    roundRect(ctx, 8, 8, w - 12, h - 10, 14);
+    ctx.fill();
+    ctx.fillStyle = '#475569';
+    roundRect(ctx, 6, 4, w - 12, h - 12, 14);
+    ctx.fill();
+    ctx.strokeStyle = '#f5b841';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Bumper bollards top & bottom
+    ctx.fillStyle = '#f5b841';
+    ctx.beginPath();
+    ctx.arc(w / 2, 16, 6, 0, Math.PI * 2);
+    ctx.arc(w / 2, h - 20, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dispenser housing (crimson & navy)
+    ctx.fillStyle = '#dc2626';
+    roundRect(ctx, 13, 30, w - 26, h - 64, 7);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    roundRect(ctx, 17, 36, w - 34, h - 76, 4);
+    ctx.fill();
+
+    // Digital LED meter glow
+    ctx.fillStyle = '#38bdf8';
+    roundRect(ctx, 20, 44, w - 40, 14, 3);
+    ctx.fill();
+    ctx.fillStyle = '#f5b841';
+    roundRect(ctx, 20, 64, w - 40, 10, 3);
+    ctx.fill();
+  });
+
+  // 8. Locked Pump Island (construction cones)
+  makeCanvasTexture(scene, 'pump_locked', 56, 128, (ctx, w, h) => {
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.65)';
+    roundRect(ctx, 6, 6, w - 12, h - 12, 14);
+    ctx.fill();
+    ctx.setLineDash([7, 6]);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Striped safety barricade in center
+    ctx.fillStyle = '#334155';
+    roundRect(ctx, 14, 48, w - 28, 30, 6);
+    ctx.fill();
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(16, 56, w - 32, 6);
+    ctx.fillRect(16, 66, w - 32, 5);
+  });
+
+  // 9. Attendant (uniformed pompacı)
+  makeCanvasTexture(scene, 'attendant', 36, 36, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.4)';
+    ctx.beginPath();
+    ctx.arc(cx + 1, cy + 2, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Navy uniform shoulders
+    ctx.fillStyle = '#1e3a8a';
+    roundRect(ctx, cx - 12, cy - 8, 24, 16, 7);
+    ctx.fill();
+    // High-vis gold safety stripes
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(cx - 10, cy - 4, 4, 8);
+    ctx.fillRect(cx + 6, cy - 4, 4, 8);
+
+    // Head + Crimson Cap
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f5b841';
+    ctx.beginPath();
+    ctx.arc(cx + 3, cy, 3, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 10. Crisp Repair Wrench Alert Badge (for broken pump!)
+  makeCanvasTexture(scene, 'repair_badge', 64, 64, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.92)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
+    // Wrench vector inside
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, cy + 9);
+    ctx.lineTo(cx + 7, cy - 7);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx + 8, cy - 8, 6.5, 0.3, Math.PI * 1.7);
+    ctx.fill();
+  });
+
+  // 11. Landscaped Tree / Shrub
+  makeCanvasTexture(scene, 'tree_round', 54, 54, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.38)';
+    ctx.beginPath();
+    ctx.arc(cx + 3, cy + 4, 21, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#14532d';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#166534';
+    ctx.beginPath();
+    ctx.arc(cx - 4, cy - 4, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#22c55e';
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.arc(cx - 7, cy - 7, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+
+  // 12. Particle textures (spark, smoke, foam, glow)
+  makeCanvasTexture(scene, 'p_spark', 20, 20, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
+    g.addColorStop(0, '#fffbeb');
+    g.addColorStop(0.45, '#f5b841');
+    g.addColorStop(1, 'rgba(245, 184, 65, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+
+  makeCanvasTexture(scene, 'p_smoke', 32, 32, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+    g.addColorStop(0, 'rgba(100, 116, 139, 0.85)');
+    g.addColorStop(0.6, 'rgba(51, 65, 85, 0.45)');
+    g.addColorStop(1, 'rgba(30, 41, 59, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+
+  makeCanvasTexture(scene, 'p_foam', 24, 24, (ctx, w, h) => {
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(w / 2 - 3, h / 2 - 3, 3, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  makeCanvasTexture(scene, 'p_glow', 96, 96, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2);
+    g.addColorStop(0, 'rgba(255, 232, 163, 0.55)');
+    g.addColorStop(0.5, 'rgba(255, 200, 90, 0.16)');
+    g.addColorStop(1, 'rgba(255, 180, 60, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+}

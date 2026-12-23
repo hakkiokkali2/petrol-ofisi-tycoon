@@ -1,0 +1,1268 @@
+import { iconSvg } from '../assets/svgIcons';
+import { soundEngine } from '../core/audio';
+import {
+  ACHIEVEMENTS,
+  BRANCHES,
+  DYNAMIC_EVENTS,
+  FACILITY_UPGRADES,
+  FUEL_MARKET_TIERS,
+  PRICING_POLICIES,
+  STAFF_UPGRADES,
+  STATION_UPGRADES,
+} from '../core/config';
+import {
+  buyFacilityUpgrade,
+  buyStaffUpgrade,
+  buyStationUpgrade,
+  canExpandToNextBranch,
+  claimAchievement,
+  claimActiveMission,
+  expandToNextBranch,
+  getActiveMission,
+  getMaxFuelCapacity,
+  getPassiveIncomePerSec,
+  getTankerRefillQuote,
+  getUnclaimedAchievementCount,
+  getUpgradeCost,
+  setPricingPolicy,
+} from '../core/economy';
+import type { EventBus } from '../core/eventBus';
+import {
+  escapeHtml,
+  formatClock,
+  formatDuration,
+  formatLiters,
+  formatPriceDecimal,
+  formatRateTL,
+  formatTL,
+} from '../core/format';
+import type {
+  FacilityId,
+  GameSpeed,
+  PricingPolicy,
+  QualityPreset,
+  RuntimeGameState,
+  StaffId,
+  StationUpgradeId,
+  TabId,
+  TimeLockMode,
+  WeatherMode,
+} from '../core/types';
+import { renderIncomeChartSvg } from './incomeChart';
+
+export interface UiCallbacks {
+  onManualSave: () => void;
+  onHardReset: () => void;
+  onDispatchTanker: (auto: boolean) => void;
+  onStartGame: (stationName: string) => void;
+}
+
+const TABS: { id: TabId; label: string; icon: string }[] = [
+  { id: 'station', label: 'İstasyon', icon: 'station' },
+  { id: 'staff', label: 'Personel', icon: 'staff' },
+  { id: 'facilities', label: 'Tesisler', icon: 'building' },
+  { id: 'stats', label: 'İstatistik', icon: 'chart' },
+  { id: 'settings', label: 'Ayarlar', icon: 'settings' },
+];
+
+export class UIManager {
+  private topHudEl: HTMLElement;
+  private stageOverlayEl: HTMLElement;
+  private tabContentEl: HTMLElement;
+  private tabBarEl: HTMLElement;
+  private startOverlayEl: HTMLElement;
+  private toastContainerEl: HTMLElement;
+  private confirmDialog: HTMLDialogElement;
+  private confirmTitleEl: HTMLElement;
+  private confirmBodyEl: HTMLElement;
+  private confirmOkEl: HTMLButtonElement;
+
+  private pendingConfirmAction: (() => void) | null = null;
+  private lastTabSignature = '';
+  private lastStartVisible = true;
+  private lastSoundIconState: boolean | null = null;
+  private lastWeatherIconName = '';
+  private lastTrendIconName = '';
+  private lastEventIconName = '';
+
+  constructor(
+    private state: RuntimeGameState,
+    private bus: EventBus,
+    private callbacks: UiCallbacks
+  ) {
+    this.topHudEl = document.getElementById('top-hud')!;
+    this.stageOverlayEl = document.getElementById('stage-overlay')!;
+    this.tabContentEl = document.getElementById('tab-content')!;
+    this.tabBarEl = document.getElementById('tab-bar')!;
+    this.startOverlayEl = document.getElementById('start-overlay')!;
+    this.toastContainerEl = document.getElementById('toast-container')!;
+    this.confirmDialog = document.getElementById('confirm-dialog') as HTMLDialogElement;
+    this.confirmTitleEl = document.getElementById('confirm-dialog-title')!;
+    this.confirmBodyEl = document.getElementById('confirm-dialog-body')!;
+    this.confirmOkEl = document.getElementById('confirm-dialog-ok') as HTMLButtonElement;
+
+    this.mountPersistentChrome();
+    this.setupDialogHandlers();
+    this.setupDelegatedListeners();
+    this.subscribeEvents();
+    this.renderAll(true);
+  }
+
+  /**
+   * Mounts stable DOM trees for Top HUD, Stage Overlay, and 5-Tab Bar ONCE
+   * so rapid HUD ticks NEVER detach buttons mid-tap on mobile touchscreens.
+   */
+  private mountPersistentChrome(): void {
+    this.topHudEl.innerHTML = `
+      <div class="hud-left">
+        <div class="hud-brand-row">
+          <span class="hud-brand-icon">${iconSvg('pump', 17)}</span>
+          <div class="hud-brand-meta">
+            <div class="hud-station-name" data-bind="station-name"></div>
+            <div class="hud-branch-badge" data-bind="branch-badge"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="hud-money-group">
+          <div class="hud-cash" data-testid="hud-cash" data-bind="cash"></div>
+          <div class="hud-rate">
+            ${iconSvg('sparkle', 12)}
+            <span data-bind="passive-rate"></span>
+          </div>
+        </div>
+
+        <div class="hud-fuel-group">
+          <div class="fuel-bar-head">
+            <span>${iconSvg('drop', 12)} <span data-bind="fuel-text"></span></span>
+            <span class="market-dot" data-bind="market-dot"></span>
+          </div>
+          <div class="fuel-bar-track">
+            <div class="fuel-bar-fill tone-ok" data-bind="fuel-fill" style="width:80%"></div>
+          </div>
+        </div>
+
+        <button type="button" class="tanker-btn" data-action="call-tanker" data-bind="tanker-btn" aria-label="Yakıt tankeri çağır">
+          ${iconSvg('truck', 16)}
+          <span data-bind="tanker-label">Tanker</span>
+        </button>
+      </div>
+
+      <div class="hud-actions">
+        <button type="button" class="icon-btn" data-action="toggle-sound" data-bind="sound-btn" aria-label="Sesi aç veya kapat"></button>
+        <button type="button" class="icon-btn" data-action="open-menu" aria-label="Ana menüyü aç">
+          ${iconSvg('menu', 19)}
+        </button>
+      </div>
+    `;
+
+    this.stageOverlayEl.innerHTML = `
+      <div class="stage-top-row">
+        <div class="env-pill">
+          <span class="env-item"><span data-bind="weather-icon"></span> <span data-bind="clock-weather"></span></span>
+          <span class="env-sep"></span>
+          <span class="env-item" data-bind="market-wrap"><span data-bind="trend-icon"></span> <span data-bind="market-label"></span></span>
+        </div>
+
+        <div class="mission-pill" data-bind="mission-pill">
+          <div class="mission-top">
+            <span class="mission-icon">${iconSvg('target', 13)}</span>
+            <span class="mission-title" data-bind="mission-title"></span>
+          </div>
+          <button type="button" class="mission-claim-btn" data-action="claim-mission" data-bind="mission-claim" hidden></button>
+          <div class="mission-progress-row" data-bind="mission-prog-row">
+            <div class="mission-bar"><div class="mission-bar-fill" data-bind="mission-bar-fill" style="width:0%"></div></div>
+            <span class="mission-count" data-bind="mission-count"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-bottom-row">
+        <div class="event-banner" data-bind="event-banner" hidden>
+          <span class="event-icon" data-bind="event-icon"></span>
+          <div class="event-body">
+            <div class="event-head">
+              <strong data-bind="event-title"></strong>
+              <span data-bind="event-timer"></span>
+            </div>
+            <div class="event-sub" data-bind="event-sub"></div>
+            <div class="event-bar"><div class="event-bar-fill" data-bind="event-bar-fill" style="width:100%"></div></div>
+          </div>
+        </div>
+
+        <div class="combo-pill" data-bind="combo-pill" hidden>
+          ${iconSvg('bolt', 14)}
+          <span data-bind="combo-text"></span>
+        </div>
+      </div>
+    `;
+
+    this.tabBarEl.innerHTML = TABS.map(
+      (t) => `
+        <button type="button" class="tab-btn" data-tab="${t.id}" aria-pressed="false">
+          <span class="tab-badge" data-bind="badge-${t.id}" hidden></span>
+          ${iconSvg(t.icon, 20)}
+          <span>${t.label}</span>
+        </button>
+      `
+    ).join('');
+  }
+
+  private setupDialogHandlers(): void {
+    // Fallback click-outside light dismiss for browsers without closedBy support (Modern Web Guidance)
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent) => {
+        const r = this.confirmDialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      this.confirmDialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = outside(e);
+      });
+      this.confirmDialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && outside(e)) this.confirmDialog.close('cancel');
+      });
+    }
+
+    this.confirmDialog.addEventListener('close', () => {
+      const val = this.confirmDialog.returnValue;
+      this.confirmDialog.returnValue = '';
+      const fn = this.pendingConfirmAction;
+      this.pendingConfirmAction = null;
+      if (val === 'confirm' && fn) {
+        fn();
+      }
+    });
+  }
+
+  private openConfirmDialog(title: string, body: string, confirmLabel: string, danger: boolean, onConfirm: () => void): void {
+    this.confirmTitleEl.textContent = title;
+    this.confirmBodyEl.textContent = body;
+    this.confirmOkEl.textContent = confirmLabel;
+    this.confirmOkEl.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+    this.pendingConfirmAction = onConfirm;
+    this.confirmDialog.showModal();
+  }
+
+  private subscribeEvents(): void {
+    this.bus.on('state:changed', () => {
+      this.renderTopHud();
+      this.renderStageOverlay();
+      this.renderTabBar();
+      this.renderActiveTabIfNeeded(false);
+    });
+
+    this.bus.on('hud:tick', () => {
+      this.renderTopHud();
+      this.renderStageOverlay();
+      this.renderTabBar();
+      this.renderActiveTabIfNeeded(false);
+    });
+
+    this.bus.on('toast', ({ text, tone }) => {
+      this.showToast(text, tone ?? 'info');
+    });
+
+    this.bus.on('game:branchExpanded', () => {
+      this.renderAll(true);
+    });
+
+    this.bus.on('game:reset', () => {
+      this.renderAll(true);
+    });
+  }
+
+  private setupDelegatedListeners(): void {
+    // Top HUD button actions
+    this.topHudEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+      if (!btn || btn.disabled) return;
+      soundEngine.unlock();
+      const action = btn.dataset.action;
+      if (action === 'call-tanker') {
+        this.callbacks.onDispatchTanker(false);
+      } else if (action === 'toggle-sound') {
+        this.state.settings.soundEnabled = !this.state.settings.soundEnabled;
+        soundEngine.configure(this.state.settings.soundEnabled, this.state.settings.soundVolume);
+        if (this.state.settings.soundEnabled) soundEngine.playUiClick();
+        this.bus.emit('settings:changed');
+        this.renderTopHud();
+        if (this.state.activeTab === 'settings') this.renderActiveTab(true);
+      } else if (action === 'open-menu') {
+        soundEngine.playUiClick();
+        this.state.started = false;
+        this.renderStartOverlay();
+      }
+    });
+
+    // Stage Overlay actions (claim mission)
+    this.stageOverlayEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+      if (!btn) return;
+      soundEngine.unlock();
+      if (btn.dataset.action === 'claim-mission') {
+        const res = claimActiveMission(this.state);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          this.showToast(`Görev tamamlandı! +${formatTL(res.reward)}`, 'gold');
+          this.bus.emit('state:changed');
+        }
+      }
+    });
+
+    // Bottom Tab Bar navigation
+    this.tabBarEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tab]');
+      if (!btn) return;
+      soundEngine.unlock();
+      const tab = btn.dataset.tab as TabId;
+      if (tab && tab !== this.state.activeTab) {
+        soundEngine.playUiClick();
+        this.state.activeTab = tab;
+        this.tabContentEl.scrollTop = 0;
+        this.renderTabBar();
+        this.renderActiveTab(true);
+      }
+    });
+
+    // Tab Content button clicks
+    this.tabContentEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+      if (!btn || btn.disabled) return;
+      soundEngine.unlock();
+      const action = btn.dataset.action;
+
+      if (action === 'set-policy') {
+        const policy = btn.dataset.policy as PricingPolicy;
+        if (policy && policy !== this.state.pricingPolicy) {
+          setPricingPolicy(this.state, policy);
+          soundEngine.playUiClick();
+          this.bus.emit('policy:changed', policy);
+          this.bus.emit('state:changed');
+        }
+      } else if (action === 'call-tanker') {
+        this.callbacks.onDispatchTanker(false);
+      } else if (action === 'buy-station') {
+        const id = btn.dataset.id as StationUpgradeId;
+        const res = buyStationUpgrade(this.state, id);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          this.bus.emit('upgrade:bought', { category: 'station', id, level: res.level });
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+        }
+      } else if (action === 'buy-staff') {
+        const id = btn.dataset.id as StaffId;
+        const res = buyStaffUpgrade(this.state, id);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          this.bus.emit('upgrade:bought', { category: 'staff', id, level: res.level });
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+        }
+      } else if (action === 'buy-facility') {
+        const id = btn.dataset.id as FacilityId;
+        const res = buyFacilityUpgrade(this.state, id);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          this.bus.emit('upgrade:bought', { category: 'facility', id, level: res.level });
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+        }
+      } else if (action === 'claim-achievement') {
+        const id = btn.dataset.id ?? '';
+        const res = claimAchievement(this.state, id);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          this.showToast(`Başarım ödülü: ${res.title} (+${formatTL(res.reward)})`, 'gold');
+          this.bus.emit('state:changed');
+        }
+      } else if (action === 'expand-branch') {
+        const check = canExpandToNextBranch(this.state);
+        if (!check.canExpand || !check.nextBranch) return;
+        const next = check.nextBranch;
+        this.openConfirmDialog(
+          `${next.city} Şubesini Aç`,
+          `Yeni şubeye geçildiğinde kalıcı ${next.multiplier.toFixed(1)}x gelir çarpanı kazanırsın. Mevcut şube yükseltmeleri sıfırlanır; başarımlar, toplam istatistikler ve ayarlar korunur.`,
+          `${next.city} Şubesine Geç`,
+          false,
+          () => {
+            const exp = expandToNextBranch(this.state);
+            if (exp.ok) {
+              soundEngine.playEventStart();
+              this.showToast(`${next.city} Şubesi açıldı! Kalıcı ${next.multiplier.toFixed(1)}x gelir!`, 'gold');
+              this.bus.emit('game:branchExpanded', exp.newBranchIndex);
+              this.callbacks.onManualSave();
+            }
+          }
+        );
+      } else if (action === 'set-quality') {
+        this.state.settings.quality = btn.dataset.val as QualityPreset;
+        soundEngine.playUiClick();
+        this.bus.emit('settings:changed');
+        this.renderActiveTab(true);
+      } else if (action === 'set-timelock') {
+        this.state.settings.timeLock = btn.dataset.val as TimeLockMode;
+        soundEngine.playUiClick();
+        this.bus.emit('settings:changed');
+        this.renderActiveTab(true);
+      } else if (action === 'set-weather') {
+        this.state.settings.weatherMode = btn.dataset.val as WeatherMode;
+        soundEngine.playUiClick();
+        this.bus.emit('settings:changed');
+        this.renderActiveTab(true);
+      } else if (action === 'set-speed') {
+        this.state.settings.gameSpeed = Number(btn.dataset.val) === 1.5 ? (1.5 as GameSpeed) : (1 as GameSpeed);
+        soundEngine.playUiClick();
+        this.bus.emit('settings:changed');
+        this.renderActiveTab(true);
+      } else if (action === 'toggle-sound-setting') {
+        this.state.settings.soundEnabled = !this.state.settings.soundEnabled;
+        soundEngine.configure(this.state.settings.soundEnabled, this.state.settings.soundVolume);
+        if (this.state.settings.soundEnabled) soundEngine.playUiClick();
+        this.bus.emit('settings:changed');
+        this.renderTopHud();
+        this.renderActiveTab(true);
+      } else if (action === 'toggle-motion-setting') {
+        this.state.settings.reduceMotion = !this.state.settings.reduceMotion;
+        soundEngine.playUiClick();
+        this.bus.emit('settings:changed');
+        this.renderActiveTab(true);
+      } else if (action === 'save-station-name') {
+        const input = this.tabContentEl.querySelector<HTMLInputElement>('#settings-station-name');
+        const nextName = (input?.value ?? '').trim().slice(0, 24);
+        if (nextName.length >= 2) {
+          this.state.stationName = nextName;
+          soundEngine.playUpgradeBuy();
+          this.bus.emit('station:nameChanged', nextName);
+          this.showToast(`İstasyon tabelası "${nextName}" olarak güncellendi.`, 'success');
+          this.callbacks.onManualSave();
+          this.renderTopHud();
+        } else {
+          soundEngine.playError();
+          this.showToast('İstasyon adı en az 2 karakter olmalı.', 'warn');
+        }
+      } else if (action === 'manual-save') {
+        soundEngine.playUiClick();
+        this.callbacks.onManualSave();
+        this.showToast('Oyun ilerlemesi güvenle kaydedildi.', 'success');
+      } else if (action === 'reset-save') {
+        this.openConfirmDialog(
+          'Kaydı Sıfırla',
+          'Tüm şubeler, yükseltmeler, başarımlar ve istatistikler kalıcı olarak silinecek ve oyun baştan başlayacak. Emin misin?',
+          'Evet, Sıfırla',
+          true,
+          () => {
+            this.callbacks.onHardReset();
+          }
+        );
+      }
+    });
+
+    // Live range slider for audio volume
+    this.tabContentEl.addEventListener('input', (e) => {
+      const target = e.target as HTMLInputElement;
+      if (target.id === 'settings-volume-slider') {
+        const vol = Number(target.value) / 100;
+        this.state.settings.soundVolume = Math.max(0, Math.min(1, vol));
+        if (vol > 0 && !this.state.settings.soundEnabled) {
+          this.state.settings.soundEnabled = true;
+        }
+        soundEngine.configure(this.state.settings.soundEnabled, this.state.settings.soundVolume);
+        const label = this.tabContentEl.querySelector('#settings-volume-val');
+        if (label) label.textContent = `%${Math.round(vol * 100)}`;
+        this.renderTopHud();
+      }
+    });
+
+    // Start overlay submission
+    this.startOverlayEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      soundEngine.unlock();
+      soundEngine.playUpgradeBuy();
+      const input = this.startOverlayEl.querySelector<HTMLInputElement>('#start-station-name');
+      const typed = (input?.value ?? this.state.stationName).trim().slice(0, 24) || 'Yıldız Petrol';
+      this.callbacks.onStartGame(typed);
+      this.renderStartOverlay();
+      this.renderAll(true);
+    });
+  }
+
+  public renderAll(forceTab = false): void {
+    this.renderStartOverlay();
+    this.renderTopHud();
+    this.renderStageOverlay();
+    this.renderTabBar();
+    this.renderActiveTab(forceTab);
+  }
+
+  public renderStartOverlay(): void {
+    const visible = !this.state.started;
+    if (!visible) {
+      if (this.lastStartVisible) {
+        this.startOverlayEl.classList.add('is-hidden');
+        this.lastStartVisible = false;
+      }
+      return;
+    }
+
+    this.lastStartVisible = true;
+    this.startOverlayEl.classList.remove('is-hidden');
+
+    const branch = BRANCHES[Math.min(this.state.branchIndex, BRANCHES.length - 1)];
+    const hasProgress = this.state.hasExistingSave || this.state.stats.carsServed > 0 || this.state.stats.totalEarned > 0;
+    const unlockedFacs = Object.values(this.state.facilities).filter((lvl) => lvl > 0).length;
+
+    this.startOverlayEl.innerHTML = `
+      <div class="start-card">
+        <div class="start-brand">
+          <div class="start-emblem">${iconSvg('pump', 30)}</div>
+          <div>
+            <p class="start-kicker">2.5D AKARYAKIT YÖNETİM SİMÜLASYONU</p>
+            <h1 class="start-title">Petrol Ofisi Tycoon</h1>
+          </div>
+        </div>
+
+        ${
+          hasProgress
+            ? `
+          <div class="start-resume-box">
+            <div class="start-resume-head">
+              <span class="badge badge-gold">${escapeHtml(branch.city)} Şubesi • ${branch.multiplier.toFixed(1)}x</span>
+              <span class="start-resume-cash">${formatTL(this.state.cash)}</span>
+            </div>
+            <div class="start-resume-grid">
+              <div><span>Araç</span><strong>${this.state.stats.carsServed}</strong></div>
+              <div><span>Pompa</span><strong>${this.state.upgrades.pumps}/4</strong></div>
+              <div><span>Tesis</span><strong>${unlockedFacs}/5</strong></div>
+              <div><span>Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
+            </div>
+            ${
+              this.state.offlineEarnedPending > 0
+                ? `<div class="offline-pill">${iconSvg('sparkle', 16)} <span>Yokluğunda (${formatDuration(this.state.offlineAwaySec)}) <strong>+${formatTL(this.state.offlineEarnedPending)}</strong> kazanıldı!</span></div>`
+                : ''
+            }
+          </div>
+        `
+            : `
+          <p class="start-subtitle">
+            Tek bir pompa ile başla; market, köpüklü oto yıkama, EV hızlı şarj ve kafe kurarak Türkiye'den Avrupa'ya uzanan akaryakıt zincirini yönet.
+          </p>
+        `
+        }
+
+        <form class="start-form">
+          <label class="field-label" for="start-station-name">İstasyon Tabelası Adı</label>
+          <input
+            id="start-station-name"
+            class="text-input"
+            type="text"
+            maxlength="24"
+            autocomplete="off"
+            value="${escapeHtml(this.state.stationName)}"
+            placeholder="Örn. Yıldız Petrol"
+          />
+          <button type="submit" class="btn btn-primary btn-start">
+            ${iconSvg('play', 20)}
+            <span>${hasProgress ? 'İstasyonu Yönetmeye Devam Et' : 'İstasyonu Aç ve Başla'}</span>
+          </button>
+        </form>
+      </div>
+    `;
+  }
+
+  private renderTopHud(): void {
+    const branch = BRANCHES[Math.min(this.state.branchIndex, BRANCHES.length - 1)];
+    const maxFuel = getMaxFuelCapacity(this.state);
+    const fuelPct = Math.max(0, Math.min(100, (this.state.fuel / maxFuel) * 100));
+    const fuelTone = fuelPct < 22 ? 'danger' : fuelPct < 50 ? 'warn' : 'ok';
+    const quote = getTankerRefillQuote(this.state);
+    const market = FUEL_MARKET_TIERS[this.state.marketTier];
+    const passive = getPassiveIncomePerSec(this.state);
+
+    let tankerLabel = 'Tank Dolu';
+    let tankerDisabled = true;
+    let tankerClass = 'tanker-btn';
+    if (this.state.tankerActive) {
+      tankerLabel = this.state.tankerStage === 'refilling' ? 'Doluyor' : 'Yolda';
+      tankerDisabled = true;
+      tankerClass = 'tanker-btn is-active';
+    } else if (quote.affordableLiters > 0) {
+      tankerDisabled = false;
+      tankerLabel = quote.isEmergencyFree ? 'Acil Tanker' : `Tanker ${formatTL(quote.actualCost)}`;
+      if (fuelPct < 28 || this.state.marketTier === 'cheap' || this.state.activeEvent?.id === 'tanker_discount') {
+        tankerClass = 'tanker-btn is-highlight';
+      }
+    } else if (quote.missingLiters >= 15) {
+      tankerLabel = `Tanker ${formatTL(quote.fullCost)}`;
+      tankerDisabled = true;
+    }
+
+    const q = <T extends HTMLElement>(bind: string) => this.topHudEl.querySelector<T>(`[data-bind="${bind}"]`);
+    const nameEl = q('station-name');
+    if (nameEl) nameEl.textContent = this.state.stationName;
+    const branchEl = q('branch-badge');
+    if (branchEl) branchEl.textContent = `${branch.city} • ${branch.multiplier.toFixed(1)}x`;
+    const cashEl = q('cash');
+    if (cashEl) cashEl.textContent = formatTL(this.state.cash);
+    const rateEl = q('passive-rate');
+    if (rateEl) rateEl.textContent = formatRateTL(passive);
+    const fuelTxtEl = q('fuel-text');
+    if (fuelTxtEl) fuelTxtEl.textContent = `${formatLiters(this.state.fuel)} / ${maxFuel}`;
+    const marketDot = q('market-dot');
+    if (marketDot) {
+      marketDot.textContent = market.label;
+      marketDot.className = `market-dot market-${market.id}`;
+    }
+    const fuelFill = q('fuel-fill');
+    if (fuelFill) {
+      fuelFill.className = `fuel-bar-fill tone-${fuelTone}`;
+      fuelFill.style.width = `${fuelPct.toFixed(1)}%`;
+    }
+    const tankerBtn = q<HTMLButtonElement>('tanker-btn');
+    if (tankerBtn) {
+      tankerBtn.className = tankerClass;
+      tankerBtn.disabled = tankerDisabled;
+    }
+    const tankerLbl = q('tanker-label');
+    if (tankerLbl) tankerLbl.textContent = tankerLabel;
+
+    if (this.lastSoundIconState !== this.state.settings.soundEnabled) {
+      this.lastSoundIconState = this.state.settings.soundEnabled;
+      const soundBtn = q<HTMLButtonElement>('sound-btn');
+      if (soundBtn) {
+        soundBtn.innerHTML = iconSvg(this.state.settings.soundEnabled ? 'volumeOn' : 'volumeOff', 19);
+        soundBtn.setAttribute('aria-label', this.state.settings.soundEnabled ? 'Sesi kapat' : 'Sesi aç');
+      }
+    }
+  }
+
+  private renderStageOverlay(): void {
+    const isNight = this.state.dayTimeHours >= 19.5 || this.state.dayTimeHours < 6.0;
+    const isRain = this.state.activeWeather === 'rain';
+    const weatherIcon = isRain ? 'rain' : isNight ? 'moon' : 'sun';
+    const weatherLabel = isRain ? 'Yağmurlu' : isNight ? 'Gece' : 'Gündüz';
+    const market = FUEL_MARKET_TIERS[this.state.marketTier];
+    const trendIcon = market.trend === 'down' ? 'trendDown' : market.trend === 'up' ? 'trendUp' : 'trendFlat';
+
+    const q = <T extends HTMLElement>(bind: string) => this.stageOverlayEl.querySelector<T>(`[data-bind="${bind}"]`);
+
+    if (this.lastWeatherIconName !== weatherIcon) {
+      this.lastWeatherIconName = weatherIcon;
+      const el = q('weather-icon');
+      if (el) el.innerHTML = iconSvg(weatherIcon, 14);
+    }
+    const cwEl = q('clock-weather');
+    if (cwEl) cwEl.textContent = `${formatClock(this.state.dayTimeHours)} • ${weatherLabel}`;
+
+    const marketWrap = q('market-wrap');
+    if (marketWrap) marketWrap.className = `env-item market-text-${market.id}`;
+    if (this.lastTrendIconName !== trendIcon) {
+      this.lastTrendIconName = trendIcon;
+      const el = q('trend-icon');
+      if (el) el.innerHTML = iconSvg(trendIcon, 14);
+    }
+    const marketLbl = q('market-label');
+    if (marketLbl) marketLbl.textContent = `Borsa: ${market.label}`;
+
+    // Mission pill
+    const mission = getActiveMission(this.state);
+    const missionPill = q('mission-pill');
+    if (missionPill) {
+      if (!mission) {
+        missionPill.hidden = true;
+      } else {
+        missionPill.hidden = false;
+        missionPill.classList.toggle('is-ready', mission.completed);
+        const titleEl = q('mission-title');
+        if (titleEl) titleEl.textContent = mission.def.title;
+        const claimBtn = q<HTMLButtonElement>('mission-claim');
+        const progRow = q('mission-prog-row');
+        if (claimBtn && progRow) {
+          if (mission.completed) {
+            const reward = Math.round(mission.def.reward * BRANCHES[this.state.branchIndex].multiplier);
+            claimBtn.hidden = false;
+            claimBtn.textContent = `Ödül Al +${formatTL(reward)}`;
+            progRow.hidden = true;
+          } else {
+            claimBtn.hidden = true;
+            progRow.hidden = false;
+            const fill = q('mission-bar-fill');
+            if (fill) fill.style.width = `${(mission.ratio * 100).toFixed(0)}%`;
+            const count = q('mission-count');
+            if (count) count.textContent = `${mission.current}/${mission.def.target}`;
+          }
+        }
+      }
+    }
+
+    // Active dynamic event banner
+    const activeEv = this.state.activeEvent;
+    const evDef = activeEv ? DYNAMIC_EVENTS[activeEv.id] : null;
+    const evBanner = q('event-banner');
+    if (evBanner) {
+      if (evDef && activeEv) {
+        evBanner.hidden = false;
+        evBanner.style.setProperty('--ev-accent', evDef.accent);
+        if (this.lastEventIconName !== evDef.icon) {
+          this.lastEventIconName = evDef.icon;
+          const ic = q('event-icon');
+          if (ic) ic.innerHTML = iconSvg(evDef.icon, 16);
+        }
+        const t = q('event-title');
+        if (t) t.textContent = evDef.title;
+        const tm = q('event-timer');
+        if (tm) tm.textContent = `${Math.ceil(activeEv.remainingSec)}sn`;
+        const sub = q('event-sub');
+        if (sub) sub.textContent = evDef.subtitle;
+        const pct = Math.max(0, Math.min(100, (activeEv.remainingSec / activeEv.durationSec) * 100));
+        const bf = q('event-bar-fill');
+        if (bf) bf.style.width = `${pct.toFixed(1)}%`;
+      } else {
+        evBanner.hidden = true;
+      }
+    }
+
+    // Turbo Combo pill
+    const comboPill = q('combo-pill');
+    if (comboPill) {
+      if (this.state.comboCount >= 2) {
+        comboPill.hidden = false;
+        const ct = q('combo-text');
+        if (ct) ct.textContent = `TURBO KOMBO x${this.state.comboCount}`;
+      } else {
+        comboPill.hidden = true;
+      }
+    }
+  }
+
+  private renderTabBar(): void {
+    const unclaimedAch = getUnclaimedAchievementCount(this.state);
+    const branchReady = canExpandToNextBranch(this.state).canExpand;
+    const statsBadgeCount = unclaimedAch + (branchReady ? 1 : 0);
+
+    for (const t of TABS) {
+      const btn = this.tabBarEl.querySelector<HTMLButtonElement>(`button[data-tab="${t.id}"]`);
+      if (!btn) continue;
+      const active = this.state.activeTab === t.id;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+
+      const badge = btn.querySelector<HTMLElement>(`[data-bind="badge-${t.id}"]`);
+      if (badge) {
+        if (t.id === 'stats' && statsBadgeCount > 0) {
+          badge.hidden = false;
+          badge.textContent = String(statsBadgeCount);
+        } else {
+          badge.hidden = true;
+        }
+      }
+    }
+  }
+
+  private computeTabSignature(): string {
+    const s = this.state;
+    if (s.activeTab === 'station') {
+      const afford = STATION_UPGRADES.map((u) => {
+        const lvl = s.upgrades[u.id];
+        return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+      }).join('');
+      const q = getTankerRefillQuote(s);
+      return `st|${afford}|${s.pricingPolicy}|${s.marketTier}|${Math.floor(s.fuel / 25)}|${q.affordableLiters > 0 ? 1 : 0}|${s.tankerActive}|${s.activeEvent?.id ?? ''}|${Object.values(s.upgrades).join(',')}`;
+    }
+    if (s.activeTab === 'staff') {
+      const afford = STAFF_UPGRADES.map((u) => {
+        const lvl = s.staff[u.id];
+        return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+      }).join('');
+      return `sf|${afford}|${Object.values(s.staff).join(',')}`;
+    }
+    if (s.activeTab === 'facilities') {
+      const afford = FACILITY_UPGRADES.map((u) => {
+        const lvl = s.facilities[u.id];
+        return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+      }).join('');
+      return `fc|${afford}|${Object.values(s.facilities).join(',')}`;
+    }
+    if (s.activeTab === 'stats') {
+      return `stat|${s.stats.carsServed}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
+    }
+    return `set|${s.settings.soundEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.stationName}`;
+  }
+
+  private renderActiveTabIfNeeded(force: boolean): void {
+    // Avoid disrupting active text typing or range dragging in Settings tab
+    if (!force && this.state.activeTab === 'settings') {
+      const activeEl = document.activeElement;
+      if (activeEl && this.tabContentEl.contains(activeEl) && (activeEl.tagName === 'INPUT')) {
+        return;
+      }
+    }
+    const sig = this.computeTabSignature();
+    if (!force && sig === this.lastTabSignature) return;
+    this.lastTabSignature = sig;
+    this.renderActiveTab(false);
+  }
+
+  private renderActiveTab(forceResetSig: boolean): void {
+    if (forceResetSig) {
+      this.lastTabSignature = this.computeTabSignature();
+    }
+    switch (this.state.activeTab) {
+      case 'station':
+        this.tabContentEl.innerHTML = this.buildStationTab();
+        break;
+      case 'staff':
+        this.tabContentEl.innerHTML = this.buildStaffTab();
+        break;
+      case 'facilities':
+        this.tabContentEl.innerHTML = this.buildFacilitiesTab();
+        break;
+      case 'stats':
+        this.tabContentEl.innerHTML = this.buildStatsTab();
+        break;
+      case 'settings':
+        this.tabContentEl.innerHTML = this.buildSettingsTab();
+        break;
+    }
+  }
+
+  private buildStationTab(): string {
+    const market = FUEL_MARKET_TIERS[this.state.marketTier];
+    const quote = getTankerRefillQuote(this.state);
+    const maxFuel = getMaxFuelCapacity(this.state);
+    const isDiscount = this.state.activeEvent?.id === 'tanker_discount';
+
+    const policiesHtml = (['economic', 'balanced', 'premium'] as PricingPolicy[])
+      .map((pid) => {
+        const p = PRICING_POLICIES[pid];
+        const active = this.state.pricingPolicy === pid;
+        return `
+          <button type="button" class="policy-btn ${active ? 'is-active' : ''}" data-action="set-policy" data-policy="${pid}">
+            <span class="policy-name">${p.label}</span>
+            <span class="policy-price">${formatPriceDecimal(p.totemPrice)}</span>
+            <span class="policy-desc">${p.shortDesc}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    const cardsHtml = STATION_UPGRADES.map((def) => {
+      const lvl = this.state.upgrades[def.id];
+      const maxed = lvl >= def.maxLevel;
+      const cost = getUpgradeCost(def, lvl);
+      const canBuy = !maxed && this.state.cash >= cost;
+      return `
+        <article class="upgrade-card">
+          <div class="card-icon">${iconSvg(def.icon, 22)}</div>
+          <div class="card-info">
+            <div class="card-head">
+              <h3>${def.name}</h3>
+              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+            </div>
+            <p class="card-desc">${def.description}</p>
+            <div class="card-effect">${def.effectText(lvl)}</div>
+          </div>
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-station"
+            data-id="${def.id}"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${maxed ? `${iconSvg('check', 16)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+          </button>
+        </article>
+      `;
+    }).join('');
+
+    const tankerBtnText = this.state.tankerActive
+      ? 'Tanker Yolda...'
+      : quote.affordableLiters > 0
+        ? quote.isEmergencyFree
+          ? `Acil Dolum (+${quote.affordableLiters} L)`
+          : `Doldur (+${quote.affordableLiters} L • ${formatTL(quote.actualCost)})`
+        : quote.missingLiters < 15
+          ? 'Depo Dolu'
+          : `Yetersiz Bakiye (${formatTL(quote.fullCost)})`;
+
+    return `
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">Fiyat Politikası</h2>
+          <span class="section-hint">Yol tabelası anında güncellenir</span>
+        </div>
+        <div class="policy-grid">${policiesHtml}</div>
+      </div>
+
+      <div class="panel-section">
+        <div class="market-card">
+          <div class="market-card-left">
+            <div class="market-card-head">
+              <span class="market-badge market-${market.id}">${iconSvg(market.trend === 'down' ? 'trendDown' : market.trend === 'up' ? 'trendUp' : 'trendFlat', 14)} Borsa: ${market.label}${isDiscount ? ' (%50 İNDİRİM)' : ''}</span>
+              <span class="market-tank-text">${formatLiters(this.state.fuel)} / ${maxFuel} L</span>
+            </div>
+            <p class="market-desc">Ucuz dönemlerde tanker çağırarak kâr marjını büyüt. Yakıt bitmeden depoyu dolu tut.</p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-gold market-tanker-btn"
+            data-action="call-tanker"
+            ${this.state.tankerActive || quote.affordableLiters <= 0 ? 'disabled' : ''}
+          >
+            ${iconSvg('truck', 18)}
+            <span>${tankerBtnText}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">İstasyon Yükseltmeleri</h2>
+          <span class="section-hint">Dolum yapan araçlara dokunarak turbo hızlandır</span>
+        </div>
+        <div class="cards-grid">${cardsHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildStaffTab(): string {
+    const cardsHtml = STAFF_UPGRADES.map((def) => {
+      const lvl = this.state.staff[def.id];
+      const maxed = lvl >= def.maxLevel;
+      const cost = getUpgradeCost(def, lvl);
+      const canBuy = !maxed && this.state.cash >= cost;
+      return `
+        <article class="upgrade-card">
+          <div class="card-icon card-icon-gold">${iconSvg(def.icon, 22)}</div>
+          <div class="card-info">
+            <div class="card-head">
+              <h3>${def.name}</h3>
+              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+            </div>
+            <p class="card-desc">${def.description}</p>
+            <div class="card-effect">${def.effectText(lvl)}</div>
+          </div>
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-staff"
+            data-id="${def.id}"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${maxed ? `${iconSvg('check', 16)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+          </button>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">Personel & Pazarlama</h2>
+          <span class="section-hint">Pompacılar sahada araçlara koşar</span>
+        </div>
+        <div class="cards-grid">${cardsHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildFacilitiesTab(): string {
+    const cardsHtml = FACILITY_UPGRADES.map((def) => {
+      const lvl = this.state.facilities[def.id];
+      const maxed = lvl >= def.maxLevel;
+      const cost = getUpgradeCost(def, lvl);
+      const canBuy = !maxed && this.state.cash >= cost;
+      const isNew = lvl === 0;
+      return `
+        <article class="upgrade-card ${lvl > 0 ? 'is-built' : ''}">
+          <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 22)}</div>
+          <div class="card-info">
+            <div class="card-head">
+              <h3>${def.name}</h3>
+              <span class="level-tag">${isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`}</span>
+            </div>
+            <p class="card-desc">${def.description}</p>
+            <div class="card-effect">${def.effectText(lvl)}</div>
+          </div>
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-facility"
+            data-id="${def.id}"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${
+              maxed
+                ? `${iconSvg('check', 16)} <span>MAKS</span>`
+                : `<span>${isNew ? 'İnşa Et' : 'Yükselt'} • ${formatTL(cost)}</span>`
+            }
+          </button>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">Yan Tesisler & Kompleks</h2>
+          <span class="section-hint">Açılan her tesis sahnede anında inşa edilir</span>
+        </div>
+        <div class="cards-grid">${cardsHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildStatsTab(): string {
+    const branch = BRANCHES[Math.min(this.state.branchIndex, BRANCHES.length - 1)];
+    const exp = canExpandToNextBranch(this.state);
+    const branchStepsHtml = BRANCHES.map((b, idx) => {
+      const stateCls = idx < this.state.branchIndex ? 'done' : idx === this.state.branchIndex ? 'current' : 'locked';
+      return `<span class="branch-chip is-${stateCls}">${b.city} (${b.multiplier.toFixed(1)}x)</span>`;
+    }).join('');
+
+    const achHtml = ACHIEVEMENTS.map((a) => {
+      const claimed = this.state.claimedAchievements.includes(a.id);
+      const unlocked = a.check(this.state);
+      const reward = Math.round(a.reward * branch.multiplier);
+      return `
+        <div class="ach-card ${claimed ? 'is-claimed' : unlocked ? 'is-ready' : ''}">
+          <div class="ach-icon">${iconSvg(a.icon, 19)}</div>
+          <div class="ach-body">
+            <div class="ach-title">${a.title}</div>
+            <div class="ach-desc">${a.description}</div>
+          </div>
+          ${
+            claimed
+              ? `<span class="ach-done">${iconSvg('check', 16)} Alındı</span>`
+              : unlocked
+                ? `<button type="button" class="btn btn-gold ach-btn" data-action="claim-achievement" data-id="${a.id}">+${formatTL(reward)}</button>`
+                : `<span class="ach-locked">+${formatTL(reward)}</span>`
+          }
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="panel-section">
+        ${renderIncomeChartSvg(this.state.stats.incomeHistory)}
+      </div>
+
+      <div class="panel-section">
+        <h2 class="section-title">Genel İstatistikler</h2>
+        <div class="stats-grid">
+          <div class="stat-box"><span>Toplam Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
+          <div class="stat-box"><span>Hizmet Edilen Araç</span><strong>${this.state.stats.carsServed}</strong></div>
+          <div class="stat-box"><span>Satılan Yakıt</span><strong>${formatLiters(this.state.stats.litersSold)}</strong></div>
+          <div class="stat-box"><span>VIP Müşteri</span><strong>${this.state.stats.vipServed}</strong></div>
+          <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
+          <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
+          <div class="stat-box"><span>Tanker Sevki</span><strong>${this.state.stats.tankersCalled}</strong></div>
+          <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="prestige-card">
+          <div class="prestige-head">
+            <div>
+              <h2 class="section-title">${iconSvg('globe', 17)} Şube Genişletme (Prestij)</h2>
+              <p class="card-desc">Aktif Şube: <strong>${branch.city}</strong> (${branch.multiplier.toFixed(1)}x gelir çarpanı)</p>
+            </div>
+          </div>
+          <div class="branch-chain">${branchStepsHtml}</div>
+          ${
+            exp.nextBranch
+              ? `
+            <div class="prestige-progress">
+              <div class="prestige-bar-head">
+                <span>Sonraki Hedef: ${exp.nextBranch.city} (${exp.nextBranch.multiplier.toFixed(1)}x)</span>
+                <span>${formatTL(this.state.stats.totalEarned)} / ${formatTL(exp.nextBranch.unlockTotalEarned)}</span>
+              </div>
+              <div class="fuel-bar-track">
+                <div class="fuel-bar-fill tone-gold" style="width:${(exp.progressRatio * 100).toFixed(1)}%"></div>
+              </div>
+              <button
+                type="button"
+                class="btn ${exp.canExpand ? 'btn-primary' : 'btn-secondary'} prestige-btn"
+                data-action="expand-branch"
+                ${!exp.canExpand ? 'disabled' : ''}
+              >
+                ${iconSvg('crown', 18)}
+                <span>${exp.canExpand ? `${exp.nextBranch.city} Şubesini Aç (${exp.nextBranch.multiplier.toFixed(1)}x)` : `${exp.nextBranch.city} için Ciro Biriktir`}</span>
+              </button>
+            </div>
+          `
+              : `<div class="badge badge-gold">Tüm Şubeler Açıldı — Avrupa Lideri!</div>`
+          }
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('trophy', 17)} Başarımlar</h2>
+          <span class="section-hint">${this.state.claimedAchievements.length}/${ACHIEVEMENTS.length} tamamlandı</span>
+        </div>
+        <div class="ach-list">${achHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildSettingsTab(): string {
+    const st = this.state.settings;
+    const volPct = Math.round(st.soundVolume * 100);
+
+    const seg = <T extends string | number>(
+      action: string,
+      current: T,
+      options: { val: T; label: string }[]
+    ): string => `
+      <div class="seg-group">
+        ${options
+          .map(
+            (o) => `
+          <button type="button" class="seg-btn ${current === o.val ? 'is-active' : ''}" data-action="${action}" data-val="${o.val}">
+            ${o.label}
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+
+    return `
+      <div class="panel-section settings-list">
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>Ses Efektleri</h3>
+            <p>Yumuşak sentezlenmiş kasa, dolum ve tanker sesleri</p>
+          </div>
+          <button type="button" class="toggle-btn ${st.soundEnabled ? 'is-on' : ''}" data-action="toggle-sound-setting">
+            ${st.soundEnabled ? 'Açık' : 'Kapalı'}
+          </button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>Ses Seviyesi</h3>
+            <p id="settings-volume-val">%${volPct}</p>
+          </div>
+          <input
+            id="settings-volume-slider"
+            class="volume-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="${volPct}"
+            aria-label="Ses seviyesi"
+          />
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3>Görsel Kalite & Pil Optimizasyonu</h3>
+            <p>Tablet sıcaklığı ve pil ömrü için efekt yoğunluğu</p>
+          </div>
+          ${seg('set-quality', st.quality, [
+            { val: 'high', label: 'Yüksek' },
+            { val: 'balanced', label: 'Dengeli' },
+            { val: 'battery', label: 'Pil Tasarrufu' },
+          ])}
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3>Gündüz / Gece Döngüsü</h3>
+            <p>Otomatik 24 saat döngü veya sabit zaman kilidi</p>
+          </div>
+          ${seg('set-timelock', st.timeLock, [
+            { val: 'auto', label: 'Otomatik' },
+            { val: 'day', label: 'Gündüz' },
+            { val: 'night', label: 'Gece' },
+          ])}
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3>Hava Durumu</h3>
+            <p>Dinamik hava geçişi veya manuel yağmur/güneş seçimi</p>
+          </div>
+          ${seg('set-weather', st.weatherMode, [
+            { val: 'auto', label: 'Otomatik' },
+            { val: 'sunny', label: 'Güneşli' },
+            { val: 'rain', label: 'Yağmurlu' },
+          ])}
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3>Oyun Hızı</h3>
+            <p>Simülasyon ve trafik akış çarpanı</p>
+          </div>
+          ${seg('set-speed', st.gameSpeed, [
+            { val: 1, label: '1x Normal' },
+            { val: 1.5, label: '1.5x Hızlı' },
+          ])}
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>Sarsıntı & Hareketi Azalt</h3>
+            <p>Kamera sarsıntısı ve sıçrama efektlerini kapatır</p>
+          </div>
+          <button type="button" class="toggle-btn ${st.reduceMotion ? 'is-on' : ''}" data-action="toggle-motion-setting">
+            ${st.reduceMotion ? 'Açık' : 'Kapalı'}
+          </button>
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3>İstasyon Tabelası Adı</h3>
+            <p>Sahnedeki ana kanopi tabelası anında değişir</p>
+          </div>
+          <div class="rename-row">
+            <input
+              id="settings-station-name"
+              class="text-input"
+              type="text"
+              maxlength="24"
+              value="${escapeHtml(this.state.stationName)}"
+              aria-label="İstasyon adı"
+            />
+            <button type="button" class="btn btn-gold" data-action="save-station-name">Kaydet</button>
+          </div>
+        </div>
+
+        <div class="setting-actions">
+          <button type="button" class="btn btn-secondary" data-action="manual-save">
+            ${iconSvg('save', 17)}
+            <span>Şimdi Kaydet</span>
+          </button>
+          <button type="button" class="btn btn-danger" data-action="reset-save">
+            ${iconSvg('refresh', 17)}
+            <span>Kaydı Sıfırla</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  public showToast(text: string, tone: 'info' | 'success' | 'warn' | 'gold' = 'info'): void {
+    const el = document.createElement('div');
+    el.className = `toast toast-${tone}`;
+    const iconName = tone === 'gold' ? 'sparkle' : tone === 'warn' ? 'alert' : tone === 'success' ? 'check' : 'pump';
+    el.innerHTML = `${iconSvg(iconName, 16)}<span>${escapeHtml(text)}</span>`;
+    this.toastContainerEl.appendChild(el);
+    while (this.toastContainerEl.children.length > 3) {
+      this.toastContainerEl.firstElementChild?.remove();
+    }
+    window.setTimeout(() => {
+      el.classList.add('is-leaving');
+      window.setTimeout(() => el.remove(), 260);
+    }, 3100);
+  }
+}
