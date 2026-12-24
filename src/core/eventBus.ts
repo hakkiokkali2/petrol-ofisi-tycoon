@@ -33,6 +33,11 @@ export interface GameEvents {
   };
   'tanker:refillComplete': { target: FuelType | 'all'; liters: number };
   'scene:focusUpgrade': { tab: TabId; selector: string };
+  'scene:giftReveal': {
+    kind: 'facility' | 'pump' | 'parkingLot' | 'airWater';
+    id?: string;
+    pumpIndex?: number;
+  };
   'facility:serviceComplete': {
     facility: 'carWash' | 'tireService' | 'evCharger' | 'market' | 'highwayCafe';
     amount: number;

@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { FACILITY_TEX_H, FACILITY_TEX_W, generateFacilityTextures } from '../assets/facilityTextures';
 import {
+  AIR_WATER_TEX_H,
+  AIR_WATER_TEX_W,
   COMFORT_SIGN_TEX_H,
   COMFORT_SIGN_TEX_W,
   PUMP_HORIZ_TEX_H,
@@ -19,6 +21,7 @@ import { DYNAMIC_EVENTS, FUEL_TYPES, FUEL_TYPE_LIST, VEHICLE_SPECS } from '../co
 import {
   addCash,
   adjustStarRating,
+  getAirWaterFee,
   getBaseFillRatePerSec,
   getBreakdownIntervalMultiplier,
   getCarWashPayout,
@@ -90,6 +93,8 @@ const TIR_BAY_SCALE = 0.48;
 const TANK_PAD_DISPLAY_SCALE = 0.44;
 const TOTEM_DISPLAY_SCALE = 0.56;
 const COMFORT_SIGN_SCALE = 0.55;
+const AIR_WATER_SCALE = 0.58;
+const GIFT_BOX_SCALE = 0.82;
 
 const trOneDecimal = new Intl.NumberFormat('tr-TR', {
   minimumFractionDigits: 1,
@@ -340,6 +345,35 @@ interface OilSpillEntity {
   hitZone: Phaser.GameObjects.Zone;
 }
 
+interface GiftRevealPayload {
+  kind: 'facility' | 'pump' | 'parkingLot' | 'airWater';
+  id?: string;
+  pumpIndex?: number;
+}
+
+interface ActiveGiftBox {
+  key: string;
+  x: number;
+  y: number;
+  container: Phaser.GameObjects.Container;
+  boxSprite: Phaser.GameObjects.Image;
+  pillContainer: Phaser.GameObjects.Container;
+  bobTween?: Phaser.Tweens.Tween;
+  squeezeTween?: Phaser.Tweens.Tween;
+  opening: boolean;
+}
+
+interface ConfettiPiece {
+  rect: Phaser.GameObjects.Rectangle;
+  vx: number;
+  vy: number;
+  rotSpeed: number;
+  flutterPhase: number;
+  flutterSpeed: number;
+  life: number;
+  maxLife: number;
+}
+
 export class StationScene extends Phaser.Scene {
   private state!: RuntimeGameState;
   private bus!: EventBus;
@@ -402,6 +436,12 @@ export class StationScene extends Phaser.Scene {
   private totemNightOverlay!: Phaser.GameObjects.Image;
   private comfortSignSprite!: Phaser.GameObjects.Image;
   private comfortSignNightOverlay!: Phaser.GameObjects.Image;
+  private airWaterSprite?: Phaser.GameObjects.Image;
+  private airWaterNightOverlay?: Phaser.GameObjects.Image;
+  private airWaterUnlocked = false;
+  private airWaterServiceTimer = 12.5;
+  private activeGiftBoxes: ActiveGiftBox[] = [];
+  private confettiPieces: ConfettiPiece[] = [];
   private parkingOverlayGfx!: Phaser.GameObjects.Graphics;
   private parkingLockedPill!: Phaser.GameObjects.Container;
   private parkingHeaderBg!: Phaser.GameObjects.Rectangle;
@@ -599,8 +639,18 @@ export class StationScene extends Phaser.Scene {
       })
     );
 
+    const untypedBus = this.bus as unknown as {
+      on: (event: string, handler: (payload: GiftRevealPayload) => void) => () => void;
+    };
+    this.unsubscribers.push(
+      untypedBus.on('scene:giftReveal', (payload) => {
+        this.spawnGiftBoxReveal(payload);
+      })
+    );
+
     this.events.once('shutdown', () => {
       this.scale.off('resize', this.handleResize, this);
+      this.clearGiftBoxesAndConfetti();
       if (this.mediaMotionQuery && this.mediaMotionListener) {
         this.mediaMotionQuery.removeEventListener?.('change', this.mediaMotionListener);
       }
@@ -866,6 +916,10 @@ export class StationScene extends Phaser.Scene {
     }
     this.comfortSignSprite?.destroy();
     this.comfortSignNightOverlay?.destroy();
+    this.airWaterSprite?.destroy();
+    this.airWaterSprite = undefined;
+    this.airWaterNightOverlay?.destroy();
+    this.airWaterNightOverlay = undefined;
     this.ledBillboardText?.destroy();
     this.ledSignLevelText?.destroy();
 
@@ -874,6 +928,8 @@ export class StationScene extends Phaser.Scene {
     this.parkingHeaderBg?.destroy();
     this.parkingHeaderText?.destroy();
     this.valetMarkerGroup?.destroy();
+
+    this.clearGiftBoxesAndConfetti();
 
     for (const z of this.staticShortcutZones) z.destroy();
     this.staticShortcutZones = [];
@@ -1139,6 +1195,9 @@ export class StationScene extends Phaser.Scene {
       ctx.stroke();
       ctx.restore();
     };
+    for (const slot of L.facilityServiceSlots.market) {
+      drawApronBox(slot.x, slot.y, 40, 24);
+    }
     for (const slot of L.facilityServiceSlots.carWash) {
       drawApronBox(slot.x, slot.y, 40, 24);
     }
@@ -1147,6 +1206,9 @@ export class StationScene extends Phaser.Scene {
     }
     for (const slot of L.facilityServiceSlots.evSlots) {
       drawApronBox(slot.x, slot.y, 38, 24);
+    }
+    for (const slot of L.facilityServiceSlots.highwayCafe) {
+      drawApronBox(slot.x, slot.y, 40, 24);
     }
 
     // Upper facility plaza paving (spacious sunlit promenade behind sidewalk)
@@ -1395,18 +1457,6 @@ export class StationScene extends Phaser.Scene {
     drawArrow(ox + L.entryX, oy + midLaneY, -1, 'rgba(255, 255, 255, 0.32)', 0.72);
     drawArrow(ox + L.exitX, oy + midLaneY, 1, 'rgba(255, 255, 255, 0.32)', 0.72);
     drawArrowRight(ox + Math.round((L.entryX + L.exitX) * 0.5), oy + L.upperExitY, 'rgba(255, 255, 255, 0.34)', 0.72);
-
-    // Realistic white zebra crosswalk (yaya geçidi) connecting top facility sidewalk toward pump area
-    const crossCenterX = Math.round(L.canopyRect.x + L.canopyRect.w * 0.5);
-    const crossTopY = L.walkwayY + 11;
-    const crossBotY = Math.min(L.canopyRect.y - 10, L.upperExitY + 16);
-    const crossH = Math.max(18, crossBotY - crossTopY);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.66)';
-    for (let s = -2; s <= 2; s++) {
-      const sx = crossCenterX + s * 11 - 3;
-      rrect(ox + sx, oy + crossTopY, 6, crossH, 1.5);
-      ctx.fill();
-    }
 
     // Dual-lane highway harmonized with realistic daytime asphalt
     ctx.fillStyle = biome.asphaltMain;
@@ -2306,6 +2356,24 @@ export class StationScene extends Phaser.Scene {
       .setDepth(15)
       .setVisible(false);
 
+    // 4. Hava & Su İstasyonu (L.airWaterPos)
+    const airWaterUnlocked = (this.state.upgrades.airWater ?? 0) >= 1;
+    this.airWaterUnlocked = airWaterUnlocked;
+    this.airWaterSprite = this.add
+      .image(
+        L.airWaterPos.x,
+        L.airWaterPos.y,
+        airWaterUnlocked ? 'prop_air_water_day' : 'prop_air_water_locked'
+      )
+      .setScale(AIR_WATER_SCALE)
+      .setDepth(18);
+    this.airWaterNightOverlay = this.add
+      .image(L.airWaterPos.x, L.airWaterPos.y, 'prop_air_water_night')
+      .setScale(AIR_WATER_SCALE)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.45);
+
     // Direct stage shortcut zones (kept strictly below oil spills=33, bays=34, vehicles=35)
     this.staticShortcutZones.push(
       this.addFocusShortcutZone(
@@ -2343,11 +2411,21 @@ export class StationScene extends Phaser.Scene {
         10,
         'station',
         '[data-card-id="upgrade-parkingLot"]'
+      ),
+      this.addFocusShortcutZone(
+        L.airWaterPos.x,
+        L.airWaterPos.y,
+        Math.max(64, Math.round(AIR_WATER_TEX_W * AIR_WATER_SCALE)),
+        Math.max(54, Math.round(AIR_WATER_TEX_H * AIR_WATER_SCALE)),
+        19.5,
+        'facilities',
+        '[data-card-id="upgrade-airWater"]'
       )
     );
 
     this.updateTotemSign();
     this.updateLedBillboard();
+    this.updateAirWaterVisuals(false);
     this.updateParkingVisuals();
   }
 
@@ -2610,6 +2688,7 @@ export class StationScene extends Phaser.Scene {
     this.updateTotemSign();
     this.updateLedBillboard();
     this.updateParkingVisuals();
+    this.updateAirWaterVisuals(animateNew);
   }
 
   private updateTotemSign(): void {
@@ -2910,6 +2989,8 @@ export class StationScene extends Phaser.Scene {
     this.overdriveGfx?.setVisible(false);
     this.reflectionGfx?.clear();
     this.reflectionGfx?.setVisible(false);
+    this.airWaterServiceTimer = 11 + Math.random() * 4;
+    this.clearGiftBoxesAndConfetti();
     this.updateParkingVisuals();
   }
 
@@ -3758,8 +3839,10 @@ export class StationScene extends Phaser.Scene {
     this.updateAttendants(simDt);
     this.updateBreakdowns(simDt);
     this.updateOilSpills(simDt);
+    this.updateAirWaterService(simDt);
     this.updateDynamicOverlayArt(simDt, nightFactor, isRain);
     this.updateParticles(dt);
+    this.updateConfetti(dt);
     this.updateAtmosphereAndRain(dt, nightFactor, isRain);
     this.updateCameraShake(dt);
   }
@@ -5766,6 +5849,7 @@ export class StationScene extends Phaser.Scene {
     this.tankPadNightOverlay?.setAlpha(lampStrength * 0.82);
     this.totemNightOverlay?.setAlpha(lampStrength * 0.85);
     this.comfortSignNightOverlay?.setAlpha(lampStrength * 0.82);
+    this.airWaterNightOverlay?.setAlpha(this.airWaterUnlocked ? lampStrength * 0.84 : 0);
 
     for (const vis of this.facilities.values()) {
       vis.glow.setAlpha(vis.unlocked ? lampStrength * 0.24 : 0);
@@ -6031,6 +6115,329 @@ export class StationScene extends Phaser.Scene {
     cam.centerOn(baseCx + ox, baseCy + oy);
   }
 
+  private updateAirWaterVisuals(animateNew = false): void {
+    const unlocked = (this.state.upgrades.airWater ?? 0) >= 1;
+    const wasUnlocked = this.airWaterUnlocked;
+    this.airWaterUnlocked = unlocked;
+    if (this.airWaterSprite) {
+      this.airWaterSprite.setTexture(unlocked ? 'prop_air_water_day' : 'prop_air_water_locked');
+      if (animateNew && unlocked && !wasUnlocked) {
+        this.popObject(this.airWaterSprite, AIR_WATER_SCALE);
+      }
+    }
+    if (this.airWaterNightOverlay && !unlocked) {
+      this.airWaterNightOverlay.setAlpha(0);
+    }
+  }
+
+  private updateAirWaterService(simDt: number): void {
+    if (!this.state.started || !this.layout) return;
+    if ((this.state.upgrades.airWater ?? 0) < 1) return;
+
+    this.airWaterServiceTimer -= simDt;
+    if (this.airWaterServiceTimer > 0) return;
+    this.airWaterServiceTimer = 11 + Math.random() * 4;
+
+    const fee = getAirWaterFee(this.state);
+    if (fee > 0) {
+      addCash(this.state, fee);
+    }
+    this.state.starRating = Math.min(5, this.state.starRating + 0.015);
+
+    const pos = this.layout.airWaterPos;
+    this.spawnFloatingText(pos.x + 12, pos.y - 26, `+₺${fee} Hava & Su`, '#38bdf8');
+    this.burstParticles(pos.x + 6, pos.y - 8, 'p_foam', 4);
+    this.bus.emit('state:changed');
+  }
+
+  private clearGiftBoxesAndConfetti(): void {
+    for (const box of this.activeGiftBoxes) {
+      box.bobTween?.stop();
+      box.squeezeTween?.stop();
+      box.container.destroy();
+    }
+    this.activeGiftBoxes = [];
+
+    for (const c of this.confettiPieces) {
+      c.rect.destroy();
+    }
+    this.confettiPieces = [];
+  }
+
+  private resolveGiftRevealPosition(payload: GiftRevealPayload): Vec2 | null {
+    if (!this.layout) return null;
+    const L = this.layout;
+    if (payload.kind === 'facility') {
+      const plot = L.facilityPlots.find((p) => p.id === payload.id);
+      return plot ? { x: plot.x, y: plot.y } : null;
+    }
+    if (payload.kind === 'pump') {
+      const idx = payload.pumpIndex ?? -1;
+      const bay = L.pumpBays[idx];
+      return bay ? { x: bay.pumpX, y: bay.pumpY } : null;
+    }
+    if (payload.kind === 'parkingLot') {
+      return {
+        x: L.parkingAreaRect.x + L.parkingAreaRect.w * 0.5,
+        y: L.parkingAreaRect.y + L.parkingAreaRect.h * 0.5,
+      };
+    }
+    if (payload.kind === 'airWater') {
+      return { x: L.airWaterPos.x, y: L.airWaterPos.y };
+    }
+    return null;
+  }
+
+  private spawnGiftBoxReveal(payload: GiftRevealPayload): void {
+    const pos = this.resolveGiftRevealPosition(payload);
+    if (!pos) return;
+
+    const key = `${payload.kind}:${payload.id ?? payload.pumpIndex ?? ''}`;
+    if (this.activeGiftBoxes.some((b) => b.key === key && !b.opening)) {
+      return;
+    }
+
+    const boxSprite = this.add.image(0, 0, 'prop_gift_box').setScale(GIFT_BOX_SCALE);
+
+    const pillTxt = this.add
+      .text(0, 0, 'Dokun ve Aç!', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '11px',
+        fontStyle: '800',
+        color: '#f8fafc',
+        stroke: '#0f172a',
+        strokeThickness: 2.5,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5);
+    const pillW = Math.max(82, pillTxt.width + 16);
+    const pillH = 22;
+    const pillBg = this.add.graphics();
+    pillBg.fillStyle(0x0f172a, 0.94);
+    pillBg.fillRoundedRect(-pillW / 2, -pillH / 2, pillW, pillH, 10);
+    pillBg.lineStyle(1.4, 0xfbbf24, 0.9);
+    pillBg.strokeRoundedRect(-pillW / 2, -pillH / 2, pillW, pillH, 10);
+    const pillContainer = this.add.container(0, 42, [pillBg, pillTxt]);
+
+    const container = this.add.container(pos.x, pos.y, [boxSprite, pillContainer]).setDepth(38);
+    container.setSize(96, 96);
+    container.setInteractive({ useHandCursor: true });
+
+    const entry: ActiveGiftBox = {
+      key,
+      x: pos.x,
+      y: pos.y,
+      container,
+      boxSprite,
+      pillContainer,
+      opening: false,
+    };
+
+    if (!this.isReduceMotion()) {
+      entry.bobTween = this.tweens.add({
+        targets: boxSprite,
+        y: -7,
+        duration: 620,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+      entry.squeezeTween = this.tweens.add({
+        targets: boxSprite,
+        scaleX: GIFT_BOX_SCALE * 1.07,
+        scaleY: GIFT_BOX_SCALE * 0.93,
+        duration: 480,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
+
+    container.on(
+      'pointerdown',
+      (_pointer: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
+        event?.stopPropagation();
+        this.unwrapGiftBox(entry);
+      }
+    );
+
+    this.activeGiftBoxes.push(entry);
+  }
+
+  private unwrapGiftBox(entry: ActiveGiftBox): void {
+    if (entry.opening) return;
+    entry.opening = true;
+
+    entry.container.disableInteractive();
+    entry.bobTween?.stop();
+    entry.squeezeTween?.stop();
+    entry.pillContainer.destroy();
+
+    soundEngine.unlock();
+    soundEngine.playCampaignFanfare();
+    soundEngine.triggerHaptic([14, 28, 18]);
+
+    const { x, y } = entry;
+    const reduceMotion = this.isReduceMotion();
+
+    // 1. Crimson ribbon strips untying and curling outward
+    for (const dir of [-1, 1]) {
+      const ribbon = this.add
+        .rectangle(x + dir * 4, y - 8, 22, 6, 0xdc2626, 0.98)
+        .setStrokeStyle(1, 0xfbbf24, 0.9)
+        .setDepth(39);
+      this.tweens.add({
+        targets: ribbon,
+        x: x + dir * (48 + Math.random() * 14),
+        y: y - 34 - Math.random() * 12,
+        angle: dir * 210,
+        scaleX: 0.45,
+        alpha: 0,
+        duration: reduceMotion ? 160 : 380,
+        ease: 'Cubic.easeOut',
+        onComplete: () => ribbon.destroy(),
+      });
+    }
+
+    // 2. Pop-off lid visual
+    const lid = this.add
+      .rectangle(x, y - 16, 46, 12, 0xef4444, 0.98)
+      .setStrokeStyle(1.4, 0xfbbf24, 0.95)
+      .setDepth(39);
+    this.tweens.add({
+      targets: lid,
+      y: y - 62,
+      x: x + (Math.random() > 0.5 ? 14 : -14),
+      angle: Math.random() > 0.5 ? 24 : -24,
+      alpha: 0,
+      duration: reduceMotion ? 150 : 320,
+      ease: 'Cubic.easeOut',
+      onComplete: () => lid.destroy(),
+    });
+
+    // 3. Box pop-open scale 1.0 -> 1.28 -> 0 over ~320ms
+    this.tweens.add({
+      targets: entry.boxSprite,
+      scaleX: GIFT_BOX_SCALE * 1.28,
+      scaleY: GIFT_BOX_SCALE * 1.28,
+      y: -8,
+      duration: reduceMotion ? 90 : 140,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        if (!entry.container.active) return;
+        this.tweens.add({
+          targets: entry.boxSprite,
+          scaleX: 0,
+          scaleY: 0,
+          alpha: 0,
+          duration: reduceMotion ? 90 : 180,
+          ease: 'Cubic.easeIn',
+          onComplete: () => {
+            entry.container.destroy();
+            const idx = this.activeGiftBoxes.indexOf(entry);
+            if (idx >= 0) this.activeGiftBoxes.splice(idx, 1);
+          },
+        });
+      },
+    });
+
+    // 4. Staggered multi-color firework starbursts + 28 tumbling confetti strips
+    this.launchFireworkBurst(x - 16, y - 24);
+    this.time.delayedCall(140, () => {
+      if (!this.scene.isActive()) return;
+      this.launchFireworkBurst(x + 18, y - 30);
+    });
+    this.spawnConfettiBurst(x, y - 8, 28);
+
+    // 5. Crisp floating "YENİ AÇILDI!" banner
+    this.spawnFloatingText(x, y - 18, 'YENİ AÇILDI!', '#fde047', {
+      pill: true,
+      pillColor: 0xfbbf24,
+      fontSize: '13px',
+    });
+  }
+
+  private launchFireworkBurst(cx: number, cy: number): void {
+    const palette = [0xfbbf24, 0xef4444, 0x22c55e, 0x38bdf8, 0xa855f7];
+    const rays = this.isReduceMotion() ? 6 : 12;
+    const ring = this.add.circle(cx, cy, 4, 0xfef08a, 0.85).setDepth(39.4);
+    this.tweens.add({
+      targets: ring,
+      scale: 5.2,
+      alpha: 0,
+      duration: 360,
+      ease: 'Cubic.easeOut',
+      onComplete: () => ring.destroy(),
+    });
+
+    for (let i = 0; i < rays; i++) {
+      const angle = (Math.PI * 2 * i) / rays + (Math.random() - 0.5) * 0.22;
+      const dist = 30 + Math.random() * 24;
+      const color = palette[i % palette.length];
+      const spark = this.add.rectangle(cx, cy, 7, 2.6, color, 1).setDepth(39.5);
+      spark.setRotation(angle);
+      this.tweens.add({
+        targets: spark,
+        x: cx + Math.cos(angle) * dist,
+        y: cy + Math.sin(angle) * dist,
+        scaleX: 0.25,
+        alpha: 0,
+        duration: 420 + Math.random() * 140,
+        ease: 'Cubic.easeOut',
+        onComplete: () => spark.destroy(),
+      });
+    }
+  }
+
+  private spawnConfettiBurst(cx: number, cy: number, count: number): void {
+    const palette = [0xfbbf24, 0xef4444, 0x22c55e, 0x38bdf8, 0xa855f7];
+    const effective = this.isReduceMotion() ? Math.min(10, count) : count;
+    for (let i = 0; i < effective; i++) {
+      const color = palette[i % palette.length];
+      const w = 5 + Math.random() * 3.5;
+      const h = 3 + Math.random() * 2.2;
+      const rect = this.add
+        .rectangle(cx + (Math.random() - 0.5) * 14, cy + (Math.random() - 0.5) * 8, w, h, color, 1)
+        .setDepth(39.5);
+      const spread = -Math.PI * 0.88 + Math.random() * Math.PI * 0.76;
+      const speed = 75 + Math.random() * 105;
+      this.confettiPieces.push({
+        rect,
+        vx: Math.cos(spread) * speed,
+        vy: Math.sin(spread) * speed - 30,
+        rotSpeed: (Math.random() > 0.5 ? 1 : -1) * (4 + Math.random() * 7),
+        flutterPhase: Math.random() * Math.PI * 2,
+        flutterSpeed: 7 + Math.random() * 6,
+        life: 0,
+        maxLife: 0.95 + Math.random() * 0.3,
+      });
+    }
+  }
+
+  private updateConfetti(dt: number): void {
+    for (let i = this.confettiPieces.length - 1; i >= 0; i--) {
+      const c = this.confettiPieces[i];
+      c.life += dt;
+      if (c.life >= c.maxLife) {
+        c.rect.destroy();
+        this.confettiPieces.splice(i, 1);
+        continue;
+      }
+      c.vy += 265 * dt;
+      c.vx *= Math.max(0, 1 - 1.3 * dt);
+      c.rect.x += c.vx * dt;
+      c.rect.y += c.vy * dt;
+      c.rect.rotation += c.rotSpeed * dt;
+      c.flutterPhase += c.flutterSpeed * dt;
+      c.rect.setScale(1, 0.35 + 0.65 * Math.abs(Math.sin(c.flutterPhase)));
+      const fadeStart = 0.68;
+      const t = c.life / c.maxLife;
+      if (t > fadeStart) {
+        c.rect.setAlpha(Math.max(0, 1 - (t - fadeStart) / (1 - fadeStart)));
+      }
+    }
+  }
+
   /**
    * Read-only diagnostic summary for automated playtesting verification.
    */
@@ -6074,6 +6481,7 @@ export class StationScene extends Phaser.Scene {
       activeFuelingLanes: getTotalActiveFuelingLanes(this.state),
       occupiedParkingCount: this.getOccupiedParkingCount(),
       parkingCapacity: getParkingCapacity(this.state.upgrades.parkingLot ?? 0),
+      activeGiftBoxCount: this.activeGiftBoxes.length,
       pumpOrientation: 'horizontal-stacked' as const,
     };
   }

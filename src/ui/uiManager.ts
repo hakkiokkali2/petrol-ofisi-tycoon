@@ -33,8 +33,11 @@ import {
   claimActiveMission,
   expandStation,
   getActiveMission,
+  getAirWaterFee,
+  getAirWaterReputationBonus,
   getAvailableContracts,
   getBranchMultiplier,
+  getEffectiveStarRating,
   getFuelRetailPrice,
   getInstantRotationCost,
   getMaxFuelCapacity,
@@ -646,7 +649,9 @@ export class UIManager {
           this.tabContentEl.querySelector<HTMLElement>(selector) ??
           (selector.includes('parkingLot')
             ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="upgrade-parkingLot"]')
-            : null);
+            : selector.includes('airWater')
+              ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="upgrade-airWater"]')
+              : null);
         if (!target) return;
         if (this.focusPulseTimer !== null) {
           window.clearTimeout(this.focusPulseTimer);
@@ -997,12 +1002,23 @@ export class UIManager {
         }
       } else if (action === 'buy-station') {
         const id = btn.dataset.id as StationUpgradeId;
+        const prevLevel = this.state.upgrades[id] ?? 0;
         const res = buyStationUpgrade(this.state, id);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
           this.bus.emit('upgrade:bought', { category: 'station', id, level: res.level });
           this.bus.emit('state:changed');
+          if (id === 'pumps' && res.level > prevLevel) {
+            this.closeModal();
+            this.bus.emit('scene:giftReveal', { kind: 'pump', pumpIndex: res.level - 1 });
+          } else if (id === 'parkingLot' && prevLevel === 0 && res.level === 1) {
+            this.closeModal();
+            this.bus.emit('scene:giftReveal', { kind: 'parkingLot' });
+          } else if (id === 'airWater' && prevLevel === 0 && res.level === 1) {
+            this.closeModal();
+            this.bus.emit('scene:giftReveal', { kind: 'airWater' });
+          }
         } else {
           soundEngine.playError();
         }
@@ -1019,12 +1035,17 @@ export class UIManager {
         }
       } else if (action === 'buy-facility') {
         const id = btn.dataset.id as FacilityId;
+        const prevLevel = this.state.facilities[id] ?? 0;
         const res = buyFacilityUpgrade(this.state, id);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
           this.bus.emit('upgrade:bought', { category: 'facility', id, level: res.level });
           this.bus.emit('state:changed');
+          if (prevLevel === 0 && res.level === 1) {
+            this.closeModal();
+            this.bus.emit('scene:giftReveal', { kind: 'facility', id });
+          }
         } else {
           soundEngine.playError();
         }
@@ -1410,7 +1431,7 @@ export class UIManager {
 
     const hasProgress = this.state.hasExistingSave || this.state.stats.carsServed > 0 || this.state.stats.totalEarned > 0;
     const unlockedFacs = Object.values(this.state.facilities).filter((lvl) => lvl > 0).length;
-    const starFormatted = (Number.isFinite(this.state.starRating) ? this.state.starRating : 3.5)
+    const starFormatted = getEffectiveStarRating(this.state)
       .toFixed(1)
       .replace('.', ',');
     const marketShareRounded = Math.round(this.state.competitor.marketShare);
@@ -1551,7 +1572,7 @@ export class UIManager {
       sharePillEl.setAttribute('aria-label', label);
     }
 
-    const starVal = Number.isFinite(this.state.starRating) ? this.state.starRating : 3.5;
+    const starVal = getEffectiveStarRating(this.state);
     const starFormatted = starVal.toFixed(1).replace('.', ',');
     const starTextEl = q('star-rating');
     if (starTextEl) starTextEl.textContent = starFormatted;
@@ -1559,7 +1580,11 @@ export class UIManager {
     if (starPillEl) {
       const tone = starVal >= 4.0 ? 'is-gold' : starVal >= 3.0 ? 'is-neutral' : 'is-low';
       starPillEl.className = `hud-star-pill ${tone}`;
-      const label = `İstasyon yıldız puanı ${starFormatted}`;
+      const airWaterBonus = getAirWaterReputationBonus(this.state);
+      const label =
+        airWaterBonus > 0
+          ? `İstasyon yıldız puanı ${starFormatted} (Hava & Su +${airWaterBonus.toFixed(2).replace('.', ',')})`
+          : `İstasyon yıldız puanı ${starFormatted}`;
       starPillEl.title = label;
       starPillEl.setAttribute('aria-label', label);
     }
@@ -1996,7 +2021,7 @@ export class UIManager {
         ? `${c.id}:${Math.floor(c.progress)}:${Math.floor(c.remainingSec / 5)}`
         : 'none';
       const buffActive = s.contractBuffSec > 0 ? '1' : '0';
-      const starTenths = Math.round(s.starRating * 10);
+      const starTenths = Math.round(getEffectiveStarRating(s) * 10);
       const comp = s.competitor;
       const campAff = CAMPAIGN_LIST.map((cp) => (s.cash >= cp.cost ? '1' : '0')).join('');
       const campSig = comp.activeCampaign ? comp.activeCampaign.id : 'none';
@@ -2045,10 +2070,19 @@ export class UIManager {
           : s.cash >= getUpgradeCost(parkingDef, parkingLvl)
             ? '1'
             : '0';
-      return `fc|${afford}|pk:${parkingLvl}:${parkingAff}|${Object.values(s.facilities).join(',')}`;
+      const airWaterDef = STATION_UPGRADES.find((u) => u.id === 'airWater');
+      const airWaterLvl = s.upgrades.airWater ?? 0;
+      const airWaterAff = !airWaterDef
+        ? 'X'
+        : airWaterLvl >= airWaterDef.maxLevel
+          ? 'M'
+          : s.cash >= getUpgradeCost(airWaterDef, airWaterLvl)
+            ? '1'
+            : '0';
+      return `fc|${afford}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
-      const starTenths = Math.round(s.starRating * 10);
+      const starTenths = Math.round(getEffectiveStarRating(s) * 10);
       const shareInt = Math.round(s.competitor.marketShare);
       return `stat|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}`;
     }
@@ -2475,6 +2509,9 @@ export class UIManager {
     const stationCardsHtml = STATION_UPGRADES.map((def) => {
       if (def.id === 'parkingLot') {
         return this.buildParkingLotCard('station');
+      }
+      if (def.id === 'airWater') {
+        return this.buildAirWaterCard('station');
       }
       const lvl = this.state.upgrades[def.id];
       const effectiveMax = def.id === 'pumps' ? Math.min(def.maxLevel, maxPumpsAllowed) : def.maxLevel;
@@ -3011,6 +3048,83 @@ export class UIManager {
     `;
   }
 
+  private buildAirWaterCard(variant: 'station' | 'facility'): string {
+    const def = STATION_UPGRADES.find((u) => u.id === 'airWater');
+    if (!def) return '';
+    const lvl = Math.max(0, Math.min(def.maxLevel, Math.floor(this.state.upgrades.airWater ?? 0)));
+    const maxed = lvl >= def.maxLevel;
+    const cost = getUpgradeCost(def, lvl);
+    const canBuy = !maxed && this.state.cash >= cost;
+    const isNew = lvl === 0;
+
+    const curFee = getAirWaterFee(this.state);
+    const curBonus = getAirWaterReputationBonus(this.state);
+    const nextFee = maxed ? curFee : 5 * (lvl + 1);
+    const nextBonus = maxed ? curBonus : Math.round(0.18 * (lvl + 1) * 100) / 100;
+
+    const feeChip = isNew
+      ? 'Sembolik Ücret: ₺5–₺15'
+      : maxed
+        ? `Ücret: ₺${curFee} (Maks)`
+        : `Ücret: ₺${curFee} → ₺${nextFee}`;
+
+    const repChip = isNew
+      ? 'Memnuniyet: +0,18–+0,54 Yıldız'
+      : maxed
+        ? `Memnuniyet: +${curBonus.toFixed(2).replace('.', ',')} Yıldız`
+        : `Memnuniyet: +${curBonus.toFixed(2).replace('.', ',')} → +${nextBonus.toFixed(2).replace('.', ',')} Yıldız`;
+
+    const iconClass = variant === 'facility' ? 'card-icon card-icon-cyan' : 'card-icon';
+    const levelLabel = variant === 'facility' && isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`;
+
+    const btnHtml =
+      variant === 'facility'
+        ? `
+          <button
+            type="button"
+            class="buy-btn buy-btn-stacked ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-station"
+            data-id="airWater"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${
+              maxed
+                ? `${iconSvg('check', 16)} <span>MAKS</span>`
+                : `<span class="buy-btn-label">${isNew ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+            }
+          </button>
+        `
+        : `
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-station"
+            data-id="airWater"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${maxed ? `${iconSvg('check', 15)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+          </button>
+        `;
+
+    return `
+      <article class="upgrade-card parking-upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="upgrade-airWater">
+        <div class="${iconClass}">${iconSvg(def.icon, variant === 'facility' ? 22 : 20)}</div>
+        <div class="card-info">
+          <div class="card-head">
+            <h3>${def.name}</h3>
+            <span class="level-tag">${levelLabel}</span>
+          </div>
+          <p class="card-desc">${def.description}</p>
+          <div class="parking-live-stats">
+            <span class="parking-stat-pill">${feeChip}</span>
+            <span class="parking-stat-pill is-bonus">${repChip}</span>
+          </div>
+        </div>
+        ${btnHtml}
+      </article>
+    `;
+  }
+
   private buildFacilitiesTab(): string {
     const cardsHtml = FACILITY_UPGRADES.map((def) => {
       const lvl = this.state.facilities[def.id];
@@ -3047,6 +3161,7 @@ export class UIManager {
     }).join('');
 
     const parkingCardHtml = this.buildParkingLotCard('facility');
+    const airWaterCardHtml = this.buildAirWaterCard('facility');
 
     return `
       <div class="panel-section">
@@ -3054,7 +3169,7 @@ export class UIManager {
           <h2 class="section-title">Yan Tesisler & Kompleks</h2>
           <span class="section-hint">Açılan her tesis sahnede anında inşa edilir</span>
         </div>
-        <div class="cards-grid">${cardsHtml}${parkingCardHtml}</div>
+        <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
       </div>
     `;
   }
@@ -3111,7 +3226,7 @@ export class UIManager {
           <div class="stat-box"><span>Temizlenen Leke</span><strong>${this.state.stats.spillsCleaned}</strong></div>
           <div class="stat-box"><span>Tamamlanan Kontrat</span><strong>${this.state.stats.contractsCompleted}</strong></div>
           <div class="stat-box"><span>Alınan Karar</span><strong>${this.state.stats.decisionsMade}</strong></div>
-          <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${this.state.starRating.toFixed(1).replace('.', ',')}</strong></div>
+          <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${getEffectiveStarRating(this.state).toFixed(1).replace('.', ',')}</strong></div>
           <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
         </div>
       </div>
