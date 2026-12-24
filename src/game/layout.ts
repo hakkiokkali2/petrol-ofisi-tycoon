@@ -62,6 +62,7 @@ export interface StationLayout {
   highwayWestY: number;
   highwayBottomY: number;
   entryX: number;
+  parkingApproachX: number;
   exitX: number;
   lowerRoadY: number;
   upperExitY: number;
@@ -118,6 +119,7 @@ interface TierGeometrySpec {
   tankHatchX: number;
   tankerLaneX: number;
   entryX: number;
+  parkingApproachX: number;
   exitX: number;
   totemPos: Vec2;
   ledSignPos: Vec2;
@@ -148,8 +150,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     plotH: 76,
     plotGap: 24,
     walkwayY: 140,
-    serviceApronY: 144,
-    upperExitY: 192,
+    serviceApronY: 165,
+    upperExitY: 203,
     canopyRect: { x: 246, y: 234, w: 368, h: 342 },
     pumpCount: 4,
     pumpX: 430,
@@ -171,7 +173,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankHatchX: 36,
     tankerLaneX: 78,
     entryX: 166,
-    exitX: 706,
+    parkingApproachX: 678,
+    exitX: 716,
     totemPos: { x: 84, y: 552 },
     ledSignPos: { x: 786, y: 576 },
     carWashOffsets: [0],
@@ -207,8 +210,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     plotH: 78,
     plotGap: 40,
     walkwayY: 142,
-    serviceApronY: 146,
-    upperExitY: 194,
+    serviceApronY: 167,
+    upperExitY: 205,
     canopyRect: { x: 270, y: 236, w: 440, h: 434 },
     pumpCount: 5,
     pumpX: 490,
@@ -230,7 +233,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankHatchX: 38,
     tankerLaneX: 82,
     entryX: 184,
-    exitX: 800,
+    parkingApproachX: 772,
+    exitX: 810,
     totemPos: { x: 92, y: 644 },
     ledSignPos: { x: 892, y: 668 },
     carWashOffsets: [0],
@@ -266,8 +270,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     plotH: 80,
     plotGap: 62,
     walkwayY: 144,
-    serviceApronY: 148,
-    upperExitY: 196,
+    serviceApronY: 169,
+    upperExitY: 207,
     canopyRect: { x: 290, y: 238, w: 500, h: 526 },
     pumpCount: 6,
     pumpX: 540,
@@ -295,7 +299,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankHatchX: 40,
     tankerLaneX: 86,
     entryX: 196,
-    exitX: 890,
+    parkingApproachX: 862,
+    exitX: 902,
     totemPos: { x: 98, y: 786 },
     ledSignPos: { x: 996, y: 810 },
     carWashOffsets: [-26, 26],
@@ -331,8 +336,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     plotH: 84,
     plotGap: 80,
     walkwayY: 148,
-    serviceApronY: 152,
-    upperExitY: 200,
+    serviceApronY: 173,
+    upperExitY: 211,
     canopyRect: { x: 310, y: 242, w: 540, h: 536 },
     pumpCount: 6,
     pumpX: 580,
@@ -360,7 +365,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankHatchX: 44,
     tankerLaneX: 92,
     entryX: 208,
-    exitX: 960,
+    parkingApproachX: 934,
+    exitX: 974,
     totemPos: { x: 104, y: 814 },
     ledSignPos: { x: 1084, y: 838 },
     carWashOffsets: [-28, 28],
@@ -501,6 +507,7 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     highwayWestY: spec.highwayWestY,
     highwayBottomY: spec.highwayBottomY,
     entryX: spec.entryX,
+    parkingApproachX: spec.parkingApproachX,
     exitX: spec.exitX,
     lowerRoadY: spec.lowerRoadY,
     upperExitY: spec.upperExitY,
@@ -566,6 +573,7 @@ export const LOWER_ROAD_Y = DEFAULT_LAYOUT.lowerRoadY;
 export const UPPER_EXIT_Y = DEFAULT_LAYOUT.upperExitY;
 export const SERVICE_APRON_Y = DEFAULT_LAYOUT.serviceApronY;
 export const WALKWAY_Y = DEFAULT_LAYOUT.walkwayY;
+export const PARKING_APPROACH_X = DEFAULT_LAYOUT.parkingApproachX;
 export const EXIT_X = DEFAULT_LAYOUT.exitX;
 
 export const TANKER_LANE_X = DEFAULT_LAYOUT.tankerLaneX;
@@ -861,14 +869,29 @@ export function getParkingEntryPathForLayout(layout: StationLayout, slotIndex = 
   return buildSmoothPath(
     [
       { x: -70, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.upperExitY },
-      { x: layout.exitX, y: layout.upperExitY },
-      { x: layout.exitX, y: slot.y },
+      { x: layout.parkingApproachX, y: layout.highwayEastY },
+      { x: layout.parkingApproachX, y: slot.y },
       { x: slot.x, y: slot.y },
     ],
     18
   );
+}
+
+export function getParkingFromPointPathForLayout(
+  layout: StationLayout,
+  startPos: Vec2,
+  slotIndex = 0
+): SampledPath {
+  const slot = layout.parkingSlots[clampIndex(slotIndex, layout.parkingSlots.length)];
+  const pts: Vec2[] = [{ x: startPos.x, y: startPos.y }];
+  if (Math.abs(startPos.x - layout.parkingApproachX) > 2) {
+    pts.push({ x: layout.parkingApproachX, y: startPos.y });
+  }
+  if (Math.abs(startPos.y - slot.y) > 2) {
+    pts.push({ x: layout.parkingApproachX, y: slot.y });
+  }
+  pts.push({ x: slot.x, y: slot.y });
+  return buildSmoothPath(pts, 18);
 }
 
 export function getParkingExitPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {

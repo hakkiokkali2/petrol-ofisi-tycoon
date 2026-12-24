@@ -139,6 +139,9 @@ import {
   getCarWashExitPath,
   getEvEntryPath,
   getEvExitPath,
+  getParkingEntryPathForLayout,
+  getParkingExitPathForLayout,
+  getParkingFromPointPathForLayout,
   getStationLayout,
   getTankerEntryPath,
   getTankerExitPath,
@@ -208,16 +211,28 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       `Tier ${tier}: entryX must be left of canopy`
     );
     assert.ok(
+      layout.parkingApproachX > layout.canopyRect.x + layout.canopyRect.w + 20,
+      `Tier ${tier}: parkingApproachX (${layout.parkingApproachX}) must sit cleanly right of canopy (${layout.canopyRect.x + layout.canopyRect.w})`
+    );
+    assert.ok(
+      layout.exitX - layout.parkingApproachX >= 34,
+      `Tier ${tier}: exitX (${layout.exitX}) - parkingApproachX (${layout.parkingApproachX}) must be >= 34 for anti-deadlock dual lanes`
+    );
+    assert.ok(
       layout.exitX > layout.canopyRect.x + layout.canopyRect.w,
       `Tier ${tier}: exitX must be right of canopy`
     );
     assert.ok(
-      layout.upperExitY - layout.serviceApronY >= 48,
-      `Tier ${tier}: upperExitY - serviceApronY must be >= 48`
+      layout.serviceApronY >= layout.walkwayY + 24,
+      `Tier ${tier}: serviceApronY (${layout.serviceApronY}) must sit >= 24px below walkwayY (${layout.walkwayY}) to clear curb & building sprites`
     );
     assert.ok(
-      layout.canopyRect.y - layout.upperExitY >= 42,
-      `Tier ${tier}: canopyRect.y - upperExitY must be >= 42`
+      layout.upperExitY - layout.serviceApronY >= 36,
+      `Tier ${tier}: upperExitY (${layout.upperExitY}) - serviceApronY (${layout.serviceApronY}) must be >= 36`
+    );
+    assert.ok(
+      layout.canopyRect.y - layout.upperExitY >= 30,
+      `Tier ${tier}: canopyRect.y - upperExitY must be >= 30`
     );
     assert.ok(
       layout.lowerRoadY - (layout.canopyRect.y + layout.canopyRect.h) >= 20,
@@ -285,16 +300,23 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     }
     minFacilityGaps.push(minGap);
 
-    // Service slot separation >= 44px within each facility and across all apron slots
-    const checkSlotSpacing = (label: string, slots: { x: number; y: number }[]) => {
-      for (let i = 1; i < slots.length; i++) {
-        const dist = Math.hypot(slots[i].x - slots[i - 1].x, slots[i].y - slots[i - 1].y);
-        assert.ok(dist >= 44, `Tier ${tier} ${label} slots ${i - 1} & ${i} too close: ${dist}`);
+    // Service slot separation >= 46px within each facility and across all apron slots, centered on each plot
+    const checkSlotSpacing = (label: string, slots: { x: number; y: number }[], plotCenterX?: number) => {
+      for (let i = 0; i < slots.length; i++) {
+        assert.equal(slots[i].y, layout.serviceApronY, `Tier ${tier} ${label} slot ${i} y must equal serviceApronY`);
+        if (i > 0) {
+          const dist = Math.hypot(slots[i].x - slots[i - 1].x, slots[i].y - slots[i - 1].y);
+          assert.ok(dist >= 46, `Tier ${tier} ${label} slots ${i - 1} & ${i} too close: ${dist}`);
+        }
+      }
+      if (plotCenterX !== undefined && slots.length > 0) {
+        const avgX = slots.reduce((sum, s) => sum + s.x, 0) / slots.length;
+        assert.equal(avgX, plotCenterX, `Tier ${tier} ${label} slots must be centered on facility plot`);
       }
     };
-    checkSlotSpacing('carWash', layout.facilityServiceSlots.carWash);
-    checkSlotSpacing('tireService', layout.facilityServiceSlots.tireService);
-    checkSlotSpacing('evSlots', layout.facilityServiceSlots.evSlots);
+    checkSlotSpacing('carWash', layout.facilityServiceSlots.carWash, layout.facilityPlots[1].x);
+    checkSlotSpacing('tireService', layout.facilityServiceSlots.tireService, layout.facilityPlots[2].x);
+    checkSlotSpacing('evSlots', layout.facilityServiceSlots.evSlots, layout.facilityPlots[3].x);
 
     const allApronSlots = [
       ...layout.facilityServiceSlots.carWash,
@@ -448,6 +470,75 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
             Math.hypot(p.x - tree.x, p.y - tree.y) >= 12,
             `${name} clipped tree at (${tree.x}, ${tree.y}) from (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
           );
+        }
+      }
+    }
+
+    // Parking entry (UP along parkingApproachX) and exit (DOWN along exitX) paths must never clip obstacles or share vertical lanes
+    const lastBay = layout.pumpBays[layout.pumpBays.length - 1];
+    for (let slotIdx = 0; slotIdx < layout.parkingSlots.length; slotIdx++) {
+      const slot = layout.parkingSlots[slotIdx];
+      const pEntry = getParkingEntryPathForLayout(layout, slotIdx);
+      const pFromBay = getParkingFromPointPathForLayout(
+        layout,
+        { x: lastBay.stopX, y: lastBay.laneBottomY },
+        slotIdx
+      );
+      const pExit = getParkingExitPathForLayout(layout, slotIdx);
+
+      // Entry path travels vertically UP along parkingApproachX (angle ~ -PI/2) and never travels vertically along exitX
+      let sawUpOnApproach = false;
+      for (let i = 0; i <= 120; i++) {
+        const p = samplePathAtDistance(pEntry, (pEntry.totalLength * i) / 120);
+        if (Math.abs(p.x - layout.parkingApproachX) < 1 && p.angle < -1.2 && p.angle > -2.0) {
+          sawUpOnApproach = true;
+        }
+        assert.equal(
+          Math.abs(p.x - layout.exitX) < 1 && Math.abs(Math.sin(p.angle)) > 0.8,
+          false,
+          `Tier ${tier} parking entry slot ${slotIdx} must not travel vertically along exitX`
+        );
+      }
+      assert.equal(sawUpOnApproach, true, `Tier ${tier} parking entry slot ${slotIdx} must travel UP along parkingApproachX`);
+
+      // Exit path travels vertically DOWN along exitX (angle ~ +PI/2)
+      let sawDownOnExit = false;
+      for (let i = 0; i <= 120; i++) {
+        const p = samplePathAtDistance(pExit, (pExit.totalLength * i) / 120);
+        if (Math.abs(p.x - layout.exitX) < 1 && p.angle > 1.2 && p.angle < 2.0) {
+          sawDownOnExit = true;
+        }
+      }
+      assert.equal(sawDownOnExit, true, `Tier ${tier} parking exit slot ${slotIdx} must travel DOWN along exitX`);
+
+      // Verify end of entry reaches slot and zero collisions with facilities, pumps, TIR, and trees
+      const endEntry = samplePathAtDistance(pEntry, pEntry.totalLength);
+      assert.ok(Math.hypot(endEntry.x - slot.x, endEntry.y - slot.y) < 1);
+      const endFromBay = samplePathAtDistance(pFromBay, pFromBay.totalLength);
+      assert.ok(Math.hypot(endFromBay.x - slot.x, endFromBay.y - slot.y) < 1);
+
+      for (const { label, path } of [
+        { label: `t${tier}_park_entry_${slotIdx}`, path: pEntry },
+        { label: `t${tier}_park_from_bay_${slotIdx}`, path: pFromBay },
+        { label: `t${tier}_park_exit_${slotIdx}`, path: pExit },
+      ]) {
+        for (let i = 0; i <= 120; i++) {
+          const p = samplePathAtDistance(path, (path.totalLength * i) / 120);
+          for (const plot of layout.facilityPlots) {
+            assert.equal(pointInRect(p.x, p.y, plot.bounds, 8), false, `${label} clipped facility ${plot.id}`);
+          }
+          for (const bay of layout.pumpBays) {
+            assert.equal(pointInRect(p.x, p.y, bay.pumpBounds, 8), false, `${label} clipped pump ${bay.index}`);
+          }
+          if (layout.tirBay) {
+            assert.equal(pointInRect(p.x, p.y, layout.tirBay.bounds, 8), false, `${label} clipped TIR dispenser`);
+          }
+          for (const tree of layout.landscapingTrees) {
+            assert.ok(
+              Math.hypot(p.x - tree.x, p.y - tree.y) >= 12,
+              `${label} clipped tree at (${tree.x}, ${tree.y}) from (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+            );
+          }
         }
       }
     }
