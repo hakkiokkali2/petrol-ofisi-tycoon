@@ -413,7 +413,9 @@ export class StationScene extends Phaser.Scene {
   private isDraggingCamera = false;
   private lastDragScreenX = 0;
   private lastDragScreenY = 0;
-  private lastPinchDist = 0;
+  private pinchActive = false;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
 
   // Overlap telemetry for QA verification
   private lastOverlapCount = 0;
@@ -555,6 +557,11 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
+  private getTextResolution(): number {
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    return Math.max(2, Math.min(dpr, 2) * 1.5);
+  }
+
   private emitZoomChanged(): void {
     this.bus.emit('camera:zoomChanged', {
       zoomed: this.userZoomFactor > 1.03,
@@ -563,16 +570,16 @@ export class StationScene extends Phaser.Scene {
   }
 
   private setupCameraControls(): void {
-    this.input.addPointer(1);
+    this.input.addPointer(2);
 
     this.input.on(
       'wheel',
       (_pointer: Phaser.Input.Pointer, _gos: Phaser.GameObjects.GameObject[], _dx: number, dy: number) => {
         if (!this.state.started) return;
         const prevZoom = this.userZoomFactor;
-        const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * (dy > 0 ? 0.92 : 1.09), 1.0, 1.85);
-        this.userZoomFactor = Math.abs(nextZoom - 1.0) < 0.03 ? 1.0 : nextZoom;
-        if (this.userZoomFactor <= 1.01) {
+        const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * (dy > 0 ? 0.92 : 1.09), 1.0, 2.4);
+        this.userZoomFactor = dy > 0 && nextZoom < 1.02 ? 1.0 : nextZoom;
+        if (this.userZoomFactor <= 1.005) {
           this.camOffsetX = 0;
           this.camOffsetY = 0;
         }
@@ -583,15 +590,23 @@ export class StationScene extends Phaser.Scene {
       }
     );
 
+    const getActiveDownPointers = (): Phaser.Input.Pointer[] =>
+      this.input.manager.pointers.filter((p) => p.isDown);
+
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      const p1 = this.input.pointer1;
-      const p2 = this.input.pointer2;
-      if (p1.isDown && p2.isDown) {
-        this.lastPinchDist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-        this.isDraggingCamera = false;
+      const down = getActiveDownPointers();
+      if (down.length >= 2) {
+        const [p1, p2] = down;
+        const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        if (!this.pinchActive || this.pinchStartDist <= 10) {
+          this.pinchActive = true;
+          this.pinchStartDist = dist;
+          this.pinchStartZoom = this.userZoomFactor;
+          this.isDraggingCamera = false;
+        }
         return;
       }
-      if (this.userZoomFactor > 1.03) {
+      if (this.userZoomFactor > 1.02) {
         this.isDraggingCamera = true;
         this.lastDragScreenX = pointer.x;
         this.lastDragScreenY = pointer.y;
@@ -599,16 +614,22 @@ export class StationScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      const p1 = this.input.pointer1;
-      const p2 = this.input.pointer2;
-      if (p1.isDown && p2.isDown) {
+      const down = getActiveDownPointers();
+      if (down.length >= 2) {
+        const [p1, p2] = down;
         const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-        if (this.lastPinchDist > 10 && dist > 10) {
+        if (!this.pinchActive || this.pinchStartDist <= 10) {
+          this.pinchActive = true;
+          this.pinchStartDist = dist;
+          this.pinchStartZoom = this.userZoomFactor;
+          this.isDraggingCamera = false;
+          return;
+        }
+        if (dist > 10) {
           const prevZoom = this.userZoomFactor;
-          const ratio = dist / this.lastPinchDist;
-          const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * ratio, 1.0, 1.85);
-          this.userZoomFactor = Math.abs(nextZoom - 1.0) < 0.03 ? 1.0 : nextZoom;
-          if (this.userZoomFactor <= 1.01) {
+          const targetZoom = Phaser.Math.Clamp(this.pinchStartZoom * (dist / this.pinchStartDist), 1.0, 2.4);
+          this.userZoomFactor = targetZoom;
+          if (this.userZoomFactor <= 1.005) {
             this.camOffsetX = 0;
             this.camOffsetY = 0;
           }
@@ -617,12 +638,10 @@ export class StationScene extends Phaser.Scene {
             this.emitZoomChanged();
           }
         }
-        this.lastPinchDist = dist;
         return;
       }
-      this.lastPinchDist = 0;
 
-      if (this.isDraggingCamera && pointer.isDown && this.userZoomFactor > 1.03) {
+      if (this.isDraggingCamera && pointer.isDown && this.userZoomFactor > 1.02) {
         const cam = this.cameras?.main;
         const effZoom = Math.max(0.2, cam?.zoom ?? 1);
         const dx = (pointer.x - this.lastDragScreenX) / effZoom;
@@ -636,10 +655,36 @@ export class StationScene extends Phaser.Scene {
       }
     });
 
-    this.input.on('pointerup', () => {
-      this.isDraggingCamera = false;
-      this.lastPinchDist = 0;
-    });
+    const handlePointerRelease = () => {
+      const down = getActiveDownPointers();
+      const downCount = down.length;
+
+      if (downCount < 2) {
+        this.pinchActive = false;
+        this.pinchStartDist = 0;
+      }
+
+      if (this.userZoomFactor < 1.02 && this.userZoomFactor !== 1.0) {
+        this.userZoomFactor = 1.0;
+        this.camOffsetX = 0;
+        this.camOffsetY = 0;
+        this.applyCameraFit(this.scale.width, this.scale.height);
+        this.emitZoomChanged();
+      }
+
+      if (downCount === 1 && this.userZoomFactor > 1.02) {
+        const activePointer = down[0];
+        this.isDraggingCamera = true;
+        this.lastDragScreenX = activePointer.x;
+        this.lastDragScreenY = activePointer.y;
+      } else {
+        this.isDraggingCamera = false;
+      }
+    };
+
+    this.input.on('pointerup', handlePointerRelease);
+    this.input.on('pointerupoutside', handlePointerRelease);
+    this.input.on('gameout', handlePointerRelease);
   }
 
   public resetCameraView(): void {
@@ -647,6 +692,8 @@ export class StationScene extends Phaser.Scene {
     this.camOffsetX = 0;
     this.camOffsetY = 0;
     this.isDraggingCamera = false;
+    this.pinchActive = false;
+    this.pinchStartDist = 0;
     this.applyCameraFit(this.scale.width, this.scale.height);
     this.emitZoomChanged();
   }
@@ -1395,19 +1442,22 @@ export class StationScene extends Phaser.Scene {
         .setAlpha(0)
         .setDepth(28.4);
 
-      const badgeY = plot.bounds.y - 10;
-      const badgeW = Math.min(plot.w - 4, 126);
+      const badgeY = plot.bounds.y - 11;
+      const badgeW = Math.min(plot.w + 8, 148);
       const levelBadgeBg = this.add
-        .rectangle(plot.x, badgeY, badgeW, 17, 0xffffff, 0.95)
-        .setStrokeStyle(1.2, 0xcbd5e1, 1)
+        .rectangle(plot.x, badgeY, badgeW, 22, 0x0f172a, 0.92)
+        .setStrokeStyle(1.4, 0x64748b, 1)
         .setDepth(8);
 
       const levelText = this.add
         .text(plot.x, badgeY, plot.label, {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '9.5px',
+          fontSize: '13px',
           fontStyle: '800',
-          color: '#0f172a',
+          color: '#f8fafc',
+          stroke: '#0f172a',
+          strokeThickness: 3,
+          resolution: this.getTextResolution(),
         })
         .setOrigin(0.5)
         .setDepth(9);
@@ -1514,15 +1564,18 @@ export class StationScene extends Phaser.Scene {
 
       // Subtle matte lock indicator on Side B (Bottom) until dualSideFueling investment is unlocked
       const lockPillBg = this.add
-        .rectangle(0, 0, 82, 14, 0x0f172a, 0.78)
-        .setStrokeStyle(1, 0x64748b, 0.85);
+        .rectangle(0, 0, 104, 18, 0x0f172a, 0.88)
+        .setStrokeStyle(1.2, 0x94a3b8, 0.9);
       const lockPillText = this.add
         .text(0, 0, '2. TARAF KİLİTLİ', {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '7.5px',
+          fontSize: '10px',
           fontStyle: '800',
-          color: '#cbd5e1',
+          color: '#f1f5f9',
+          stroke: '#0f172a',
+          strokeThickness: 2,
           letterSpacing: 0.4,
+          resolution: this.getTextResolution(),
         })
         .setOrigin(0.5);
       const sideBLockBadge = this.add
@@ -1592,15 +1645,18 @@ export class StationScene extends Phaser.Scene {
         .setDepth(28.5);
 
       const lockBg = this.add
-        .rectangle(0, 0, 148, 20, 0x0f172a, 0.86)
-        .setStrokeStyle(1.4, 0xf59e0b, 0.9);
+        .rectangle(0, 0, 184, 24, 0x0f172a, 0.9)
+        .setStrokeStyle(1.5, 0xf59e0b, 0.95);
       const lockTxt = this.add
         .text(0, 0, 'TIR HIZLI DİZEL • KİLİTLİ', {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '8.5px',
+          fontSize: '11px',
           fontStyle: '800',
           color: '#fde68a',
+          stroke: '#0f172a',
+          strokeThickness: 2.5,
           letterSpacing: 0.5,
+          resolution: this.getTextResolution(),
         })
         .setOrigin(0.5);
       this.tirBayLockBanner = this.add
@@ -1662,14 +1718,15 @@ export class StationScene extends Phaser.Scene {
     this.canopyTitleText = this.add
       .text(x + w / 2, y + 1, this.state.stationName.toLocaleUpperCase('tr-TR'), {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '12px',
+        fontSize: '22px',
         fontStyle: '800',
         color: hasPrestige ? '#fef08a' : '#ffffff',
-        stroke: '#1e1b18',
-        strokeThickness: 2.5,
+        stroke: '#0f172a',
+        strokeThickness: 4,
         letterSpacing: 1.5,
+        resolution: this.getTextResolution(),
       })
-      .setShadow(0, 1, 'rgba(15, 23, 42, 0.65)', 2, false, true)
+      .setShadow(0, 2, 'rgba(15, 23, 42, 0.7)', 3, false, true)
       .setOrigin(0.5)
       .setDepth(25);
 
@@ -1678,15 +1735,18 @@ export class StationScene extends Phaser.Scene {
     // Subtle Staff Break ("Mola") indicator near station building sidewalk (no emoji)
     this.staffRestBanner = this.add.container(L.tankerLaneX + 24, L.walkwayY - 14).setDepth(26).setVisible(false);
     const restBg = this.add
-      .rectangle(0, 0, 56, 17, 0x0f172a, 0.9)
+      .rectangle(0, 0, 66, 20, 0x0f172a, 0.92)
       .setStrokeStyle(1.4, 0xf59e0b, 0.95);
     const restTxt = this.add
       .text(0, 0, 'MOLA', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '9.5px',
+        fontSize: '11px',
         fontStyle: '800',
         color: '#fde68a',
+        stroke: '#0f172a',
+        strokeThickness: 2,
         letterSpacing: 0.8,
+        resolution: this.getTextResolution(),
       })
       .setOrigin(0.5);
     this.staffRestBanner.add([restBg, restTxt]);
@@ -1694,14 +1754,17 @@ export class StationScene extends Phaser.Scene {
     // Low / Empty Fuel Alert Banner
     this.lowFuelBanner = this.add.container(x + w / 2, y + h / 2).setDepth(35).setVisible(false);
     const lfBg = this.add
-      .rectangle(0, 0, 248, 34, 0xdc2626, 0.96)
+      .rectangle(0, 0, 286, 38, 0xdc2626, 0.96)
       .setStrokeStyle(2, 0xffffff, 0.9);
     this.lowFuelBannerText = this.add
       .text(0, 0, 'DÜŞÜK YAKIT • TANKER ÇAĞIR', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '12px',
+        fontSize: '14px',
         fontStyle: '800',
         color: '#ffffff',
+        stroke: '#0f172a',
+        strokeThickness: 3,
+        resolution: this.getTextResolution(),
       })
       .setOrigin(0.5);
     this.lowFuelBanner.add([lfBg, this.lowFuelBannerText]);
@@ -1730,11 +1793,14 @@ export class StationScene extends Phaser.Scene {
       .setDepth(28.5);
 
     this.totemPolicyText = this.add
-      .text(L.totemPos.x, L.totemPos.y - 18, 'DENGELİ', {
+      .text(L.totemPos.x, L.totemPos.y - 24, 'DENGELİ', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '8px',
+        fontSize: '11px',
         fontStyle: '800',
-        color: '#f8fafc',
+        color: '#ffffff',
+        stroke: '#0f172a',
+        strokeThickness: 2.5,
+        resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
       .setDepth(19);
@@ -1743,17 +1809,20 @@ export class StationScene extends Phaser.Scene {
       this.add
         .text(L.totemPos.x, L.totemPos.y + yOff, '', {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '9.5px',
+          fontSize: '12px',
           fontStyle: '800',
           color,
+          stroke: '#0f172a',
+          strokeThickness: 3,
+          resolution: this.getTextResolution(),
         })
         .setOrigin(0.5)
         .setDepth(19);
 
     this.totemFuelTexts = {
-      benzin: makeFuelLine(-4, '#86efac'),
-      dizel: makeFuelLine(8, '#fcd34d'),
-      lpg: makeFuelLine(20, '#7dd3fc'),
+      benzin: makeFuelLine(-8, '#86efac'),
+      dizel: makeFuelLine(7, '#fcd34d'),
+      lpg: makeFuelLine(22, '#7dd3fc'),
     };
 
     // Right LED Billboard (practical illumination at night only)
@@ -1769,9 +1838,12 @@ export class StationScene extends Phaser.Scene {
     this.ledBillboardText = this.add
       .text(L.ledSignPos.x, L.ledSignPos.y, 'LED', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '10px',
+        fontSize: '12px',
         fontStyle: '800',
         color: '#64748b',
+        stroke: '#0f172a',
+        strokeThickness: 2.5,
+        resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
       .setDepth(19);
@@ -1989,8 +2061,8 @@ export class StationScene extends Phaser.Scene {
         vis.nightOverlay.setAlpha(0);
       }
       vis.levelText.setText(lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
-      vis.levelText.setColor(lvl > 0 ? '#0f172a' : '#64748b');
-      vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x16a34a : 0xcbd5e1, 1);
+      vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
+      vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
 
       if (animateNew && justBoughtFacility === plot.id) {
         this.popObject(vis.sprite, vis.baseScale, vis.baseScale);
@@ -4800,8 +4872,9 @@ export class StationScene extends Phaser.Scene {
         fontSize: options?.fontSize ?? '14px',
         fontStyle: '800',
         color,
-        stroke: '#070d19',
-        strokeThickness: options?.pill ? 2.5 : 4,
+        stroke: '#0f172a',
+        strokeThickness: 3,
+        resolution: this.getTextResolution(),
       })
       .setOrigin(originX, 0.5);
 

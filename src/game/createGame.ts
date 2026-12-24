@@ -26,7 +26,7 @@ export function createStationGame(
     height,
     backgroundColor: '#65a35e',
     antialias: true,
-    roundPixels: false,
+    roundPixels: true,
     fps: {
       target: targetFps,
       limit: limitFps,

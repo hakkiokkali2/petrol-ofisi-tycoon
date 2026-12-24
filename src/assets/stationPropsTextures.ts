@@ -25,6 +25,10 @@ function makeTex(
   if (!tex) return;
   const ctx = tex.getContext();
   ctx.clearRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   draw(ctx, w, h);
   tex.refresh();
 }
@@ -385,22 +389,27 @@ function drawTankManholeHatch(
   ctx.stroke();
   ctx.restore();
 
-  // Center stamped fuel medallion
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  // Center stamped fuel medallion with crisp metallic rim
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
   ctx.beginPath();
-  ctx.arc(cx + 0.6, cy + 0.8, 9.6, 0, Math.PI * 2);
+  ctx.arc(cx + 0.6, cy + 0.8, 9.8, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#f8fafc';
   ctx.beginPath();
-  ctx.arc(cx, cy, 9.4, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = collarColor;
-  ctx.lineWidth = 1.9;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 10.6, 0, Math.PI * 2);
   ctx.stroke();
 
   // Crisp center letter (B / D / L)
-  ctx.font = '800 12px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = '800 12.5px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
@@ -2194,42 +2203,57 @@ function drawPumpHorizActiveDay(ctx: CanvasRenderingContext2D, w: number, _h: nu
       );
       ctx.stroke();
 
-      // Color-coded nozzle holster boot & grip handle
-      const hy = side === -1 ? edgeY - 5.2 : edgeY - 0.8;
-      ctx.fillStyle = '#334155';
-      rrect(ctx, nx - 5.5, hy, 11, 6, 1.8);
+      // Color-coded nozzle holster boot & crisp grip handle silhouette
+      const hy = side === -1 ? edgeY - 5.4 : edgeY - 0.8;
+      ctx.fillStyle = '#1e293b';
+      rrect(ctx, nx - 5.8, hy, 11.6, 6.2, 1.8);
       ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
 
       const gripGrad = ctx.createLinearGradient(nx - 4.5, hy, nx + 4.5, hy + 5.5);
       gripGrad.addColorStop(0, n.color);
       gripGrad.addColorStop(1, n.dark);
       ctx.fillStyle = gripGrad;
-      rrect(ctx, nx - 4.4, hy + 0.8, 8.8, 4.4, 1.4);
+      rrect(ctx, nx - 4.5, hy + 0.8, 9, 4.6, 1.4);
       ctx.fill();
 
-      // Metallic nozzle spout tip
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(nx - 6.2, hy + 2, 2, 2);
+      // Crisp specular highlight stripe on nozzle grip
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.fillRect(nx - 3.6, hy + 1.2, 7.2, 1);
+
+      // Metallic stainless nozzle spout tip & trigger guard
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(nx - 6.6, hy + 1.9, 2.4, 2.2);
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(nx - 6.6, hy + 3.4, 2.4, 0.7);
       ctx.restore();
     }
   }
 
-  // Brushed aluminum/stainless steel dispenser main housing
+  // Brushed aluminum/stainless steel dispenser main housing with crisp metallic bevels
   const cabGrad = ctx.createLinearGradient(cabX, cabY, cabX + cabW * 0.4, cabY + cabH);
-  cabGrad.addColorStop(0, '#eef2f6');
-  cabGrad.addColorStop(0.45, '#cbd5e1');
-  cabGrad.addColorStop(1, '#7c8ba1');
+  cabGrad.addColorStop(0, '#f8fafc');
+  cabGrad.addColorStop(0.42, '#cbd5e1');
+  cabGrad.addColorStop(1, '#64748b');
   ctx.fillStyle = cabGrad;
   rrect(ctx, cabX, cabY, cabW, cabH, 6);
   ctx.fill();
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Crisp sunlit inner top-left metallic highlight bezel
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 1;
+  rrect(ctx, cabX + 1.2, cabY + 1.2, cabW - 2.4, cabH - 2.4, 5);
   ctx.stroke();
 
   // Horizontal recessed metallic panel seam channels
-  ctx.fillStyle = 'rgba(51, 65, 85, 0.24)';
-  ctx.fillRect(cabX + 5, cabY + 3, cabW - 10, 1.2);
-  ctx.fillRect(cabX + 5, cabY + cabH - 4.2, cabW - 10, 1.2);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+  ctx.fillRect(cabX + 5, cabY + 3, cabW - 10, 1.3);
+  ctx.fillRect(cabX + 5, cabY + cabH - 4.3, cabW - 10, 1.3);
 
   // Signature crimson architectural header stripes + white pinstripe on left & right crowns
   const drawCrimsonEndCap = (hx: number, hw: number, isLeft: boolean) => {
@@ -2274,34 +2298,34 @@ function drawPumpHorizActiveDay(ctx: CanvasRenderingContext2D, w: number, _h: nu
   const drawHorizLcd = (wy: number, wh: number) => {
     const wx = midX + 3;
     const ww = midW - 6; // 58
-    ctx.fillStyle = '#070c16';
+    ctx.fillStyle = '#020617';
     rrect(ctx, wx, wy, ww, wh, 2);
     ctx.fill();
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 0.9;
     ctx.stroke();
 
-    // Grade color indicator dots along left of bezel
-    ctx.fillStyle = '#16a34a';
-    ctx.fillRect(wx + 2.2, wy + 2, 2.2, 2);
-    ctx.fillStyle = '#d97706';
-    ctx.fillRect(wx + 2.2, wy + 4.7, 2.2, 2);
-    ctx.fillStyle = '#0284c7';
-    ctx.fillRect(wx + 2.2, wy + 7.4, 2.2, 2);
+    // Crisp high-contrast fuel grade color bands along left of bezel
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(wx + 2, wy + 1.8, 2.6, 2.2);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(wx + 2, wy + 4.5, 2.6, 2.2);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(wx + 2, wy + 7.2, 2.6, 2.2);
 
     // Crisp warm-white digital price & liter readout
     ctx.textBaseline = 'middle';
-    ctx.font = '800 6.5px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = '#fef3c7';
+    ctx.font = '800 6.8px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = '#fef08a';
     ctx.textAlign = 'left';
-    ctx.fillText('842.5', wx + 7, wy + wh / 2 + 0.4);
+    ctx.fillText('842.5', wx + 7, wy + wh / 2 + 0.3);
 
-    ctx.font = '700 5.5px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '700 5.6px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = '#e2e8f0';
     ctx.textAlign = 'right';
-    ctx.fillText('18.4L', wx + ww - 2.5, wy + wh / 2 + 0.4);
+    ctx.fillText('18.4L', wx + ww - 2.4, wy + wh / 2 + 0.3);
 
-    drawGlassReflection(ctx, wx, wy, ww, wh, 0.15);
+    drawGlassReflection(ctx, wx, wy, ww, wh, 0.16);
   };
 
   // Top-facing LCD (Side A) & Bottom-facing LCD (Side B)
@@ -2643,33 +2667,42 @@ function drawTirBayDay(ctx: CanvasRenderingContext2D, _w: number, _h: number): v
       );
       ctx.stroke();
 
-      // High-flow amber nozzle holster
-      const hy = side === -1 ? edgeY - 5.5 : edgeY - 1;
-      ctx.fillStyle = '#334155';
-      rrect(ctx, nx - 6.5, hy, 13, 6.5, 1.8);
+      // High-flow amber nozzle holster with crisp dark housing & metallic spout
+      const hy = side === -1 ? edgeY - 5.6 : edgeY - 1;
+      ctx.fillStyle = '#1e293b';
+      rrect(ctx, nx - 6.8, hy, 13.6, 6.6, 1.8);
       ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
       const gGrad = ctx.createLinearGradient(nx - 5, hy, nx + 5, hy + 6);
-      gGrad.addColorStop(0, '#f59e0b');
+      gGrad.addColorStop(0, '#fbbf24');
       gGrad.addColorStop(1, '#b45309');
       ctx.fillStyle = gGrad;
-      rrect(ctx, nx - 5.2, hy + 0.9, 10.4, 4.7, 1.4);
+      rrect(ctx, nx - 5.3, hy + 0.9, 10.6, 4.8, 1.4);
       ctx.fill();
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(nx - 7.5, hy + 2.2, 2.5, 2.1);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillRect(nx - 4.2, hy + 1.3, 8.4, 1);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(nx - 7.8, hy + 2.1, 2.6, 2.2);
       ctx.restore();
     }
   }
 
-  // Heavy industrial brushed-steel & amber diesel dispenser body
+  // Heavy industrial brushed-steel & amber diesel dispenser body with crisp metallic bevel
   const cabGrad = ctx.createLinearGradient(cabX, cabY, cabX + cabW * 0.35, cabY + cabH);
-  cabGrad.addColorStop(0, '#e2e8f0');
-  cabGrad.addColorStop(0.5, '#94a3b8');
+  cabGrad.addColorStop(0, '#f1f5f9');
+  cabGrad.addColorStop(0.48, '#94a3b8');
   cabGrad.addColorStop(1, '#475569');
   ctx.fillStyle = cabGrad;
   rrect(ctx, cabX, cabY, cabW, cabH, 5.5);
   ctx.fill();
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.lineWidth = 1;
+  rrect(ctx, cabX + 1.2, cabY + 1.2, cabW - 2.4, cabH - 2.4, 4.5);
   ctx.stroke();
 
   // Industrial high-flow amber end crowns (#d97706) with dark charcoal trim
@@ -2743,18 +2776,18 @@ function drawTirBayDay(ctx: CanvasRenderingContext2D, _w: number, _h: number): v
   const plateY = conY + 12.5;
   const plateW = conW - 4; // 70
   const plateH = 9;
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = '#020617';
   rrect(ctx, plateX, plateY, plateW, plateH, 1.6);
   ctx.fill();
-  ctx.strokeStyle = '#f59e0b';
-  ctx.lineWidth = 0.95;
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 1.1;
   ctx.stroke();
 
-  ctx.font = '800 6.2px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = '800 6.3px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fef3c7';
-  ctx.fillText('TIR HIZLI DİZEL', plateX + plateW / 2, plateY + plateH / 2 + 0.4);
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('TIR HIZLI DİZEL', plateX + plateW / 2, plateY + plateH / 2 + 0.35);
 
   // 4. AdBlue blue micro-dispenser side cabinet
   const abX = 172;
