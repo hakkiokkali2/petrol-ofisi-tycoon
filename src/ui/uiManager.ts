@@ -2323,7 +2323,7 @@ export class UIManager {
               : `
             <div class="expansion-max-banner">
               ${iconSvg('crown', 18)}
-              <span>Maksimum saha büyüklüğüne ulaşıldı! Mega Otoyol Kompleksi tam kapasite çalışıyor.</span>
+              <span>Maksimum saha büyüklüğüne ulaşıldı! ${escapeHtml(curExp.name)} tam kapasite çalışıyor.</span>
             </div>
           `
           }

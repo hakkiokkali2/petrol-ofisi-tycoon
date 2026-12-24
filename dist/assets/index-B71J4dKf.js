@@ -523,7 +523,7 @@ KAPALI`),this.ledBillboardText.setColor(`#64748b`))}destroyCustomerVehicle(e){if
           `:`
             <div class="expansion-max-banner">
               ${$(`crown`,18)}
-              <span>Maksimum saha büyüklüğüne ulaşıldı! Mega Otoyol Kompleksi tam kapasite çalışıyor.</span>
+              <span>Maksimum saha büyüklüğüne ulaşıldı! ${j(N.name)} tam kapasite çalışıyor.</span>
             </div>
           `}
         </div>
