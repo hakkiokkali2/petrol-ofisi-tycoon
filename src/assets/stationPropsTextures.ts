@@ -14,6 +14,10 @@ export const COMFORT_SIGN_TEX_W = 220;
 export const COMFORT_SIGN_TEX_H = 104;
 export const CANOPY_SIGN_TEX_W = 460;
 export const CANOPY_SIGN_TEX_H = 56;
+export const AIR_WATER_TEX_W = 112;
+export const AIR_WATER_TEX_H = 92;
+export const GIFT_BOX_TEX_W = 96;
+export const GIFT_BOX_TEX_H = 96;
 
 function makeTex(
   scene: Phaser.Scene,
@@ -3068,6 +3072,765 @@ function drawTirBayNight(ctx: CanvasRenderingContext2D, _w: number, _h: number):
   ctx.fill();
 }
 
+// ============================================================================
+// (g) HAVA & SU İSTASYONU — AIR & WATER SERVICE UNIT (112 x 92)
+// ============================================================================
+function drawAirWaterPadBase(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  muted: boolean
+): { padX: number; padY: number; padW: number; padH: number } {
+  const padX = 8;
+  const padY = 8;
+  const padW = w - 20; // 92
+  const padH = h - 20; // 72
+
+  // 1. Directional daylight ground shadow onto forecourt asphalt
+  drawMultiLayerShadow(ctx, padX, padY, padW, padH, 9, 5, 6, muted ? 0.72 : 1.0);
+
+  // 2. Outer bevelled concrete curb apron
+  const curbGrad = ctx.createLinearGradient(padX, padY, padX + padW, padY + padH);
+  if (muted) {
+    curbGrad.addColorStop(0, '#cfd6df');
+    curbGrad.addColorStop(0.55, '#b4becb');
+    curbGrad.addColorStop(1, '#8c97a6');
+  } else {
+    curbGrad.addColorStop(0, '#e2e8f0');
+    curbGrad.addColorStop(0.52, '#c1cbd7');
+    curbGrad.addColorStop(1, '#8c99aa');
+  }
+  ctx.fillStyle = curbGrad;
+  rrect(ctx, padX, padY, padW, padH, 9);
+  ctx.fill();
+
+  // Sunlit top-left chamfer highlight & perimeter border
+  ctx.strokeStyle = muted ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.58)';
+  ctx.lineWidth = 1.3;
+  rrect(ctx, padX + 1, padY + 1, padW - 2, padH - 2, 8);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.25;
+  rrect(ctx, padX, padY, padW, padH, 9);
+  ctx.stroke();
+
+  // 3. Inner brushed concrete service deck
+  const deckX = padX + 5;
+  const deckY = padY + 5;
+  const deckW = padW - 10; // 82
+  const deckH = padH - 10; // 62
+
+  const deckGrad = ctx.createLinearGradient(deckX, deckY, deckX + deckW, deckY + deckH);
+  if (muted) {
+    deckGrad.addColorStop(0, '#c7d0db');
+    deckGrad.addColorStop(1, '#a9b5c4');
+  } else {
+    deckGrad.addColorStop(0, '#dae1ea');
+    deckGrad.addColorStop(0.55, '#cbd4df');
+    deckGrad.addColorStop(1, '#b5c0cd');
+  }
+  ctx.fillStyle = deckGrad;
+  rrect(ctx, deckX, deckY, deckW, deckH, 6);
+  ctx.fill();
+
+  ctx.save();
+  rrect(ctx, deckX, deckY, deckW, deckH, 6);
+  ctx.clip();
+
+  drawConcreteAggregate(ctx, deckX, deckY, deckW, deckH, muted ? 4421 : 4409, 130, [
+    'rgba(100, 116, 139, 0.16)',
+    'rgba(71, 85, 105, 0.12)',
+    'rgba(248, 250, 252, 0.22)',
+    'rgba(148, 163, 184, 0.16)',
+  ]);
+
+  // Subtle top-left inset curb shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.11)';
+  ctx.fillRect(deckX, deckY, deckW, 2.5);
+  ctx.fillRect(deckX, deckY, 2.5, deckH);
+
+  // Subtle saw-cut concrete control joint across center
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(deckX + 2, deckY + deckH / 2);
+  ctx.lineTo(deckX + deckW - 2, deckY + deckH / 2);
+  ctx.stroke();
+
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(71, 85, 105, 0.42)';
+  ctx.lineWidth = 0.95;
+  rrect(ctx, deckX, deckY, deckW, deckH, 6);
+  ctx.stroke();
+
+  return { padX, padY, padW, padH };
+}
+
+function drawAirWaterDay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const { padX, padY, padW, padH } = drawAirWaterPadBase(ctx, w, h, false);
+  const cx = padX + padW / 2; // 54
+
+  // 1. Two tiny yellow-black steel corner bollards guarding the front approach corners
+  drawSafetyBollard(ctx, padX + 12, padY + padH - 11, 4.1);
+  drawSafetyBollard(ctx, padX + padW - 12, padY + padH - 11, 4.1);
+
+  // 2. Neatly coiled BLACK AIR HOSE on the left side of the cabinet
+  const cabW = 44;
+  const cabH = 46;
+  const cabX = cx - cabW / 2; // 32
+  const cabY = padY + 9; // 17
+
+  ctx.save();
+  // Cast shadow of air hose coil onto concrete pad
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.26)';
+  ctx.lineWidth = 3.2;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.ellipse(cabX - 6.5 + 1.5, cabY + 22 + i * 5.2 + 2, 7.2, 4.4, -0.12, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Stainless side hanger bracket on left wall
+  ctx.fillStyle = '#64748b';
+  rrect(ctx, cabX - 4.5, cabY + 11, 5, 5, 1.2);
+  ctx.fill();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(cabX - 3.8, cabY + 12, 3.2, 1.5);
+
+  // Feed stem from cabinet side into coil
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 3.1;
+  ctx.beginPath();
+  ctx.moveTo(cabX, cabY + 15);
+  ctx.quadraticCurveTo(cabX - 8, cabY + 14, cabX - 8.5, cabY + 20);
+  ctx.stroke();
+
+  // Coiled black rubber air hose loops (bottom to top for clean layering)
+  for (let i = 2; i >= 0; i--) {
+    const ly = cabY + 21.5 + i * 5.2;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(cabX - 6.5, ly, 7.2, 4.2, -0.12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle sunlit rubber specular ridge
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(cabX - 6.8, ly - 0.7, 6.2, 3.1, -0.12, Math.PI * 0.95, Math.PI * 1.9);
+    ctx.stroke();
+  }
+
+  // Metal tire-chuck air nozzle docked in side clip
+  ctx.fillStyle = '#cbd5e1';
+  rrect(ctx, cabX - 4.5, cabY + 34, 4.2, 6.5, 1.2);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  ctx.fillStyle = '#d97706';
+  ctx.fillRect(cabX - 3.5, cabY + 39.5, 2.2, 2.5);
+  ctx.restore();
+
+  // 3. Neatly coiled BLUE WATER HOSE + BRASS FAUCET/NOZZLE on the right side
+  const rightWall = cabX + cabW; // 76
+  ctx.save();
+  // Cast shadow of water hose coil onto concrete pad
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+  ctx.lineWidth = 3.2;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.ellipse(rightWall + 6.5 + 1.5, cabY + 22 + i * 5.2 + 2, 7.2, 4.4, 0.12, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Brass faucet/spigot manifold mounted on upper-right side of cabinet
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+  rrect(ctx, rightWall + 0.5, cabY + 11.5, 7.5, 4.5, 1.2);
+  ctx.fill();
+  const brassGrad = ctx.createLinearGradient(rightWall, cabY + 10, rightWall + 7, cabY + 15);
+  brassGrad.addColorStop(0, '#fde68a');
+  brassGrad.addColorStop(0.5, '#d97706');
+  brassGrad.addColorStop(1, '#92400e');
+  ctx.fillStyle = brassGrad;
+  rrect(ctx, rightWall - 0.5, cabY + 10.5, 7.5, 4, 1.2);
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+  // Tiny brass valve T-handle
+  ctx.fillStyle = '#1d4ed8';
+  rrect(ctx, rightWall + 2, cabY + 8.5, 5, 2.2, 0.9);
+  ctx.fill();
+
+  // Feed stem from brass spigot into blue hose coil
+  ctx.strokeStyle = '#1d4ed8';
+  ctx.lineWidth = 3.1;
+  ctx.beginPath();
+  ctx.moveTo(rightWall + 5, cabY + 14.5);
+  ctx.quadraticCurveTo(rightWall + 9, cabY + 16, rightWall + 8.5, cabY + 20.5);
+  ctx.stroke();
+
+  // Coiled cobalt-blue water hose loops
+  for (let i = 2; i >= 0; i--) {
+    const ly = cabY + 21.5 + i * 5.2;
+    ctx.strokeStyle = '#1e40af';
+    ctx.lineWidth = 3.3;
+    ctx.beginPath();
+    ctx.ellipse(rightWall + 6.5, ly, 7.2, 4.2, 0.12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#3b82f6';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(rightWall + 6.3, ly - 0.3, 6.7, 3.6, 0.12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Specular highlight
+    ctx.strokeStyle = 'rgba(219, 234, 254, 0.6)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.ellipse(rightWall + 6.1, ly - 0.8, 6.1, 3.0, 0.12, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.stroke();
+  }
+
+  // Brass spray nozzle resting on the lower-right side
+  const nozGrad = ctx.createLinearGradient(rightWall + 1, cabY + 34, rightWall + 6, cabY + 42);
+  nozGrad.addColorStop(0, '#fef08a');
+  nozGrad.addColorStop(0.55, '#d97706');
+  nozGrad.addColorStop(1, '#78350f');
+  ctx.fillStyle = nozGrad;
+  rrect(ctx, rightWall + 1.2, cabY + 34.5, 4.2, 7.5, 1.3);
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+  ctx.restore();
+
+  // 4. Rectangular White-and-Cobalt-Blue Steel Air/Water Tower Cabinet
+  // Directional SE shadow onto concrete deck
+  drawMultiLayerShadow(ctx, cabX, cabY, cabW, cabH, 4.5, 4, 5, 1.15);
+
+  // Dark steel mounting base plinth peeking beneath cabinet bottom edge
+  ctx.fillStyle = '#1e293b';
+  rrect(ctx, cabX - 1, cabY + cabH - 3.5, cabW + 2, 5.5, 2);
+  ctx.fill();
+
+  // Outer cobalt-blue powder-coated steel housing (#1d4ed8)
+  const blueGrad = ctx.createLinearGradient(cabX, cabY, cabX + cabW, cabY + cabH);
+  blueGrad.addColorStop(0, '#2563eb');
+  blueGrad.addColorStop(0.48, '#1d4ed8');
+  blueGrad.addColorStop(1, '#1e3a8a');
+  ctx.fillStyle = blueGrad;
+  rrect(ctx, cabX, cabY, cabW, cabH, 4.5);
+  ctx.fill();
+  ctx.strokeStyle = '#172554';
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+
+  // Top-left sunlit highlight bevel on blue housing
+  ctx.strokeStyle = 'rgba(191, 219, 254, 0.55)';
+  ctx.lineWidth = 0.9;
+  rrect(ctx, cabX + 1, cabY + 1, cabW - 2, cabH - 2, 3.8);
+  ctx.stroke();
+
+  // Crisp white steel front/top face panel (#f8fafc)
+  const faceX = cabX + 3.5;
+  const faceY = cabY + 3.5;
+  const faceW = cabW - 7; // 37
+  const faceH = cabH - 7; // 39
+  const whiteGrad = ctx.createLinearGradient(faceX, faceY, faceX + faceW, faceY + faceH);
+  whiteGrad.addColorStop(0, '#ffffff');
+  whiteGrad.addColorStop(0.55, '#f8fafc');
+  whiteGrad.addColorStop(1, '#dde5ef');
+  ctx.fillStyle = whiteGrad;
+  rrect(ctx, faceX, faceY, faceW, faceH, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+
+  // Red "HAVA & SU" header band across top of cabinet face
+  const hdrX = faceX + 1.2;
+  const hdrY = faceY + 1.2;
+  const hdrW = faceW - 2.4; // 34.6
+  const hdrH = 9.5;
+  const redGrad = ctx.createLinearGradient(hdrX, hdrY, hdrX, hdrY + hdrH);
+  redGrad.addColorStop(0, '#ef4444');
+  redGrad.addColorStop(0.5, '#dc2626');
+  redGrad.addColorStop(1, '#b91c1c');
+  ctx.fillStyle = redGrad;
+  rrect(ctx, hdrX, hdrY, hdrW, hdrH, 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.font = '800 5.6px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+  ctx.fillText('HAVA & SU', cx, hdrY + hdrH / 2 + 0.9);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('HAVA & SU', cx, hdrY + hdrH / 2 + 0.3);
+  ctx.restore();
+
+  // Clean Analog Tire Pressure Gauge Dial in upper-center of cabinet
+  const dialCx = cx;
+  const dialCy = faceY + 19.2;
+  const dialR = 7.4;
+
+  // Recessed dark steel bezel
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(dialCx, dialCy, dialR + 1.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp white instrument dial face
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(dialCx, dialCy, dialR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pressure scale arc (blue normal zone + red high-pressure zone)
+  ctx.strokeStyle = '#1d4ed8';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(dialCx, dialCy, dialR - 1.7, Math.PI * 0.78, Math.PI * 1.95);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(dialCx, dialCy, dialR - 1.7, Math.PI * 1.95, Math.PI * 2.24);
+  ctx.stroke();
+
+  // Tiny radial scale ticks
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 0.6;
+  for (let t = 0; t <= 6; t++) {
+    const a = Math.PI * 0.78 + (t / 6) * (Math.PI * 1.46);
+    ctx.beginPath();
+    ctx.moveTo(dialCx + Math.cos(a) * (dialR - 3.0), dialCy + Math.sin(a) * (dialR - 3.0));
+    ctx.lineTo(dialCx + Math.cos(a) * (dialR - 1.4), dialCy + Math.sin(a) * (dialR - 1.4));
+    ctx.stroke();
+  }
+
+  // Crisp red-tipped gauge needle pointing to ~2.2 BAR
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  ctx.moveTo(dialCx - 1.2, dialCy + 1.0);
+  ctx.lineTo(dialCx + 3.6, dialCy - 3.2);
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(dialCx, dialCy, 1.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle curved glass highlight on dial
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.beginPath();
+  ctx.arc(dialCx - 2.2, dialCy - 2.3, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Compact digital BAR readout screen + +/- adjustment buttons below dial
+  const lcdX = faceX + 4.5;
+  const lcdY = faceY + 29.2;
+  const lcdW = faceW - 9; // 28
+  const lcdH = 7.2;
+  ctx.fillStyle = '#0f172a';
+  rrect(ctx, lcdX, lcdY, lcdW, lcdH, 1.6);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.font = '700 5.1px "JetBrains Mono", ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fef3c7';
+  ctx.fillText('2.2 BAR', cx, lcdY + lcdH / 2 + 0.35);
+  ctx.restore();
+
+  drawGlassReflection(ctx, lcdX, lcdY, lcdW, lcdH, 0.16);
+
+  // Subtle blue/red service indicator dots flanking the base panel
+  ctx.fillStyle = '#1d4ed8';
+  ctx.beginPath();
+  ctx.arc(faceX + 2.5, lcdY + lcdH / 2, 1.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.arc(faceX + faceW - 2.5, lcdY + lcdH / 2, 1.1, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawAirWaterNight(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+  const cx = 8 + (w - 20) / 2; // 54
+  const cabY = 17;
+
+  // 1. Soft warm practical cabinet top-lamp illumination spilling across unit & pad
+  drawRadialLightPool(
+    ctx,
+    cx,
+    cabY + 14,
+    46,
+    38,
+    'rgba(254, 240, 200, 0.44)',
+    'rgba(245, 158, 11, 0.11)'
+  );
+
+  // Secondary warm apron spill over the hoses and front bollards
+  drawRadialLightPool(
+    ctx,
+    cx,
+    cabY + 34,
+    42,
+    24,
+    'rgba(254, 236, 186, 0.24)',
+    'rgba(245, 158, 11, 0.05)'
+  );
+
+  // 2. Practical warm cabinet top lamp bar core (zero neon)
+  ctx.fillStyle = 'rgba(255, 250, 230, 0.85)';
+  rrect(ctx, cx - 16, cabY + 1.5, 32, 2.4, 1.2);
+  ctx.fill();
+
+  // 3. Soft warm backlit glow on the circular pressure gauge dial
+  const dialCy = cabY + 3.5 + 19.2;
+  drawRadialLightPool(
+    ctx,
+    cx,
+    dialCy,
+    11,
+    11,
+    'rgba(254, 246, 212, 0.62)',
+    'rgba(253, 224, 130, 0.16)'
+  );
+
+  // 4. Warm backlit digital BAR readout screen
+  const lcdY = cabY + 3.5 + 29.2;
+  ctx.fillStyle = 'rgba(254, 243, 199, 0.45)';
+  rrect(ctx, cx - 13.5, lcdY + 0.6, 27, 6, 1.2);
+  ctx.fill();
+}
+
+function drawAirWaterLocked(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const { padX, padY, padW, padH } = drawAirWaterPadBase(ctx, w, h, true);
+  const cx = padX + padW / 2; // 54
+  const cy = padY + padH / 2; // 44
+
+  // Dashed outline showing the reserved Air & Water cabinet footprint
+  const boxW = 64;
+  const boxH = 44;
+  const boxX = cx - boxW / 2;
+  const boxY = cy - boxH / 2;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.05)';
+  rrect(ctx, boxX, boxY, boxW, boxH, 5);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.52)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([5, 3.5]);
+  rrect(ctx, boxX, boxY, boxW, boxH, 5);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 4 corner anchor bolts for the future cabinet baseplate
+  for (const [bx, by] of [
+    [boxX + 6, boxY + 6],
+    [boxX + boxW - 6, boxY + 6],
+    [boxX + 6, boxY + boxH - 6],
+    [boxX + boxW - 6, boxY + boxH - 6],
+  ]) {
+    drawHexBolt(ctx, bx, by, 1.4);
+  }
+
+  // Crisp muted industrial stencil "HAVA & SU"
+  ctx.font = '800 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.fillText('HAVA & SU', cx, cy + 1.1);
+  ctx.fillStyle = 'rgba(51, 65, 85, 0.72)';
+  ctx.fillText('HAVA & SU', cx, cy + 0.3);
+  ctx.restore();
+}
+
+// ============================================================================
+// (h) HAY DAY-STYLE WRAPPED GIFT BOX (96 x 96)
+// ============================================================================
+function drawGiftBox(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+  const cx = w / 2; // 48
+
+  // 2.5D top-down geometry: visible lower box body + slightly wider overhanging lid
+  const bodyW = 58;
+  const bodyH = 54;
+  const bodyX = cx - bodyW / 2; // 19
+  const bodyY = 27;
+
+  const lidW = 66;
+  const lidH = 52;
+  const lidX = cx - lidW / 2; // 15
+  const lidY = 17;
+
+  // 1. Soft multi-layer ground shadow
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+  rrect(ctx, bodyX + 4, bodyY + 7, bodyW, bodyH, 9);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+  rrect(ctx, bodyX + 1.5, bodyY + 3.5, bodyW, bodyH, 7.5);
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Warm cream/ivory lower box body (#fef3c7 / #fde68a with warm shaded front wall)
+  const bodyGrad = ctx.createLinearGradient(bodyX, bodyY, bodyX, bodyY + bodyH);
+  bodyGrad.addColorStop(0, '#fde68a');
+  bodyGrad.addColorStop(0.7, '#f7d478');
+  bodyGrad.addColorStop(1, '#e5b856');
+  ctx.fillStyle = bodyGrad;
+  rrect(ctx, bodyX, bodyY, bodyW, bodyH, 6.5);
+  ctx.fill();
+  ctx.strokeStyle = '#b45309';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Vertical crimson satin ribbon continuing down the visible front wall of the box body
+  const ribW = 13;
+  const vRibX = cx - ribW / 2;
+  ctx.save();
+  rrect(ctx, bodyX, bodyY, bodyW, bodyH, 6.5);
+  ctx.clip();
+
+  const frontRibGrad = ctx.createLinearGradient(vRibX, bodyY + 40, vRibX + ribW, bodyY + bodyH);
+  frontRibGrad.addColorStop(0, '#b91c1c');
+  frontRibGrad.addColorStop(0.5, '#991b1b');
+  frontRibGrad.addColorStop(1, '#7f1d1d');
+  ctx.fillStyle = frontRibGrad;
+  ctx.fillRect(vRibX, bodyY + 36, ribW, bodyH - 36);
+
+  // Gold trim edges on front wall ribbon
+  ctx.fillStyle = '#d97706';
+  ctx.fillRect(vRibX, bodyY + 36, 1.6, bodyH - 36);
+  ctx.fillRect(vRibX + ribW - 1.6, bodyY + 36, 1.6, bodyH - 36);
+
+  // Crisp contact shadow cast by overhanging lid onto the box body
+  ctx.fillStyle = 'rgba(120, 53, 15, 0.34)';
+  ctx.fillRect(bodyX, lidY + lidH - 1, bodyW, 5.5);
+  ctx.restore();
+
+  // 3. Slightly wider overhanging box lid (warm cream/ivory with subtle bevel)
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+  rrect(ctx, lidX + 1.5, lidY + 3.5, lidW, lidH, 7.5);
+  ctx.fill();
+
+  const lidGrad = ctx.createLinearGradient(lidX, lidY, lidX + lidW, lidY + lidH);
+  lidGrad.addColorStop(0, '#fffbeb');
+  lidGrad.addColorStop(0.45, '#fef3c7');
+  lidGrad.addColorStop(1, '#fde68a');
+  ctx.fillStyle = lidGrad;
+  rrect(ctx, lidX, lidY, lidW, lidH, 7.5);
+  ctx.fill();
+
+  // Subtle festive diagonal paper highlight sheen clipped to lid
+  ctx.save();
+  rrect(ctx, lidX, lidY, lidW, lidH, 7.5);
+  ctx.clip();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+  ctx.beginPath();
+  ctx.moveTo(lidX + 8, lidY);
+  ctx.lineTo(lidX + 26, lidY);
+  ctx.lineTo(lidX - 4, lidY + lidH);
+  ctx.lineTo(lidX - 20, lidY + lidH);
+  ctx.closePath();
+  ctx.fill();
+
+  // Bottom shaded bevel lip on lid
+  ctx.fillStyle = 'rgba(180, 83, 9, 0.14)';
+  ctx.fillRect(lidX, lidY + lidH - 4, lidW, 4);
+
+  // 4. Rich crimson-red satin CROSS RIBBON with gold trim (#dc2626 / #b91c1c / #f59e0b)
+  const hRibY = lidY + lidH / 2 - ribW / 2;
+
+  // Subtle ribbon drop shadow onto lid paper
+  ctx.fillStyle = 'rgba(120, 53, 15, 0.18)';
+  ctx.fillRect(lidX, hRibY + 1.8, lidW, ribW);
+  ctx.fillRect(vRibX + 1.5, lidY, ribW, lidH);
+
+  // Horizontal satin ribbon
+  const hRibGrad = ctx.createLinearGradient(0, hRibY, 0, hRibY + ribW);
+  hRibGrad.addColorStop(0, '#b91c1c');
+  hRibGrad.addColorStop(0.32, '#ef4444');
+  hRibGrad.addColorStop(0.55, '#dc2626');
+  hRibGrad.addColorStop(1, '#991b1b');
+  ctx.fillStyle = hRibGrad;
+  ctx.fillRect(lidX, hRibY, lidW, ribW);
+
+  // Horizontal gold trim lines
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(lidX, hRibY + 0.8, lidW, 1.5);
+  ctx.fillRect(lidX, hRibY + ribW - 2.3, lidW, 1.5);
+
+  // Vertical satin ribbon
+  const vRibGrad = ctx.createLinearGradient(vRibX, 0, vRibX + ribW, 0);
+  vRibGrad.addColorStop(0, '#b91c1c');
+  vRibGrad.addColorStop(0.32, '#ef4444');
+  vRibGrad.addColorStop(0.58, '#dc2626');
+  vRibGrad.addColorStop(1, '#991b1b');
+  ctx.fillStyle = vRibGrad;
+  ctx.fillRect(vRibX, lidY, ribW, lidH);
+
+  // Vertical gold trim lines
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(vRibX + 0.8, lidY, 1.5, lidH);
+  ctx.fillRect(vRibX + ribW - 2.3, lidY, 1.5, lidH);
+
+  // Sunlit top-left inner lid bevel highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 1.6;
+  rrect(ctx, lidX + 1, lidY + 1, lidW - 2, lidH - 2, 6.8);
+  ctx.stroke();
+  ctx.restore();
+
+  // Crisp lid perimeter outline
+  ctx.strokeStyle = '#c27803';
+  ctx.lineWidth = 1.2;
+  rrect(ctx, lidX, lidY, lidW, lidH, 7.5);
+  ctx.stroke();
+  ctx.restore();
+
+  // 5. Crisp 3D Satin Bow Knot in the center with two ribbon tails
+  const bowX = cx; // 48
+  const bowY = lidY + lidH / 2 - 1; // 42
+
+  ctx.save();
+  // Soft shadow cast by bow & tails onto lid
+  ctx.fillStyle = 'rgba(120, 53, 15, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(bowX + 1.5, bowY + 3.5, 22, 13.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Two graceful ribbon tails flowing downward-left and downward-right with V-notched ends
+  for (const dir of [-1, 1] as const) {
+    ctx.save();
+    ctx.translate(bowX, bowY + 2);
+    ctx.beginPath();
+    ctx.moveTo(dir * 2, 0);
+    ctx.quadraticCurveTo(dir * 12, 8, dir * 18, 20);
+    ctx.lineTo(dir * 13.5, 19);
+    ctx.lineTo(dir * 11, 22.5);
+    ctx.quadraticCurveTo(dir * 6, 11, dir * 0.5, 4);
+    ctx.closePath();
+
+    const tailGrad = ctx.createLinearGradient(0, 0, dir * 17, 21);
+    tailGrad.addColorStop(0, '#991b1b');
+    tailGrad.addColorStop(0.5, '#dc2626');
+    tailGrad.addColorStop(1, '#b91c1c');
+    ctx.fillStyle = tailGrad;
+    ctx.fill();
+
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Helper for sculpted 3D satin bow loops
+  const drawBowLoop = (
+    angle: number,
+    len: number,
+    wid: number,
+    brightTop: string,
+    midTone: string,
+    deepFold: string
+  ): void => {
+    ctx.save();
+    ctx.translate(bowX, bowY);
+    ctx.rotate(angle);
+
+    // Outer satin loop silhouette
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(len * 0.35, -wid, len, -wid * 0.85, len, 0);
+    ctx.bezierCurveTo(len, wid * 0.85, len * 0.35, wid, 0, 0);
+    ctx.closePath();
+
+    const loopGrad = ctx.createLinearGradient(0, -wid * 0.8, len, wid * 0.8);
+    loopGrad.addColorStop(0, deepFold);
+    loopGrad.addColorStop(0.42, brightTop);
+    loopGrad.addColorStop(0.78, midTone);
+    loopGrad.addColorStop(1, deepFold);
+    ctx.fillStyle = loopGrad;
+    ctx.fill();
+
+    // Gold satin trim border
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    // Inner pinched fold shadow for rich 3D depth
+    ctx.beginPath();
+    ctx.moveTo(len * 0.14, 0);
+    ctx.quadraticCurveTo(len * 0.55, -wid * 0.28, len * 0.78, 0);
+    ctx.quadraticCurveTo(len * 0.55, wid * 0.28, len * 0.14, 0);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.55)';
+    ctx.fill();
+
+    // Crisp sunlit satin highlight ridge on upper curve
+    ctx.strokeStyle = 'rgba(254, 226, 226, 0.55)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(len * 0.26, -wid * 0.45);
+    ctx.quadraticCurveTo(len * 0.62, -wid * 0.58, len * 0.85, -wid * 0.22);
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  // Back/upper secondary bow loops
+  drawBowLoop(-Math.PI * 0.72, 18.5, 9.5, '#ef4444', '#dc2626', '#991b1b');
+  drawBowLoop(-Math.PI * 0.28, 18.5, 9.5, '#ef4444', '#dc2626', '#991b1b');
+
+  // Front main wide satin bow loops
+  drawBowLoop(Math.PI * 0.94, 22.5, 11.5, '#f87171', '#dc2626', '#991b1b');
+  drawBowLoop(Math.PI * 0.06, 22.5, 11.5, '#f87171', '#dc2626', '#991b1b');
+
+  // Plump sculpted center satin knot
+  ctx.fillStyle = 'rgba(127, 29, 29, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(bowX + 0.8, bowY + 1.4, 7.6, 6.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const knotGrad = ctx.createRadialGradient(bowX - 2.2, bowY - 2.2, 1, bowX, bowY, 7.4);
+  knotGrad.addColorStop(0, '#f87171');
+  knotGrad.addColorStop(0.45, '#dc2626');
+  knotGrad.addColorStop(1, '#991b1b');
+  ctx.fillStyle = knotGrad;
+  ctx.beginPath();
+  ctx.ellipse(bowX, bowY, 7.2, 6.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  // Top-left sunlit specular glint on bow knot
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.beginPath();
+  ctx.ellipse(bowX - 2.3, bowY - 2.1, 2.4, 1.5, -0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 export function generateStationPropsTextures(scene: Phaser.Scene): void {
   // (a) Underground Fuel Tank Containment Pad + practical safety-lamp night overlay
   makeTex(scene, 'prop_tank_pad', TANK_PAD_TEX_W, TANK_PAD_TEX_H, drawTankPadDay);
@@ -3139,4 +3902,12 @@ export function generateStationPropsTextures(scene: Phaser.Scene): void {
   // (f) Dedicated TIR / Truck Fast-Diesel Fueling Bay (Day + Industrial Worklight Night)
   makeTex(scene, 'prop_tir_bay', TIR_BAY_TEX_W, TIR_BAY_TEX_H, drawTirBayDay);
   makeTex(scene, 'prop_tir_bay_night', TIR_BAY_TEX_W, TIR_BAY_TEX_H, drawTirBayNight);
+
+  // (g) Hava & Su İstasyonu — Air & Water Service Unit (Day, Warm Night Lamp, Locked Pad)
+  makeTex(scene, 'prop_air_water_day', AIR_WATER_TEX_W, AIR_WATER_TEX_H, drawAirWaterDay);
+  makeTex(scene, 'prop_air_water_night', AIR_WATER_TEX_W, AIR_WATER_TEX_H, drawAirWaterNight);
+  makeTex(scene, 'prop_air_water_locked', AIR_WATER_TEX_W, AIR_WATER_TEX_H, drawAirWaterLocked);
+
+  // (h) Hay Day-Style Wrapped Gift Box
+  makeTex(scene, 'prop_gift_box', GIFT_BOX_TEX_W, GIFT_BOX_TEX_H, drawGiftBox);
 }

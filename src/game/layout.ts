@@ -49,6 +49,8 @@ export interface FacilityServiceSlotMap {
   carWash: Vec2[];
   tireService: Vec2[];
   evSlots: Vec2[];
+  market: Vec2[];
+  highwayCafe: Vec2[];
 }
 
 export interface StationLayout {
@@ -76,6 +78,8 @@ export interface StationLayout {
   canopyRect: RectBox;
   totemPos: Vec2;
   ledSignPos: Vec2;
+  airWaterPos: Vec2;
+  airWaterServiceSlot: Vec2;
   pumpBays: PumpBayLayout[];
   tirBay: TirBayLayout | null;
   queueEntrySlots: Vec2[];
@@ -123,6 +127,8 @@ interface TierGeometrySpec {
   exitX: number;
   totemPos: Vec2;
   ledSignPos: Vec2;
+  airWaterPos: Vec2;
+  airWaterServiceSlot: Vec2;
   carWashOffsets: number[];
   tireOffsets: number[];
   evOffsets: number[];
@@ -177,6 +183,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     exitX: 716,
     totemPos: { x: 84, y: 552 },
     ledSignPos: { x: 786, y: 576 },
+    airWaterPos: { x: 44, y: 268 },
+    airWaterServiceSlot: { x: 84, y: 268 },
     carWashOffsets: [0],
     tireOffsets: [0],
     evOffsets: [-26, 26],
@@ -237,6 +245,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     exitX: 810,
     totemPos: { x: 92, y: 644 },
     ledSignPos: { x: 892, y: 668 },
+    airWaterPos: { x: 46, y: 274 },
+    airWaterServiceSlot: { x: 88, y: 274 },
     carWashOffsets: [0],
     tireOffsets: [0],
     evOffsets: [-48, 0, 48],
@@ -303,6 +313,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     exitX: 902,
     totemPos: { x: 98, y: 786 },
     ledSignPos: { x: 996, y: 810 },
+    airWaterPos: { x: 48, y: 280 },
+    airWaterServiceSlot: { x: 92, y: 280 },
     carWashOffsets: [-26, 26],
     tireOffsets: [-26, 26],
     evOffsets: [-48, 0, 48],
@@ -369,6 +381,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     exitX: 974,
     totemPos: { x: 104, y: 814 },
     ledSignPos: { x: 1084, y: 838 },
+    airWaterPos: { x: 52, y: 286 },
+    airWaterServiceSlot: { x: 98, y: 286 },
     carWashOffsets: [-28, 28],
     tireOffsets: [-28, 28],
     evOffsets: [-72, -24, 24, 72],
@@ -451,14 +465,18 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     };
   });
 
+  const marketPlot = facilityPlots[0];
   const carWashPlot = facilityPlots[1];
   const tirePlot = facilityPlots[2];
   const evPlot = facilityPlots[3];
+  const cafePlot = facilityPlots[4];
 
   const facilityServiceSlots: FacilityServiceSlotMap = {
     carWash: spec.carWashOffsets.map((dx) => ({ x: carWashPlot.x + dx, y: spec.serviceApronY })),
     tireService: spec.tireOffsets.map((dx) => ({ x: tirePlot.x + dx, y: spec.serviceApronY })),
     evSlots: spec.evOffsets.map((dx) => ({ x: evPlot.x + dx, y: spec.serviceApronY })),
+    market: [{ x: marketPlot.x, y: spec.serviceApronY }],
+    highwayCafe: [{ x: cafePlot.x, y: spec.serviceApronY }],
   };
 
   // Curated landscaping trees inside facility plot gaps, outer upper margins, and frontage boulevard
@@ -525,6 +543,8 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     canopyRect: { ...spec.canopyRect },
     totemPos: { ...spec.totemPos },
     ledSignPos: { ...spec.ledSignPos },
+    airWaterPos: { ...spec.airWaterPos },
+    airWaterServiceSlot: { ...spec.airWaterServiceSlot },
     pumpBays,
     tirBay: spec.tirBay
       ? {
@@ -585,6 +605,8 @@ export const TANK_HATCH_YS: Record<FuelType, number> = DEFAULT_LAYOUT.tankHatchY
 export const CANOPY_RECT: RectBox = DEFAULT_LAYOUT.canopyRect;
 export const TOTEM_POS: Vec2 = DEFAULT_LAYOUT.totemPos;
 export const LED_SIGN_POS: Vec2 = DEFAULT_LAYOUT.ledSignPos;
+export const AIR_WATER_POS: Vec2 = DEFAULT_LAYOUT.airWaterPos;
+export const AIR_WATER_SERVICE_SLOT: Vec2 = DEFAULT_LAYOUT.airWaterServiceSlot;
 export const PARKING_AREA_RECT: RectBox = DEFAULT_LAYOUT.parkingAreaRect;
 export const PARKING_SLOTS: Vec2[] = DEFAULT_LAYOUT.parkingSlots;
 

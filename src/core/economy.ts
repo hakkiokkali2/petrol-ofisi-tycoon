@@ -202,15 +202,33 @@ export function adjustStarRating(state: RuntimeGameState, delta: number): number
   return state.starRating;
 }
 
+export function getAirWaterFee(state: RuntimeGameState): number {
+  const level = Math.max(0, Math.min(3, Math.floor(state.upgrades.airWater ?? 0)));
+  if (level <= 0) return 0;
+  return 5 * level;
+}
+
+export function getAirWaterReputationBonus(state: RuntimeGameState): number {
+  const level = Math.max(0, Math.min(3, Math.floor(state.upgrades.airWater ?? 0)));
+  if (level <= 0) return 0;
+  return Math.round(0.18 * level * 100) / 100;
+}
+
+export function getEffectiveStarRating(state: RuntimeGameState): number {
+  const raw = state.starRating + getAirWaterReputationBonus(state);
+  return Math.round(Math.min(5.0, Math.max(1.0, raw)) * 100) / 100;
+}
+
 export function getStarRatingModifiers(state: RuntimeGameState): {
   profitMult: number;
   vipMult: number;
   spawnRateMult: number;
 } {
+  const effectiveRating = getEffectiveStarRating(state);
   return {
-    profitMult: Math.max(0.85, 1 + (state.starRating - 3) * 0.08),
-    vipMult: Math.max(0.6, 1 + (state.starRating - 3) * 0.25),
-    spawnRateMult: Math.max(0.8, 1 + (state.starRating - 3) * 0.12),
+    profitMult: Math.max(0.85, 1 + (effectiveRating - 3) * 0.08),
+    vipMult: Math.max(0.6, 1 + (effectiveRating - 3) * 0.25),
+    spawnRateMult: Math.max(0.8, 1 + (effectiveRating - 3) * 0.12),
   };
 }
 
@@ -1838,7 +1856,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
 
   const policyRank = (p: PricingPolicy): number => (p === 'economic' ? 0 : p === 'balanced' ? 1 : 2);
   const priceAdvantagePerMin = (policyRank(state.competitor.rivalPolicy) - policyRank(state.pricingPolicy)) * 2.2;
-  const starDriftPerMin = (state.starRating - 3.2) * 1.4;
+  const starDriftPerMin = (getEffectiveStarRating(state) - 3.2) * 1.4;
   const adSharePerMin = adBoostActive ? adTier.shareGainPerMin : 0;
   const loyaltyMods = getLoyaltyModifiers(state);
   const loyaltySharePerMin = loyaltyMods.tier * 0.55;

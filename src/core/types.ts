@@ -46,7 +46,7 @@ export type LegacyStationUpgradeId =
   | 'solarRoof'
   | 'autoTanker';
 
-export type StationUpgradeId = LegacyStationUpgradeId | 'parkingLot';
+export type StationUpgradeId = LegacyStationUpgradeId | 'parkingLot' | 'airWater';
 
 export type LegacyStaffId = 'attendant' | 'cashier' | 'ledSign' | 'manager';
 

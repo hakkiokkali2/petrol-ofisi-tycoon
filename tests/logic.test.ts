@@ -42,10 +42,13 @@ import {
   canExpandToNextBranch,
   expandStation,
   expandToNextBranch,
+  getAirWaterFee,
+  getAirWaterReputationBonus,
   getAvailableContracts,
   getBaseFillRatePerSec,
   getBreakdownIntervalMultiplier,
   getCarWashPayout,
+  getEffectiveStarRating,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
   getFacilityServiceSpeedMultiplier,
@@ -130,6 +133,7 @@ import type {
   StationExpansionTier,
 } from '../src/core/types.ts';
 import {
+  AIR_WATER_POS,
   FACILITY_PLOTS,
   PUMP_BAYS,
   getBayEntryFromQueuePathForLayout,
@@ -2711,4 +2715,115 @@ test('v8.0 Otopark (parkingLot) + Vale (valet): capacity, fees, Market/Cafe bonu
     assert.equal(imported.data.staffOps.training.valet, 0);
   }
 });
+
+test('v11.0 Hava & Su İstasyonu (airWater): fee, reputation bonus, rating lift, save migration/round-trip, and 4-tier layout clearance', () => {
+  // Definition checks
+  const def = STATION_UPGRADES.find((u) => u.id === 'airWater');
+  assert.ok(def, 'STATION_UPGRADES must contain airWater');
+  assert.equal(def.name, 'Hava & Su İstasyonu');
+  assert.equal(def.baseCost, 12_000);
+  assert.equal(def.costMultiplier, 2.35);
+  assert.equal(def.maxLevel, 3);
+
+  const state = createRuntimeState(createInitialSaveData('Hava Su Test'), false);
+  assert.equal(state.upgrades.airWater, 0);
+  assert.equal(getAirWaterFee(state), 0);
+  assert.equal(getAirWaterReputationBonus(state), 0);
+
+  state.starRating = 3.5;
+  const baseEffective = getEffectiveStarRating(state);
+  const baseMods = getStarRatingModifiers(state);
+  assert.equal(baseEffective, 3.5);
+
+  // Upgrade levels 1..3: symbolic fees (₺5, ₺10, ₺15) and reputation bonus (+0.18, +0.36, +0.54)
+  state.cash = 500_000;
+  const expectedFees = [5, 10, 15];
+  const expectedBonuses = [0.18, 0.36, 0.54];
+  for (let i = 0; i < 3; i++) {
+    const res = buyStationUpgrade(state, 'airWater');
+    assert.equal(res.ok, true);
+    assert.equal(state.upgrades.airWater, i + 1);
+    assert.equal(getAirWaterFee(state), expectedFees[i]);
+    assert.equal(getAirWaterReputationBonus(state), expectedBonuses[i]);
+  }
+  // Capped at maxLevel 3
+  assert.equal(buyStationUpgrade(state, 'airWater').ok, false);
+
+  // Reputation bonus lifts effective star rating and rating modifiers
+  assert.equal(getEffectiveStarRating(state), 4.04);
+  const boostedMods = getStarRatingModifiers(state);
+  assert.ok(boostedMods.profitMult > baseMods.profitMult);
+  assert.ok(boostedMods.vipMult > baseMods.vipMult);
+  assert.ok(boostedMods.spawnRateMult > baseMods.spawnRateMult);
+
+  // Round-trip save preserves airWater
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(state), storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.data.upgrades.airWater, 3);
+
+  // Backward compatibility: pre-v11 save missing upgrades.airWater defaults cleanly to 0
+  const preV11 = extractSaveData(createRuntimeState(createInitialSaveData('Eski Kayıt'), false));
+  const rawLegacy = JSON.parse(JSON.stringify(preV11)) as Record<string, unknown>;
+  delete (rawLegacy.upgrades as Record<string, unknown>).airWater;
+  const imported = importSaveCode(makeEnvelope(rawLegacy));
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.data.upgrades.airWater, 0);
+  }
+
+  // Layout clearance across all 4 tiers
+  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
+  assert.deepEqual(AIR_WATER_POS, getStationLayout(1).airWaterPos);
+  for (const tier of tiers) {
+    const L = getStationLayout(tier);
+    const marketPlot = L.facilityPlots.find((p) => p.id === 'market')!;
+    const cafePlot = L.facilityPlots.find((p) => p.id === 'highwayCafe')!;
+
+    // Positioned in upper-left between Market/serviceApronY and tankHatchYs.benzin, left of entryX
+    assert.ok(L.airWaterPos.x < L.entryX, `Tier ${tier}: airWaterPos.x must be left of entryX`);
+    assert.ok(
+      L.airWaterPos.y > L.serviceApronY && L.airWaterPos.y < L.tankHatchYs.benzin,
+      `Tier ${tier}: airWaterPos.y must lie between serviceApronY and tankHatchYs.benzin`
+    );
+    assert.ok(
+      L.airWaterPos.y > L.upperExitY + 30,
+      `Tier ${tier}: airWaterPos.y must stay clear below upperExitY`
+    );
+    assert.equal(
+      pointInRect(L.airWaterPos.x, L.airWaterPos.y, marketPlot.bounds, 16),
+      false,
+      `Tier ${tier}: airWaterPos must not overlap market plot`
+    );
+    assert.ok(
+      L.tankHatchYs.benzin - L.airWaterPos.y >= 40,
+      `Tier ${tier}: airWaterPos must stay clear above benzin tank hatch`
+    );
+    for (const q of L.queueEntrySlots) {
+      assert.ok(
+        Math.hypot(L.airWaterPos.x - q.x, L.airWaterPos.y - q.y) >= 48,
+        `Tier ${tier}: airWaterPos must not overlap queueEntrySlots`
+      );
+      assert.ok(
+        Math.hypot(L.airWaterServiceSlot.x - q.x, L.airWaterServiceSlot.y - q.y) >= 44,
+        `Tier ${tier}: airWaterServiceSlot must not overlap queueEntrySlots`
+      );
+    }
+
+    // Market & Cafe front apron parking slots centered at (plot.x, serviceApronY) and clear of adjacent slots
+    assert.deepEqual(L.facilityServiceSlots.market[0], { x: marketPlot.x, y: L.serviceApronY });
+    assert.deepEqual(L.facilityServiceSlots.highwayCafe[0], { x: cafePlot.x, y: L.serviceApronY });
+    assert.ok(
+      L.facilityServiceSlots.carWash[0].x - marketPlot.x >= 80,
+      `Tier ${tier}: market front slot must stay clear of carWash slot`
+    );
+    const lastEv = L.facilityServiceSlots.evSlots[L.facilityServiceSlots.evSlots.length - 1];
+    assert.ok(
+      cafePlot.x - lastEv.x >= 80,
+      `Tier ${tier}: cafe front slot must stay clear of evSlots`
+    );
+  }
+});
+
 

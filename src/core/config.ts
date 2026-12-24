@@ -714,6 +714,20 @@ export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
         ? 'Kurulu Değil'
         : `${getParkingCapacity(lvl)} Araç Kapasite • +%${Math.round(10 + (Math.min(5, lvl) - 1) * 2.5)} Market/Kafe`,
   },
+  {
+    id: 'airWater',
+    name: 'Hava & Su İstasyonu',
+    description:
+      'Sol üst alana Hava & Su ünitesi kurar. Çok düşük ücretle lastik/su hizmeti sunarak müşteri memnuniyetini ve puanı yükseltir.',
+    icon: 'airWater',
+    baseCost: 12_000,
+    costMultiplier: 2.35,
+    maxLevel: 3,
+    effectText: (lvl) =>
+      lvl === 0
+        ? 'Kurulu Değil'
+        : `₺${lvl * 5} Hizmet • +${(lvl * 0.18).toFixed(2).replace('.', ',')} Yıldız`,
+  },
 ];
 
 export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
@@ -1612,6 +1626,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       solarRoof: 0,
       autoTanker: 0,
       parkingLot: 0,
+      airWater: 0,
     },
     staff: {
       attendant: 0,

@@ -396,6 +396,7 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     upgrades: {
       ...upg,
       parkingLot: clampInt(upg.parkingLot, 0, 0, 5),
+      airWater: clampInt(upg.airWater, 0, 0, 3),
     },
     staff: {
       ...stf,
@@ -477,6 +478,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       solarRoof: clampInt(state.upgrades.solarRoof, 0, 0, 5),
       autoTanker: clampInt(state.upgrades.autoTanker, 0, 0, 3),
       parkingLot: clampInt(state.upgrades.parkingLot, 0, 0, 5),
+      airWater: clampInt(state.upgrades.airWater, 0, 0, 3),
     },
     staff: {
       attendant: clampInt(state.staff.attendant, 0, 0, 8),
@@ -654,6 +656,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       solarRoof: clampInt(upg.solarRoof, 0, 0, 5),
       autoTanker: clampInt(upg.autoTanker, 0, 0, 3),
       parkingLot: clampInt(upg.parkingLot, 0, 0, 5),
+      airWater: clampInt(upg.airWater, 0, 0, 3),
     },
     staff: {
       attendant: clampInt(stf.attendant, 0, 0, 8),
@@ -764,6 +767,7 @@ export function saveGameAtomic(
       'loyalty' in data &&
       'staffOps' in data &&
       'parkingLot' in data.upgrades &&
+      'airWater' in data.upgrades &&
       'valet' in data.staff &&
       'valet' in data.staffOps.training
     ) {
