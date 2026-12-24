@@ -191,6 +191,12 @@ function bootstrap(): void {
     });
   });
 
+  bus.on('upgrade:bought', (ev) => {
+    if (ev.category === 'investment') {
+      performSave();
+    }
+  });
+
   if (loaded.recoveredFromBackup) {
     ui.showToast('Kayıt yedeğinden başarıyla kurtarıldı.', 'warn');
   } else if (loaded.refusedNewerVersion) {
@@ -199,7 +205,7 @@ function bootstrap(): void {
   if (loaded.migratedFromV1) {
     ui.showToast('Eski v1 kaydınız 3 depolu (Benzin, Dizel, LPG) yeni sürüme aktarıldı!', 'success');
   } else if (loaded.migratedFromLegacy) {
-    ui.showToast('Kayıt yeni sürüme (Rekabet, Sadakat ve Personel Yönetimi) sorunsuz aktarıldı!', 'success');
+    ui.showToast('Kayıt v5.0 sürümüne (Yatırımlar, Geniş Personel Ekibi ve Yenilenen İstasyon) sorunsuz aktarıldı!', 'success');
   }
 
   const { game, scene } = createStationGame('game-container', state, bus);

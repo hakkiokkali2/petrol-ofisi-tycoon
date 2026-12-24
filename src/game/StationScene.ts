@@ -1,5 +1,16 @@
 import Phaser from 'phaser';
 import { FACILITY_TEX_H, FACILITY_TEX_W, generateFacilityTextures } from '../assets/facilityTextures';
+import {
+  CANOPY_SIGN_TEX_H,
+  CANOPY_SIGN_TEX_W,
+  PUMP_TEX_H,
+  PUMP_TEX_W,
+  TANK_PAD_TEX_H,
+  TANK_PAD_TEX_W,
+  TOTEM_TEX_H,
+  TOTEM_TEX_W,
+  generateStationPropsTextures,
+} from '../assets/stationPropsTextures';
 import { generateStationTextures } from '../assets/textureGenerator';
 import { soundEngine } from '../core/audio';
 import { DYNAMIC_EVENTS, FUEL_TYPES, FUEL_TYPE_LIST, PRICING_POLICIES, VEHICLE_SPECS } from '../core/config';
@@ -7,14 +18,17 @@ import {
   addCash,
   adjustStarRating,
   getBaseFillRatePerSec,
+  getBreakdownIntervalMultiplier,
   getCarWashPayout,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
+  getFacilityServiceSpeedMultiplier,
   getFuelRetailPrice,
   getFuelRevenueForVehicle,
   getMaxFuelCapacity,
   getPedestrianShopPayout,
   getRepairBonus,
+  getSecurityNightBonus,
   getSpawnIntervalSec,
   getSpillCleanBonus,
   getStaffEfficiencyMultiplier,
@@ -52,6 +66,10 @@ import {
 } from './layout';
 
 type ServiceFacilityKind = 'carWash' | 'tireService' | 'evCharger';
+
+const PUMP_DISPLAY_SCALE = 0.36;
+const TANK_PAD_DISPLAY_SCALE = 0.44;
+const TOTEM_DISPLAY_SCALE = 0.5;
 
 const trOneDecimal = new Intl.NumberFormat('tr-TR', {
   minimumFractionDigits: 1,
@@ -96,6 +114,7 @@ interface RoadOccupant {
 interface PumpEntity {
   index: number;
   sprite: Phaser.GameObjects.Image;
+  nightOverlay: Phaser.GameObjects.Image;
   hitZone: Phaser.GameObjects.Zone;
   repairBadge: Phaser.GameObjects.Image;
   repairBarBg: Phaser.GameObjects.Rectangle;
@@ -297,8 +316,16 @@ export class StationScene extends Phaser.Scene {
   private groundImage!: Phaser.GameObjects.Image;
   private perimeterTrees: Phaser.GameObjects.Image[] = [];
   private perimeterTreeMeta: { baseScale: number; extra: boolean }[] = [];
+  private tankPadSprite!: Phaser.GameObjects.Image;
+  private tankPadNightOverlay!: Phaser.GameObjects.Image;
+  private tankHatchWorldX = 0;
+  private tankHatchWorldYs: Record<FuelType, number> = { benzin: 0, dizel: 0, lpg: 0 };
   private canopyGfx!: Phaser.GameObjects.Graphics;
-  private totemGfx!: Phaser.GameObjects.Graphics;
+  private canopyPlaque!: Phaser.GameObjects.Image;
+  private canopyPlaqueNight!: Phaser.GameObjects.Image;
+  private renderedPrestigeCanopy = false;
+  private totemSprite!: Phaser.GameObjects.Image;
+  private totemNightOverlay!: Phaser.GameObjects.Image;
   private staticShortcutZones: Phaser.GameObjects.Zone[] = [];
   private renderedBiomeIndex = -1;
 
@@ -401,6 +428,7 @@ export class StationScene extends Phaser.Scene {
 
     generateStationTextures(this);
     generateFacilityTextures(this);
+    generateStationPropsTextures(this);
 
     this.createDynamicLayers();
     this.createTanker();
@@ -423,6 +451,7 @@ export class StationScene extends Phaser.Scene {
 
     this.applyCameraFit(this.scale.width, this.scale.height);
     this.setupCameraControls();
+    this.emitZoomChanged();
     this.scale.on('resize', this.handleResize, this);
 
     this.unsubscribers.push(
@@ -440,6 +469,17 @@ export class StationScene extends Phaser.Scene {
       }),
       this.bus.on('upgrade:bought', (ev) => {
         this.syncAllVisualsFromState(true, ev.category === 'facility' ? (ev.id as FacilityId) : undefined);
+        if (ev.category === 'investment') {
+          const { x, y, w } = this.layout.canopyRect;
+          for (let i = 0; i < 5; i++) {
+            const bx = x + 36 + ((w - 72) * i) / 4;
+            this.burstParticles(bx, y + 4, 'p_spark', 6);
+          }
+          if (ev.id === 'prestigeCanopy' && this.canopyPlaque) {
+            this.popObject(this.canopyPlaque, this.canopyPlaque.scaleX, this.canopyPlaque.scaleY);
+            this.addTrauma(0.24);
+          }
+        }
       }),
       this.bus.on('tanker:dispatch', ({ target, deliveries, liters }) => {
         this.startTankerDelivery(target, deliveries, liters);
@@ -482,6 +522,13 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
+  private emitZoomChanged(): void {
+    this.bus.emit('camera:zoomChanged', {
+      zoomed: this.userZoomFactor > 1.03,
+      zoomFactor: Number(this.userZoomFactor.toFixed(2)),
+    });
+  }
+
   private setupCameraControls(): void {
     this.input.addPointer(1);
 
@@ -489,6 +536,7 @@ export class StationScene extends Phaser.Scene {
       'wheel',
       (_pointer: Phaser.Input.Pointer, _gos: Phaser.GameObjects.GameObject[], _dx: number, dy: number) => {
         if (!this.state.started) return;
+        const prevZoom = this.userZoomFactor;
         const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * (dy > 0 ? 0.92 : 1.09), 1.0, 1.85);
         this.userZoomFactor = Math.abs(nextZoom - 1.0) < 0.03 ? 1.0 : nextZoom;
         if (this.userZoomFactor <= 1.01) {
@@ -496,6 +544,9 @@ export class StationScene extends Phaser.Scene {
           this.camOffsetY = 0;
         }
         this.applyCameraFit(this.scale.width, this.scale.height);
+        if (Math.abs(this.userZoomFactor - prevZoom) > 0.0001) {
+          this.emitZoomChanged();
+        }
       }
     );
 
@@ -520,6 +571,7 @@ export class StationScene extends Phaser.Scene {
       if (p1.isDown && p2.isDown) {
         const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
         if (this.lastPinchDist > 10 && dist > 10) {
+          const prevZoom = this.userZoomFactor;
           const ratio = dist / this.lastPinchDist;
           const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * ratio, 1.0, 1.85);
           this.userZoomFactor = Math.abs(nextZoom - 1.0) < 0.03 ? 1.0 : nextZoom;
@@ -528,6 +580,9 @@ export class StationScene extends Phaser.Scene {
             this.camOffsetY = 0;
           }
           this.applyCameraFit(this.scale.width, this.scale.height);
+          if (Math.abs(this.userZoomFactor - prevZoom) > 0.0001) {
+            this.emitZoomChanged();
+          }
         }
         this.lastPinchDist = dist;
         return;
@@ -560,6 +615,7 @@ export class StationScene extends Phaser.Scene {
     this.camOffsetY = 0;
     this.isDraggingCamera = false;
     this.applyCameraFit(this.scale.width, this.scale.height);
+    this.emitZoomChanged();
   }
 
   private clampCameraOffsets(): void {
@@ -622,6 +678,7 @@ export class StationScene extends Phaser.Scene {
 
     for (const p of this.pumps) {
       p.sprite.destroy();
+      p.nightOverlay.destroy();
       p.hitZone.destroy();
       p.repairBadge.destroy();
       p.repairBarBg.destroy();
@@ -631,14 +688,19 @@ export class StationScene extends Phaser.Scene {
     }
     this.pumps = [];
 
+    this.tankPadSprite?.destroy();
+    this.tankPadNightOverlay?.destroy();
     this.tankHatchCbGroup?.destroy();
     this.canopyGfx?.destroy();
+    this.canopyPlaque?.destroy();
+    this.canopyPlaqueNight?.destroy();
     this.canopyTitleText?.destroy();
     this.solarGroup?.destroy();
     this.staffRestBanner?.destroy();
     this.lowFuelBanner?.destroy();
 
-    this.totemGfx?.destroy();
+    this.totemSprite?.destroy();
+    this.totemNightOverlay?.destroy();
     this.totemGlow?.destroy();
     this.totemPolicyText?.destroy();
     if (this.totemFuelTexts) {
@@ -931,42 +993,6 @@ export class StationScene extends Phaser.Scene {
     ctx.lineTo(ox + fb.x + fb.w - 2, oy + L.walkwayY + 7);
     ctx.stroke();
 
-    // Underground fuel tank concrete pad (left side beside tanker lane)
-    const padX = Math.max(fb.x + 2, L.tankHatchX - 18);
-    const padY = L.tankHatchY - 67;
-    const padW = Math.max(82, L.tankerLaneX - padX + 46);
-    ctx.fillStyle = biome.plazaBg;
-    rrect(ox + padX, oy + padY, padW, 134, 10);
-    ctx.fill();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Color-coded underground tank hatches (Benzin / Dizel / LPG)
-    for (const ft of FUEL_TYPE_LIST) {
-      const hy = L.tankHatchYs[ft];
-      const fDef = FUEL_TYPES[ft];
-      ctx.fillStyle = '#cbd5e1';
-      ctx.beginPath();
-      ctx.arc(ox + L.tankHatchX, oy + hy, 11, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = fDef.color;
-      ctx.lineWidth = 2.6;
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(ox + L.tankHatchX, oy + hy, 7.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = fDef.color;
-      ctx.font = '800 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(fDef.short, ox + L.tankHatchX, oy + hy + 0.5);
-    }
-
     // Forecourt lane guidance lines (clean white road paint)
     const lastBay = L.pumpBays[L.pumpBays.length - 1];
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
@@ -1114,26 +1140,108 @@ export class StationScene extends Phaser.Scene {
     const g = this.canopyGfx;
     g.clear();
     const { x, y, w, h } = this.layout.canopyRect;
+    const prestige = (this.state.investments?.prestigeCanopy ?? 0) > 0;
+    const outerStroke = prestige ? 0x92400e : 0x1e293b;
+    const mainTrim = prestige ? 0xf59e0b : biome.canopyTrim;
+    const bevelHighlight = prestige ? 0xfef08a : 0xffffff;
+    const bevelAlpha = prestige ? 0.58 : 0.28;
 
-    g.fillStyle(0x0f172a, 0.16);
-    g.fillRoundedRect(x, y, w, h, 12);
+    // 1. Directional overhang shadow onto forecourt asphalt
+    g.fillStyle(0x0f172a, 0.14);
+    g.fillRoundedRect(x - 1, y - 6, w + 10, h + 15, 13);
 
-    g.fillStyle(biome.canopyColor, 0.96);
-    g.fillRoundedRect(x - 4, y - 10, w + 8, 22, 8);
-    g.fillRoundedRect(x - 4, y + h - 8, w + 8, 12, 5);
-    g.fillRect(x - 4, y + 6, 8, h - 10);
-    g.fillRect(x + w - 4, y + 6, 8, h - 10);
+    // 2. Open skylight translucent roof plane (keeps fueling vehicles 100% readable)
+    g.fillStyle(0x0f172a, 0.12);
+    g.fillRoundedRect(x, y, w, h, 11);
 
-    g.fillStyle(biome.canopyTrim, 1);
-    g.fillRect(x, y + 8, w, 3.5);
-    g.fillRect(x, y + h - 9, w, 2.5);
-
-    g.lineStyle(2, 0x94a3b8, 0.35);
+    // Subtle structural steel roof rib seams across bays + longitudinal purlin lines
+    g.lineStyle(2, 0x64748b, 0.34);
     for (const bay of this.layout.pumpBays) {
       g.beginPath();
       g.moveTo(bay.pumpX, y + 12);
       g.lineTo(bay.pumpX, y + h - 9);
       g.strokePath();
+    }
+    g.lineStyle(1, 0xe2e8f0, 0.2);
+    for (const bay of this.layout.pumpBays) {
+      g.beginPath();
+      g.moveTo(bay.pumpX + 2, y + 12);
+      g.lineTo(bay.pumpX + 2, y + h - 9);
+      g.strokePath();
+    }
+    g.lineStyle(1, 0x94a3b8, 0.22);
+    g.beginPath();
+    g.moveTo(x + 8, y + h * 0.5);
+    g.lineTo(x + w - 8, y + h * 0.5);
+    g.strokePath();
+
+    // 3. 3D Composite architectural box fascia beams (North, South, West, East)
+    // Outer structural frame lip
+    g.fillStyle(outerStroke, 0.94);
+    g.fillRoundedRect(x - 6, y - 12, w + 12, 26, 9);
+    g.fillRoundedRect(x - 6, y + h - 10, w + 12, 16, 6);
+    g.fillRect(x - 6, y + 6, 11, h - 10);
+    g.fillRect(x + w - 5, y + 6, 11, h - 10);
+
+    // Primary enamel composite fascia face
+    g.fillStyle(biome.canopyColor, 0.98);
+    g.fillRoundedRect(x - 4, y - 10, w + 8, 22, 8);
+    g.fillRoundedRect(x - 4, y + h - 8, w + 8, 12, 5);
+    g.fillRect(x - 4, y + 6, 8, h - 10);
+    g.fillRect(x + w - 4, y + 6, 8, h - 10);
+
+    // Sunlit top 3D composite bevel & shaded bottom lip
+    g.fillStyle(bevelHighlight, bevelAlpha);
+    g.fillRect(x + 2, y - 9.5, w - 4, 2.2);
+    g.fillRect(x + 2, y + h - 7.5, w - 4, 1.5);
+    g.fillRect(x - 3.5, y + 10, 1.8, h - 18);
+
+    g.fillStyle(0x0f172a, 0.28);
+    g.fillRect(x, y + 10, w, 2);
+    g.fillRect(x, y + h + 2, w, 2);
+
+    // Crisp architectural fascia trim strips (gold accent bands when Prestige Canopy is active)
+    g.fillStyle(mainTrim, 1);
+    g.fillRect(x - 1, y + 7.5, w + 2, prestige ? 4 : 3.5);
+    g.fillRect(x - 1, y + h - 9, w + 2, prestige ? 3 : 2.5);
+
+    if (prestige) {
+      g.fillStyle(0xfde047, 0.9);
+      g.fillRect(x + 2, y - 7.5, w - 4, 1.6);
+      g.fillRect(x + 2, y + 7.5, w - 4, 1.2);
+      g.fillRect(x - 3, y + 12, 2, h - 22);
+      g.fillRect(x + w + 1, y + 12, 2, h - 22);
+    }
+
+    // Subtle vertical composite cladding panel joints along North & South fascia
+    g.lineStyle(1, 0x0f172a, 0.24);
+    for (let jx = x + 56; jx < x + w - 40; jx += 56) {
+      g.beginPath();
+      g.moveTo(jx, y - 10);
+      g.lineTo(jx, y + 7);
+      g.moveTo(jx, y + h - 8);
+      g.lineTo(jx, y + h + 3);
+      g.strokePath();
+    }
+
+    // 4. Recessed corner LED downlight fixtures + prestige brushed-gold corner crown caps
+    const corners: [number, number][] = [
+      [x + 6, y + 1],
+      [x + w - 6, y + 1],
+      [x + 6, y + h - 2],
+      [x + w - 6, y + h - 2],
+    ];
+    for (const [cx, cy] of corners) {
+      if (prestige) {
+        g.fillStyle(0xd97706, 1);
+        g.fillRoundedRect(cx - 8, cy - 5, 16, 10, 3);
+        g.lineStyle(1, 0xfef08a, 0.9);
+        g.strokeRoundedRect(cx - 8, cy - 5, 16, 10, 3);
+      }
+      g.fillStyle(0x334155, 0.95);
+      g.fillCircle(cx, cy, 4);
+      g.fillStyle(0xfef9e7, 0.92);
+      g.fillCircle(cx, cy, 2.3);
     }
   }
 
@@ -1234,9 +1342,42 @@ export class StationScene extends Phaser.Scene {
 
   private createPumpsAndCanopy(): void {
     const L = this.layout;
-    // Dynamic 4–6 Pump Islands
+    const pumpDispW = PUMP_TEX_W * PUMP_DISPLAY_SCALE;
+    const pumpDispH = PUMP_TEX_H * PUMP_DISPLAY_SCALE;
+
+    // Realistic Underground Fuel Tank Pad (with pixel-accurate hatch coordinates for hoses & badges)
+    const tankPadScale = TANK_PAD_DISPLAY_SCALE;
+    const tankPadX = Math.max(L.forecourtBounds.x + 45, L.tankHatchX + 12);
+    const tankPadY = L.tankHatchY;
+    this.tankHatchWorldX = tankPadX;
+    this.tankHatchWorldYs = {
+      benzin: tankPadY - 60 * tankPadScale,
+      dizel: tankPadY,
+      lpg: tankPadY + 60 * tankPadScale,
+    };
+    this.tankPadSprite = this.add
+      .image(tankPadX, tankPadY, 'prop_tank_pad')
+      .setScale(tankPadScale)
+      .setDepth(5);
+    this.tankPadNightOverlay = this.add
+      .image(tankPadX, tankPadY, 'prop_tank_pad_night')
+      .setScale(tankPadScale)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.45);
+
+    // Dynamic 4–6 Double-Sided Fuel Dispenser Islands
     for (const bay of L.pumpBays) {
-      const sprite = this.add.image(bay.pumpX, bay.pumpY, 'pump_locked').setScale(0.5).setDepth(12);
+      const sprite = this.add
+        .image(bay.pumpX, bay.pumpY, 'prop_pump_locked')
+        .setScale(PUMP_DISPLAY_SCALE)
+        .setDepth(12);
+      const nightOverlay = this.add
+        .image(bay.pumpX, bay.pumpY, 'prop_pump_active_night')
+        .setScale(PUMP_DISPLAY_SCALE)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setDepth(28.45);
       const downlight = this.add
         .image(bay.laneX - 14, bay.pumpY, 'p_glow')
         .setScale(1.65)
@@ -1266,19 +1407,25 @@ export class StationScene extends Phaser.Scene {
       const cbD = this.add.image(0, 0, 'fuel_badge_cb_dizel').setScale(0.32);
       const cbL = this.add.image(12, 0, 'fuel_badge_cb_lpg').setScale(0.32);
       const cbFuelStrip = this.add
-        .container(bay.pumpX, bay.pumpY + 34, [cbB, cbD, cbL])
+        .container(bay.pumpX, bay.pumpY + Math.round(pumpDispH * 0.42), [cbB, cbD, cbL])
         .setDepth(23)
         .setVisible(false);
 
       // Generous >= 64x72 interactive tap zone covering both pump & lane
       const hitZone = this.add
-        .zone(bay.pumpX + 18, bay.pumpY, 74, 94)
+        .zone(
+          bay.pumpX + 18,
+          bay.pumpY,
+          Math.max(74, Math.round(pumpDispW + 34)),
+          Math.max(94, Math.round(pumpDispH + 14))
+        )
         .setInteractive({ useHandCursor: true })
         .setDepth(34);
 
       const entity: PumpEntity = {
         index: bay.index,
         sprite,
+        nightOverlay,
         hitZone,
         repairBadge,
         repairBarBg,
@@ -1301,7 +1448,7 @@ export class StationScene extends Phaser.Scene {
     this.tankHatchCbGroup = this.add.container(0, 0).setDepth(14).setVisible(false);
     for (const ft of FUEL_TYPE_LIST) {
       const badge = this.add
-        .image(L.tankHatchX, L.tankHatchYs[ft], `fuel_badge_cb_${ft}`)
+        .image(this.tankHatchWorldX, this.tankHatchWorldYs[ft], `fuel_badge_cb_${ft}`)
         .setScale(0.58);
       this.tankHatchCbGroup.add(badge);
     }
@@ -1309,16 +1456,33 @@ export class StationScene extends Phaser.Scene {
     // Architectural Skylight Canopy Frame (open center so cars stay 100% readable)
     this.canopyGfx = this.add.graphics().setDepth(24);
     const { x, y, w, h } = L.canopyRect;
+    const hasPrestige = (this.state.investments?.prestigeCanopy ?? 0) > 0;
+    this.renderedPrestigeCanopy = hasPrestige;
     this.drawCanopyFascia(getBiomeByIndex(this.state.branchIndex));
+
+    const plaqueScale = Math.min(0.62, (w - 40) / CANOPY_SIGN_TEX_W, 35 / CANOPY_SIGN_TEX_H);
+    this.canopyPlaque = this.add
+      .image(x + w / 2, y + 1, hasPrestige ? 'prop_canopy_plaque_gold' : 'prop_canopy_plaque')
+      .setScale(plaqueScale)
+      .setDepth(24.6);
+    this.canopyPlaqueNight = this.add
+      .image(x + w / 2, y + 1, 'prop_canopy_plaque_night')
+      .setScale(plaqueScale)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.46);
 
     this.canopyTitleText = this.add
       .text(x + w / 2, y + 1, this.state.stationName.toLocaleUpperCase('tr-TR'), {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
         fontSize: '12px',
         fontStyle: '800',
-        color: '#ffffff',
+        color: hasPrestige ? '#fef08a' : '#ffffff',
+        stroke: '#1e1b18',
+        strokeThickness: 2.5,
         letterSpacing: 1.5,
       })
+      .setShadow(0, 1, 'rgba(15, 23, 42, 0.65)', 2, false, true)
       .setOrigin(0.5)
       .setDepth(25);
 
@@ -1358,17 +1522,17 @@ export class StationScene extends Phaser.Scene {
 
   private createRoadsideSigns(): void {
     const L = this.layout;
-    // Left Roadside Price Totem (clean matte dark charcoal board with crisp digits, practical light at night only)
-    const g = this.add.graphics().setDepth(18);
-    this.totemGfx = g;
-    g.fillStyle(0x1e293b, 0.98);
-    g.fillRoundedRect(L.totemPos.x - 44, L.totemPos.y - 28, 88, 56, 8);
-    g.lineStyle(2, 0xdc2626, 1);
-    g.strokeRoundedRect(L.totemPos.x - 44, L.totemPos.y - 28, 88, 56, 8);
-    g.fillStyle(0xdc2626, 1);
-    g.fillRect(L.totemPos.x - 42, L.totemPos.y - 28, 84, 3);
-    g.fillStyle(0x475569, 0.55);
-    g.fillRect(L.totemPos.x - 36, L.totemPos.y - 11, 72, 1);
+    // Left Roadside Highway Price Totem Pylon (realistic architectural pylon + warm practical night backlight)
+    this.totemSprite = this.add
+      .image(L.totemPos.x, L.totemPos.y, 'prop_totem_day')
+      .setScale(TOTEM_DISPLAY_SCALE)
+      .setDepth(18);
+    this.totemNightOverlay = this.add
+      .image(L.totemPos.x, L.totemPos.y, 'prop_totem_night')
+      .setScale(TOTEM_DISPLAY_SCALE)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.45);
 
     this.totemGlow = this.add
       .image(L.totemPos.x, L.totemPos.y, 'p_glow')
@@ -1427,8 +1591,24 @@ export class StationScene extends Phaser.Scene {
 
     // Direct stage shortcut zones (kept strictly below oil spills=33, bays=34, vehicles=35)
     this.staticShortcutZones.push(
-      this.addFocusShortcutZone(L.tankHatchX + 24, L.tankHatchY, 88, 134, 10, 'station', '#fuel-market-section'),
-      this.addFocusShortcutZone(L.totemPos.x, L.totemPos.y, 92, 58, 19.5, 'station', '#policy-section'),
+      this.addFocusShortcutZone(
+        this.tankHatchWorldX,
+        L.tankHatchY,
+        Math.round(TANK_PAD_TEX_W * TANK_PAD_DISPLAY_SCALE),
+        Math.round(TANK_PAD_TEX_H * TANK_PAD_DISPLAY_SCALE),
+        10,
+        'station',
+        '#fuel-market-section'
+      ),
+      this.addFocusShortcutZone(
+        L.totemPos.x,
+        L.totemPos.y,
+        Math.round(TOTEM_TEX_W * TOTEM_DISPLAY_SCALE),
+        Math.round(TOTEM_TEX_H * TOTEM_DISPLAY_SCALE),
+        19.5,
+        'station',
+        '#policy-section'
+      ),
       this.addFocusShortcutZone(L.ledSignPos.x, L.ledSignPos.y, 88, 44, 19.5, 'staff', '[data-card-id="staff-ledSign"]')
     );
 
@@ -1561,14 +1741,19 @@ export class StationScene extends Phaser.Scene {
       const shouldBeUnlocked = p.index < this.state.upgrades.pumps;
       if (shouldBeUnlocked && !p.unlocked) {
         p.unlocked = true;
-        p.sprite.setTexture('pump_active');
+        p.sprite.setTexture('prop_pump_active').setScale(PUMP_DISPLAY_SCALE);
         if (animateNew) {
           this.burstParticles(p.sprite.x, p.sprite.y, 'p_spark', 12);
-          this.popObject(p.sprite, 0.5, 0.5);
+          this.popObject(p.sprite, PUMP_DISPLAY_SCALE, PUMP_DISPLAY_SCALE);
         }
       } else {
         p.unlocked = shouldBeUnlocked;
-        p.sprite.setTexture(shouldBeUnlocked ? 'pump_active' : 'pump_locked');
+        p.sprite
+          .setTexture(shouldBeUnlocked ? 'prop_pump_active' : 'prop_pump_locked')
+          .setScale(PUMP_DISPLAY_SCALE);
+      }
+      if (!p.unlocked) {
+        p.nightOverlay.setAlpha(0);
       }
       p.cbFuelStrip.setVisible(this.state.settings.colorBlindSafe && p.unlocked);
     }
@@ -1640,14 +1825,18 @@ export class StationScene extends Phaser.Scene {
       this.solarGroup.add(g);
     }
 
-    // 4. Sync Attendants
+    // 4. Sync Attendants (up to 8, cleanly distributed across pumpBays with neat horizontal wrap)
     const targetCount = this.state.staff.attendant;
     const attHomeY = Math.round((L.upperExitY + L.canopyRect.y) / 2) + 2;
+    const bayCount = Math.max(1, L.pumpBays.length);
     while (this.attendants.length < targetCount) {
       const idx = this.attendants.length;
-      const bay = L.pumpBays[idx % L.pumpBays.length];
-      const homeX = bay ? bay.pumpX : L.canopyRect.x + 36 + idx * 120;
-      const homeY = attHomeY;
+      const bay = L.pumpBays[idx % bayCount];
+      const wrapRow = Math.floor(idx / bayCount);
+      const wrapOffsetX = wrapRow > 0 ? (idx % 2 === 0 ? 18 : -18) * wrapRow : 0;
+      const wrapOffsetY = wrapRow > 0 ? 6 : 0;
+      const homeX = bay ? bay.pumpX + wrapOffsetX : L.canopyRect.x + 36 + idx * 96;
+      const homeY = attHomeY + wrapOffsetY;
       const sprite = this.add.image(homeX, homeY, 'attendant').setScale(0.62).setDepth(20);
       this.attendants.push({
         index: idx,
@@ -1663,8 +1852,20 @@ export class StationScene extends Phaser.Scene {
       removed?.sprite.destroy();
     }
 
-    // 5. Sync Signs & Name
-    this.canopyTitleText.setText(this.state.stationName.toLocaleUpperCase('tr-TR'));
+    // 5. Sync Signs, Prestige Canopy & Name
+    const hasPrestige = (this.state.investments?.prestigeCanopy ?? 0) > 0;
+    if (this.canopyPlaque) {
+      this.canopyPlaque.setTexture(hasPrestige ? 'prop_canopy_plaque_gold' : 'prop_canopy_plaque');
+    }
+    if (hasPrestige !== this.renderedPrestigeCanopy) {
+      this.renderedPrestigeCanopy = hasPrestige;
+      if (this.canopyGfx) {
+        this.drawCanopyFascia(getBiomeByIndex(this.state.branchIndex));
+      }
+    }
+    this.canopyTitleText
+      .setText(this.state.stationName.toLocaleUpperCase('tr-TR'))
+      .setColor(hasPrestige ? '#fef08a' : '#ffffff');
     this.updateTotemSign();
     this.updateLedBillboard();
   }
@@ -1970,7 +2171,11 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
-  private finishPumpRepair(pump: PumpEntity, playerBonus: boolean): void {
+  private finishPumpRepair(
+    pump: PumpEntity,
+    playerBonus: boolean,
+    autoActor: 'manager' | 'technician' = 'manager'
+  ): void {
     pump.broken = false;
     pump.repairProgress = 0;
     pump.brokenSinceSec = 0;
@@ -1990,12 +2195,12 @@ export class StationScene extends Phaser.Scene {
     }
     this.addTrauma(0.22);
     this.burstParticles(pump.sprite.x, pump.sprite.y, 'p_spark', 14);
-    this.spawnFloatingText(
-      pump.sprite.x,
-      pump.sprite.y - 34,
-      playerBonus ? `TAMİR +${formatTL(bonus)}` : `MÜDÜR TAMİR +${formatTL(bonus)}`,
-      '#4ade80'
-    );
+    const label = playerBonus
+      ? `TAMİR +${formatTL(bonus)}`
+      : autoActor === 'technician'
+        ? `TEKNİSYEN TAMİR +${formatTL(bonus)}`
+        : `MÜDÜR TAMİR +${formatTL(bonus)}`;
+    this.spawnFloatingText(pump.sprite.x, pump.sprite.y - 34, label, '#4ade80');
     if (this.state.started) {
       this.handleContractResult(
         recordContractProgress(this.state, 'special', 1),
@@ -2338,11 +2543,14 @@ export class StationScene extends Phaser.Scene {
 
   private maybeSpawnPedestrianFromCar(car: CustomerVehicle): void {
     const L = this.layout;
-    if (this.pedestrians.length >= 6) return;
+    const baristaLvl = this.state.staff.barista;
+    const maxPedestrians = 6 + Math.min(4, baristaLvl);
+    if (this.pedestrians.length >= maxPedestrians) return;
     const marketOpen = this.state.facilities.market >= 1;
     const cafeOpen = this.state.facilities.highwayCafe >= 1;
     if (!marketOpen && !cafeOpen) return;
-    if (Math.random() > 0.55) return;
+    const spawnProb = Math.min(0.92, 0.55 + baristaLvl * 0.08);
+    if (Math.random() > spawnProb) return;
 
     const options: ('market' | 'highwayCafe')[] = [];
     if (marketOpen) options.push('market');
@@ -2470,7 +2678,7 @@ export class StationScene extends Phaser.Scene {
 
     this.updateAmbientTraffic(simDt, lightsOn);
     this.updateCustomerSpawning(simDt);
-    this.updateCustomerVehicles(simDt, lightsOn);
+    this.updateCustomerVehicles(simDt, lightsOn, nightFactor);
     this.updateFacilityVehicleSpawning(simDt);
     this.updateFacilityVehicles(simDt, lightsOn);
     this.updatePedestrians(simDt);
@@ -2748,8 +2956,10 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
-  private updateCustomerVehicles(simDt: number, lightsOn: boolean): void {
+  private updateCustomerVehicles(simDt: number, lightsOn: boolean, nightFactor: number): void {
     const L = this.layout;
+    const securityBonus =
+      nightFactor > 0.25 && this.state.staff.security > 0 ? getSecurityNightBonus(this.state) : null;
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const car = this.vehicles[i];
       const pump = this.pumps[car.bayIndex];
@@ -2809,7 +3019,8 @@ export class StationScene extends Phaser.Scene {
           }
           car.patience = Math.min(1, car.patience + 0.1 * simDt);
         } else {
-          car.patience = Math.max(0, car.patience - 0.055 * simDt);
+          const patienceDrain = securityBonus ? 0.055 / Math.max(1, securityBonus.patienceMult) : 0.055;
+          car.patience = Math.max(0, car.patience - patienceDrain * simDt);
         }
 
         // Fuel badge + progress bar aligned neatly above vehicle
@@ -3031,6 +3242,7 @@ export class StationScene extends Phaser.Scene {
 
   private updateFacilityVehicles(simDt: number, lightsOn: boolean): void {
     const overdriveSpeedMult = this.state.overdriveTimerSec > 0 ? 1.35 : 1.0;
+    const detailerSpeedMult = getFacilityServiceSpeedMultiplier(this.state);
     const isBattery = this.state.settings.quality === 'battery';
 
     for (let i = this.facilityVehicles.length - 1; i >= 0; i--) {
@@ -3068,7 +3280,7 @@ export class StationScene extends Phaser.Scene {
           fv.barFill.setVisible(true);
         }
       } else if (fv.stage === 'servicing') {
-        const rate = (1 / Math.max(1.2, fv.serviceDuration)) * overdriveSpeedMult;
+        const rate = (1 / Math.max(1.2, fv.serviceDuration)) * overdriveSpeedMult * detailerSpeedMult;
         fv.progress = Math.min(1, fv.progress + rate * simDt);
 
         if (fv.mudOverlay) {
@@ -3333,7 +3545,7 @@ export class StationScene extends Phaser.Scene {
           this.state.fuels[ft] = Math.min(maxCap, this.state.fuels[ft] + chunk);
         }
         if (Math.random() < 0.14) {
-          this.burstParticles(L.tankHatchX + 6, L.tankHatchYs[ft], 'p_spark', 1);
+          this.burstParticles(this.tankHatchWorldX, this.tankHatchWorldYs[ft], 'p_spark', 1);
         }
       }
 
@@ -3400,8 +3612,8 @@ export class StationScene extends Phaser.Scene {
     if (resting) {
       for (const att of this.attendants) {
         att.assignedBay = null;
-        const restX = L.tankerLaneX + 10 + att.index * 22;
-        const restY = L.walkwayY + 3;
+        const restX = L.tankerLaneX + 10 + (att.index % 4) * 20;
+        const restY = L.walkwayY + 3 + Math.floor(att.index / 4) * 14;
         const dx = restX - att.sprite.x;
         const dy = restY - att.sprite.y;
         const dist = Math.hypot(dx, dy);
@@ -3495,11 +3707,14 @@ export class StationScene extends Phaser.Scene {
             tone: 'warn',
           });
         }
-        this.breakdownTimer = 46 + Math.random() * 28;
+        this.breakdownTimer = (46 + Math.random() * 28) * getBreakdownIntervalMultiplier(this.state);
       }
     }
 
     const reduceMotion = this.isReduceMotion();
+    const mgr = this.state.staff.manager;
+    const tech = this.state.staff.technician;
+    const autoRepairDelay = Math.max(1.2, 3.5 - tech * 0.45);
     for (const p of this.pumps) {
       if (!p.broken) continue;
       p.brokenSinceSec += simDt;
@@ -3513,10 +3728,10 @@ export class StationScene extends Phaser.Scene {
       p.repairBadge.setScale(pulse);
       p.repairBarFill.width = Math.round(40 * p.repairProgress);
 
-      if (this.state.staff.manager > 0 && p.brokenSinceSec > 3.5) {
-        p.repairProgress += (0.12 + this.state.staff.manager * 0.05) * simDt;
+      if ((mgr > 0 || tech > 0) && p.brokenSinceSec > autoRepairDelay) {
+        p.repairProgress += (0.12 + mgr * 0.05 + tech * 0.08) * simDt;
         if (p.repairProgress >= 1) {
-          this.finishPumpRepair(p, false);
+          this.finishPumpRepair(p, false, mgr > 0 ? 'manager' : 'technician');
         }
       }
     }
@@ -3534,6 +3749,9 @@ export class StationScene extends Phaser.Scene {
     }
 
     const reduceMotion = this.isReduceMotion();
+    const mgr = this.state.staff.manager;
+    const tech = this.state.staff.technician;
+    const autoSpillDelay = Math.max(1.8, 6.0 - tech * 0.7);
     for (let i = this.spills.length - 1; i >= 0; i--) {
       const sp = this.spills[i];
       sp.ageSec += simDt;
@@ -3549,8 +3767,8 @@ export class StationScene extends Phaser.Scene {
         sp.ring.setAlpha(0.45);
       }
 
-      if (this.state.staff.manager > 0 && sp.ageSec >= 6.0) {
-        this.cleanOilSpill(sp, true);
+      if ((mgr > 0 || tech > 0) && sp.ageSec >= autoSpillDelay) {
+        this.cleanOilSpill(sp, true, mgr > 0 ? 'manager' : 'technician');
       }
     }
   }
@@ -3587,7 +3805,11 @@ export class StationScene extends Phaser.Scene {
     this.spills.push(entity);
   }
 
-  private cleanOilSpill(spill: OilSpillEntity, byManager: boolean): void {
+  private cleanOilSpill(
+    spill: OilSpillEntity,
+    byStaff: boolean,
+    staffActor: 'manager' | 'technician' = 'manager'
+  ): void {
     const idx = this.spills.indexOf(spill);
     if (idx === -1) return;
     this.spills.splice(idx, 1);
@@ -3596,7 +3818,7 @@ export class StationScene extends Phaser.Scene {
     spill.ring.destroy();
     spill.hitZone.destroy();
 
-    if (!byManager) {
+    if (!byStaff) {
       soundEngine.unlock();
     }
     if (!this.state.started) return;
@@ -3607,16 +3829,16 @@ export class StationScene extends Phaser.Scene {
     addCash(this.state, bonus);
     adjustStarRating(this.state, 0.08);
     soundEngine.playCleanSparkle();
-    if (!byManager) {
+    if (!byStaff) {
       soundEngine.triggerHaptic(14);
     }
-    this.burstParticles(spill.x, spill.y, 'p_spark', isBattery ? 5 : byManager ? 7 : 12);
-    this.spawnFloatingText(
-      spill.x,
-      spill.y - 24,
-      byManager ? `MÜDÜR TEMİZ +${formatTL(bonus)}` : `TEMİZ +${formatTL(bonus)}`,
-      '#4ade80'
-    );
+    this.burstParticles(spill.x, spill.y, 'p_spark', isBattery ? 5 : byStaff ? 7 : 12);
+    const cleanLabel = !byStaff
+      ? `TEMİZ +${formatTL(bonus)}`
+      : staffActor === 'technician'
+        ? `TEKNİSYEN TEMİZ +${formatTL(bonus)}`
+        : `MÜDÜR TEMİZ +${formatTL(bonus)}`;
+    this.spawnFloatingText(spill.x, spill.y - 24, cleanLabel, '#4ade80');
     this.handleContractResult(
       recordContractProgress(this.state, 'special', 1),
       spill.x,
@@ -3663,17 +3885,17 @@ export class StationScene extends Phaser.Scene {
       const pulseAlpha = 0.62 + Math.sin(this.clockSec * 12) * 0.34;
       for (const ft of FUEL_TYPE_LIST) {
         if ((this.tanker.deliveries[ft] ?? 0) <= 0) continue;
-        const hatchY = L.tankHatchYs[ft];
+        const hatchY = this.tankHatchWorldYs[ft];
         g.lineStyle(5.5, 0x0f172a, 1);
         g.beginPath();
         g.moveTo(this.tanker.x - 14, this.tanker.y);
-        g.lineTo(L.tankHatchX, hatchY);
+        g.lineTo(this.tankHatchWorldX, hatchY);
         g.strokePath();
 
         g.lineStyle(2.6, FUEL_TYPES[ft].hex, pulseAlpha);
         g.beginPath();
         g.moveTo(this.tanker.x - 14, this.tanker.y);
-        g.lineTo(L.tankHatchX, hatchY);
+        g.lineTo(this.tankHatchWorldX, hatchY);
         g.strokePath();
       }
     }
@@ -3779,7 +4001,11 @@ export class StationScene extends Phaser.Scene {
     const lampStrength = nightFactor > 0.05 ? nightFactor : isRain ? 0.12 : 0;
     for (const p of this.pumps) {
       p.downlight.setAlpha(p.unlocked ? lampStrength * 0.68 : 0);
+      p.nightOverlay.setAlpha(p.unlocked ? lampStrength * 0.92 : 0);
     }
+    this.tankPadNightOverlay?.setAlpha(lampStrength * 0.9);
+    this.totemNightOverlay?.setAlpha(lampStrength * 0.9);
+    this.canopyPlaqueNight?.setAlpha(lampStrength * 0.85);
     this.totemGlow.setAlpha(lampStrength * 0.42);
     const ledLvl = this.state.staff.ledSign;
     this.ledGlow.setAlpha(ledLvl > 0 ? lampStrength * 0.46 : 0);
@@ -4075,6 +4301,8 @@ export class StationScene extends Phaser.Scene {
       colorBlindSafe: this.state.settings.colorBlindSafe,
       staffResting: this.state.staffOps.restingSec > 0,
       staffFatigue: Math.round(this.state.staffOps.fatigue),
+      investments: { ...this.state.investments },
+      staffCounts: { ...this.state.staff },
     };
   }
 }

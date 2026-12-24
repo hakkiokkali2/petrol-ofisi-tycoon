@@ -9,6 +9,7 @@ import {
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
+  INVESTMENT_UPGRADES,
   LOYALTY_TIERS,
   PRICING_POLICIES,
   SHIFT_MODES,
@@ -23,6 +24,7 @@ import {
   buildStatsExportJson,
   buildStatsSummaryText,
   buyFacilityUpgrade,
+  buyInvestmentUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
   canExpandStation,
@@ -36,7 +38,9 @@ import {
   getInstantRotationCost,
   getMaxFuelCapacity,
   getMaxPumpsAllowed,
+  getMaxStaffAllowed,
   getPassiveIncomePerSec,
+  getRequiredExpansionTierForStaff,
   getStaffEfficiencyMultiplier,
   getStaffTrainingCost,
   getTankerRefillQuote,
@@ -70,6 +74,7 @@ import type {
   FpsMode,
   FuelType,
   GameSpeed,
+  InvestmentId,
   PricingPolicy,
   QualityPreset,
   RuntimeGameState,
@@ -142,6 +147,7 @@ export class UIManager {
   private lastDecisionIconName = '';
   private lastComboIconName = '';
   private lastFtueStepRendered = -1;
+  private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
 
   constructor(
     private state: RuntimeGameState,
@@ -417,10 +423,12 @@ export class UIManager {
           type="button"
           class="camera-reset-btn"
           data-action="reset-camera"
+          data-bind="camera-reset-btn"
           aria-label="Kamerayı sıfırla ve tüm istasyonu gör"
           title="Tümünü Gör"
+          hidden
         >
-          ${iconSvg('fitView', 16)}
+          ${iconSvg('fitView', 15)}
           <span>Tümünü Gör</span>
         </button>
       </div>
@@ -589,8 +597,30 @@ export class UIManager {
       soundEngine.playUiClick();
       soundEngine.triggerHaptic(10);
       this.state.activeTab = tab;
+      if (tab === 'station') {
+        if (
+          selector.includes('policy-section') ||
+          selector.includes('fuel-market-section') ||
+          selector.includes('contracts-section')
+        ) {
+          this.stationSubTab = 'ops';
+        } else if (
+          selector.includes('expansion-section') ||
+          selector.includes('investments-section') ||
+          selector.includes('station-') ||
+          selector.includes('investment-')
+        ) {
+          this.stationSubTab = 'growth';
+        } else if (
+          selector.includes('competitor-section') ||
+          selector.includes('loyalty-section')
+        ) {
+          this.stationSubTab = 'market';
+        }
+      }
       this.renderTabBar();
       this.renderActiveTab(true);
+      this.renderStationLiveTimers();
 
       requestAnimationFrame(() => {
         const target = this.tabContentEl.querySelector<HTMLElement>(selector);
@@ -616,6 +646,13 @@ export class UIManager {
           this.focusPulseTimer = null;
         }, 1600);
       });
+    });
+
+    this.bus.on('camera:zoomChanged', ({ zoomed }) => {
+      const resetBtn = this.stageOverlayEl.querySelector<HTMLButtonElement>('[data-bind="camera-reset-btn"]');
+      if (resetBtn) {
+        resetBtn.hidden = !zoomed;
+      }
     });
 
     this.bus.on('game:branchExpanded', () => {
@@ -853,7 +890,17 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
 
-      if (action === 'set-policy') {
+      if (action === 'set-station-subtab') {
+        const sub = btn.dataset.subtab;
+        if ((sub === 'ops' || sub === 'growth' || sub === 'market') && sub !== this.stationSubTab) {
+          this.stationSubTab = sub;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(8);
+          this.tabContentEl.scrollTop = 0;
+          this.renderActiveTab(true);
+          this.renderStationLiveTimers();
+        }
+      } else if (action === 'set-policy') {
         const policy = btn.dataset.policy as PricingPolicy;
         if (policy && policy !== this.state.pricingPolicy) {
           setPricingPolicy(this.state, policy);
@@ -939,6 +986,24 @@ export class UIManager {
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
           this.bus.emit('upgrade:bought', { category: 'facility', id, level: res.level });
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+        }
+      } else if (action === 'buy-investment') {
+        const id = btn.dataset.id as InvestmentId;
+        const res = buyInvestmentUpgrade(this.state, id);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('upgrade:bought', { category: 'investment', id, level: res.level });
+          const invDef = INVESTMENT_UPGRADES.find((u) => u.id === id);
+          const invName = invDef ? invDef.name : 'Büyük Yatırım';
+          if (id === 'prestigeCanopy') {
+            this.showToast(`Altın Kanopi yükseldi! ${invName} Sv.${res.level}`, 'gold');
+          } else {
+            this.showToast(`Yatırım tamamlandı: ${invName} Sv.${res.level}`, 'success');
+          }
           this.bus.emit('state:changed');
         } else {
           soundEngine.playError();
@@ -1330,7 +1395,7 @@ export class UIManager {
             </div>
             <div class="start-resume-grid">
               <div><span>Araç</span><strong>${this.state.stats.carsServed}</strong></div>
-              <div><span>Pompa</span><strong>${this.state.upgrades.pumps}/4</strong></div>
+              <div><span>Pompa</span><strong>${this.state.upgrades.pumps}/${getMaxPumpsAllowed(this.state)}</strong></div>
               <div><span>Tesis</span><strong>${unlockedFacs}/5</strong></div>
               <div><span>Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
             </div>
@@ -1794,7 +1859,7 @@ export class UIManager {
       }
       const restLbl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-rest-btn-label"]');
       if (restLbl) {
-        restLbl.textContent = resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola Ver (12 sn)';
+        restLbl.textContent = resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola (12sn)';
       }
     }
   }
@@ -1824,10 +1889,19 @@ export class UIManager {
   private computeTabSignature(): string {
     const s = this.state;
     if (s.activeTab === 'station') {
+      const maxPumpsAllowed = getMaxPumpsAllowed(s);
       const afford = STATION_UPGRADES.map((u) => {
         const lvl = s.upgrades[u.id];
+        const effMax = u.id === 'pumps' ? Math.min(u.maxLevel, maxPumpsAllowed) : u.maxLevel;
+        if (lvl >= u.maxLevel) return 'M';
+        if (lvl >= effMax) return 'C';
+        return s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+      }).join('');
+      const invAfford = INVESTMENT_UPGRADES.map((u) => {
+        const lvl = s.investments[u.id];
         return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
+      const invLevels = INVESTMENT_UPGRADES.map((u) => s.investments[u.id]).join(',');
       const maxFuel = Math.max(1, getMaxFuelCapacity(s));
       const fuelsSig = FUEL_TYPE_LIST.map((ft) => {
         const stock = s.fuels[ft];
@@ -1859,24 +1933,29 @@ export class UIManager {
       const expPctBucket = expCheck.next
         ? Math.min(20, Math.floor((s.cash / Math.max(1, expCheck.next.cost)) * 20))
         : 20;
-      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
+      return `st|sub:${this.stationSubTab}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
         const lvl = s.staff[u.id];
-        return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+        const effMax = Math.min(u.maxLevel, getMaxStaffAllowed(s, u.id));
+        if (lvl >= u.maxLevel) return 'M';
+        if (lvl >= effMax) return 'C';
+        return s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
       const trainAff = STAFF_UPGRADES.map((u) => {
-        const tl = s.staffOps.training[u.id];
+        const tl = s.staffOps.training[u.id] ?? 0;
         const hired = s.staff[u.id] >= 1;
         if (tl >= STAFF_TRAINING_MAX_LEVEL) return 'M';
         if (!hired) return 'L';
         return s.cash >= getStaffTrainingCost(u.id, tl) ? '1' : '0';
       }).join('');
+      const staffLvls = STAFF_UPGRADES.map((u) => s.staff[u.id]).join(',');
+      const trainLvls = STAFF_UPGRADES.map((u) => s.staffOps.training[u.id] ?? 0).join(',');
       const rotCost = getInstantRotationCost(s);
       const canRot = s.cash >= rotCost ? '1' : '0';
       const resting = s.staffOps.restingSec > 0 ? '1' : '0';
-      return `sf|${afford}|tr:${trainAff}|tl:${Object.values(s.staffOps.training).join(',')}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${Object.values(s.staff).join(',')}`;
+      return `sf|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}`;
     }
     if (s.activeTab === 'facilities') {
       const afford = FACILITY_UPGRADES.map((u) => {
@@ -1931,6 +2010,59 @@ export class UIManager {
   }
 
   private buildStationTab(): string {
+    const expCheck = canExpandStation(this.state);
+    const comp = this.state.competitor;
+
+    const subTabBarHtml = `
+      <div class="subtab-bar" role="tablist" aria-label="İstasyon alt sekmeleri">
+        <button
+          type="button"
+          class="subtab-btn ${this.stationSubTab === 'ops' ? 'is-active' : ''}"
+          role="tab"
+          aria-selected="${this.stationSubTab === 'ops' ? 'true' : 'false'}"
+          data-action="set-station-subtab"
+          data-subtab="ops"
+        >
+          ${iconSvg('ops', 14)}
+          <span>Operasyon</span>
+        </button>
+        <button
+          type="button"
+          class="subtab-btn ${this.stationSubTab === 'growth' ? 'is-active' : ''}"
+          role="tab"
+          aria-selected="${this.stationSubTab === 'growth' ? 'true' : 'false'}"
+          data-action="set-station-subtab"
+          data-subtab="growth"
+        >
+          ${iconSvg('growth', 14)}
+          <span>Gelişim</span>
+          ${expCheck.canExpand ? '<span class="subtab-dot is-gold" aria-hidden="true"></span>' : ''}
+        </button>
+        <button
+          type="button"
+          class="subtab-btn ${this.stationSubTab === 'market' ? 'is-active' : ''}"
+          role="tab"
+          aria-selected="${this.stationSubTab === 'market' ? 'true' : 'false'}"
+          data-action="set-station-subtab"
+          data-subtab="market"
+        >
+          ${iconSvg('marketTab', 14)}
+          <span>Pazar</span>
+          ${comp.priceWarActive ? '<span class="subtab-dot is-alert" aria-hidden="true"></span>' : ''}
+        </button>
+      </div>
+    `;
+
+    if (this.stationSubTab === 'ops') {
+      return `${subTabBarHtml}${this.buildStationOpsSubTab()}`;
+    }
+    if (this.stationSubTab === 'growth') {
+      return `${subTabBarHtml}${this.buildStationGrowthSubTab()}`;
+    }
+    return `${subTabBarHtml}${this.buildStationMarketSubTab()}`;
+  }
+
+  private buildStationOpsSubTab(): string {
     const maxFuel = Math.max(1, getMaxFuelCapacity(this.state));
     const isDiscount = this.state.activeEvent?.id === 'tanker_discount';
     const allQuote = getTankerRefillQuote(this.state, 'all');
@@ -1939,15 +2071,25 @@ export class UIManager {
       .map((pid) => {
         const p = PRICING_POLICIES[pid];
         const active = this.state.pricingPolicy === pid;
-        const descHtml =
-          pid === 'premium'
-            ? '+%28 kâr • <span class="nowrap">2.2x&nbsp;VIP</span>'
-            : escapeHtml(p.shortDesc);
+        const shortTag =
+          pid === 'economic'
+            ? '+%35 akış'
+            : pid === 'balanced'
+              ? 'Dengeli kâr'
+              : '+%28 kâr • 2.2x VIP';
         return `
-          <button type="button" class="policy-btn ${active ? 'is-active' : ''}" data-action="set-policy" data-policy="${pid}">
-            <span class="policy-name">${p.label}</span>
-            <span class="policy-price">${formatPriceDecimal(p.totemPrice)}</span>
-            <span class="policy-desc">${descHtml}</span>
+          <button
+            type="button"
+            class="policy-btn ${active ? 'is-active' : ''}"
+            data-action="set-policy"
+            data-policy="${pid}"
+            aria-pressed="${active ? 'true' : 'false'}"
+          >
+            <span class="policy-top">
+              <span class="policy-name">${p.label}</span>
+              <span class="policy-price">${formatPriceDecimal(p.totemPrice)}</span>
+            </span>
+            <span class="policy-desc">${shortTag}</span>
           </button>
         `;
       })
@@ -1970,7 +2112,7 @@ export class UIManager {
       let btnText = 'Dolu';
       let btnClass = 'btn-secondary';
       if (isTargetActive) {
-        btnText = this.state.tankerStage === 'refilling' ? 'Doluyor...' : 'Yolda...';
+        btnText = this.state.tankerStage === 'refilling' ? 'Doluyor' : 'Yolda';
         btnClass = 'is-active';
       } else if (this.state.tankerActive) {
         btnText = 'Bekliyor';
@@ -1995,20 +2137,19 @@ export class UIManager {
                 ${def.label}
               </span>
               <span class="market-badge market-${market.id}">
-                ${iconSvg(trendIcon, 12)}
+                ${iconSvg(trendIcon, 11)}
                 ${market.label}
               </span>
             </div>
-            <div class="fuel-card-stock">
-              <strong>${formatLiters(stock)}</strong>
-              <span>/ ${maxFuel} L</span>
+            <div class="fuel-card-stock-row">
+              <div class="fuel-card-stock">
+                <strong>${formatLiters(stock)}</strong>
+                <span>/ ${maxFuel} L</span>
+              </div>
+              <span class="fuel-card-unit">${formatPriceDecimal(retailPrice)}/L</span>
             </div>
             <div class="fuel-bar-track fuel-card-track">
               <div class="fuel-mini-fill fill-${ft} ${isLow ? 'is-low' : ''}" style="width:${pct.toFixed(1)}%"></div>
-            </div>
-            <div class="fuel-card-price">
-              <span>Satış Fiyatı</span>
-              <strong>${formatPriceDecimal(retailPrice)}/L</strong>
             </div>
           </div>
           <button
@@ -2019,7 +2160,7 @@ export class UIManager {
             aria-label="${def.label} deposunu doldur"
             ${!canRefill ? 'disabled' : ''}
           >
-            ${iconSvg('truck', 15)}
+            ${iconSvg('truck', 14)}
             <span>${btnText}</span>
           </button>
         </article>
@@ -2033,55 +2174,11 @@ export class UIManager {
         : 'Tanker Yolda...'
       : allQuote.affordableLiters > 0
         ? allQuote.isEmergencyFree
-          ? `Acil Tüm Depoları Doldur (+${allQuote.affordableLiters} L)`
+          ? `Acil Tüm Depolar (+${allQuote.affordableLiters} L)`
           : `Tüm Depoları Doldur (+${allQuote.affordableLiters} L • ${formatTL(allQuote.actualCost)})`
         : allQuote.missingLiters < 15
           ? 'Tüm Depolar Dolu'
-          : `Yetersiz Bakiye (${formatTL(allQuote.fullCost)})`;
-
-    const maxPumpsAllowed = getMaxPumpsAllowed(this.state);
-    const cardsHtml = STATION_UPGRADES.map((def) => {
-      const lvl = this.state.upgrades[def.id];
-      const effectiveMax = def.id === 'pumps' ? Math.min(def.maxLevel, maxPumpsAllowed) : def.maxLevel;
-      const maxed = lvl >= def.maxLevel;
-      const cappedByExpansion = def.id === 'pumps' && !maxed && lvl >= effectiveMax;
-      const requiredTier = lvl === 4 ? 2 : 3;
-      const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
-      return `
-        <article class="upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="station-${def.id}">
-          <div class="card-icon">${iconSvg(def.icon, 22)}</div>
-          <div class="card-info">
-            <div class="card-head">
-              <h3>${def.name}</h3>
-              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
-            </div>
-            <p class="card-desc">${def.description}</p>
-            <div class="card-effect">${def.effectText(lvl)}</div>
-            ${
-              cappedByExpansion
-                ? `<div class="pump-lock-hint">${iconSvg('expand', 12)} <span>${lvl + 1}. pompa için Saha Seviye ${requiredTier} gerekli</span></div>`
-                : ''
-            }
-          </div>
-          <button
-            type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
-            data-action="buy-station"
-            data-id="${def.id}"
-            ${!canBuy ? 'disabled' : ''}
-          >
-            ${
-              maxed
-                ? `${iconSvg('check', 16)} <span>MAKS</span>`
-                : cappedByExpansion
-                  ? `<span>Saha Sv.${requiredTier}</span>`
-                  : `<span>${formatTL(cost)}</span>`
-            }
-          </button>
-        </article>
-      `;
-    }).join('');
+          : `Tüm Depolar • Yetersiz (${formatTL(allQuote.fullCost)})`;
 
     const activeContract = this.state.activeContract;
     const availableContracts = getAvailableContracts(this.state);
@@ -2097,7 +2194,7 @@ export class UIManager {
             <div class="contract-active-card">
               <div class="contract-active-head">
                 <div class="contract-active-title">
-                  ${iconSvg('clipboard', 15)}
+                  ${iconSvg('clipboard', 14)}
                   <strong>${escapeHtml(activeContract.title)}</strong>
                 </div>
                 <span class="contract-timer-tag" data-bind="active-contract-timer">${Math.ceil(activeContract.remainingSec)}sn</span>
@@ -2121,7 +2218,7 @@ export class UIManager {
       : this.state.contractBuffSec > 0
         ? `
           <div class="contract-buff-banner">
-            ${iconSvg('flame', 16)}
+            ${iconSvg('flame', 15)}
             <span>Kontrat Bonusu +%25 • <strong data-bind="contract-buff-timer">${Math.ceil(this.state.contractBuffSec)}sn</strong></span>
           </div>
         `
@@ -2133,11 +2230,9 @@ export class UIManager {
         return `
           <article class="contract-card ${isCurrent ? 'is-current' : ''}">
             <div class="contract-card-main">
-              <div class="contract-card-title">${escapeHtml(c.title)}</div>
-              <div class="contract-card-meta">
-                <span>${goalText(c.metric, c.target)}</span>
-                <span class="contract-dot-sep">•</span>
-                <span>${formatDuration(c.durationSec)}</span>
+              <div class="contract-card-top">
+                <span class="contract-card-title">${escapeHtml(c.title)}</span>
+                <span class="contract-card-meta">${goalText(c.metric, c.target)} • ${formatDuration(c.durationSec)}</span>
               </div>
               <div class="contract-card-reward">
                 <strong>+${formatTL(c.rewardCash)}</strong>
@@ -2158,6 +2253,232 @@ export class UIManager {
       })
       .join('');
 
+    return `
+      <div id="policy-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">Fiyat Politikası</h2>
+          <span class="section-hint">Yol tabelası anında güncellenir</span>
+        </div>
+        <div class="policy-grid">${policiesHtml}</div>
+      </div>
+
+      <div id="fuel-market-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('drop', 15)} Yakıt Borsası &amp; 3 Depo</h2>
+          <span class="section-hint">${isDiscount ? '%50 Tanker İndirimi Aktif!' : 'Ucuz dönemde depo doldur'}</span>
+        </div>
+        ${renderFuelMarketChartSvg(this.state.marketHistory)}
+        <div class="fuel-market-grid">${fuelCardsHtml}</div>
+        <button
+          type="button"
+          class="btn ${allCanRefill ? 'btn-gold' : 'btn-secondary'} fuel-refill-all-btn"
+          data-action="call-tanker-fuel"
+          data-fuel="all"
+          ${!allCanRefill ? 'disabled' : ''}
+        >
+          ${iconSvg('truck', 15)}
+          <span>${allBtnText}</span>
+        </button>
+      </div>
+
+      <div id="contracts-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('clipboard', 15)} Filo Kontratları</h2>
+          <span class="section-hint">Nakit + %25 gelir bonusu</span>
+        </div>
+        ${activeContractHtml}
+        <div class="contracts-grid">${contractCardsHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildStationGrowthSubTab(): string {
+    const expCheck = canExpandStation(this.state);
+    const curExp = expCheck.current;
+    const nextExp = expCheck.next;
+    const expPct = nextExp ? Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100)) : 100;
+    const curTrafficBonusPct = Math.round((curExp.trafficMult - 1) * 100);
+    const curProfitBonusPct = Math.round((curExp.profitMult - 1) * 100);
+    const expStepperHtml = STATION_EXPANSIONS.map((tierDef) => {
+      const stateCls =
+        tierDef.tier < curExp.tier
+          ? 'is-done'
+          : tierDef.tier === curExp.tier
+            ? 'is-current'
+            : nextExp && tierDef.tier === nextExp.tier
+              ? 'is-next'
+              : '';
+      return `
+        <div class="exp-step ${stateCls}">
+          <span class="exp-step-dot">${tierDef.tier}</span>
+          <span class="exp-step-label">Sv.${tierDef.tier}</span>
+        </div>
+      `;
+    }).join('');
+
+    const expansionSectionHtml = `
+      <div id="expansion-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('expand', 15)} İstasyon Büyütme</h2>
+          <span class="section-hint">${escapeHtml(curExp.shortLabel)} / 4</span>
+        </div>
+        <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''}">
+          <div class="expansion-top">
+            <div class="expansion-title-wrap">
+              <span class="expansion-tier-pill">${escapeHtml(curExp.shortLabel)}</span>
+              <strong class="expansion-name">${escapeHtml(curExp.name)}</strong>
+            </div>
+            <div class="expansion-stepper" aria-label="Saha seviyesi ${curExp.tier} / 4">
+              ${expStepperHtml}
+            </div>
+          </div>
+
+          <div class="expansion-stats-row">
+            <span>Pompa: <strong>${curExp.maxPumps}</strong></span>
+            <span>Trafik: <strong>+${curTrafficBonusPct}%</strong></span>
+            <span>Gelir: <strong>+${curProfitBonusPct}%</strong></span>
+            <span>EV: <strong>${curExp.evSlotCount}</strong></span>
+            <span>Servis: <strong>${curExp.carWashSlotCount}x</strong></span>
+          </div>
+
+          ${
+            nextExp
+              ? `
+            <div class="expansion-next-box">
+              <div class="expansion-next-head">
+                <strong>Sonraki: ${escapeHtml(nextExp.name)} (${escapeHtml(nextExp.shortLabel)})</strong>
+                <span class="expansion-next-cost">${formatTL(nextExp.cost)}</span>
+              </div>
+              <div class="expansion-highlights">
+                ${nextExp.highlights
+                  .map((hl) => `<span class="expansion-hl-chip">${iconSvg('check', 11)} ${escapeHtml(hl)}</span>`)
+                  .join('')}
+              </div>
+              <div class="expansion-action-row">
+                <div class="expansion-progress-wrap">
+                  <div class="fuel-bar-track expansion-bar-track">
+                    <div class="fuel-bar-fill ${expCheck.canExpand ? 'tone-ok' : 'tone-gold'}" style="width:${expPct.toFixed(1)}%"></div>
+                  </div>
+                  <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, nextExp.cost))} / ${formatTL(nextExp.cost)}</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn ${expCheck.canExpand ? 'btn-gold' : 'btn-secondary'} expansion-buy-btn"
+                  data-action="expand-station"
+                  ${!expCheck.canExpand ? 'disabled' : ''}
+                >
+                  ${iconSvg('expand', 14)}
+                  <span>${expCheck.canExpand ? `Büyüt • ${formatTL(nextExp.cost)}` : formatTL(nextExp.cost)}</span>
+                </button>
+              </div>
+            </div>
+          `
+              : `
+            <div class="expansion-max-banner">
+              ${iconSvg('crown', 16)}
+              <span>Maksimum saha büyüklüğüne ulaşıldı! ${escapeHtml(curExp.name)} tam kapasite çalışıyor.</span>
+            </div>
+          `
+          }
+        </div>
+      </div>
+    `;
+
+    const maxPumpsAllowed = getMaxPumpsAllowed(this.state);
+    const stationCardsHtml = STATION_UPGRADES.map((def) => {
+      const lvl = this.state.upgrades[def.id];
+      const effectiveMax = def.id === 'pumps' ? Math.min(def.maxLevel, maxPumpsAllowed) : def.maxLevel;
+      const maxed = lvl >= def.maxLevel;
+      const cappedByExpansion = def.id === 'pumps' && !maxed && lvl >= effectiveMax;
+      const requiredTier = lvl === 4 ? 2 : 3;
+      const cost = getUpgradeCost(def, lvl);
+      const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
+      return `
+        <article class="upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="station-${def.id}">
+          <div class="card-icon">${iconSvg(def.icon, 20)}</div>
+          <div class="card-info">
+            <div class="card-head">
+              <h3>${def.name}</h3>
+              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+            </div>
+            <p class="card-desc">${def.description}</p>
+            <div class="card-effect">${def.effectText(lvl)}</div>
+            ${
+              cappedByExpansion
+                ? `<div class="pump-lock-hint">${iconSvg('expand', 11)} <span>${lvl + 1}. pompa için Saha Sv.${requiredTier} gerekli</span></div>`
+                : ''
+            }
+          </div>
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-station"
+            data-id="${def.id}"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${
+              maxed
+                ? `${iconSvg('check', 15)} <span>MAKS</span>`
+                : cappedByExpansion
+                  ? `<span>Saha Sv.${requiredTier}</span>`
+                  : `<span>${formatTL(cost)}</span>`
+            }
+          </button>
+        </article>
+      `;
+    }).join('');
+
+    const investmentCardsHtml = INVESTMENT_UPGRADES.map((def) => {
+      const lvl = this.state.investments[def.id];
+      const maxed = lvl >= def.maxLevel;
+      const cost = getUpgradeCost(def, lvl);
+      const canBuy = !maxed && this.state.cash >= cost;
+      return `
+        <article class="upgrade-card investment-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="investment-${def.id}">
+          <div class="card-icon card-icon-investment">${iconSvg(def.icon, 20)}</div>
+          <div class="card-info">
+            <div class="card-head">
+              <h3>${def.name}</h3>
+              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+            </div>
+            <p class="card-desc">${def.description}</p>
+            <div class="card-effect">${def.effectText(lvl)}</div>
+          </div>
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-investment"
+            data-id="${def.id}"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${maxed ? `${iconSvg('check', 15)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+          </button>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      ${expansionSectionHtml}
+
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">İstasyon Yükseltmeleri</h2>
+          <span class="section-hint">Pompa ve depo kapasitesini büyüt</span>
+        </div>
+        <div class="cards-grid">${stationCardsHtml}</div>
+      </div>
+
+      <div id="investments-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('prestige', 15)} Büyük Yatırımlar</h2>
+          <span class="section-hint">Kalıcı yüksek gelir &amp; prestij yatırımları</span>
+        </div>
+        <div class="cards-grid">${investmentCardsHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildStationMarketSubTab(): string {
     const comp = this.state.competitor;
     const youShare = Math.max(15, Math.min(92, comp.marketShare));
     const rivalShare = Math.max(0, 100 - youShare);
@@ -2188,7 +2509,7 @@ export class UIManager {
           return `
             <div class="campaign-active-box">
               <div class="campaign-active-head">
-                <span class="campaign-active-title">${iconSvg('megaphone', 15)} <strong>${escapeHtml(activeCamp.title)}</strong></span>
+                <span class="campaign-active-title">${iconSvg('megaphone', 14)} <strong>${escapeHtml(activeCamp.title)}</strong></span>
                 <span class="contract-timer-tag" data-bind="active-campaign-timer">${Math.ceil(activeCamp.remainingSec)}sn</span>
               </div>
               <div class="campaign-active-sub">
@@ -2208,13 +2529,13 @@ export class UIManager {
             const discPct = Math.round((1 - cp.discountMult) * 100);
             const effectBits = [
               `+%${trafficPct} trafik`,
-              `+%${cp.shareGainPerMin.toFixed(1).replace('.', ',')}/dk pay`,
+              `+%${cp.shareGainPerMin.toFixed(1).replace('.', ',')}/dk`,
               discPct > 0 ? `-%${discPct} fiyat` : `${cp.durationSec}sn`,
             ];
             return `
               <article class="campaign-card ${cp.id === 'price_war_counter' && comp.priceWarActive ? 'is-recommended' : ''}">
                 <div class="campaign-card-top">
-                  <span class="campaign-card-icon">${iconSvg(cp.icon, 17)}</span>
+                  <span class="campaign-card-icon">${iconSvg(cp.icon, 16)}</span>
                   <div class="campaign-card-info">
                     <div class="campaign-card-title">${escapeHtml(cp.title)}</div>
                     <div class="campaign-card-effect">${effectBits.join(' • ')}</div>
@@ -2227,8 +2548,7 @@ export class UIManager {
                   data-id="${cp.id}"
                   ${!canLaunch ? 'disabled' : ''}
                 >
-                  <span>Başlat</span>
-                  <strong>${formatTL(cp.cost)}</strong>
+                  <span>${formatTL(cp.cost)}</span>
                 </button>
               </article>
             `;
@@ -2241,110 +2561,10 @@ export class UIManager {
     const nextLoyalty = LOYALTY_TIERS[loyaltyIdx + 1] ?? null;
     const canUpgradeLoyalty = nextLoyalty !== null && this.state.cash >= nextLoyalty.upgradeCost;
 
-    const expCheck = canExpandStation(this.state);
-    const curExp = expCheck.current;
-    const nextExp = expCheck.next;
-    const expPct = nextExp ? Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100)) : 100;
-    const curTrafficBonusPct = Math.round((curExp.trafficMult - 1) * 100);
-    const curProfitBonusPct = Math.round((curExp.profitMult - 1) * 100);
-    const expStepperHtml = STATION_EXPANSIONS.map((tierDef) => {
-      const stateCls =
-        tierDef.tier < curExp.tier
-          ? 'is-done'
-          : tierDef.tier === curExp.tier
-            ? 'is-current'
-            : nextExp && tierDef.tier === nextExp.tier
-              ? 'is-next'
-              : '';
-      return `
-        <div class="exp-step ${stateCls}">
-          <span class="exp-step-dot">${tierDef.tier}</span>
-          <span class="exp-step-label">Sv.${tierDef.tier}</span>
-        </div>
-      `;
-    }).join('');
-
-    const expansionSectionHtml = `
-      <div id="expansion-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('expand', 16)} İstasyon Büyütme</h2>
-          <span class="section-hint">${escapeHtml(curExp.shortLabel)} / 4 • Tek Saha Gelişimi</span>
-        </div>
-        <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''}">
-          <div class="expansion-top">
-            <div class="expansion-title-wrap">
-              <span class="expansion-tier-pill">${escapeHtml(curExp.shortLabel)}</span>
-              <strong class="expansion-name">${escapeHtml(curExp.name)}</strong>
-            </div>
-            <div class="expansion-stepper" aria-label="Saha seviyesi ${curExp.tier} / 4">
-              ${expStepperHtml}
-            </div>
-          </div>
-
-          <div class="expansion-stats-row">
-            <span>Pompa Kapasitesi: <strong>${curExp.maxPumps}</strong></span>
-            <span>Trafik: <strong>+${curTrafficBonusPct}%</strong></span>
-            <span>Gelir: <strong>+${curProfitBonusPct}%</strong></span>
-            <span>EV Slot: <strong>${curExp.evSlotCount}</strong></span>
-            <span>Yıkama/Lastik: <strong>${curExp.carWashSlotCount}x</strong></span>
-          </div>
-
-          ${
-            nextExp
-              ? `
-            <div class="expansion-next-box">
-              <div class="expansion-next-head">
-                <strong>Sonraki: ${escapeHtml(nextExp.name)} (${escapeHtml(nextExp.shortLabel)})</strong>
-                <span class="expansion-next-cost">${formatTL(nextExp.cost)}</span>
-              </div>
-              <p class="expansion-next-desc">${escapeHtml(nextExp.description)}</p>
-              <div class="expansion-highlights">
-                ${nextExp.highlights
-                  .map((hl) => `<span class="expansion-hl-chip">${iconSvg('check', 12)} ${escapeHtml(hl)}</span>`)
-                  .join('')}
-              </div>
-              <div class="expansion-progress-row">
-                <div class="fuel-bar-track expansion-bar-track">
-                  <div class="fuel-bar-fill ${expCheck.canExpand ? 'tone-ok' : 'tone-gold'}" style="width:${expPct.toFixed(1)}%"></div>
-                </div>
-                <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, nextExp.cost))} / ${formatTL(nextExp.cost)}</span>
-              </div>
-              <button
-                type="button"
-                class="btn ${expCheck.canExpand ? 'btn-gold' : 'btn-secondary'} expansion-buy-btn"
-                data-action="expand-station"
-                ${!expCheck.canExpand ? 'disabled' : ''}
-              >
-                ${iconSvg('expand', 17)}
-                <span>${expCheck.canExpand ? `Sahayı Büyüt • ${formatTL(nextExp.cost)}` : `Yetersiz Bakiye • ${formatTL(nextExp.cost)}`}</span>
-              </button>
-            </div>
-          `
-              : `
-            <div class="expansion-max-banner">
-              ${iconSvg('crown', 18)}
-              <span>Maksimum saha büyüklüğüne ulaşıldı! ${escapeHtml(curExp.name)} tam kapasite çalışıyor.</span>
-            </div>
-          `
-          }
-        </div>
-      </div>
-    `;
-
     return `
-      <div id="policy-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">Fiyat Politikası</h2>
-          <span class="section-hint">Yol tabelası anında güncellenir</span>
-        </div>
-        <div class="policy-grid">${policiesHtml}</div>
-      </div>
-
-      ${expansionSectionHtml}
-
       <div id="competitor-section" class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">${iconSvg('megaphone', 16)} Rekabet ve Pazar Payı</h2>
+          <h2 class="section-title">${iconSvg('megaphone', 15)} Rekabet ve Pazar Payı</h2>
           <span class="section-hint">Rakip: ${escapeHtml(comp.name)}</span>
         </div>
         <div class="competitor-card ${comp.priceWarActive ? 'is-war' : ''}">
@@ -2365,7 +2585,7 @@ export class UIManager {
               ? `
             <div class="price-war-strip" role="alert">
               <span class="price-war-left">
-                ${iconSvg('siren', 16)}
+                ${iconSvg('siren', 15)}
                 <strong>Fiyat Savaşı Aktif! Rakip fiyatları kırdı.</strong>
               </span>
               <span class="price-war-timer" data-bind="price-war-timer">${Math.ceil(comp.priceWarRemainingSec)}sn</span>
@@ -2384,7 +2604,7 @@ export class UIManager {
 
           <div class="competitor-subblock">
             <div class="competitor-subhead">
-              <span>${activeCamp ? 'Aktif Kampanya' : 'Kampanya Başlat'}</span>
+              <span>${activeCamp ? 'Aktif Kampanya' : 'Kampanyalar'}</span>
               <span class="section-hint">${activeCamp ? 'Süreli trafik & pazar payı desteği' : 'Pazar payını hızla büyüt'}</span>
             </div>
             ${campaignAreaHtml}
@@ -2394,13 +2614,13 @@ export class UIManager {
 
       <div id="loyalty-section" class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">${iconSvg('badgePercent', 16)} Sadakat Kartı Kulübü</h2>
+          <h2 class="section-title">${iconSvg('badgePercent', 15)} Sadakat Kulübü</h2>
           <span class="section-hint">${this.state.loyalty.members} kayıtlı üye</span>
         </div>
         <div class="loyalty-card">
           <div class="loyalty-main">
             <div class="loyalty-head">
-              <span class="loyalty-tier-badge tier-${curLoyalty.tier}">${iconSvg('card', 14)} ${curLoyalty.label}</span>
+              <span class="loyalty-tier-badge tier-${curLoyalty.tier}">${iconSvg('card', 13)} ${curLoyalty.label}</span>
               <span class="loyalty-members"><strong>${this.state.loyalty.members}</strong> Üye</span>
             </div>
             <p class="card-desc">${escapeHtml(curLoyalty.desc)}</p>
@@ -2424,45 +2644,9 @@ export class UIManager {
               <strong>${formatTL(nextLoyalty.upgradeCost)}</strong>
             </button>
           `
-              : `<div class="loyalty-max-badge">${iconSvg('check', 16)} <span>MAKS SEVİYE</span></div>`
+              : `<div class="loyalty-max-badge">${iconSvg('check', 15)} <span>MAKS</span></div>`
           }
         </div>
-      </div>
-
-      <div id="fuel-market-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('drop', 16)} Yakıt Borsası &amp; 3 Depo Yönetimi</h2>
-          <span class="section-hint">${isDiscount ? '%50 Tanker İndirimi Aktif!' : 'Ucuz dönemde depo doldur'}</span>
-        </div>
-        ${renderFuelMarketChartSvg(this.state.marketHistory)}
-        <div class="fuel-market-grid">${fuelCardsHtml}</div>
-        <button
-          type="button"
-          class="btn ${allCanRefill ? 'btn-gold' : 'btn-secondary'} fuel-refill-all-btn"
-          data-action="call-tanker-fuel"
-          data-fuel="all"
-          ${!allCanRefill ? 'disabled' : ''}
-        >
-          ${iconSvg('truck', 18)}
-          <span>${allBtnText}</span>
-        </button>
-      </div>
-
-      <div id="contracts-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('clipboard', 16)} Filo Kontratları</h2>
-          <span class="section-hint">Tamamla: Nakit + %25 gelir bonusu</span>
-        </div>
-        ${activeContractHtml}
-        <div class="contracts-grid">${contractCardsHtml}</div>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">İstasyon Yükseltmeleri</h2>
-          <span class="section-hint">Dolum yapan araçlara dokunarak turbo hızlandır</span>
-        </div>
-        <div class="cards-grid">${cardsHtml}</div>
       </div>
     `;
   }
@@ -2488,7 +2672,9 @@ export class UIManager {
       .map((modeId) => {
         const def = SHIFT_MODES[modeId];
         const active = ops.shiftMode === modeId;
-        const wageLabel = def.wagePerSec > 0 ? formatRateTL(def.wagePerSec) : 'Ek ücret yok';
+        const shortName =
+          modeId === 'standard' ? 'Standart' : modeId === 'extended' ? 'Yoğun' : 'Çift';
+        const wageLabel = def.wagePerSec > 0 ? formatRateTL(def.wagePerSec) : 'Ücretsiz';
         const speedPct = Math.round(def.speedMult * 100);
         return `
           <button
@@ -2499,8 +2685,8 @@ export class UIManager {
             aria-pressed="${active ? 'true' : 'false'}"
             title="${escapeHtml(def.desc)}"
           >
-            <span class="shift-mode-name">${def.label}</span>
-            <span class="shift-mode-meta">Hız %${speedPct} • ${wageLabel}</span>
+            <span class="shift-mode-name">${shortName}</span>
+            <span class="shift-mode-meta">%${speedPct} • ${wageLabel}</span>
           </button>
         `;
       })
@@ -2508,9 +2694,12 @@ export class UIManager {
 
     const cardsHtml = STAFF_UPGRADES.map((def) => {
       const lvl = this.state.staff[def.id];
+      const effectiveMax = Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
       const maxed = lvl >= def.maxLevel;
+      const cappedByExpansion = !maxed && lvl >= effectiveMax;
+      const reqTier = cappedByExpansion ? getRequiredExpansionTierForStaff(def.id, lvl + 1) : null;
       const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && this.state.cash >= cost;
+      const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
 
       const trainLvl = ops.training[def.id] ?? 0;
       const trainMaxed = trainLvl >= STAFF_TRAINING_MAX_LEVEL;
@@ -2518,43 +2707,61 @@ export class UIManager {
       const canTrain = lvl >= 1 && !trainMaxed && this.state.cash >= trainCost;
 
       return `
-        <article class="upgrade-card staff-upgrade-card" data-card-id="staff-${def.id}">
-          <div class="card-icon card-icon-gold">${iconSvg(def.icon, 22)}</div>
-          <div class="card-info">
-            <div class="card-head">
-              <h3>${def.name}</h3>
-              <div class="staff-tags">
-                <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
-                <span class="train-tag ${trainLvl > 0 ? 'has-training' : ''}">${iconSvg('graduationCap', 12)} Eğitim Lv ${trainLvl}/${STAFF_TRAINING_MAX_LEVEL}</span>
+        <article class="upgrade-card staff-upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="staff-${def.id}">
+          <div class="staff-card-top">
+            <div class="card-icon card-icon-gold">${iconSvg(def.icon, 19)}</div>
+            <div class="card-info">
+              <div class="card-head">
+                <h3>${def.name}</h3>
+                <div class="staff-tags">
+                  <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+                  <span class="train-tag ${trainLvl > 0 ? 'has-training' : ''}">${iconSvg('graduationCap', 11)} ${trainLvl}/${STAFF_TRAINING_MAX_LEVEL}</span>
+                </div>
               </div>
+              <p class="card-desc">${def.description}</p>
             </div>
-            <p class="card-desc">${def.description}</p>
-            <div class="card-effect">${def.effectText(lvl)}</div>
           </div>
-          <div class="staff-card-actions">
-            <button
-              type="button"
-              class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
-              data-action="buy-staff"
-              data-id="${def.id}"
-              ${!canBuy ? 'disabled' : ''}
-            >
-              ${maxed ? `${iconSvg('check', 16)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
-            </button>
-            <button
-              type="button"
-              class="train-btn ${trainMaxed ? 'is-maxed' : canTrain ? 'can-buy' : ''}"
-              data-action="train-staff"
-              data-id="${def.id}"
-              aria-label="${def.name} personelini eğit"
-              ${!canTrain ? 'disabled' : ''}
-            >
+          <div class="staff-card-footer">
+            <div class="staff-card-meta">
+              <div class="card-effect">${def.effectText(lvl)}</div>
               ${
-                trainMaxed
-                  ? `${iconSvg('check', 14)} <span>Eğitim Maks</span>`
-                  : `<span class="train-btn-top">${iconSvg('graduationCap', 13)} Eğit ${formatTL(trainCost)}</span><span class="train-btn-sub">${lvl < 1 ? 'Önce işe al' : '+%12 verim'}</span>`
+                cappedByExpansion && reqTier !== null
+                  ? `<div class="pump-lock-hint staff-lock-hint">${iconSvg('expand', 11)} <span>Saha Sv.${reqTier} gerekli</span></div>`
+                  : ''
               }
-            </button>
+            </div>
+            <div class="staff-card-actions">
+              <button
+                type="button"
+                class="buy-btn staff-hire-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+                data-action="buy-staff"
+                data-id="${def.id}"
+                ${!canBuy ? 'disabled' : ''}
+              >
+                ${
+                  maxed
+                    ? `${iconSvg('check', 14)} <span>MAKS</span>`
+                    : cappedByExpansion && reqTier !== null
+                      ? `<span>Saha Sv.${reqTier}</span>`
+                      : `<span>${formatTL(cost)}</span>`
+                }
+              </button>
+              <button
+                type="button"
+                class="train-btn ${trainMaxed ? 'is-maxed' : canTrain ? 'can-buy' : ''}"
+                data-action="train-staff"
+                data-id="${def.id}"
+                aria-label="${def.name} personelini eğit"
+                title="${lvl < 1 ? 'Önce işe al' : '+%12 verim'}"
+                ${!canTrain ? 'disabled' : ''}
+              >
+                ${
+                  trainMaxed
+                    ? `${iconSvg('check', 13)} <span>Eğt. Maks</span>`
+                    : `${iconSvg('graduationCap', 13)} <span>Eğit ${formatTL(trainCost)}</span>`
+                }
+              </button>
+            </div>
           </div>
         </article>
       `;
@@ -2563,13 +2770,13 @@ export class UIManager {
     return `
       <div id="shift-ops-section" class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">${iconSvg('coffeeBreak', 16)} Vardiya ve Yorgunluk</h2>
+          <h2 class="section-title">${iconSvg('coffeeBreak', 15)} Vardiya &amp; Dinlenme</h2>
           <span class="staff-eff-pill" data-bind="staff-eff-val">Verim %${effPct}</span>
         </div>
         <div class="shift-ops-card">
           <div class="fatigue-head">
             <div class="fatigue-meta">
-              <span class="fatigue-title">Ekip Yorgunluğu</span>
+              <span class="fatigue-title">Yorgunluk</span>
               <span class="fatigue-status-badge ${statusTone}" data-bind="staff-fatigue-status">${statusLabel}</span>
             </div>
             <strong class="fatigue-val" data-bind="staff-fatigue-val">%${Math.round(fatigue)}</strong>
@@ -2578,37 +2785,38 @@ export class UIManager {
             <div class="fuel-bar-fill ${barTone}" data-bind="staff-fatigue-bar" style="width:${fatigue.toFixed(1)}%"></div>
           </div>
 
-          <div class="shift-mode-grid">${shiftModesHtml}</div>
-
-          <div class="break-actions-row">
-            <button
-              type="button"
-              class="btn btn-secondary break-btn"
-              data-action="staff-break-free"
-              ${resting ? 'disabled' : ''}
-            >
-              ${iconSvg('coffeeBreak', 16)}
-              <span data-bind="staff-rest-btn-label">${resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola Ver (12 sn)'}</span>
-            </button>
-            <button
-              type="button"
-              class="btn ${canPaidRot ? 'btn-gold' : 'btn-secondary'} break-btn"
-              data-action="staff-break-paid"
-              ${!canPaidRot ? 'disabled' : ''}
-            >
-              ${iconSvg('sparkles', 16)}
-              <span>Yedek Vardiya (${formatTL(rotCost)})</span>
-            </button>
+          <div class="shift-controls-strip">
+            <div class="shift-mode-grid">${shiftModesHtml}</div>
+            <div class="break-actions-row">
+              <button
+                type="button"
+                class="btn btn-secondary break-btn"
+                data-action="staff-break-free"
+                ${resting ? 'disabled' : ''}
+              >
+                ${iconSvg('coffeeBreak', 14)}
+                <span data-bind="staff-rest-btn-label">${resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola (12sn)'}</span>
+              </button>
+              <button
+                type="button"
+                class="btn ${canPaidRot ? 'btn-gold' : 'btn-secondary'} break-btn"
+                data-action="staff-break-paid"
+                ${!canPaidRot ? 'disabled' : ''}
+              >
+                ${iconSvg('sparkles', 14)}
+                <span>Yedek ${formatTL(rotCost)}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">Personel &amp; Eğitim</h2>
-          <span class="section-hint">Pompacılar sahada araçlara koşar</span>
+          <h2 class="section-title">Personel Ekibi (8 Rol)</h2>
+          <span class="section-hint">Saha büyüdükçe kadro limiti artar</span>
         </div>
-        <div class="cards-grid">${cardsHtml}</div>
+        <div class="cards-grid staff-cards-grid">${cardsHtml}</div>
       </div>
     `;
   }
@@ -2985,7 +3193,7 @@ export class UIManager {
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Kayıt Yedekleme</h3>
-            <p>İlerlemeni POT4 (POT3/POT2 uyumlu) kayıt koduyla kopyala veya başka cihazdan yükle</p>
+            <p>İlerlemeni POT5: (POT4: / POT3: / POT2: uyumlu) kayıt koduyla kopyala veya başka cihazdan yükle</p>
           </div>
           <div class="backup-actions">
             <button type="button" class="btn btn-secondary" data-action="export-save-code">
