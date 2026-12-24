@@ -833,10 +833,13 @@ export function getTirBayExitPathForLayout(layout: StationLayout): SampledPath {
 }
 
 export function getTankerEntryPathForLayout(layout: StationLayout): SampledPath {
+  const turnY = Math.min(layout.totemPos.y - 68, layout.tankerStopY + 72);
   return buildSmoothPath(
     [
       { x: -120, y: layout.highwayEastY },
-      { x: layout.tankerLaneX, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: turnY },
+      { x: layout.tankerLaneX, y: turnY },
       { x: layout.tankerLaneX, y: layout.tankerStopY },
     ],
     24

@@ -1,4 +1,5 @@
 import type {
+  BrandColorId,
   DynamicEventId,
   FacilityId,
   FuelType,
@@ -16,6 +17,7 @@ export interface GameEvents {
   'hud:tick': void;
   'station:nameChanged': string;
   'station:expanded': StationExpansionTier;
+  'station:brandColorChanged': { brandColor: BrandColorId };
   'camera:resetView': void;
   'camera:zoomChanged': { zoomed: boolean; zoomFactor: number };
   'policy:changed': PricingPolicy;

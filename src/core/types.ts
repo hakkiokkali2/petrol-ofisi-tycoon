@@ -11,7 +11,19 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type FontSizeMode = 'normal' | 'large';
 export type FpsMode = 'auto' | '60' | '120';
 export type ShiftMode = 'standard' | 'extended' | 'double';
+export type BrandColorId = 'crimson' | 'navy' | 'emerald' | 'amber';
 export type TabId = 'station' | 'staff' | 'facilities' | 'stats' | 'settings';
+
+export interface BrandColorThemeDef {
+  id: BrandColorId;
+  name: string;
+  cost: number;
+  primaryHex: string;
+  lightHex: string;
+  accentHex: string;
+  primaryNum: number;
+  accentNum: number;
+}
 export type VehicleKind =
   | 'sedan'
   | 'suv'
@@ -376,6 +388,8 @@ export interface SaveDataV6
   staff: Record<StaffId, number>;
   staffOps: StaffOpsState;
   investments: Record<InvestmentId, number>;
+  brandColor: BrandColorId;
+  unlockedBrandColors: BrandColorId[];
 }
 
 export type SaveData = SaveDataV6;

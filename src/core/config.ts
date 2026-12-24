@@ -2,6 +2,8 @@ import type {
   AchievementDef,
   AdBudgetTierDef,
   BranchDef,
+  BrandColorId,
+  BrandColorThemeDef,
   CampaignDef,
   CampaignId,
   CompetitorState,
@@ -38,6 +40,55 @@ export const SAVE_VERSION = 6 as const;
 export const BASE_FUEL_PRICE_PER_LITER = 44.5; // ₺ display price for totem
 export const BASE_REVENUE_PER_LITER = 2.85; // Balanced gameplay cash/liter
 export const BASE_WHOLESALE_COST_PER_LITER = 0.55; // Tanker refill cost/liter
+
+export const BRAND_COLOR_IDS: readonly BrandColorId[] = ['crimson', 'navy', 'emerald', 'amber'];
+
+export const BRAND_COLOR_THEMES: Record<BrandColorId, BrandColorThemeDef> = {
+  crimson: {
+    id: 'crimson',
+    name: 'Klasik Kırmızı',
+    cost: 0,
+    primaryHex: '#b91c1c',
+    lightHex: '#dc2626',
+    accentHex: '#ef4444',
+    primaryNum: 0xb91c1c,
+    accentNum: 0xdc2626,
+  },
+  navy: {
+    id: 'navy',
+    name: 'Kurumsal Lacivert',
+    cost: 25_000,
+    primaryHex: '#1e3a8a',
+    lightHex: '#1d4ed8',
+    accentHex: '#2563eb',
+    primaryNum: 0x1e3a8a,
+    accentNum: 0x2563eb,
+  },
+  emerald: {
+    id: 'emerald',
+    name: 'Zümrüt Yeşili',
+    cost: 45_000,
+    primaryHex: '#047857',
+    lightHex: '#059669',
+    accentHex: '#10b981',
+    primaryNum: 0x047857,
+    accentNum: 0x10b981,
+  },
+  amber: {
+    id: 'amber',
+    name: 'Kehribar Amber',
+    cost: 75_000,
+    primaryHex: '#b45309',
+    lightHex: '#d97706',
+    accentHex: '#f59e0b',
+    primaryNum: 0xb45309,
+    accentNum: 0xd97706,
+  },
+};
+
+export function getBrandColorTheme(id: BrandColorId): BrandColorThemeDef {
+  return BRAND_COLOR_THEMES[id] ?? BRAND_COLOR_THEMES.crimson;
+}
 
 export const STATION_EXPANSIONS: readonly StationExpansionDef[] = [
   {
@@ -1647,6 +1698,8 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       highwayCafe: 0,
     },
     investments: createInitialInvestments(),
+    brandColor: 'crimson',
+    unlockedBrandColors: ['crimson'],
     missionIndex: 0,
     claimedAchievements: [],
     stats: {
@@ -1736,6 +1789,15 @@ export function createRuntimeState(
     ...defaults.investments,
     ...(maybeV5.investments ?? {}),
   };
+  const rawUnlocked = Array.isArray(maybeV5.unlockedBrandColors)
+    ? maybeV5.unlockedBrandColors.filter((c): c is BrandColorId => BRAND_COLOR_IDS.includes(c as BrandColorId))
+    : [];
+  const unlockedBrandColors: BrandColorId[] = Array.from(new Set<BrandColorId>(['crimson', ...rawUnlocked]));
+  const rawBrand = maybeV5.brandColor;
+  const brandColor: BrandColorId =
+    typeof rawBrand === 'string' && unlockedBrandColors.includes(rawBrand as BrandColorId)
+      ? (rawBrand as BrandColorId)
+      : 'crimson';
 
   return {
     ...save,
@@ -1747,6 +1809,8 @@ export function createRuntimeState(
     upgrades,
     staff,
     investments,
+    brandColor,
+    unlockedBrandColors,
     stats: {
       ...defaults.stats,
       ...save.stats,

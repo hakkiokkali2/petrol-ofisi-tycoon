@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
+  BRAND_COLOR_THEMES,
   CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
@@ -21,6 +22,7 @@ import {
   VEHICLE_SPECS,
   createInitialSaveData,
   createRuntimeState,
+  getBrandColorTheme,
   getParkingCapacity,
   isPriorityVehicle,
   isSpecialCustomer,
@@ -92,6 +94,7 @@ import {
   recordLoyaltyVisit,
   registerComboTapWithOverdrive,
   resolveDecision,
+  selectOrBuyBrandColor,
   setAdBudgetLevel,
   setPricingPolicy,
   setShiftMode,
@@ -148,6 +151,7 @@ import {
   getParkingFromPointPathForLayout,
   getStationLayout,
   getTankerEntryPath,
+  getTankerEntryPathForLayout,
   getTankerExitPath,
   getTirBayEntryPathForLayout,
   getTirBayExitPathForLayout,
@@ -2825,5 +2829,140 @@ test('v11.0 Hava & Su İstasyonu (airWater): fee, reputation bonus, rating lift,
     );
   }
 });
+
+test('v12.0 Tanker entry path clears bottom-left totem footprint and pump bays across all 4 tiers', () => {
+  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
+  for (const tier of tiers) {
+    const L = getStationLayout(tier);
+    const tankerPath = getTankerEntryPathForLayout(L);
+    assert.ok(tankerPath.totalLength > 100, `Tier ${tier}: tanker entry path must be valid`);
+
+    // Must arrive at (tankerLaneX, tankerStopY)
+    const end = samplePathAtDistance(tankerPath, tankerPath.totalLength);
+    assert.ok(
+      Math.hypot(end.x - L.tankerLaneX, end.y - L.tankerStopY) < 1,
+      `Tier ${tier}: tanker entry must end at (${L.tankerLaneX}, ${L.tankerStopY}), got (${end.x.toFixed(1)}, ${end.y.toFixed(1)})`
+    );
+
+    const samples = 240;
+    for (let i = 0; i <= samples; i++) {
+      const p = samplePathAtDistance(tankerPath, (tankerPath.totalLength * i) / samples);
+      const hitsTotem =
+        Math.abs(p.x - L.totemPos.x) < 52 && Math.abs(p.y - L.totemPos.y) < 42;
+      assert.equal(
+        hitsTotem,
+        false,
+        `Tier ${tier}: tanker entry point (${p.x.toFixed(1)}, ${p.y.toFixed(1)}) intersects totemPos (${L.totemPos.x}, ${L.totemPos.y})`
+      );
+
+      for (const bay of L.pumpBays) {
+        assert.equal(
+          pointInRect(p.x, p.y, bay.pumpBounds, 8),
+          false,
+          `Tier ${tier}: tanker entry clipped pump ${bay.index}`
+        );
+      }
+      if (L.tirBay) {
+        assert.equal(
+          pointInRect(p.x, p.y, L.tirBay.bounds, 8),
+          false,
+          `Tier ${tier}: tanker entry clipped TIR bay`
+        );
+      }
+    }
+  }
+});
+
+test('v12.0 Brand color customization: themes, selectOrBuyBrandColor, save round-trip, and backward compatibility', () => {
+  // Theme definitions
+  assert.equal(BRAND_COLOR_THEMES.crimson.cost, 0);
+  assert.equal(BRAND_COLOR_THEMES.navy.cost, 25_000);
+  assert.equal(BRAND_COLOR_THEMES.emerald.cost, 45_000);
+  assert.equal(BRAND_COLOR_THEMES.amber.cost, 75_000);
+  assert.equal(getBrandColorTheme('navy').primaryHex, '#1e3a8a');
+  assert.equal(getBrandColorTheme('emerald').accentNum, 0x10b981);
+  assert.equal(getBrandColorTheme('amber').lightHex, '#d97706');
+
+  // Defaults
+  const state = createRuntimeState(createInitialSaveData('Renk Testi'), false);
+  assert.equal(state.brandColor, 'crimson');
+  assert.deepEqual(state.unlockedBrandColors, ['crimson']);
+
+  // Already unlocked crimson selects without purchasing
+  const reselectCrimson = selectOrBuyBrandColor(state, 'crimson');
+  assert.deepEqual(reselectCrimson, { ok: true, purchased: false });
+  assert.equal(state.brandColor, 'crimson');
+
+  // Insufficient cash blocks purchase
+  state.cash = 10_000;
+  const failNavy = selectOrBuyBrandColor(state, 'navy');
+  assert.deepEqual(failNavy, { ok: false, purchased: false });
+  assert.equal(state.brandColor, 'crimson');
+  assert.deepEqual(state.unlockedBrandColors, ['crimson']);
+  assert.equal(state.cash, 10_000);
+
+  // Sufficient cash purchases & activates navy
+  state.cash = 100_000;
+  const buyNavy = selectOrBuyBrandColor(state, 'navy');
+  assert.deepEqual(buyNavy, { ok: true, purchased: true });
+  assert.equal(state.cash, 75_000);
+  assert.equal(state.brandColor, 'navy');
+  assert.deepEqual(state.unlockedBrandColors, ['crimson', 'navy']);
+
+  // Switching back and forth does not charge again
+  assert.deepEqual(selectOrBuyBrandColor(state, 'crimson'), { ok: true, purchased: false });
+  assert.equal(state.brandColor, 'crimson');
+  assert.deepEqual(selectOrBuyBrandColor(state, 'navy'), { ok: true, purchased: false });
+  assert.equal(state.brandColor, 'navy');
+  assert.equal(state.cash, 75_000);
+
+  // Buy amber (₺75.000)
+  const buyAmber = selectOrBuyBrandColor(state, 'amber');
+  assert.deepEqual(buyAmber, { ok: true, purchased: true });
+  assert.equal(state.cash, 0);
+  assert.equal(state.brandColor, 'amber');
+  assert.deepEqual(state.unlockedBrandColors, ['crimson', 'navy', 'amber']);
+
+  // Save atomic round-trip preserves brandColor and unlockedBrandColors
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(state), storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.data.brandColor, 'amber');
+  assert.deepEqual(loaded.data.unlockedBrandColors, ['crimson', 'navy', 'amber']);
+
+  // Save code export/import round-trip
+  const code = exportSaveCode(extractSaveData(state));
+  const importedCode = importSaveCode(code);
+  assert.equal(importedCode.ok, true);
+  if (importedCode.ok) {
+    assert.equal(importedCode.data.brandColor, 'amber');
+    assert.deepEqual(importedCode.data.unlockedBrandColors, ['crimson', 'navy', 'amber']);
+  }
+
+  // Backward compatibility: pre-v12 save missing brandColor & unlockedBrandColors defaults cleanly
+  const preV12 = extractSaveData(createRuntimeState(createInitialSaveData('Eski V11'), false));
+  const rawLegacy = JSON.parse(JSON.stringify(preV12)) as Record<string, unknown>;
+  delete rawLegacy.brandColor;
+  delete rawLegacy.unlockedBrandColors;
+  const importedLegacy = importSaveCode(makeEnvelope(rawLegacy));
+  assert.equal(importedLegacy.ok, true);
+  if (importedLegacy.ok) {
+    assert.equal(importedLegacy.data.brandColor, 'crimson');
+    assert.deepEqual(importedLegacy.data.unlockedBrandColors, ['crimson']);
+  }
+
+  // Corrupted unlockedBrandColors missing 'crimson' always restores 'crimson'
+  const rawMissingCrimson = JSON.parse(JSON.stringify(preV12)) as Record<string, unknown>;
+  rawMissingCrimson.brandColor = 'emerald';
+  rawMissingCrimson.unlockedBrandColors = ['emerald', 'invalid_color'];
+  const importedMissingCrimson = importSaveCode(makeEnvelope(rawMissingCrimson));
+  assert.equal(importedMissingCrimson.ok, true);
+  if (importedMissingCrimson.ok) {
+    assert.equal(importedMissingCrimson.data.brandColor, 'emerald');
+    assert.deepEqual(importedMissingCrimson.data.unlockedBrandColors, ['crimson', 'emerald']);
+  }
+});
+
 
 

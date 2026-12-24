@@ -1,5 +1,6 @@
 import {
   AD_BUDGET_TIERS,
+  BRAND_COLOR_IDS,
   CAMPAIGN_DEFS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
@@ -15,6 +16,7 @@ import {
 } from './config';
 import type {
   ActiveCampaignState,
+  BrandColorId,
   CampaignId,
   CompetitorState,
   FleetContractState,
@@ -124,6 +126,20 @@ function normalizeFpsMode(val: unknown): FpsMode {
 function normalizeShiftMode(val: unknown): ShiftMode {
   if (val === 'extended' || val === 'double' || val === 'standard') return val;
   return 'standard';
+}
+
+function normalizeUnlockedBrandColors(raw: unknown): BrandColorId[] {
+  const valid = Array.isArray(raw)
+    ? raw.filter((c): c is BrandColorId => typeof c === 'string' && BRAND_COLOR_IDS.includes(c as BrandColorId))
+    : [];
+  return Array.from(new Set<BrandColorId>(['crimson', ...valid]));
+}
+
+function normalizeBrandColor(raw: unknown, unlocked: BrandColorId[]): BrandColorId {
+  if (typeof raw === 'string' && unlocked.includes(raw as BrandColorId)) {
+    return raw as BrandColorId;
+  }
+  return 'crimson';
 }
 
 function normalizeCampaignId(val: unknown): CampaignId | null {
@@ -415,6 +431,8 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
       dualSideFueling: clampInt(inv.dualSideFueling, 0, 0, 1),
       heavyTruckBay: clampInt(inv.heavyTruckBay, 0, 0, 1),
     },
+    brandColor: 'crimson',
+    unlockedBrandColors: ['crimson'],
   };
 }
 
@@ -429,6 +447,8 @@ export const MIGRATIONS: Record<number, MigrationFn> = {
 export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
   const investments = normalizeInvestments(state.investments);
+  const unlockedBrandColors = normalizeUnlockedBrandColors(state.unlockedBrandColors);
+  const brandColor = normalizeBrandColor(state.brandColor, unlockedBrandColors);
   const maxCap = 300 + tankCapLvl * 150 + investments.megaReserve * 600;
 
   return {
@@ -499,6 +519,8 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       highwayCafe: clampInt(state.facilities.highwayCafe, 0, 0, 8),
     },
     investments,
+    brandColor,
+    unlockedBrandColors,
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -602,6 +624,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
 
   const tankCapLvl = clampInt(upg.tankCapacity, 0, 0, 8);
   const investments = normalizeInvestments(record.investments);
+  const unlockedBrandColors = normalizeUnlockedBrandColors(record.unlockedBrandColors);
+  const brandColor = normalizeBrandColor(record.brandColor, unlockedBrandColors);
   const maxCap = 300 + tankCapLvl * 150 + investments.megaReserve * 600;
 
   const marketHistory: Record<FuelType, number[]> = {
@@ -677,6 +701,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       highwayCafe: clampInt(fac.highwayCafe, 0, 0, 8),
     },
     investments,
+    brandColor,
+    unlockedBrandColors,
     missionIndex: clampInt(record.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(record.claimedAchievements)
       ? record.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -769,7 +795,9 @@ export function saveGameAtomic(
       'parkingLot' in data.upgrades &&
       'airWater' in data.upgrades &&
       'valet' in data.staff &&
-      'valet' in data.staffOps.training
+      'valet' in data.staffOps.training &&
+      'brandColor' in data &&
+      'unlockedBrandColors' in data
     ) {
       payloadData = data;
     } else {

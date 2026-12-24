@@ -2,6 +2,7 @@ import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
   BRANCHES,
+  BRAND_COLOR_THEMES,
   CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
@@ -31,6 +32,7 @@ import {
 import { formatDuration, formatLiters, formatTL } from './format';
 import type {
   ActiveCampaignState,
+  BrandColorId,
   CampaignId,
   DynamicEventId,
   FacilityId,
@@ -185,6 +187,38 @@ export function expandStation(
     newTier: check.next.tier,
     def: check.next,
   };
+}
+
+export function selectOrBuyBrandColor(
+  state: RuntimeGameState,
+  colorId: BrandColorId
+): { ok: boolean; purchased: boolean } {
+  const theme = BRAND_COLOR_THEMES[colorId];
+  if (!theme) {
+    return { ok: false, purchased: false };
+  }
+  if (!Array.isArray(state.unlockedBrandColors)) {
+    state.unlockedBrandColors = ['crimson'];
+  } else if (!state.unlockedBrandColors.includes('crimson')) {
+    state.unlockedBrandColors.unshift('crimson');
+  }
+
+  if (state.unlockedBrandColors.includes(colorId) || theme.cost <= 0) {
+    if (!state.unlockedBrandColors.includes(colorId)) {
+      state.unlockedBrandColors.push(colorId);
+    }
+    state.brandColor = colorId;
+    return { ok: true, purchased: false };
+  }
+
+  if (state.cash < theme.cost) {
+    return { ok: false, purchased: false };
+  }
+
+  state.cash = Math.max(0, state.cash - theme.cost);
+  state.unlockedBrandColors.push(colorId);
+  state.brandColor = colorId;
+  return { ok: true, purchased: true };
 }
 
 export function getMaxFuelCapacity(state: RuntimeGameState): number {
