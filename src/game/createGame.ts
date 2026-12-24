@@ -20,7 +20,7 @@ export function createStationGame(
     parent: parentId,
     width,
     height,
-    backgroundColor: '#11241c',
+    backgroundColor: '#65a35e',
     antialias: true,
     roundPixels: false,
     fps: {

@@ -15,8 +15,8 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         orientation: 'any',
-        background_color: '#070d19',
-        theme_color: '#0b1426',
+        background_color: '#f8fafc',
+        theme_color: '#ffffff',
         categories: ['games', 'simulation'],
         icons: [
           {
@@ -40,6 +40,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },
