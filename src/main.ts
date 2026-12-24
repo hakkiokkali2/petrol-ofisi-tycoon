@@ -54,6 +54,16 @@ function bootstrap(): void {
     state.settings.hapticsEnabled
   );
 
+  const syncOrientation = (forceResize = false) => {
+    const prevLocked = document.body.classList.contains('lock-portrait');
+    const nextLocked = state.settings.orientationMode === 'portrait';
+    document.body.classList.toggle('lock-portrait', nextLocked);
+    if (forceResize || prevLocked !== nextLocked) {
+      window.dispatchEvent(new Event('resize'));
+    }
+  };
+  document.body.classList.toggle('lock-portrait', state.settings.orientationMode === 'portrait');
+
   const performSave = () => {
     saveGameAtomic(extractSaveData(state));
   };
@@ -124,10 +134,32 @@ function bootstrap(): void {
       bus.emit('game:started');
       performSave();
     },
+    onImportSave: (data, migratedFromV1) => {
+      saveGameAtomic(data);
+      Object.assign(state, createRuntimeState(data, true));
+      state.started = true;
+      syncOrientation(true);
+      soundEngine.configure(
+        state.settings.soundEnabled,
+        state.settings.soundVolume,
+        state.settings.ambientVolume,
+        state.settings.hapticsEnabled
+      );
+      bus.emit('station:nameChanged', state.stationName);
+      bus.emit('policy:changed', state.pricingPolicy);
+      bus.emit('game:reset');
+      bus.emit('toast', {
+        text: migratedFromV1
+          ? 'Eski v1 kayıt kodu 3 depolu yeni sürüme aktarılarak yüklendi!'
+          : 'Kayıt kodu başarıyla yüklendi!',
+        tone: 'success',
+      });
+    },
     onHardReset: () => {
       clearSavedGame();
       const fresh = createInitialSaveData('Yıldız Petrol');
       Object.assign(state, createRuntimeState(fresh, false));
+      syncOrientation(false);
       soundEngine.configure(
         state.settings.soundEnabled,
         state.settings.soundVolume,

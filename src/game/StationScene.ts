@@ -387,7 +387,7 @@ export class StationScene extends Phaser.Scene {
 
     this.unsubscribers.push(
       this.bus.on('station:nameChanged', (name) => {
-        if (this.canopyTitleText) this.canopyTitleText.setText(name.toUpperCase());
+        if (this.canopyTitleText) this.canopyTitleText.setText(name.toLocaleUpperCase('tr-TR'));
       }),
       this.bus.on('policy:changed', () => {
         this.updateTotemSign();
@@ -427,16 +427,43 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
-  private handleResize(gameSize: Phaser.Structs.Size): void {
+  private handleResize(gameSize?: Phaser.Structs.Size): void {
+    if (!gameSize) return;
     this.applyCameraFit(gameSize.width, gameSize.height);
   }
 
   private applyCameraFit(viewW: number, viewH: number): void {
-    const cam = this.cameras.main;
-    if (!cam || viewW <= 0 || viewH <= 0) return;
+    const cam = this.cameras?.main;
+    if (!cam || !Number.isFinite(viewW) || !Number.isFinite(viewH) || viewW <= 0 || viewH <= 0) {
+      return;
+    }
     const zoom = Math.min(viewW / WORLD_W, viewH / WORLD_H);
+    if (!Number.isFinite(zoom) || zoom <= 0) return;
+    cam.setViewport(0, 0, viewW, viewH);
     cam.setZoom(zoom);
     cam.centerOn(WORLD_W / 2, WORLD_H / 2);
+  }
+
+  private addFocusShortcutZone(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    depth: number,
+    tab: 'station' | 'staff' | 'facilities',
+    selector: string
+  ): Phaser.GameObjects.Zone {
+    const zone = this.add
+      .zone(x, y, w, h)
+      .setInteractive({ useHandCursor: true })
+      .setDepth(depth);
+    zone.on('pointerdown', () => {
+      soundEngine.unlock();
+      if (!this.state.started) return;
+      soundEngine.playUiClick();
+      this.bus.emit('scene:focusUpgrade', { tab, selector });
+    });
+    return zone;
   }
 
   private bakeBiomeGroundTexture(biome: BiomePalette): string {
@@ -764,6 +791,16 @@ export class StationScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setDepth(9);
 
+      this.addFocusShortcutZone(
+        plot.x,
+        plot.y,
+        plot.w,
+        plot.h,
+        10,
+        'facilities',
+        `[data-card-id="facility-${plot.id}"]`
+      );
+
       this.facilities.set(plot.id, {
         id: plot.id,
         sprite,
@@ -838,7 +875,7 @@ export class StationScene extends Phaser.Scene {
     this.drawCanopyFascia(getBiomeByIndex(this.state.branchIndex));
 
     this.canopyTitleText = this.add
-      .text(x + w / 2, y + 1, this.state.stationName.toUpperCase(), {
+      .text(x + w / 2, y + 1, this.state.stationName.toLocaleUpperCase('tr-TR'), {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
         fontSize: '12px',
         fontStyle: '800',
@@ -931,6 +968,19 @@ export class StationScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(19);
+
+    // Direct stage shortcut zones (kept strictly below oil spills=33, bays=34, vehicles=35)
+    this.addFocusShortcutZone(64, 347, 86, 134, 10, 'station', '#fuel-market-section');
+    this.addFocusShortcutZone(TOTEM_POS.x, TOTEM_POS.y, 92, 58, 19.5, 'station', '#policy-section');
+    this.addFocusShortcutZone(
+      LED_SIGN_POS.x,
+      LED_SIGN_POS.y,
+      88,
+      44,
+      19.5,
+      'staff',
+      '[data-card-id="staff-ledSign"]'
+    );
 
     this.updateTotemSign();
     this.updateLedBillboard();
@@ -1102,7 +1152,7 @@ export class StationScene extends Phaser.Scene {
       const gap = 14;
       const totalW = count * panelW + (count - 1) * gap;
       const startX = CANOPY_RECT.x + (CANOPY_RECT.w - totalW) / 2;
-      const py = CANOPY_RECT.y - 17;
+      const py = CANOPY_RECT.y - 19;
       for (let i = 0; i < count; i++) {
         const px = startX + i * (panelW + gap);
         g.fillStyle(0x0c4a6e, 1);
@@ -1142,14 +1192,14 @@ export class StationScene extends Phaser.Scene {
     }
 
     // 5. Sync Signs & Name
-    this.canopyTitleText.setText(this.state.stationName.toUpperCase());
+    this.canopyTitleText.setText(this.state.stationName.toLocaleUpperCase('tr-TR'));
     this.updateTotemSign();
     this.updateLedBillboard();
   }
 
   private updateTotemSign(): void {
     const policy = PRICING_POLICIES[this.state.pricingPolicy];
-    this.totemPolicyText.setText(policy.label.toUpperCase());
+    this.totemPolicyText.setText(policy.label.toLocaleUpperCase('tr-TR'));
     const policyColors = { economic: '#22c55e', balanced: '#f5b841', premium: '#e879f9' };
     this.totemPolicyText.setColor(policyColors[this.state.pricingPolicy]);
 
@@ -1316,6 +1366,15 @@ export class StationScene extends Phaser.Scene {
     const car = this.vehicles.find((v) => v.bayIndex === pump.index && v.stage === 'fueling');
     if (car) {
       this.tapFuelingVehicle(car);
+      return;
+    }
+
+    if (!pump.unlocked) {
+      soundEngine.playUiClick();
+      this.bus.emit('scene:focusUpgrade', {
+        tab: 'station',
+        selector: '[data-card-id="station-pumps"]',
+      });
     }
   }
 
@@ -2692,13 +2751,50 @@ export class StationScene extends Phaser.Scene {
     const odGfx = this.overdriveGfx;
     if (this.state.overdriveTimerSec > 0) {
       const reduceMotion = this.state.settings.reduceMotion;
-      const pulse = reduceMotion ? 0.65 : 0.42 + Math.sin(this.clockSec * 11) * 0.28;
+      const pulse = reduceMotion ? 0.68 : 0.61 + Math.sin(this.clockSec * 10) * 0.19;
+      const lx = CANOPY_RECT.x - 5;
+      const rx = CANOPY_RECT.x + CANOPY_RECT.w + 5;
+      const ty = CANOPY_RECT.y - 11;
+      const by = CANOPY_RECT.y + CANOPY_RECT.h + 5;
+      const arm = 18;
       odGfx.setVisible(true);
       odGfx.clear();
-      odGfx.lineStyle(6, 0xf59e0b, pulse * 0.34);
+      odGfx.lineStyle(7, 0xf59e0b, pulse * 0.46);
       odGfx.strokeRoundedRect(CANOPY_RECT.x - 7, CANOPY_RECT.y - 13, CANOPY_RECT.w + 14, CANOPY_RECT.h + 20, 13);
-      odGfx.lineStyle(2.6, 0xfde047, pulse);
-      odGfx.strokeRoundedRect(CANOPY_RECT.x - 5, CANOPY_RECT.y - 11, CANOPY_RECT.w + 10, CANOPY_RECT.h + 16, 11);
+      odGfx.lineStyle(3, 0xfde047, pulse);
+      odGfx.strokeRoundedRect(lx, ty, CANOPY_RECT.w + 10, CANOPY_RECT.h + 16, 11);
+
+      // Crisp electric gold corner brackets & pin nodes for visibility across all biome canopies
+      const accentAlpha = Math.min(1, pulse + 0.18);
+      odGfx.lineStyle(3.4, 0xfef08a, accentAlpha);
+      odGfx.beginPath();
+      // Top-left
+      odGfx.moveTo(lx, ty + arm);
+      odGfx.lineTo(lx, ty + 4);
+      odGfx.lineTo(lx + 4, ty);
+      odGfx.lineTo(lx + arm, ty);
+      // Top-right
+      odGfx.moveTo(rx - arm, ty);
+      odGfx.lineTo(rx - 4, ty);
+      odGfx.lineTo(rx, ty + 4);
+      odGfx.lineTo(rx, ty + arm);
+      // Bottom-left
+      odGfx.moveTo(lx, by - arm);
+      odGfx.lineTo(lx, by - 4);
+      odGfx.lineTo(lx + 4, by);
+      odGfx.lineTo(lx + arm, by);
+      // Bottom-right
+      odGfx.moveTo(rx - arm, by);
+      odGfx.lineTo(rx - 4, by);
+      odGfx.lineTo(rx, by - 4);
+      odGfx.lineTo(rx, by - arm);
+      odGfx.strokePath();
+
+      odGfx.fillStyle(0xfef9c3, Math.min(1, pulse + 0.2));
+      odGfx.fillCircle(lx + 1, ty + 1, 3.2);
+      odGfx.fillCircle(rx - 1, ty + 1, 3.2);
+      odGfx.fillCircle(lx + 1, by - 1, 3.2);
+      odGfx.fillCircle(rx - 1, by - 1, 3.2);
 
       if (!reduceMotion && this.state.settings.quality !== 'battery') {
         this.overdriveSparkTimer -= simDt;
@@ -2756,7 +2852,7 @@ export class StationScene extends Phaser.Scene {
     const streakAlpha = (x: number, baseMin: number, baseSpan: number) => {
       const wave = reduceMotion ? 0.6 : 0.5 + 0.5 * Math.sin(this.clockSec * 2.5 + x);
       const raw = baseMin + wave * baseSpan * nightWeight;
-      return Math.min(0.2, Math.max(0.08, raw));
+      return Math.min(0.42, Math.max(0.22, raw));
     };
 
     const drawBrokenBand = (
@@ -2774,36 +2870,56 @@ export class StationScene extends Phaser.Scene {
       while (cx < endX) {
         const w = Math.min(segW, endX - cx);
         if (w < 6) break;
-        rg.fillStyle(color, streakAlpha(cx, minA, spanA));
+        const a = streakAlpha(cx, minA, spanA);
+        // Wide soft outer glow bar so neon reads vividly even under the 0.46 night tint
+        rg.fillStyle(color, a * 0.44);
+        rg.fillRoundedRect(cx - 3, y - 2, w + 6, h + 4, Math.min(4, (h + 4) / 2));
+        // Primary saturated reflection band
+        rg.fillStyle(color, a);
         rg.fillRoundedRect(cx, y, w, h, Math.min(2.5, h / 2));
+        // Crisp bright specular core line
+        if (w >= 10) {
+          const coreH = Math.max(1.2, h * 0.34);
+          rg.fillStyle(0xffffff, Math.min(0.42, a * 0.65));
+          rg.fillRoundedRect(cx + 2, y + (h - coreH) * 0.5, w - 4, coreH, 1);
+        }
         cx += w + gap;
       }
     };
 
     // Canopy crimson & gold broken shimmer streaks on forecourt asphalt
-    drawBrokenBand(CANOPY_RECT.x + 14, CANOPY_RECT.x + CANOPY_RECT.w - 14, CANOPY_RECT.y + 18, 4, biome.canopyColor, 34, 16, 0.08, 0.11);
-    drawBrokenBand(CANOPY_RECT.x + 28, CANOPY_RECT.x + CANOPY_RECT.w - 28, CANOPY_RECT.y + 27, 3, biome.canopyTrim, 26, 20, 0.08, 0.10);
-    drawBrokenBand(CANOPY_RECT.x + 18, CANOPY_RECT.x + CANOPY_RECT.w - 18, CANOPY_RECT.y + CANOPY_RECT.h + 8, 4, biome.canopyColor, 36, 18, 0.08, 0.11);
-    drawBrokenBand(CANOPY_RECT.x + 34, CANOPY_RECT.x + CANOPY_RECT.w - 34, CANOPY_RECT.y + CANOPY_RECT.h + 16, 3, biome.canopyTrim, 24, 22, 0.08, 0.10);
+    drawBrokenBand(CANOPY_RECT.x + 14, CANOPY_RECT.x + CANOPY_RECT.w - 14, CANOPY_RECT.y + 18, 4.5, biome.canopyColor, 34, 16, 0.22, 0.20);
+    drawBrokenBand(CANOPY_RECT.x + 28, CANOPY_RECT.x + CANOPY_RECT.w - 28, CANOPY_RECT.y + 27, 3.2, biome.canopyTrim, 26, 20, 0.22, 0.19);
+    drawBrokenBand(CANOPY_RECT.x + 18, CANOPY_RECT.x + CANOPY_RECT.w - 18, CANOPY_RECT.y + CANOPY_RECT.h + 8, 4.5, biome.canopyColor, 36, 18, 0.22, 0.20);
+    drawBrokenBand(CANOPY_RECT.x + 34, CANOPY_RECT.x + CANOPY_RECT.w - 34, CANOPY_RECT.y + CANOPY_RECT.h + 16, 3.2, biome.canopyTrim, 24, 22, 0.22, 0.19);
 
     // Subtle vertical lane wet reflections beside active bays
     for (const bay of PUMP_BAYS) {
       if (!this.pumps[bay.index]?.unlocked) continue;
-      rg.fillStyle(biome.canopyTrim, streakAlpha(bay.laneX, 0.08, 0.09));
+      const trimA = streakAlpha(bay.laneX, 0.22, 0.18);
+      rg.fillStyle(biome.canopyTrim, trimA * 0.44);
+      rg.fillRoundedRect(bay.laneX - 7, CANOPY_RECT.y + 36, 14, 30, 5);
+      rg.fillStyle(biome.canopyTrim, trimA);
       rg.fillRoundedRect(bay.laneX - 4, CANOPY_RECT.y + 38, 8, 26, 3);
-      rg.fillStyle(biome.canopyColor, streakAlpha(bay.laneX + 1.7, 0.08, 0.08));
+      rg.fillStyle(0xffffff, trimA * 0.58);
+      rg.fillRoundedRect(bay.laneX - 1.2, CANOPY_RECT.y + 41, 2.4, 20, 1);
+
+      const bodyA = streakAlpha(bay.laneX + 1.7, 0.22, 0.16);
+      rg.fillStyle(biome.canopyColor, bodyA * 0.44);
+      rg.fillRoundedRect(bay.laneX - 6, CANOPY_RECT.y + 72, 12, 26, 4);
+      rg.fillStyle(biome.canopyColor, bodyA);
       rg.fillRoundedRect(bay.laneX - 3, CANOPY_RECT.y + 74, 6, 22, 3);
     }
 
     // Price Totem cyan & gold wet streaks on highway asphalt directly below totem
-    drawBrokenBand(TOTEM_POS.x - 30, TOTEM_POS.x + 30, HIGHWAY_TOP_Y + 4, 3.5, 0x38bdf8, 16, 8, 0.08, 0.12);
-    drawBrokenBand(TOTEM_POS.x - 24, TOTEM_POS.x + 24, HIGHWAY_TOP_Y + 12, 3, 0xf5b841, 14, 10, 0.08, 0.11);
-    drawBrokenBand(TOTEM_POS.x - 18, TOTEM_POS.x + 18, HIGHWAY_TOP_Y + 19, 2.5, 0x38bdf8, 12, 9, 0.08, 0.09);
+    drawBrokenBand(TOTEM_POS.x - 30, TOTEM_POS.x + 30, HIGHWAY_TOP_Y + 4, 4, 0x38bdf8, 16, 8, 0.24, 0.18);
+    drawBrokenBand(TOTEM_POS.x - 24, TOTEM_POS.x + 24, HIGHWAY_TOP_Y + 12, 3.2, 0xf5b841, 14, 10, 0.22, 0.19);
+    drawBrokenBand(TOTEM_POS.x - 18, TOTEM_POS.x + 18, HIGHWAY_TOP_Y + 19, 2.8, 0x38bdf8, 12, 9, 0.22, 0.18);
 
     // LED Billboard crimson wet streak below sign when unlocked
     if (this.state.staff.ledSign > 0) {
-      drawBrokenBand(LED_SIGN_POS.x - 32, LED_SIGN_POS.x + 32, HIGHWAY_TOP_Y + 4, 4, 0xef4444, 18, 8, 0.09, 0.11);
-      drawBrokenBand(LED_SIGN_POS.x - 26, LED_SIGN_POS.x + 26, HIGHWAY_TOP_Y + 13, 3, 0xef4444, 15, 11, 0.08, 0.10);
+      drawBrokenBand(LED_SIGN_POS.x - 32, LED_SIGN_POS.x + 32, HIGHWAY_TOP_Y + 4, 4.5, 0xef4444, 18, 8, 0.24, 0.18);
+      drawBrokenBand(LED_SIGN_POS.x - 26, LED_SIGN_POS.x + 26, HIGHWAY_TOP_Y + 13, 3.2, 0xef4444, 15, 11, 0.22, 0.18);
     }
 
     // Facility-colored soft wet streaks on the apron directly below each unlocked facility
@@ -2818,8 +2934,8 @@ export class StationScene extends Phaser.Scene {
       const vis = this.facilities.get(plot.id);
       if (!vis?.unlocked) continue;
       const color = facilityReflectionColors[plot.id];
-      drawBrokenBand(plot.x - 44, plot.x + 44, SERVICE_APRON_Y - 6, 4, color, 22, 10, 0.08, 0.11);
-      drawBrokenBand(plot.x - 34, plot.x + 34, SERVICE_APRON_Y + 4, 3, color, 18, 12, 0.08, 0.10);
+      drawBrokenBand(plot.x - 44, plot.x + 44, SERVICE_APRON_Y - 6, 4.5, color, 22, 10, 0.22, 0.20);
+      drawBrokenBand(plot.x - 34, plot.x + 34, SERVICE_APRON_Y + 4, 3.2, color, 18, 12, 0.22, 0.18);
     }
   }
 
@@ -3004,8 +3120,8 @@ export class StationScene extends Phaser.Scene {
   }
 
   private updateCameraShake(dt: number): void {
-    const cam = this.cameras.main;
-    if (!cam) return;
+    const cam = this.cameras?.main;
+    if (!cam || cam.width <= 0 || cam.height <= 0) return;
     if (this.trauma <= 0.001) {
       this.trauma = 0;
       cam.centerOn(WORLD_W / 2, WORLD_H / 2);

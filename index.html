@@ -31,6 +31,14 @@
 
       <!-- BOTTOM MANAGEMENT PANEL (~40%) -->
       <section id="bottom-panel" class="bottom-panel" aria-label="Yönetim Paneli">
+        <div
+          id="decision-dock"
+          class="decision-card"
+          data-bind="decision-card"
+          role="region"
+          aria-label="Yönetici Kararı"
+          hidden
+        ></div>
         <div id="tab-content" class="tab-content"></div>
         <nav id="tab-bar" class="tab-bar" aria-label="Yönetim Sekmeleri"></nav>
       </section>
@@ -50,6 +58,30 @@
         <form method="dialog" class="dialog-actions">
           <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Vazgeç</button>
           <button type="submit" value="confirm" id="confirm-dialog-ok" class="btn btn-danger">Onayla</button>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="import-dialog" class="game-dialog" closedby="any" aria-labelledby="import-dialog-title">
+      <div class="dialog-card">
+        <h1 id="import-dialog-title" class="dialog-title">Kayıt Kodu Yükle</h1>
+        <p class="dialog-body">
+          Başka bir cihazdan kopyaladığınız <strong>POT2:</strong> ile başlayan kayıt kodunu aşağıya yapıştırın. Mevcut ilerlemeniz bu kayıtla değiştirilir.
+        </p>
+        <textarea
+          id="import-code-input"
+          class="code-textarea"
+          rows="4"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Kayıt kodu"
+          aria-describedby="import-dialog-error"
+          placeholder="POT2:..."
+        ></textarea>
+        <p id="import-dialog-error" class="dialog-error" role="alert" hidden></p>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit" value="cancel" class="btn btn-secondary">Vazgeç</button>
+          <button type="button" id="import-dialog-apply" class="btn btn-primary">Yükle</button>
         </form>
       </div>
     </dialog>

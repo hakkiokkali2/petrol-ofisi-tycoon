@@ -32,8 +32,11 @@ import {
 } from '../src/core/economy.ts';
 import {
   LEGACY_V1_PRIMARY_KEY,
+  SAVE_CODE_PREFIX,
   SAVE_PRIMARY_KEY,
+  exportSaveCode,
   extractSaveData,
+  importSaveCode,
   loadGameSafe,
   saveGameAtomic,
   type StorageLike,
@@ -778,4 +781,217 @@ test('BIOMES contains all 5 unique regions with valid treeKey values and getBiom
   assert.equal(getBiomeByIndex(5).id, BIOMES[4].id);
   assert.equal(getBiomeByIndex(99).id, BIOMES[4].id);
   assert.equal(getBiomeByIndex(2.9).id, BIOMES[2].id);
+});
+
+test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-trip', () => {
+  const state = createRuntimeState(createInitialSaveData('Yıldız Göktürk'), true);
+  state.cash = 15432;
+  state.branchIndex = 3;
+  state.upgrades.pumps = 3;
+  state.fuels = { benzin: 245, dizel: 190, lpg: 165 };
+  state.activeContract = {
+    id: 'turkish_utf8_test',
+    title: 'Şahinbey Göktürk İstasyonu ₺',
+    metric: 'cars',
+    target: 10,
+    progress: 4,
+    remainingSec: 65,
+    durationSec: 120,
+    rewardCash: 950,
+    buffDurationSec: 30,
+  };
+
+  const exported = exportSaveCode(extractSaveData(state));
+  assert.ok(exported.startsWith(SAVE_CODE_PREFIX), `Expected ${SAVE_CODE_PREFIX} prefix`);
+
+  const imported = importSaveCode(exported);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.migratedFromV1, false);
+    assert.equal(imported.data.version, 2);
+    assert.equal(imported.data.stationName, 'Yıldız Göktürk');
+    assert.equal(imported.data.cash, 15432);
+    assert.equal(imported.data.branchIndex, 3);
+    assert.equal(imported.data.upgrades.pumps, 3);
+    assert.deepEqual(imported.data.fuels, { benzin: 245, dizel: 190, lpg: 165 });
+    assert.equal(imported.data.activeContract?.title, 'Şahinbey Göktürk İstasyonu ₺');
+    assert.equal(imported.data.activeContract?.progress, 4);
+  }
+
+  // Explicitly cover every Turkish special character: ş, ğ, ı, İ, ö, ü, ç, ₺
+  const stateChars = createRuntimeState(createInitialSaveData('Çağış Öztürk'), true);
+  stateChars.activeContract = {
+    id: 'turkish_all_chars',
+    title: 'ş ğ ı İ ö ü ç ₺ İstasyonu',
+    metric: 'liters',
+    target: 200,
+    progress: 50,
+    remainingSec: 80,
+    durationSec: 120,
+    rewardCash: 1200,
+    buffDurationSec: 45,
+  };
+  const importedChars = importSaveCode(exportSaveCode(extractSaveData(stateChars)));
+  assert.equal(importedChars.ok, true);
+  if (importedChars.ok) {
+    assert.equal(importedChars.data.stationName, 'Çağış Öztürk');
+    assert.equal(importedChars.data.activeContract?.title, 'ş ğ ı İ ö ü ç ₺ İstasyonu');
+  }
+});
+
+test('importSaveCode accepts whitespace-wrapped POT2 codes and rejects empty or garbage input', () => {
+  const state = createRuntimeState(createInitialSaveData('Boşluk Test'), true);
+  state.cash = 2750;
+  const code = exportSaveCode(extractSaveData(state));
+
+  // Wrap with leading/trailing whitespace and internal line breaks/tabs
+  const mid1 = Math.floor(code.length / 3);
+  const mid2 = Math.floor((code.length * 2) / 3);
+  const wrapped = `  \n\t ${code.slice(0, mid1)}\r\n  ${code.slice(mid1, mid2)}\t\n${code.slice(mid2)}  \n `;
+  const resWrapped = importSaveCode(wrapped);
+  assert.equal(resWrapped.ok, true);
+  if (resWrapped.ok) {
+    assert.equal(resWrapped.data.stationName, 'Boşluk Test');
+    assert.equal(resWrapped.data.cash, 2750);
+  }
+
+  // Empty, whitespace-only, prefix-only, and garbage strings must fail
+  for (const bad of ['', '   \n\t  ', 'POT2:', 'POT2:   ', 'POT2:!!!not-base64!!!', 'garbage text', '{}', '[]', '12345']) {
+    const r = importSaveCode(bad);
+    assert.equal(r.ok, false, `Expected failure for input: ${JSON.stringify(bad)}`);
+    if (!r.ok) {
+      assert.ok(r.error.trim().length > 0);
+    }
+  }
+});
+
+test('importSaveCode rejects tampered checksums and tampered payloads', () => {
+  const state = createRuntimeState(createInitialSaveData('Güvenlik Test'), true);
+  state.cash = 500;
+  const payload = extractSaveData(state);
+  const rawEnvelope = JSON.parse(makeEnvelope(payload as unknown as Record<string, unknown>)) as {
+    checksum: string;
+    payload: Record<string, unknown>;
+  };
+
+  // Tampered checksum in raw JSON envelope
+  const badChecksumRaw = JSON.stringify({
+    checksum: rawEnvelope.checksum === '00000000' ? '11111111' : '00000000',
+    payload: rawEnvelope.payload,
+  });
+  assert.equal(importSaveCode(badChecksumRaw).ok, false);
+
+  // Tampered payload with original checksum in raw JSON envelope
+  const tamperedPayloadRaw = JSON.stringify({
+    checksum: rawEnvelope.checksum,
+    payload: { ...rawEnvelope.payload, cash: 9999999 },
+  });
+  assert.equal(importSaveCode(tamperedPayloadRaw).ok, false);
+
+  // Tampered checksum inside valid UTF-8 base64 POT2: code
+  const tamperedB64 = Buffer.from(badChecksumRaw, 'utf8').toString('base64');
+  assert.equal(importSaveCode(`${SAVE_CODE_PREFIX}${tamperedB64}`).ok, false);
+});
+
+test('importSaveCode refuses forged valid FNV-1a envelope with version 99 in Turkish', () => {
+  const base = extractSaveData(createRuntimeState(createInitialSaveData('Gelecek Sürüm'), false));
+  const futurePayload = { ...base, version: 99 };
+  const futureRaw = makeEnvelope(futurePayload as unknown as Record<string, unknown>);
+  const futureCode = `${SAVE_CODE_PREFIX}${Buffer.from(futureRaw, 'utf8').toString('base64')}`;
+
+  for (const input of [futureRaw, futureCode]) {
+    const res = importSaveCode(input);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.match(res.error.toLocaleLowerCase('tr-TR'), /yeni/, `Expected Turkish 'yeni' in: ${res.error}`);
+      assert.match(res.error.toLocaleLowerCase('tr-TR'), /sürüm/, `Expected Turkish 'sürüm' in: ${res.error}`);
+    }
+  }
+});
+
+test('importSaveCode migrates legacy v1 envelope from raw JSON and POT2 code with migratedFromV1=true', () => {
+  const legacyV1: SaveDataV1 = {
+    version: 1,
+    savedAt: 1735000000000,
+    stationName: 'Eski Şube Çağrı',
+    branchIndex: 1,
+    cash: 6100,
+    fuel: 300,
+    pricingPolicy: 'premium',
+    marketTier: 'expensive',
+    marketTimerSec: 18,
+    dayTimeHours: 19.5,
+    activeWeather: 'rain',
+    weatherTimerSec: 40,
+    upgrades: {
+      pumps: 3,
+      turboNozzle: 2,
+      fuelQuality: 1,
+      tankCapacity: 1,
+      solarRoof: 0,
+      autoTanker: 0,
+    },
+    staff: {
+      attendant: 2,
+      cashier: 1,
+      ledSign: 1,
+      manager: 0,
+    },
+    facilities: {
+      market: 1,
+      carWash: 1,
+      tireService: 0,
+      evCharger: 0,
+      highwayCafe: 0,
+    },
+    missionIndex: 4,
+    claimedAchievements: ['ach_first_car'],
+    stats: {
+      totalEarned: 19500,
+      branchEarned: 4500,
+      carsServed: 42,
+      vipServed: 5,
+      litersSold: 1200,
+      maxCombo: 5,
+      pumpsRepaired: 2,
+      tankersCalled: 4,
+      playTimeSec: 900,
+      incomeHistory: [30, 45, 50],
+    },
+    settings: {
+      soundEnabled: false,
+      soundVolume: 0.4,
+      quality: 'high',
+      timeLock: 'night',
+      weatherMode: 'rain',
+      gameSpeed: 1.5,
+      reduceMotion: true,
+    },
+  };
+
+  const rawV1 = makeEnvelope(legacyV1 as unknown as Record<string, unknown>);
+  const pot2V1 = `${SAVE_CODE_PREFIX}${Buffer.from(rawV1, 'utf8').toString('base64')}`;
+
+  for (const input of [rawV1, pot2V1]) {
+    const res = importSaveCode(input);
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.migratedFromV1, true);
+      assert.equal(res.data.version, 2);
+      assert.equal(res.data.stationName, 'Eski Şube Çağrı');
+      assert.equal(res.data.branchIndex, 1);
+      assert.equal(res.data.cash, 6100);
+      assert.equal(res.data.pricingPolicy, 'premium');
+      assert.deepEqual(res.data.fuels, { benzin: 180, dizel: 165, lpg: 150 });
+      assert.deepEqual(res.data.marketTiers, {
+        benzin: 'expensive',
+        dizel: 'expensive',
+        lpg: 'expensive',
+      });
+      assert.equal(res.data.settings.orientationMode, 'auto');
+      assert.equal(res.data.settings.ambientVolume, 0.45);
+      assert.equal(res.data.settings.hapticsEnabled, true);
+      assert.equal(res.data.stats.evCharged, 0);
+    }
+  }
 });

@@ -2177,10 +2177,41 @@ button:disabled {
   border-color: var(--gold);
 }
 
-.setting-actions {
+.setting-actions,
+.backup-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.backup-actions .btn {
+  padding: 8px 10px;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.is-focused-pulse {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 3px rgba(245, 184, 65, 0.35), 0 0 20px rgba(245, 184, 65, 0.42);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .is-focused-pulse {
+    animation: focusPulse 0.8s ease-in-out 2;
+  }
+}
+
+@keyframes focusPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(245, 184, 65, 0.3), 0 0 12px rgba(245, 184, 65, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(253, 224, 71, 0.55), 0 0 28px rgba(253, 224, 71, 0.62);
+  }
 }
 
 /* START SCREEN OVERLAY (LIVE TRAFFIC VISIBLE BEHIND!) */
@@ -2489,6 +2520,49 @@ dialog.game-dialog::backdrop {
   gap: 8px;
 }
 
+#import-dialog .dialog-body {
+  margin-bottom: 12px;
+}
+
+.code-textarea {
+  display: block;
+  width: 100%;
+  min-block-size: 96px;
+  max-block-size: 220px;
+  resize: vertical;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(7, 13, 25, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  word-break: break-all;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.code-textarea:focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+  border-color: var(--gold);
+}
+
+.dialog-error {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(220, 38, 38, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
 /* COMPACT PHONE ADJUSTMENTS (<= 540px width) */
 @media (max-width: 540px) {
   .top-hud {
@@ -2683,10 +2757,92 @@ dialog.game-dialog::backdrop {
   }
 }
 
+/* TABLET LANDSCAPE 2-COLUMN MODE (scoped to body:not(.lock-portrait)) */
+@media (min-width: 960px) and (orientation: landscape) {
+  body:not(.lock-portrait) .app-shell {
+    max-width: 100%;
+    grid-template-columns: minmax(0, 60fr) minmax(360px, 40fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  body:not(.lock-portrait) .top-hud {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  body:not(.lock-portrait) .stage-zone {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  body:not(.lock-portrait) .bottom-panel {
+    grid-column: 2;
+    grid-row: 2;
+    border-top: none;
+    border-left: 1px solid var(--border-gold);
+  }
+
+  body:not(.lock-portrait) .fuel-market-grid,
+  body:not(.lock-portrait) .contracts-grid,
+  body:not(.lock-portrait) .cards-grid,
+  body:not(.lock-portrait) .ach-list {
+    grid-template-columns: 1fr;
+  }
+
+  body:not(.lock-portrait) .fuel-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border-top: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--border-subtle);
+  }
+
+  body:not(.lock-portrait) .fuel-card-benzin {
+    border-left-color: var(--fuel-benzin);
+  }
+
+  body:not(.lock-portrait) .fuel-card-dizel {
+    border-left-color: var(--fuel-dizel);
+  }
+
+  body:not(.lock-portrait) .fuel-card-lpg {
+    border-left-color: var(--fuel-lpg);
+  }
+
+  body:not(.lock-portrait) .fuel-refill-btn {
+    width: auto;
+    min-inline-size: 112px;
+    padding: 6px 12px;
+  }
+
+  body:not(.lock-portrait) .contract-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+  }
+
+  body:not(.lock-portrait) .contract-accept-btn {
+    width: auto;
+    min-inline-size: 96px;
+    padding: 6px 12px;
+  }
+
+  body:not(.lock-portrait) .toast-container {
+    left: 30%;
+    bottom: max(18px, env(safe-area-inset-bottom, 0px));
+    width: min(360px, calc(60vw - 28px));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fuel-mini.is-low,
   .contract-buff-banner,
-  .combo-pill.is-overdrive {
+  .combo-pill.is-overdrive,
+  .is-focused-pulse {
     animation: none;
   }
 }

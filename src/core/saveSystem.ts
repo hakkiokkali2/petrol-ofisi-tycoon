@@ -18,6 +18,7 @@ export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v2_bak';
 export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v2_tmp';
 export const LEGACY_V1_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v1';
 export const LEGACY_V1_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v1_bak';
+export const SAVE_CODE_PREFIX = 'POT2:';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -543,4 +544,100 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
   } catch {
     // ignore
   }
+}
+
+export type ImportSaveResult =
+  | { ok: true; data: SaveDataV2; migratedFromV1: boolean }
+  | { ok: false; error: string };
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  const chunkSize = 0x8000;
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    let binary = '';
+    for (let j = 0; j < chunk.length; j++) {
+      binary += String.fromCharCode(chunk[j]);
+    }
+    chunks.push(binary);
+  }
+  return btoa(chunks.join(''));
+}
+
+function base64ToUtf8(base64: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+export function exportSaveCode(data: SaveDataV2): string {
+  const envelope: SaveEnvelope = {
+    checksum: fnv1aHash(JSON.stringify(data)),
+    payload: data as unknown as Record<string, unknown>,
+  };
+  return `${SAVE_CODE_PREFIX}${utf8ToBase64(JSON.stringify(envelope))}`;
+}
+
+export function importSaveCode(raw: string): ImportSaveResult {
+  const trimmed = raw.trim();
+  const compact = trimmed.replace(/\s+/g, '');
+  if (!compact) {
+    return { ok: false, error: 'Lütfen geçerli bir kayıt kodu yapıştırın.' };
+  }
+
+  let jsonText: string;
+  if (compact.startsWith(SAVE_CODE_PREFIX)) {
+    const encoded = compact.slice(SAVE_CODE_PREFIX.length);
+    if (!encoded) {
+      return { ok: false, error: 'Kayıt kodu çözülemedi. Kod eksik veya bozuk.' };
+    }
+    try {
+      jsonText = base64ToUtf8(encoded);
+    } catch {
+      return { ok: false, error: 'Kayıt kodu çözülemedi. Kod eksik veya bozuk.' };
+    }
+  } else if (trimmed.startsWith('{')) {
+    jsonText = trimmed;
+  } else {
+    return { ok: false, error: 'Kayıt kodu çözülemedi. Kod eksik veya bozuk.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: 'Kayıt kodu çözülemedi. Kod eksik veya bozuk.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Kayıt kodu doğrulaması başarısız (veri değiştirilmiş veya eksik).' };
+  }
+
+  const envelope = parsed as Partial<SaveEnvelope>;
+  if (
+    typeof envelope.checksum !== 'string' ||
+    !envelope.payload ||
+    typeof envelope.payload !== 'object' ||
+    Array.isArray(envelope.payload)
+  ) {
+    return { ok: false, error: 'Kayıt kodu doğrulaması başarısız (veri değiştirilmiş veya eksik).' };
+  }
+
+  if (fnv1aHash(JSON.stringify(envelope.payload)) !== envelope.checksum) {
+    return { ok: false, error: 'Kayıt kodu doğrulaması başarısız (veri değiştirilmiş veya eksik).' };
+  }
+
+  const outcome = validateAndNormalize(envelope.payload);
+  if (outcome.newerVersion) {
+    return { ok: false, error: 'Bu kayıt kodu daha yeni bir oyun sürümüne ait. Lütfen oyunu güncelleyin.' };
+  }
+  if (!outcome.data) {
+    return { ok: false, error: 'Kayıt kodu içeriği geçersiz.' };
+  }
+
+  return { ok: true, data: outcome.data, migratedFromV1: outcome.migratedFromV1 };
 }

@@ -43,6 +43,7 @@ import {
   formatRateTL,
   formatTL,
 } from '../core/format';
+import { exportSaveCode, extractSaveData, importSaveCode } from '../core/saveSystem';
 import type {
   FacilityId,
   FuelType,
@@ -50,6 +51,7 @@ import type {
   PricingPolicy,
   QualityPreset,
   RuntimeGameState,
+  SaveDataV2,
   StaffId,
   StationUpgradeId,
   TabId,
@@ -61,6 +63,7 @@ import { renderFuelMarketChartSvg, renderIncomeChartSvg } from './incomeChart';
 export interface UiCallbacks {
   onManualSave: () => void;
   onHardReset: () => void;
+  onImportSave: (data: SaveDataV2, migratedFromV1: boolean) => void;
   onDispatchTanker: (target: FuelType | 'all', auto: boolean) => void;
   onStartGame: (stationName: string) => void;
 }
@@ -85,8 +88,14 @@ export class UIManager {
   private confirmTitleEl: HTMLElement;
   private confirmBodyEl: HTMLElement;
   private confirmOkEl: HTMLButtonElement;
+  private importDialog: HTMLDialogElement;
+  private importInputEl: HTMLTextAreaElement;
+  private importErrorEl: HTMLElement;
+  private importApplyEl: HTMLButtonElement;
 
   private pendingConfirmAction: (() => void) | null = null;
+  private focusPulseTimer: number | null = null;
+  private focusedEl: HTMLElement | null = null;
   private lastTabSignature = '';
   private lastStartVisible = true;
   private lastSoundIconState: boolean | null = null;
@@ -111,6 +120,10 @@ export class UIManager {
     this.confirmTitleEl = document.getElementById('confirm-dialog-title')!;
     this.confirmBodyEl = document.getElementById('confirm-dialog-body')!;
     this.confirmOkEl = document.getElementById('confirm-dialog-ok') as HTMLButtonElement;
+    this.importDialog = document.getElementById('import-dialog') as HTMLDialogElement;
+    this.importInputEl = document.getElementById('import-code-input') as HTMLTextAreaElement;
+    this.importErrorEl = document.getElementById('import-dialog-error')!;
+    this.importApplyEl = document.getElementById('import-dialog-apply') as HTMLButtonElement;
 
     this.mountPersistentChrome();
     this.setupDialogHandlers();
@@ -297,21 +310,26 @@ export class UIManager {
     ).join('');
   }
 
-  private setupDialogHandlers(): void {
+  private attachLightDismissFallback(dialog: HTMLDialogElement): void {
     // Fallback click-outside light dismiss for browsers without closedBy support (Modern Web Guidance)
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       const outside = (e: PointerEvent) => {
-        const r = this.confirmDialog.getBoundingClientRect();
+        const r = dialog.getBoundingClientRect();
         return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
       };
       let pressedOutside = false;
-      this.confirmDialog.addEventListener('pointerdown', (e) => {
+      dialog.addEventListener('pointerdown', (e) => {
         pressedOutside = outside(e);
       });
-      this.confirmDialog.addEventListener('pointerup', (e) => {
-        if (pressedOutside && outside(e)) this.confirmDialog.close('cancel');
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && outside(e)) dialog.close('cancel');
       });
     }
+  }
+
+  private setupDialogHandlers(): void {
+    this.attachLightDismissFallback(this.confirmDialog);
+    this.attachLightDismissFallback(this.importDialog);
 
     this.confirmDialog.addEventListener('close', () => {
       const val = this.confirmDialog.returnValue;
@@ -322,6 +340,37 @@ export class UIManager {
         fn();
       }
     });
+
+    this.importDialog.addEventListener('close', () => {
+      this.importDialog.returnValue = '';
+      this.importErrorEl.hidden = true;
+      this.importErrorEl.textContent = '';
+    });
+
+    this.importInputEl.addEventListener('input', () => {
+      if (!this.importErrorEl.hidden) {
+        this.importErrorEl.hidden = true;
+        this.importErrorEl.textContent = '';
+      }
+    });
+
+    this.importApplyEl.addEventListener('click', () => {
+      soundEngine.unlock();
+      const res = importSaveCode(this.importInputEl.value);
+      if (!res.ok) {
+        this.importErrorEl.textContent = res.error;
+        this.importErrorEl.hidden = false;
+        soundEngine.playError();
+        this.importInputEl.focus();
+        return;
+      }
+      this.importErrorEl.hidden = true;
+      this.importErrorEl.textContent = '';
+      this.importDialog.close('applied');
+      soundEngine.playUpgradeBuy();
+      soundEngine.triggerHaptic(10);
+      this.callbacks.onImportSave(res.data, res.migratedFromV1);
+    });
   }
 
   private openConfirmDialog(title: string, body: string, confirmLabel: string, danger: boolean, onConfirm: () => void): void {
@@ -331,6 +380,19 @@ export class UIManager {
     this.confirmOkEl.className = danger ? 'btn btn-danger' : 'btn btn-primary';
     this.pendingConfirmAction = onConfirm;
     this.confirmDialog.showModal();
+  }
+
+  private openImportDialog(prefill = '', selectAll = false): void {
+    this.importInputEl.value = prefill;
+    this.importErrorEl.hidden = true;
+    this.importErrorEl.textContent = '';
+    if (!this.importDialog.open) {
+      this.importDialog.showModal();
+    }
+    this.importInputEl.focus();
+    if (selectAll && prefill) {
+      this.importInputEl.select();
+    }
   }
 
   private subscribeEvents(): void {
@@ -354,6 +416,40 @@ export class UIManager {
 
     this.bus.on('toast', ({ text, tone }) => {
       this.showToast(text, tone ?? 'info');
+    });
+
+    this.bus.on('scene:focusUpgrade', ({ tab, selector }) => {
+      if (!this.state.started) return;
+      soundEngine.playUiClick();
+      soundEngine.triggerHaptic(10);
+      this.state.activeTab = tab;
+      this.renderTabBar();
+      this.renderActiveTab(true);
+
+      requestAnimationFrame(() => {
+        const target = this.tabContentEl.querySelector<HTMLElement>(selector);
+        if (!target) return;
+        if (this.focusPulseTimer !== null) {
+          window.clearTimeout(this.focusPulseTimer);
+          this.focusPulseTimer = null;
+        }
+        if (this.focusedEl) {
+          this.focusedEl.classList.remove('is-focused-pulse');
+          this.focusedEl = null;
+        }
+        target.scrollIntoView({
+          behavior: this.state.settings.reduceMotion ? 'auto' : 'smooth',
+          block: 'center',
+        });
+        void target.offsetWidth;
+        target.classList.add('is-focused-pulse');
+        this.focusedEl = target;
+        this.focusPulseTimer = window.setTimeout(() => {
+          target.classList.remove('is-focused-pulse');
+          if (this.focusedEl === target) this.focusedEl = null;
+          this.focusPulseTimer = null;
+        }, 1600);
+      });
     });
 
     this.bus.on('game:branchExpanded', () => {
@@ -578,6 +674,17 @@ export class UIManager {
         soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
+      } else if (action === 'set-orientation') {
+        const mode = btn.dataset.val === 'portrait' ? 'portrait' : 'auto';
+        if (mode !== this.state.settings.orientationMode) {
+          this.state.settings.orientationMode = mode;
+          document.body.classList.toggle('lock-portrait', mode === 'portrait');
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('settings:changed');
+          this.renderActiveTab(true);
+          window.dispatchEvent(new Event('resize'));
+        }
       } else if (action === 'toggle-sound-setting') {
         const s = this.state.settings;
         s.soundEnabled = !s.soundEnabled;
@@ -616,6 +723,27 @@ export class UIManager {
           soundEngine.playError();
           this.showToast('İstasyon adı en az 2 karakter olmalı.', 'warn');
         }
+      } else if (action === 'export-save-code') {
+        const code = exportSaveCode(extractSaveData(this.state));
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        void (async () => {
+          try {
+            if (navigator.clipboard?.writeText) {
+              await navigator.clipboard.writeText(code);
+              this.showToast('Kayıt kodu panoya kopyalandı!', 'success');
+              return;
+            }
+            throw new Error('Clipboard unavailable');
+          } catch {
+            this.showToast('Pano erişilemedi — kodu elle kopyalayabilirsiniz.', 'warn');
+            this.openImportDialog(code, true);
+          }
+        })();
+      } else if (action === 'open-import-dialog') {
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.openImportDialog('', false);
       } else if (action === 'manual-save') {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
@@ -1172,7 +1300,7 @@ export class UIManager {
       const starTenths = Math.round(s.starRating * 10);
       return `stat|${s.stats.carsServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
     }
-    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.stationName}`;
+    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.stationName}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -1789,6 +1917,17 @@ export class UIManager {
           ])}
         </div>
 
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('phoneRotate', 16)}<span>Ekran Düzeni</span></h3>
+            <p>Tablet yatay çift sütun görünümü veya dikey yerleşim kilidi</p>
+          </div>
+          ${seg('set-orientation', st.orientationMode, [
+            { val: 'auto', label: 'Otomatik' },
+            { val: 'portrait', label: 'Dikey Kilitle' },
+          ])}
+        </div>
+
         <div class="setting-row">
           <div class="setting-info">
             <h3>Sarsıntı & Hareketi Azalt</h3>
@@ -1814,6 +1953,23 @@ export class UIManager {
               aria-label="İstasyon adı"
             />
             <button type="button" class="btn btn-gold" data-action="save-station-name">Kaydet</button>
+          </div>
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3>Kayıt Yedekleme</h3>
+            <p>İlerlemeni POT2 kayıt koduyla kopyala veya başka cihazdan yükle</p>
+          </div>
+          <div class="backup-actions">
+            <button type="button" class="btn btn-secondary" data-action="export-save-code">
+              ${iconSvg('copy', 17)}
+              <span>Kayıt Kodu Kopyala</span>
+            </button>
+            <button type="button" class="btn btn-secondary" data-action="open-import-dialog">
+              ${iconSvg('upload', 17)}
+              <span>Kayıt Kodu Yükle</span>
+            </button>
           </div>
         </div>
 
