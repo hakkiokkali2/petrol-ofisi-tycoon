@@ -108,7 +108,7 @@ const COLOR_SCHEME_STORAGE_KEY = 'pot_color_scheme';
 const FTUE_HINTS: readonly string[] = [
   'İpucu 1/3: Dolum yapan bir araca dokunarak turbo hız ve bahşiş kazan.',
   'İpucu 2/3: Üst bardaki yakıt depolarına dokunarak ucuz borsada tanker çağır.',
-  'İpucu 3/3: Alt panelden pompa, sadakat kartı veya personelini geliştir.',
+  'İpucu 3/3: Sol menüden pompa, sadakat kartı veya personelini geliştir.',
 ];
 
 const TABS: { id: TabId; label: string; icon: string }[] = [
@@ -125,6 +125,9 @@ export class UIManager {
   private decisionCardEl: HTMLElement;
   private tabContentEl: HTMLElement;
   private tabBarEl: HTMLElement;
+  private mgmtModalEl: HTMLElement;
+  private mgmtModalTitleEl: HTMLElement;
+  private mgmtModalIconEl: HTMLElement;
   private startOverlayEl: HTMLElement;
   private toastContainerEl: HTMLElement;
   private confirmDialog: HTMLDialogElement;
@@ -154,6 +157,7 @@ export class UIManager {
   private lastComboIconName = '';
   private lastFtueStepRendered = -1;
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
+  private modalOpen = false;
 
   constructor(
     private state: RuntimeGameState,
@@ -165,6 +169,9 @@ export class UIManager {
     this.decisionCardEl = document.getElementById('decision-dock')!;
     this.tabContentEl = document.getElementById('tab-content')!;
     this.tabBarEl = document.getElementById('tab-bar')!;
+    this.mgmtModalEl = document.getElementById('management-modal')!;
+    this.mgmtModalTitleEl = document.getElementById('mgmt-modal-title')!;
+    this.mgmtModalIconEl = this.mgmtModalEl.querySelector<HTMLElement>('[data-bind="mgmt-modal-icon"]')!;
     this.startOverlayEl = document.getElementById('start-overlay')!;
     this.toastContainerEl = document.getElementById('toast-container')!;
     this.confirmDialog = document.getElementById('confirm-dialog') as HTMLDialogElement;
@@ -187,6 +194,7 @@ export class UIManager {
       }
     }
 
+    this.mgmtModalEl.hidden = true;
     this.mountPersistentChrome();
     this.setupDialogHandlers();
     this.setupDelegatedListeners();
@@ -194,6 +202,7 @@ export class UIManager {
     this.subscribeEvents();
     this.applyDisplayPreferences();
     this.renderAll(true);
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   }
 
   private resolveEffectiveTheme(): 'light' | 'dark' {
@@ -481,10 +490,16 @@ export class UIManager {
 
     this.tabBarEl.innerHTML = TABS.map(
       (t) => `
-        <button type="button" class="tab-btn" data-tab="${t.id}" aria-pressed="false">
+        <button
+          type="button"
+          class="tab-btn"
+          data-tab="${t.id}"
+          aria-label="${t.label}"
+          title="${t.label}"
+          aria-pressed="false"
+        >
           <span class="tab-badge" data-bind="badge-${t.id}" hidden></span>
           ${iconSvg(t.icon, 20)}
-          <span>${t.label}</span>
         </button>
       `
     ).join('');
@@ -602,7 +617,6 @@ export class UIManager {
       if (!this.state.started) return;
       soundEngine.playUiClick();
       soundEngine.triggerHaptic(10);
-      this.state.activeTab = tab;
       if (tab === 'station') {
         if (
           selector.includes('policy-section') ||
@@ -625,9 +639,7 @@ export class UIManager {
           this.stationSubTab = 'market';
         }
       }
-      this.renderTabBar();
-      this.renderActiveTab(true);
-      this.renderStationLiveTimers();
+      this.openModal(tab);
 
       requestAnimationFrame(() => {
         const target =
@@ -672,6 +684,7 @@ export class UIManager {
     });
 
     this.bus.on('game:reset', () => {
+      this.closeModal();
       this.applyDisplayPreferences();
       this.renderAll(true);
     });
@@ -818,6 +831,7 @@ export class UIManager {
       } else if (action === 'open-menu') {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
+        this.closeModal();
         this.state.started = false;
         this.renderStartOverlay();
       }
@@ -878,19 +892,32 @@ export class UIManager {
       }
     });
 
-    // Bottom Tab Bar navigation
+    // Left Floating Icon Dock navigation (opens modal or toggles active tab closed)
     this.tabBarEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tab]');
       if (!btn) return;
       soundEngine.unlock();
       const tab = btn.dataset.tab as TabId;
-      if (tab && tab !== this.state.activeTab) {
+      if (!tab) return;
+      soundEngine.playUiClick();
+      soundEngine.triggerHaptic(10);
+      if (this.modalOpen && tab === this.state.activeTab) {
+        this.closeModal();
+      } else {
+        this.openModal(tab);
+      }
+    });
+
+    // Management Modal backdrop & close button dismissal
+    this.mgmtModalEl.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const isBackdrop = target === this.mgmtModalEl;
+      const closeBtn = target.closest<HTMLButtonElement>('button[data-action="close-modal"]');
+      if (isBackdrop || closeBtn) {
+        soundEngine.unlock();
         soundEngine.playUiClick();
-        soundEngine.triggerHaptic(10);
-        this.state.activeTab = tab;
-        this.tabContentEl.scrollTop = 0;
-        this.renderTabBar();
-        this.renderActiveTab(true);
+        soundEngine.triggerHaptic(8);
+        this.closeModal();
       }
     });
 
@@ -1362,8 +1389,10 @@ export class UIManager {
     this.renderStageOverlay();
     this.renderDecisionCard();
     this.renderTabBar();
-    this.renderActiveTab(forceTab);
-    this.renderStationLiveTimers();
+    if (this.modalOpen) {
+      this.renderActiveTab(forceTab);
+      this.renderStationLiveTimers();
+    }
   }
 
   public renderStartOverlay(): void {
@@ -1799,6 +1828,7 @@ export class UIManager {
   }
 
   private renderStationLiveTimers(): void {
+    if (!this.modalOpen) return;
     if (this.state.activeTab === 'station') {
       const c = this.state.activeContract;
       if (c) {
@@ -1885,13 +1915,33 @@ export class UIManager {
     }
   }
 
+  private openModal(tab: TabId): void {
+    this.state.activeTab = tab;
+    this.modalOpen = true;
+    const tabMeta = TABS.find((t) => t.id === tab) ?? TABS[0];
+    this.mgmtModalTitleEl.textContent = tabMeta.label;
+    this.mgmtModalIconEl.innerHTML = iconSvg(tabMeta.icon, 16);
+    this.mgmtModalEl.hidden = false;
+    this.tabContentEl.scrollTop = 0;
+    this.renderTabBar();
+    this.renderActiveTab(true);
+    this.renderStationLiveTimers();
+  }
+
+  private closeModal(): void {
+    if (!this.modalOpen && this.mgmtModalEl.hidden) return;
+    this.modalOpen = false;
+    this.mgmtModalEl.hidden = true;
+    this.renderTabBar();
+  }
+
   private renderTabBar(): void {
     const statsBadgeCount = getUnclaimedAchievementCount(this.state);
 
     for (const t of TABS) {
       const btn = this.tabBarEl.querySelector<HTMLButtonElement>(`button[data-tab="${t.id}"]`);
       if (!btn) continue;
-      const active = this.state.activeTab === t.id;
+      const active = this.modalOpen && this.state.activeTab === t.id;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
 
@@ -2006,6 +2056,7 @@ export class UIManager {
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
+    if (!this.modalOpen) return;
     // Avoid disrupting active text typing or range dragging in Settings tab
     if (!force && this.state.activeTab === 'settings') {
       const activeEl = document.activeElement;
