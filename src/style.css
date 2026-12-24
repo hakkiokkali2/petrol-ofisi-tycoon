@@ -2499,7 +2499,7 @@ textarea:focus-visible {
   color: var(--blue);
 }
 
-.staff-upgrade-card {
+.upgrade-card.staff-upgrade-card {
   display: flex;
   flex-direction: column;
   align-items: stretch;
