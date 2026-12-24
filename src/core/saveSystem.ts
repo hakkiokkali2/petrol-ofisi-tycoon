@@ -30,15 +30,18 @@ import type {
   SaveDataV3,
   SaveDataV4,
   SaveDataV5,
+  SaveDataV6,
   ShiftMode,
   StaffOpsState,
   StationExpansionTier,
   ThemeMode,
 } from './types';
 
-export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v5';
-export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v5_bak';
-export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v5_tmp';
+export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v6';
+export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v6_bak';
+export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v6_tmp';
+export const LEGACY_V5_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v5';
+export const LEGACY_V5_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v5_bak';
 export const LEGACY_V4_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v4';
 export const LEGACY_V4_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v4_bak';
 export const LEGACY_V3_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v3';
@@ -47,7 +50,8 @@ export const LEGACY_V2_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v2';
 export const LEGACY_V2_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v2_bak';
 export const LEGACY_V1_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v1';
 export const LEGACY_V1_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v1_bak';
-export const SAVE_CODE_PREFIX = 'POT5:';
+export const SAVE_CODE_PREFIX = 'POT6:';
+export const LEGACY_V5_SAVE_CODE_PREFIX = 'POT5:';
 export const LEGACY_V4_SAVE_CODE_PREFIX = 'POT4:';
 export const LEGACY_V3_SAVE_CODE_PREFIX = 'POT3:';
 export const LEGACY_SAVE_CODE_PREFIX = 'POT2:';
@@ -64,7 +68,7 @@ interface SaveEnvelope {
 }
 
 export interface LoadSaveResult {
-  data: SaveDataV5;
+  data: SaveDataV6;
   found: boolean;
   recoveredFromBackup: boolean;
   migratedFromV1: boolean;
@@ -208,6 +212,8 @@ function normalizeStaffOps(raw: unknown): StaffOpsState {
 function normalizeInvestments(raw: unknown): Record<InvestmentId, number> {
   const inv = asRecord(raw);
   return {
+    dualSideFueling: clampInt(inv.dualSideFueling, 0, 0, 1),
+    heavyTruckBay: clampInt(inv.heavyTruckBay, 0, 0, 1),
     smartAutomation: clampInt(inv.smartAutomation, 0, 0, 5),
     vipLounge: clampInt(inv.vipLounge, 0, 0, 4),
     megaReserve: clampInt(inv.megaReserve, 0, 0, 4),
@@ -377,14 +383,29 @@ export function migrateV4ToV5(d: Record<string, unknown>): Record<string, unknow
   };
 }
 
+export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknown> {
+  const inv = asRecord(d.investments);
+  return {
+    ...d,
+    version: 6,
+    investments: {
+      ...createInitialInvestments(),
+      ...inv,
+      dualSideFueling: clampInt(inv.dualSideFueling, 0, 0, 1),
+      heavyTruckBay: clampInt(inv.heavyTruckBay, 0, 0, 1),
+    },
+  };
+}
+
 export const MIGRATIONS: Record<number, MigrationFn> = {
   1: migrateV1ToV2,
   2: migrateV2ToV3,
   3: migrateV3ToV4,
   4: migrateV4ToV5,
+  5: migrateV5ToV6,
 };
 
-export function extractSaveData(state: RuntimeGameState): SaveDataV5 {
+export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
   const investments = normalizeInvestments(state.investments);
   const maxCap = 300 + tankCapLvl * 150 + investments.megaReserve * 600;
@@ -511,7 +532,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV5 {
 }
 
 interface ValidationOutcome {
-  data: SaveDataV5 | null;
+  data: SaveDataV6 | null;
   newerVersion: boolean;
   migratedFromV1: boolean;
   migratedFromLegacy: boolean;
@@ -571,7 +592,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     }
   }
 
-  const normalized: SaveDataV5 = {
+  const normalized: SaveDataV6 = {
     version: SAVE_VERSION,
     savedAt: clampFinite(record.savedAt, Date.now(), 0),
     stationName:
@@ -704,14 +725,16 @@ function parseEnvelope(rawText: string | null): ValidationOutcome {
 }
 
 export function saveGameAtomic(
-  data: SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
+  data: SaveDataV6 | SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
   storage: StorageLike = window.localStorage
 ): boolean {
   try {
-    let payloadData: SaveDataV5;
+    let payloadData: SaveDataV6;
     if (
       data.version === SAVE_VERSION &&
       'investments' in data &&
+      'dualSideFueling' in data.investments &&
+      'heavyTruckBay' in data.investments &&
       'stationExpansion' in data &&
       'competitor' in data &&
       'loyalty' in data &&
@@ -759,7 +782,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     refusedNewerVersion: true,
   };
 
-  // 1. V5 primary
+  // 1. V6 primary
   const primary = parseEnvelope(storage.getItem(SAVE_PRIMARY_KEY));
   if (primary.newerVersion) return refuseResult;
   if (primary.data) {
@@ -773,7 +796,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 2. V5 backup (with primary self-heal)
+  // 2. V6 backup (with primary self-heal)
   const backupRaw = storage.getItem(SAVE_BACKUP_KEY);
   const backup = parseEnvelope(backupRaw);
   if (backup.newerVersion) return refuseResult;
@@ -793,7 +816,35 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 3. Legacy V4 primary
+  // 3. Legacy V5 primary
+  const legacyV5Primary = parseEnvelope(storage.getItem(LEGACY_V5_PRIMARY_KEY));
+  if (legacyV5Primary.newerVersion) return refuseResult;
+  if (legacyV5Primary.data) {
+    return {
+      data: legacyV5Primary.data,
+      found: true,
+      recoveredFromBackup: false,
+      migratedFromV1: legacyV5Primary.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 4. Legacy V5 backup
+  const legacyV5Backup = parseEnvelope(storage.getItem(LEGACY_V5_BACKUP_KEY));
+  if (legacyV5Backup.newerVersion) return refuseResult;
+  if (legacyV5Backup.data) {
+    return {
+      data: legacyV5Backup.data,
+      found: true,
+      recoveredFromBackup: true,
+      migratedFromV1: legacyV5Backup.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 5. Legacy V4 primary
   const legacyV4Primary = parseEnvelope(storage.getItem(LEGACY_V4_PRIMARY_KEY));
   if (legacyV4Primary.newerVersion) return refuseResult;
   if (legacyV4Primary.data) {
@@ -918,6 +969,8 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
     storage.removeItem(SAVE_PRIMARY_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);
     storage.removeItem(SAVE_TEMP_KEY);
+    storage.removeItem(LEGACY_V5_PRIMARY_KEY);
+    storage.removeItem(LEGACY_V5_BACKUP_KEY);
     storage.removeItem(LEGACY_V4_PRIMARY_KEY);
     storage.removeItem(LEGACY_V4_BACKUP_KEY);
     storage.removeItem(LEGACY_V3_PRIMARY_KEY);
@@ -932,7 +985,7 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
 }
 
 export type ImportSaveResult =
-  | { ok: true; data: SaveDataV5; migratedFromV1: boolean; migratedFromLegacy: boolean }
+  | { ok: true; data: SaveDataV6; migratedFromV1: boolean; migratedFromLegacy: boolean }
   | { ok: false; error: string };
 
 function utf8ToBase64(text: string): string {
@@ -959,7 +1012,7 @@ function base64ToUtf8(base64: string): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-export function exportSaveCode(data: SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2): string {
+export function exportSaveCode(data: SaveDataV6 | SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2): string {
   const envelope: SaveEnvelope = {
     checksum: fnv1aHash(JSON.stringify(data)),
     payload: data as unknown as Record<string, unknown>,
@@ -976,6 +1029,7 @@ export function importSaveCode(raw: string): ImportSaveResult {
 
   const matchedPrefix = [
     SAVE_CODE_PREFIX,
+    LEGACY_V5_SAVE_CODE_PREFIX,
     LEGACY_V4_SAVE_CODE_PREFIX,
     LEGACY_V3_SAVE_CODE_PREFIX,
     LEGACY_SAVE_CODE_PREFIX,

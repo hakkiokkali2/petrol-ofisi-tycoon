@@ -55,13 +55,18 @@ export type StaffId =
   | 'detailer'
   | 'barista';
 
-export type InvestmentId =
+export type LegacyInvestmentIdV5 =
   | 'smartAutomation'
   | 'vipLounge'
   | 'megaReserve'
   | 'solarFarm'
   | 'corporateFleet'
   | 'prestigeCanopy';
+
+export type InvestmentId =
+  | 'dualSideFueling'
+  | 'heavyTruckBay'
+  | LegacyInvestmentIdV5;
 
 export type FacilityId =
   | 'market'
@@ -350,12 +355,17 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version' | 'staff' | 'staf
   version: 5;
   staff: Record<StaffId, number>;
   staffOps: StaffOpsState;
+  investments: Record<LegacyInvestmentIdV5, number>;
+}
+
+export interface SaveDataV6 extends Omit<SaveDataV5, 'version' | 'investments'> {
+  version: 6;
   investments: Record<InvestmentId, number>;
 }
 
-export type SaveData = SaveDataV5;
+export type SaveData = SaveDataV6;
 
-export interface RuntimeGameState extends SaveDataV5 {
+export interface RuntimeGameState extends SaveDataV6 {
   started: boolean;
   activeTab: TabId;
   activeEvent: ActiveDynamicEvent | null;

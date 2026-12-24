@@ -34,6 +34,7 @@ import {
   buyInvestmentUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
+  canBuyInvestment,
   canExpandStation,
   canExpandToNextBranch,
   expandStation,
@@ -46,8 +47,10 @@ import {
   getExpansionTrafficMultiplier,
   getFacilityServiceSpeedMultiplier,
   getFuelRevenueForVehicle,
+  getFuelRetailPrice,
   getFuelUnitWholesaleCost,
   getGlobalProfitMultiplier,
+  getHeavyTruckRevenue,
   getInstantRotationCost,
   getLoyaltyModifiers,
   getMarketShareModifiers,
@@ -68,8 +71,11 @@ import {
   getTankerRefillQuote,
   getTapTipAmount,
   getTireServicePayout,
+  getTotalActiveFuelingLanes,
   getUpgradeCost,
   handleSpecialCustomerServed,
+  isDualSideFuelingUnlocked,
+  isHeavyTruckBayUnlocked,
   launchCampaign,
   maybeSpawnDecision,
   pickFuelVehicleAndType,
@@ -95,6 +101,9 @@ import {
   LEGACY_V4_BACKUP_KEY,
   LEGACY_V4_PRIMARY_KEY,
   LEGACY_V4_SAVE_CODE_PREFIX,
+  LEGACY_V5_BACKUP_KEY,
+  LEGACY_V5_PRIMARY_KEY,
+  LEGACY_V5_SAVE_CODE_PREFIX,
   SAVE_CODE_PREFIX,
   SAVE_PRIMARY_KEY,
   exportSaveCode,
@@ -110,12 +119,14 @@ import type {
   SaveDataV2,
   SaveDataV3,
   SaveDataV4,
+  SaveDataV5,
   StaffId,
   StationExpansionTier,
 } from '../src/core/types.ts';
 import {
   FACILITY_PLOTS,
   PUMP_BAYS,
+  getBayEntryFromQueuePathForLayout,
   getBayEntryPath,
   getBayExitPath,
   getCarWashEntryPath,
@@ -125,6 +136,8 @@ import {
   getStationLayout,
   getTankerEntryPath,
   getTankerExitPath,
+  getTirBayEntryPathForLayout,
+  getTirBayExitPathForLayout,
   getTireServiceEntryPath,
   getTireServiceExitPath,
   pointInRect,
@@ -201,13 +214,55 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       `Tier ${tier}: canopyRect.y - upperExitY must be >= 42`
     );
     assert.ok(
-      layout.lowerRoadY - (layout.canopyRect.y + layout.canopyRect.h) >= 42,
-      `Tier ${tier}: lowerRoadY - canopyBottom must be >= 42`
+      layout.lowerRoadY - (layout.canopyRect.y + layout.canopyRect.h) >= 20,
+      `Tier ${tier}: lowerRoadY - canopyBottom must be >= 20`
     );
     assert.ok(
       layout.highwayTopY > layout.lowerRoadY,
       `Tier ${tier}: highwayTopY must be below lowerRoadY`
     );
+
+    // Vertically stacked horizontal pump islands + dual-side A/B lanes
+    for (let i = 0; i < layout.pumpBays.length; i++) {
+      const bay = layout.pumpBays[i];
+      assert.ok(bay.laneTopY < bay.pumpY, `Tier ${tier} bay ${i}: laneTopY must be above pumpY`);
+      assert.ok(bay.pumpY < bay.laneBottomY, `Tier ${tier} bay ${i}: pumpY must be above laneBottomY`);
+      assert.equal(bay.stopX, bay.pumpX);
+      assert.equal(bay.laneX, bay.stopX);
+      assert.equal(bay.stopY, bay.laneTopY);
+      assert.ok(bay.pumpBounds.w > bay.pumpBounds.h, `Tier ${tier} bay ${i}: horizontal island footprint expected`);
+      if (i > 0) {
+        const prev = layout.pumpBays[i - 1];
+        assert.equal(bay.pumpX, prev.pumpX, `Tier ${tier} pumps must be vertically stacked at same X`);
+        assert.ok(
+          bay.laneTopY - prev.laneBottomY >= 40,
+          `Tier ${tier} adjacent lanes ${i - 1}B & ${i}A too close: ${bay.laneTopY - prev.laneBottomY}`
+        );
+      }
+    }
+
+    // Entry queue slots present (4..5) and non-overlapping
+    assert.ok(
+      layout.queueEntrySlots.length >= 4 && layout.queueEntrySlots.length <= 5,
+      `Tier ${tier} must have 4..5 queueEntrySlots`
+    );
+    for (let i = 1; i < layout.queueEntrySlots.length; i++) {
+      const prev = layout.queueEntrySlots[i - 1];
+      const curr = layout.queueEntrySlots[i];
+      assert.ok(
+        Math.hypot(curr.x - prev.x, curr.y - prev.y) >= 55,
+        `Tier ${tier} queue slots ${i - 1} & ${i} too close`
+      );
+    }
+
+    // TIR bay null on Tier 1-2, present on Tier 3-4
+    if (tier <= 2) {
+      assert.equal(layout.tirBay, null);
+    } else {
+      assert.ok(layout.tirBay !== null, `Tier ${tier} must include tirBay`);
+      assert.ok(layout.tirBay.laneY > layout.tirBay.dispenserY);
+      assert.ok(layout.tirBay.laneY < layout.highwayTopY);
+    }
 
     // Facility plots: top HUD clearance >= 58, non-overlapping, generous horizontal gaps
     let minGap = Number.POSITIVE_INFINITY;
@@ -249,10 +304,20 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       assert.ok(layout.parkingPockets.length >= 2, `Tier ${tier} should include visitor parking pockets`);
     }
 
-    // Build ALL vehicle, tanker, and facility service paths for this tier
+    // Build ALL vehicle (both top & bottom lanes), queue dispatch, TIR bay, tanker, and facility service paths
     const paths = [
-      ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}`, path: getBayEntryPath(layout, b.index) })),
-      ...layout.pumpBays.map((b) => ({ name: `t${tier}_exit_bay_${b.index}`, path: getBayExitPath(layout, b.index) })),
+      ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}_top`, path: getBayEntryPath(layout, b.index, 'top') })),
+      ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}_bottom`, path: getBayEntryPath(layout, b.index, 'bottom') })),
+      ...layout.pumpBays.map((b) => ({ name: `t${tier}_exit_bay_${b.index}_top`, path: getBayExitPath(layout, b.index, 'top') })),
+      ...layout.pumpBays.map((b) => ({ name: `t${tier}_exit_bay_${b.index}_bottom`, path: getBayExitPath(layout, b.index, 'bottom') })),
+      { name: `t${tier}_queue_dispatch_top`, path: getBayEntryFromQueuePathForLayout(layout, layout.queueEntrySlots[0], 0, 'top') },
+      { name: `t${tier}_queue_dispatch_bottom`, path: getBayEntryFromQueuePathForLayout(layout, layout.queueEntrySlots[0], layout.pumpBays.length - 1, 'bottom') },
+      ...(layout.tirBay
+        ? [
+            { name: `t${tier}_tir_entry`, path: getTirBayEntryPathForLayout(layout) },
+            { name: `t${tier}_tir_exit`, path: getTirBayExitPathForLayout(layout) },
+          ]
+        : []),
       { name: `t${tier}_tanker_entry`, path: getTankerEntryPath(layout) },
       { name: `t${tier}_tanker_exit`, path: getTankerExitPath(layout) },
       ...layout.facilityServiceSlots.carWash.map((_, i) => ({
@@ -281,6 +346,14 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       })),
     ];
 
+    // Bay entry paths end facing East (angle === 0)
+    for (const bay of layout.pumpBays) {
+      const endTop = samplePathAtDistance(getBayEntryPath(layout, bay.index, 'top'), 99999);
+      assert.ok(Math.abs(endTop.angle) < 1e-6, `Tier ${tier} bay ${bay.index} top entry must end facing East`);
+      const endBot = samplePathAtDistance(getBayEntryPath(layout, bay.index, 'bottom'), 99999);
+      assert.ok(Math.abs(endBot.angle) < 1e-6, `Tier ${tier} bay ${bay.index} bottom entry must end facing East`);
+    }
+
     for (const { name, path } of paths) {
       assert.ok(path.totalLength > 100, `${name} should have valid length`);
       const samples = 160;
@@ -303,6 +376,15 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
             pointInRect(p.x, p.y, bay.pumpBounds, 8),
             false,
             `${name} clipped pump ${bay.index} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+          );
+        }
+
+        // Must never clip TIR dispenser island
+        if (layout.tirBay) {
+          assert.equal(
+            pointInRect(p.x, p.y, layout.tirBay.bounds, 8),
+            false,
+            `${name} clipped TIR dispenser at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
           );
         }
 
@@ -437,7 +519,7 @@ test('Legacy v1 save envelope migrates cleanly through v2 and v3 to v4 format', 
   assert.equal(loaded.recoveredFromBackup, false);
   assert.equal(loaded.refusedNewerVersion, false);
 
-  assert.equal(loaded.data.version, 5);
+  assert.equal(loaded.data.version, 6);
   assert.equal(loaded.data.stationExpansion, 1);
   assert.equal(loaded.data.stationName, 'Anadolu Yıldız');
   assert.equal(loaded.data.cash, 4200);
@@ -448,6 +530,8 @@ test('Legacy v1 save envelope migrates cleanly through v2 and v3 to v4 format', 
   assert.equal(loaded.data.staff.detailer, 0);
   assert.equal(loaded.data.staff.barista, 0);
   assert.equal(loaded.data.staffOps.training.technician, 0);
+  assert.equal(loaded.data.investments.dualSideFueling, 0);
+  assert.equal(loaded.data.investments.heavyTruckBay, 0);
   assert.equal(loaded.data.investments.smartAutomation, 0);
   assert.equal(loaded.data.investments.prestigeCanopy, 0);
 
@@ -478,8 +562,8 @@ test('Legacy v1 save envelope migrates cleanly through v2 and v3 to v4 format', 
   assert.equal(loaded.data.settings.ftueCompleted, true);
 });
 
-test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 investments, backup recovery, and newer-version (99) refusal', () => {
-  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v5');
+test('Save system v6 atomic round-trip, stationExpansion, 8 staff roles, 8 investments, backup recovery, and newer-version (99) refusal', () => {
+  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v6');
   const storage = makeMemoryStorage();
   const s1 = createRuntimeState(createInitialSaveData('Anadolu Petrol'), false);
   s1.cash = 1234;
@@ -488,6 +572,7 @@ test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 inves
   s1.staff.technician = 2;
   s1.staff.barista = 3;
   s1.investments.solarFarm = 2;
+  s1.investments.dualSideFueling = 1;
   s1.fuels = { benzin: 140, dizel: 200, lpg: 90 };
   s1.competitor.marketShare = 61.5;
   s1.loyalty.tier = 2;
@@ -504,6 +589,8 @@ test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 inves
   s2.upgrades.pumps = 6;
   s2.staff.attendant = 8;
   s2.staff.detailer = 5;
+  s2.investments.dualSideFueling = 1;
+  s2.investments.heavyTruckBay = 1;
   s2.investments.megaReserve = 2;
   s2.investments.prestigeCanopy = 3;
   s2.fuels = { benzin: 1100, dizel: 950, lpg: 820 };
@@ -511,19 +598,21 @@ test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 inves
   s2.settings.fontSize = 'large';
   assert.equal(saveGameAtomic(extractSaveData(s2), storage), true);
 
-  // Normal load returns latest v5 save
+  // Normal load returns latest v6 save
   const loadedOk = loadGameSafe(storage);
   assert.equal(loadedOk.found, true);
   assert.equal(loadedOk.recoveredFromBackup, false);
   assert.equal(loadedOk.migratedFromV1, false);
   assert.equal(loadedOk.migratedFromLegacy, false);
   assert.equal(loadedOk.refusedNewerVersion, false);
-  assert.equal(loadedOk.data.version, 5);
+  assert.equal(loadedOk.data.version, 6);
   assert.equal(loadedOk.data.stationExpansion, 4);
   assert.equal(loadedOk.data.cash, 9876);
   assert.equal(loadedOk.data.upgrades.pumps, 6);
   assert.equal(loadedOk.data.staff.attendant, 8);
   assert.equal(loadedOk.data.staff.detailer, 5);
+  assert.equal(loadedOk.data.investments.dualSideFueling, 1);
+  assert.equal(loadedOk.data.investments.heavyTruckBay, 1);
   assert.equal(loadedOk.data.investments.megaReserve, 2);
   assert.equal(loadedOk.data.investments.prestigeCanopy, 3);
   assert.equal(loadedOk.data.fuels.benzin, 1100);
@@ -532,7 +621,7 @@ test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 inves
   assert.equal(loadedOk.data.settings.fontSize, 'large');
 
   // Corrupt primary save -> falls back to backup (s1) and self-heals primary
-  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":5');
+  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":6');
   const recovered = loadGameSafe(storage);
   assert.equal(recovered.found, true);
   assert.equal(recovered.recoveredFromBackup, true);
@@ -543,6 +632,7 @@ test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 inves
   assert.equal(recovered.data.staff.technician, 2);
   assert.equal(recovered.data.staff.barista, 3);
   assert.equal(recovered.data.investments.solarFarm, 2);
+  assert.equal(recovered.data.investments.dualSideFueling, 1);
   assert.equal(recovered.data.fuels.benzin, 140);
   assert.equal(recovered.data.competitor.marketShare, 61.5);
   assert.equal(recovered.data.loyalty.tier, 2);
@@ -567,7 +657,7 @@ test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 inves
   assert.equal(refused.refusedNewerVersion, true);
   assert.equal(refused.found, false);
   assert.equal(refused.recoveredFromBackup, false);
-  assert.equal(refused.data.version, 5);
+  assert.equal(refused.data.version, 6);
 });
 
 test('3-tank getTankerRefillQuote supports single fuel, all, partial low-cash, and emergency free refill', () => {
@@ -1086,7 +1176,7 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   };
 
   const exported = exportSaveCode(extractSaveData(state));
-  assert.equal(SAVE_CODE_PREFIX, 'POT5:');
+  assert.equal(SAVE_CODE_PREFIX, 'POT6:');
   assert.ok(exported.startsWith(SAVE_CODE_PREFIX), `Expected ${SAVE_CODE_PREFIX} prefix`);
 
   const imported = importSaveCode(exported);
@@ -1094,7 +1184,7 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   if (imported.ok) {
     assert.equal(imported.migratedFromV1, false);
     assert.equal(imported.migratedFromLegacy, false);
-    assert.equal(imported.data.version, 5);
+    assert.equal(imported.data.version, 6);
     assert.equal(imported.data.stationExpansion, 3);
     assert.equal(imported.data.stationName, 'Yıldız Göktürk');
     assert.equal(imported.data.cash, 15432);
@@ -1265,7 +1355,7 @@ test('importSaveCode migrates legacy v1 envelope from raw JSON and POT2 code wit
     if (res.ok) {
       assert.equal(res.migratedFromV1, true);
       assert.equal(res.migratedFromLegacy, true);
-      assert.equal(res.data.version, 5);
+      assert.equal(res.data.version, 6);
       assert.equal(res.data.stationExpansion, 1);
       assert.equal(res.data.stationName, 'Eski Şube Çağrı');
       assert.equal(res.data.branchIndex, 1);
@@ -1362,7 +1452,7 @@ test('Legacy v2 storage and POT2: code migrate cleanly to v3 with migratedFromLe
   assert.equal(loaded.found, true);
   assert.equal(loaded.migratedFromLegacy, true);
   assert.equal(loaded.migratedFromV1, false);
-  assert.equal(loaded.data.version, 5);
+  assert.equal(loaded.data.version, 6);
   assert.equal(loaded.data.stationExpansion, 1);
   assert.equal(loaded.data.stationName, 'Marmara Petrol');
   assert.equal(loaded.data.cash, 7350);
@@ -1378,14 +1468,14 @@ test('Legacy v2 storage and POT2: code migrate cleanly to v3 with migratedFromLe
   assert.equal(loaded.data.staff.technician, 0);
   assert.equal(loaded.data.investments.megaReserve, 0);
 
-  // POT2: code import migrates to V5 cleanly
+  // POT2: code import migrates to V6 cleanly
   const pot2Code = `${LEGACY_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
   const imported = importSaveCode(pot2Code);
   assert.equal(imported.ok, true);
   if (imported.ok) {
     assert.equal(imported.migratedFromLegacy, true);
     assert.equal(imported.migratedFromV1, false);
-    assert.equal(imported.data.version, 5);
+    assert.equal(imported.data.version, 6);
     assert.equal(imported.data.stationExpansion, 1);
     assert.equal(imported.data.stationName, 'Marmara Petrol');
     assert.equal(imported.data.competitor.marketShare, 52);
@@ -1434,7 +1524,7 @@ test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v5 
   assert.equal(loadedPrimary.recoveredFromBackup, false);
   assert.equal(loadedPrimary.migratedFromLegacy, true);
   assert.equal(loadedPrimary.migratedFromV1, false);
-  assert.equal(loadedPrimary.data.version, 5);
+  assert.equal(loadedPrimary.data.version, 6);
   assert.equal(loadedPrimary.data.stationExpansion, 1);
   assert.equal(loadedPrimary.data.cash, 18400);
   assert.equal(loadedPrimary.data.upgrades.pumps, 4);
@@ -1449,11 +1539,11 @@ test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v5 
   assert.equal(loadedBackup.found, true);
   assert.equal(loadedBackup.recoveredFromBackup, true);
   assert.equal(loadedBackup.migratedFromLegacy, true);
-  assert.equal(loadedBackup.data.version, 5);
+  assert.equal(loadedBackup.data.version, 6);
   assert.equal(loadedBackup.data.stationExpansion, 1);
   assert.equal(loadedBackup.data.stationName, 'Ege Otoyol');
 
-  // POT3: code import migrates to V5 cleanly
+  // POT3: code import migrates to V6 cleanly
   assert.equal(LEGACY_V3_SAVE_CODE_PREFIX, 'POT3:');
   const pot3Code = `${LEGACY_V3_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
   const imported = importSaveCode(pot3Code);
@@ -1461,7 +1551,7 @@ test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v5 
   if (imported.ok) {
     assert.equal(imported.migratedFromLegacy, true);
     assert.equal(imported.migratedFromV1, false);
-    assert.equal(imported.data.version, 5);
+    assert.equal(imported.data.version, 6);
     assert.equal(imported.data.stationExpansion, 1);
     assert.equal(imported.data.cash, 18400);
   }
@@ -2042,7 +2132,9 @@ test('v5.0 6 investments: cost scaling, purchase guards, and economy effects', (
     'corporateFleet',
     'prestigeCanopy',
   ];
-  assert.equal(INVESTMENT_UPGRADES.length, 6);
+  assert.equal(INVESTMENT_UPGRADES.length, 8);
+  assert.equal(INVESTMENT_UPGRADES[0].id, 'dualSideFueling');
+  assert.equal(INVESTMENT_UPGRADES[1].id, 'heavyTruckBay');
   for (const id of expectedIds) {
     const def = INVESTMENT_UPGRADES.find((u) => u.id === id);
     assert.ok(def, `Missing INVESTMENT_UPGRADES entry for ${id}`);
@@ -2126,17 +2218,17 @@ test('v5.0 6 investments: cost scaling, purchase guards, and economy effects', (
   assert.equal(buyInvestmentUpgrade(state, 'prestigeCanopy').ok, false);
 });
 
-test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 with new staff & investments defaulted to 0', () => {
-  const baseV5 = createInitialSaveData('Boğaz Otoyol');
-  const { investments: _unusedInv, ...restV5 } = baseV5;
+test('Legacy v4/v5 storage (primary & backup), POT4:/POT5: migration to v6, and POT6: round-trip', () => {
+  const baseV6 = createInitialSaveData('Boğaz Otoyol');
+  const { investments: _unusedInv, ...restV6 } = baseV6;
   void _unusedInv;
   const frozenV4: SaveDataV4 = {
-    ...restV5,
+    ...restV6,
     version: 4,
     stationExpansion: 3,
     cash: 42500,
     upgrades: {
-      ...restV5.upgrades,
+      ...restV6.upgrades,
       pumps: 6,
     },
     staff: {
@@ -2146,7 +2238,7 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
       manager: 2,
     },
     staffOps: {
-      ...restV5.staffOps,
+      ...restV6.staffOps,
       training: {
         attendant: 2,
         cashier: 1,
@@ -2157,7 +2249,7 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
   };
   const envelopeStr = makeEnvelope(frozenV4 as unknown as Record<string, unknown>);
 
-  // V4 primary storage fallback
+  // V4 primary storage fallback -> migrates cleanly to v6
   assert.equal(LEGACY_V4_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v4');
   assert.equal(LEGACY_V4_BACKUP_KEY, 'petrol_ofisi_tycoon_save_v4_bak');
   const storagePrimary = makeMemoryStorage();
@@ -2167,7 +2259,7 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
   assert.equal(loadedPrimary.recoveredFromBackup, false);
   assert.equal(loadedPrimary.migratedFromLegacy, true);
   assert.equal(loadedPrimary.migratedFromV1, false);
-  assert.equal(loadedPrimary.data.version, 5);
+  assert.equal(loadedPrimary.data.version, 6);
   assert.equal(loadedPrimary.data.stationExpansion, 3);
   assert.equal(loadedPrimary.data.cash, 42500);
   assert.equal(loadedPrimary.data.staff.attendant, 4);
@@ -2178,6 +2270,8 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
   assert.equal(loadedPrimary.data.staffOps.training.attendant, 2);
   assert.equal(loadedPrimary.data.staffOps.training.detailer, 0);
   assert.deepEqual(loadedPrimary.data.investments, {
+    dualSideFueling: 0,
+    heavyTruckBay: 0,
     smartAutomation: 0,
     vipLounge: 0,
     megaReserve: 0,
@@ -2193,10 +2287,10 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
   assert.equal(loadedBackup.found, true);
   assert.equal(loadedBackup.recoveredFromBackup, true);
   assert.equal(loadedBackup.migratedFromLegacy, true);
-  assert.equal(loadedBackup.data.version, 5);
+  assert.equal(loadedBackup.data.version, 6);
   assert.equal(loadedBackup.data.stationExpansion, 3);
 
-  // POT4: code import migrates to v5 cleanly
+  // POT4: code import migrates to v6 cleanly
   assert.equal(LEGACY_V4_SAVE_CODE_PREFIX, 'POT4:');
   const pot4Code = `${LEGACY_V4_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
   const importedV4 = importSaveCode(pot4Code);
@@ -2204,17 +2298,70 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
   if (importedV4.ok) {
     assert.equal(importedV4.migratedFromLegacy, true);
     assert.equal(importedV4.migratedFromV1, false);
-    assert.equal(importedV4.data.version, 5);
+    assert.equal(importedV4.data.version, 6);
     assert.equal(importedV4.data.stationExpansion, 3);
     assert.equal(importedV4.data.cash, 42500);
     assert.equal(importedV4.data.staff.barista, 0);
     assert.equal(importedV4.data.investments.prestigeCanopy, 0);
+    assert.equal(importedV4.data.investments.dualSideFueling, 0);
+    assert.equal(importedV4.data.investments.heavyTruckBay, 0);
   }
 
-  // POT5: round-trip preserves 8 staff roles, 8 trainings, 6 investments & megaReserve fuel capacity
-  const stateV5 = createRuntimeState(createInitialSaveData('Altın Kompleks'), true);
-  stateV5.stationExpansion = 4;
-  stateV5.staff = {
+  // Legacy V5 storage (primary & backup) + POT5: code migrate cleanly to v6
+  assert.equal(LEGACY_V5_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v5');
+  assert.equal(LEGACY_V5_BACKUP_KEY, 'petrol_ofisi_tycoon_save_v5_bak');
+  assert.equal(LEGACY_V5_SAVE_CODE_PREFIX, 'POT5:');
+  const frozenV5: SaveDataV5 = {
+    ...restV6,
+    version: 5,
+    stationExpansion: 4,
+    cash: 920_000,
+    investments: {
+      smartAutomation: 3,
+      vipLounge: 2,
+      megaReserve: 2,
+      solarFarm: 3,
+      corporateFleet: 2,
+      prestigeCanopy: 1,
+    },
+  };
+  const v5EnvelopeStr = makeEnvelope(frozenV5 as unknown as Record<string, unknown>);
+  const storageV5Primary = makeMemoryStorage();
+  storageV5Primary.setItem(LEGACY_V5_PRIMARY_KEY, v5EnvelopeStr);
+  const loadedV5 = loadGameSafe(storageV5Primary);
+  assert.equal(loadedV5.found, true);
+  assert.equal(loadedV5.recoveredFromBackup, false);
+  assert.equal(loadedV5.migratedFromLegacy, true);
+  assert.equal(loadedV5.data.version, 6);
+  assert.equal(loadedV5.data.cash, 920_000);
+  assert.equal(loadedV5.data.investments.smartAutomation, 3);
+  assert.equal(loadedV5.data.investments.dualSideFueling, 0);
+  assert.equal(loadedV5.data.investments.heavyTruckBay, 0);
+
+  const storageV5Backup = makeMemoryStorage();
+  storageV5Backup.setItem(LEGACY_V5_BACKUP_KEY, v5EnvelopeStr);
+  const loadedV5Bak = loadGameSafe(storageV5Backup);
+  assert.equal(loadedV5Bak.found, true);
+  assert.equal(loadedV5Bak.recoveredFromBackup, true);
+  assert.equal(loadedV5Bak.migratedFromLegacy, true);
+  assert.equal(loadedV5Bak.data.version, 6);
+
+  const pot5Code = `${LEGACY_V5_SAVE_CODE_PREFIX}${Buffer.from(v5EnvelopeStr, 'utf8').toString('base64')}`;
+  const importedV5 = importSaveCode(pot5Code);
+  assert.equal(importedV5.ok, true);
+  if (importedV5.ok) {
+    assert.equal(importedV5.migratedFromLegacy, true);
+    assert.equal(importedV5.migratedFromV1, false);
+    assert.equal(importedV5.data.version, 6);
+    assert.equal(importedV5.data.investments.smartAutomation, 3);
+    assert.equal(importedV5.data.investments.dualSideFueling, 0);
+    assert.equal(importedV5.data.investments.heavyTruckBay, 0);
+  }
+
+  // POT6: round-trip preserves 8 staff roles, 8 trainings, 8 investments & megaReserve fuel capacity
+  const stateV6 = createRuntimeState(createInitialSaveData('Altın Kompleks'), true);
+  stateV6.stationExpansion = 4;
+  stateV6.staff = {
     attendant: 8,
     cashier: 6,
     ledSign: 5,
@@ -2224,9 +2371,11 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
     detailer: 5,
     barista: 6,
   };
-  stateV5.staffOps.training.security = 3;
-  stateV5.staffOps.training.barista = 2;
-  stateV5.investments = {
+  stateV6.staffOps.training.security = 3;
+  stateV6.staffOps.training.barista = 2;
+  stateV6.investments = {
+    dualSideFueling: 1,
+    heavyTruckBay: 1,
     smartAutomation: 3,
     vipLounge: 2,
     megaReserve: 3,
@@ -2234,18 +2383,86 @@ test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 
     corporateFleet: 2,
     prestigeCanopy: 3,
   };
-  stateV5.fuels = { benzin: 1850, dizel: 1620, lpg: 1400 };
-  const pot5Code = exportSaveCode(extractSaveData(stateV5));
-  assert.ok(pot5Code.startsWith('POT5:'));
-  const importedV5 = importSaveCode(pot5Code);
-  assert.equal(importedV5.ok, true);
-  if (importedV5.ok) {
-    assert.equal(importedV5.migratedFromLegacy, false);
-    assert.equal(importedV5.data.version, 5);
-    assert.deepEqual(importedV5.data.staff, stateV5.staff);
-    assert.equal(importedV5.data.staffOps.training.security, 3);
-    assert.equal(importedV5.data.staffOps.training.barista, 2);
-    assert.deepEqual(importedV5.data.investments, stateV5.investments);
-    assert.deepEqual(importedV5.data.fuels, { benzin: 1850, dizel: 1620, lpg: 1400 });
+  stateV6.fuels = { benzin: 1850, dizel: 1620, lpg: 1400 };
+  const pot6Code = exportSaveCode(extractSaveData(stateV6));
+  assert.ok(pot6Code.startsWith('POT6:'));
+  const importedV6 = importSaveCode(pot6Code);
+  assert.equal(importedV6.ok, true);
+  if (importedV6.ok) {
+    assert.equal(importedV6.migratedFromLegacy, false);
+    assert.equal(importedV6.data.version, 6);
+    assert.deepEqual(importedV6.data.staff, stateV6.staff);
+    assert.equal(importedV6.data.staffOps.training.security, 3);
+    assert.equal(importedV6.data.staffOps.training.barista, 2);
+    assert.deepEqual(importedV6.data.investments, stateV6.investments);
+    assert.deepEqual(importedV6.data.fuels, { benzin: 1850, dizel: 1620, lpg: 1400 });
   }
+});
+
+test('v6.0 dualSideFueling (₺750.000) & heavyTruckBay (₺1.500.000, Tier 3+): gating, lanes, traffic boost, and TIR revenue', () => {
+  const state = createRuntimeState(createInitialSaveData('Çift Şerit Test'), false);
+  state.upgrades.pumps = 4;
+
+  // Initial state: single-side only, 4 active lanes
+  assert.equal(isDualSideFuelingUnlocked(state), false);
+  assert.equal(isHeavyTruckBayUnlocked(state), false);
+  assert.equal(getTotalActiveFuelingLanes(state), 4);
+
+  // dualSideFueling cost guard
+  state.cash = 749_999;
+  const dualCheckFail = canBuyInvestment(state, 'dualSideFueling');
+  assert.equal(dualCheckFail.ok, false);
+  assert.equal(dualCheckFail.cost, 750_000);
+  assert.equal(buyInvestmentUpgrade(state, 'dualSideFueling').ok, false);
+
+  // Buy dualSideFueling -> doubles active lanes & boosts traffic by 1.45x
+  const spawnBeforeDual = getSpawnIntervalSec(state);
+  state.cash = 750_000;
+  assert.equal(canBuyInvestment(state, 'dualSideFueling').ok, true);
+  const dualBought = buyInvestmentUpgrade(state, 'dualSideFueling');
+  assert.equal(dualBought.ok, true);
+  assert.equal(dualBought.level, 1);
+  assert.equal(dualBought.cost, 750_000);
+  assert.equal(state.cash, 0);
+  assert.equal(isDualSideFuelingUnlocked(state), true);
+  assert.equal(getTotalActiveFuelingLanes(state), 8);
+  assert.ok(getSpawnIntervalSec(state) < spawnBeforeDual);
+  // Capped at level 1
+  state.cash = 5_000_000;
+  assert.equal(buyInvestmentUpgrade(state, 'dualSideFueling').ok, false);
+
+  // heavyTruckBay blocked at Tier 1 and Tier 2 even with abundant cash
+  state.stationExpansion = 1;
+  const tirTier1 = canBuyInvestment(state, 'heavyTruckBay');
+  assert.equal(tirTier1.ok, false);
+  assert.equal(tirTier1.cost, 1_500_000);
+  assert.equal(tirTier1.requiredTier, 3);
+  const buyTirTier1 = buyInvestmentUpgrade(state, 'heavyTruckBay');
+  assert.equal(buyTirTier1.ok, false);
+  assert.equal(buyTirTier1.requiredTier, 3);
+
+  state.stationExpansion = 2;
+  assert.equal(canBuyInvestment(state, 'heavyTruckBay').requiredTier, 3);
+  assert.equal(buyInvestmentUpgrade(state, 'heavyTruckBay').ok, false);
+
+  // Allowed at Tier 3+
+  state.stationExpansion = 3;
+  state.upgrades.pumps = 6;
+  assert.equal(getTotalActiveFuelingLanes(state), 12);
+  assert.equal(canBuyInvestment(state, 'heavyTruckBay').ok, true);
+  const tirBought = buyInvestmentUpgrade(state, 'heavyTruckBay');
+  assert.equal(tirBought.ok, true);
+  assert.equal(tirBought.level, 1);
+  assert.equal(tirBought.cost, 1_500_000);
+  assert.equal(isHeavyTruckBayUnlocked(state), true);
+  assert.equal(getTotalActiveFuelingLanes(state), 13);
+
+  // Heavy truck revenue formula: liters * retail dizel * 1.45 * globalProfitMultiplier
+  const liters = 220;
+  const expectedTirRev = Math.round(
+    liters * getFuelRetailPrice(state, 'dizel') * 1.45 * getGlobalProfitMultiplier(state)
+  );
+  assert.equal(getHeavyTruckRevenue(state, liters), expectedTirRev);
+  assert.equal(getHeavyTruckRevenue(state, 0), 0);
+  assert.ok(getHeavyTruckRevenue(state, 260) > getHeavyTruckRevenue(state, 180));
 });

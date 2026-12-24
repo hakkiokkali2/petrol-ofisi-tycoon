@@ -72,6 +72,21 @@ export function getMaxPumpsAllowed(state: RuntimeGameState): number {
   return getStationExpansionDef(state.stationExpansion).maxPumps;
 }
 
+export function isDualSideFuelingUnlocked(state: RuntimeGameState): boolean {
+  return (state.investments?.dualSideFueling ?? 0) >= 1;
+}
+
+export function isHeavyTruckBayUnlocked(state: RuntimeGameState): boolean {
+  return (state.investments?.heavyTruckBay ?? 0) >= 1 && state.stationExpansion >= 3;
+}
+
+export function getTotalActiveFuelingLanes(state: RuntimeGameState): number {
+  return (
+    state.upgrades.pumps * (isDualSideFuelingUnlocked(state) ? 2 : 1) +
+    (isHeavyTruckBayUnlocked(state) ? 1 : 0)
+  );
+}
+
 export function getMaxStaffAllowed(state: RuntimeGameState, id: StaffId): number {
   const caps = STAFF_EXPANSION_CAPS[id];
   const def = STAFF_UPGRADES.find((u) => u.id === id);
@@ -332,6 +347,14 @@ export function getFuelRevenueForVehicle(
   return Math.max(5, Math.round(amount));
 }
 
+export function getHeavyTruckRevenue(state: RuntimeGameState, liters: number): number {
+  const safeLiters = Number.isFinite(liters) ? Math.max(0, liters) : 0;
+  if (safeLiters <= 0) return 0;
+  const retailDiesel = getFuelRetailPrice(state, 'dizel');
+  const raw = safeLiters * retailDiesel * 1.45 * getGlobalProfitMultiplier(state);
+  return Math.max(50, Math.round(raw));
+}
+
 export function getCarWashPayout(state: RuntimeGameState): number {
   const level = Math.max(1, state.facilities.carWash);
   const detailerMult = 1 + state.staff.detailer * 0.15;
@@ -582,6 +605,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
   const expansionTrafficMult = getExpansionTrafficMultiplier(state);
   const fleetTrafficMult = 1 + state.investments.corporateFleet * 0.18;
+  const dualSideTrafficMult = isDualSideFuelingUnlocked(state) ? 1.45 : 1.0;
   const starMult = getStarRatingModifiers(state).spawnRateMult;
   const shareMult = getMarketShareModifiers(state).spawnMult;
   const adTier = AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
@@ -598,6 +622,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
         pumpsFactor *
         expansionTrafficMult *
         fleetTrafficMult *
+        dualSideTrafficMult *
         starMult *
         shareMult *
         adTrafficMult *
@@ -737,18 +762,37 @@ export function buyFacilityUpgrade(
   return { ok: true, cost, level: state.facilities[id] };
 }
 
+export function canBuyInvestment(
+  state: RuntimeGameState,
+  id: InvestmentId
+): { ok: boolean; cost: number; requiredTier?: StationExpansionTier } {
+  const def = INVESTMENT_UPGRADES.find((u) => u.id === id);
+  if (!def) return { ok: false, cost: 0 };
+  const current = state.investments[id] ?? 0;
+  if (current >= def.maxLevel) return { ok: false, cost: 0 };
+  const cost = getUpgradeCost(def, current);
+  if (id === 'heavyTruckBay' && state.stationExpansion < 3) {
+    return { ok: false, cost, requiredTier: 3 };
+  }
+  if (state.cash < cost) {
+    return { ok: false, cost };
+  }
+  return { ok: true, cost };
+}
+
 export function buyInvestmentUpgrade(
   state: RuntimeGameState,
   id: InvestmentId
-): { ok: boolean; level: number; cost: number } {
+): { ok: boolean; level: number; cost: number; requiredTier?: StationExpansionTier } {
   const def = INVESTMENT_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, level: 0, cost: 0 };
-  const current = state.investments[id];
-  if (current >= def.maxLevel) return { ok: false, level: current, cost: 0 };
-  const cost = getUpgradeCost(def, current);
-  if (state.cash < cost) return { ok: false, level: current, cost };
+  const current = state.investments[id] ?? 0;
+  const check = canBuyInvestment(state, id);
+  if (!check.ok) {
+    return { ok: false, level: current, cost: check.cost, requiredTier: check.requiredTier };
+  }
 
-  state.cash -= cost;
+  state.cash -= check.cost;
   state.investments[id] = current + 1;
   if (id === 'megaReserve') {
     const cap = getMaxFuelCapacity(state);
@@ -756,7 +800,7 @@ export function buyInvestmentUpgrade(
       state.fuels[ft] = Math.min(cap, state.fuels[ft] + 300);
     }
   }
-  return { ok: true, level: state.investments[id], cost };
+  return { ok: true, level: state.investments[id], cost: check.cost };
 }
 
 export function setPricingPolicy(state: RuntimeGameState, policy: PricingPolicy): void {

@@ -90,6 +90,8 @@ const SVG_PATHS: Record<string, string> = {
   ops: `<path d="M4 7h4M12 7h8M4 12h10M18 12h2M4 17h6M14 17h6" /><circle cx="10" cy="7" r="2" fill="currentColor" fill-opacity="0.26" /><circle cx="16" cy="12" r="2" fill="currentColor" fill-opacity="0.26" /><circle cx="12" cy="17" r="2" fill="currentColor" fill-opacity="0.26" />`,
   growth: `<path d="M4 19.5h16" /><rect x="5" y="14" width="3" height="5.5" rx="0.8" fill="currentColor" fill-opacity="0.2" /><rect x="10.5" y="11" width="3" height="8.5" rx="0.8" fill="currentColor" fill-opacity="0.24" /><rect x="16" y="7.5" width="3" height="12" rx="0.8" fill="currentColor" fill-opacity="0.28" /><path d="M5 10.5l5.5-4.5 3 2 5-4M15.5 4h3v3" />`,
   marketTab: `<path d="M20.5 12.5A8.5 8.5 0 1 1 11.5 3.5v9h9Z" fill="currentColor" fill-opacity="0.18" /><path d="M14.5 3.5a7.5 7.5 0 0 1 6 6h-6v-6Z" fill="currentColor" fill-opacity="0.34" />`,
+  dualSide: `<rect x="4.5" y="9.5" width="15" height="5" rx="2.2" fill="currentColor" fill-opacity="0.22" /><path d="M9.5 9.5v5M14.5 9.5v5" /><path d="M4 5h15.5M16.5 2.5L19.5 5l-3 2.5" /><path d="M4 19h15.5M16.5 16.5L19.5 19l-3 2.5" />`,
+  tirBay: `<path d="M2 7h8.2v9H2" fill="currentColor" fill-opacity="0.18" /><path d="M10.2 9.5h3.5l2.1 2.8V16h-5.6V9.5Z" /><circle cx="5.2" cy="17.8" r="1.7" /><circle cx="13.2" cy="17.8" r="1.7" /><rect x="17.5" y="5.5" width="4.5" height="12.5" rx="1" fill="currentColor" fill-opacity="0.24" /><path d="M16.2 18h6.3M17.5 9.5h-1.2" />`,
 };
 
 export function iconSvg(name: string, size = 20, className = ''): string {

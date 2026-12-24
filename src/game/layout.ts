@@ -12,13 +12,27 @@ export interface RectBox {
   h: number;
 }
 
+export type PumpSide = 'top' | 'bottom';
+
 export interface PumpBayLayout {
   index: number;
-  pumpX: number;
-  pumpY: number;
-  laneX: number;
-  stopY: number;
-  pumpBounds: RectBox;
+  pumpX: number; // center X of horizontal pump island
+  pumpY: number; // center Y of horizontal pump island
+  laneTopY: number; // Side A (top lane, always open when pump unlocked)
+  laneBottomY: number; // Side B (bottom lane, unlocked by dualSideFueling)
+  stopX: number; // X where fueling car stops horizontally (equals pumpX)
+  // Legacy aliases so existing callers/tests compile smoothly:
+  laneX: number; // equals stopX
+  stopY: number; // equals laneTopY
+  pumpBounds: RectBox; // horizontal island footprint (112w x 28h centered on pumpX, pumpY)
+}
+
+export interface TirBayLayout {
+  dispenserX: number;
+  dispenserY: number;
+  laneY: number;
+  stopX: number;
+  bounds: RectBox;
 }
 
 export interface FacilityPlot {
@@ -62,6 +76,8 @@ export interface StationLayout {
   totemPos: Vec2;
   ledSignPos: Vec2;
   pumpBays: PumpBayLayout[];
+  tirBay: TirBayLayout | null;
+  queueEntrySlots: Vec2[];
   facilityPlots: FacilityPlot[];
   facilityServiceSlots: FacilityServiceSlotMap;
   landscapingTrees: Vec2[];
@@ -81,9 +97,15 @@ interface TierGeometrySpec {
   upperExitY: number;
   canopyRect: RectBox;
   pumpCount: number;
-  pumpStartX: number;
-  pumpSpacing: number;
-  laneOffset: number;
+  pumpX: number;
+  pumpStartY: number;
+  pumpSpacingY: number;
+  laneOffsetY: number;
+  tirBay: TirBayLayout | null;
+  queueX: number;
+  queueStartY: number;
+  queueSpacingY: number;
+  queueCount: number;
   lowerRoadY: number;
   highwayTopY: number;
   highwayEastY: number;
@@ -115,196 +137,245 @@ const FACILITY_META: ReadonlyArray<{ id: FacilityId; label: string }> = [
 const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
   1: {
     tier: 1,
-    worldW: 880,
-    worldH: 680,
+    worldW: 960,
+    worldH: 840,
     plotTopY: 58,
-    plotW: 138,
-    plotH: 108,
-    plotGap: 24,
-    walkwayY: 176,
-    serviceApronY: 194,
-    upperExitY: 244,
-    canopyRect: { x: 180, y: 288, w: 494, h: 132 },
+    plotW: 146,
+    plotH: 106,
+    plotGap: 26,
+    walkwayY: 174,
+    serviceApronY: 184,
+    upperExitY: 232,
+    canopyRect: { x: 290, y: 274, w: 380, h: 400 },
     pumpCount: 4,
-    pumpStartX: 212,
-    pumpSpacing: 126,
-    laneOffset: 40,
-    lowerRoadY: 464,
-    highwayTopY: 538,
-    highwayEastY: 568,
-    highwayMedianY: 602,
-    highwayWestY: 636,
-    highwayBottomY: 668,
-    forecourtBounds: { x: 20, y: 186, w: 840, h: 350 },
-    tankHatchX: 38,
-    tankerLaneX: 76,
-    entryX: 140,
-    exitX: 740,
-    totemPos: { x: 216, y: 510 },
-    ledSignPos: { x: 814, y: 510 },
+    pumpX: 480,
+    pumpStartY: 326,
+    pumpSpacingY: 96,
+    laneOffsetY: 27,
+    tirBay: null,
+    queueX: 160,
+    queueStartY: 426,
+    queueSpacingY: 62,
+    queueCount: 5,
+    lowerRoadY: 698,
+    highwayTopY: 726,
+    highwayEastY: 754,
+    highwayMedianY: 784,
+    highwayWestY: 814,
+    highwayBottomY: 838,
+    forecourtBounds: { x: 20, y: 180, w: 920, h: 546 },
+    tankHatchX: 40,
+    tankerLaneX: 84,
+    entryX: 196,
+    exitX: 774,
+    totemPos: { x: 256, y: 702 },
+    ledSignPos: { x: 856, y: 702 },
     carWashOffsets: [0],
     tireOffsets: [0],
     evOffsets: [-26, 26],
     parkingPockets: [],
     extraTrees: [
-      { x: 340, y: 516 },
-      { x: 470, y: 516 },
-      { x: 600, y: 516 },
+      { x: 380, y: 706 },
+      { x: 480, y: 706 },
+      { x: 580, y: 706 },
+      { x: 876, y: 420 },
+      { x: 876, y: 560 },
     ],
   },
   2: {
     tier: 2,
-    worldW: 1060,
-    worldH: 760,
+    worldW: 1120,
+    worldH: 960,
     plotTopY: 60,
-    plotW: 144,
-    plotH: 112,
+    plotW: 150,
+    plotH: 110,
     plotGap: 52,
-    walkwayY: 182,
-    serviceApronY: 204,
-    upperExitY: 262,
-    canopyRect: { x: 188, y: 312, w: 668, h: 142 },
+    walkwayY: 180,
+    serviceApronY: 196,
+    upperExitY: 246,
+    canopyRect: { x: 320, y: 290, w: 480, h: 496 },
     pumpCount: 5,
-    pumpStartX: 224,
-    pumpSpacing: 136,
-    laneOffset: 42,
-    lowerRoadY: 506,
-    highwayTopY: 604,
-    highwayEastY: 638,
-    highwayMedianY: 674,
-    highwayWestY: 710,
-    highwayBottomY: 744,
-    forecourtBounds: { x: 22, y: 194, w: 1016, h: 408 },
-    tankHatchX: 40,
-    tankerLaneX: 80,
-    entryX: 148,
-    exitX: 924,
-    totemPos: { x: 234, y: 560 },
-    ledSignPos: { x: 992, y: 560 },
+    pumpX: 560,
+    pumpStartY: 342,
+    pumpSpacingY: 96,
+    laneOffsetY: 27,
+    tirBay: null,
+    queueX: 176,
+    queueStartY: 516,
+    queueSpacingY: 64,
+    queueCount: 5,
+    lowerRoadY: 812,
+    highwayTopY: 842,
+    highwayEastY: 872,
+    highwayMedianY: 900,
+    highwayWestY: 928,
+    highwayBottomY: 956,
+    forecourtBounds: { x: 22, y: 188, w: 1076, h: 654 },
+    tankHatchX: 42,
+    tankerLaneX: 88,
+    entryX: 214,
+    exitX: 916,
+    totemPos: { x: 274, y: 816 },
+    ledSignPos: { x: 1020, y: 816 },
     carWashOffsets: [0],
     tireOffsets: [0],
     evOffsets: [-50, 0, 50],
     parkingPockets: [],
     extraTrees: [
-      { x: 360, y: 572 },
-      { x: 510, y: 572 },
-      { x: 660, y: 572 },
-      { x: 810, y: 572 },
-      { x: 1018, y: 330 },
-      { x: 1018, y: 438 },
+      { x: 410, y: 820 },
+      { x: 560, y: 820 },
+      { x: 710, y: 820 },
+      { x: 1030, y: 420 },
+      { x: 1030, y: 580 },
     ],
   },
   3: {
     tier: 3,
-    worldW: 1220,
-    worldH: 840,
+    worldW: 1280,
+    worldH: 1140,
     plotTopY: 62,
-    plotW: 150,
+    plotW: 152,
     plotH: 114,
-    plotGap: 76,
+    plotGap: 78,
     walkwayY: 186,
-    serviceApronY: 214,
-    upperExitY: 282,
-    canopyRect: { x: 204, y: 340, w: 818, h: 152 },
+    serviceApronY: 206,
+    upperExitY: 258,
+    canopyRect: { x: 346, y: 304, w: 560, h: 592 },
     pumpCount: 6,
-    pumpStartX: 240,
-    pumpSpacing: 138,
-    laneOffset: 44,
-    lowerRoadY: 554,
-    highwayTopY: 674,
-    highwayEastY: 710,
-    highwayMedianY: 748,
-    highwayWestY: 786,
-    highwayBottomY: 822,
-    forecourtBounds: { x: 24, y: 200, w: 1172, h: 472 },
+    pumpX: 626,
+    pumpStartY: 356,
+    pumpSpacingY: 96,
+    laneOffsetY: 27,
+    tirBay: {
+      dispenserX: 626,
+      dispenserY: 932,
+      laneY: 964,
+      stopX: 626,
+      bounds: { x: 552, y: 918, w: 148, h: 28 },
+    },
+    queueX: 186,
+    queueStartY: 660,
+    queueSpacingY: 66,
+    queueCount: 5,
+    lowerRoadY: 1004,
+    highwayTopY: 1024,
+    highwayEastY: 1054,
+    highwayMedianY: 1084,
+    highwayWestY: 1110,
+    highwayBottomY: 1136,
+    forecourtBounds: { x: 24, y: 198, w: 1232, h: 826 },
     tankHatchX: 44,
-    tankerLaneX: 88,
-    entryX: 160,
-    exitX: 1094,
-    totemPos: { x: 260, y: 620 },
-    ledSignPos: { x: 1156, y: 620 },
+    tankerLaneX: 92,
+    entryX: 226,
+    exitX: 1054,
+    totemPos: { x: 290, y: 1000 },
+    ledSignPos: { x: 1170, y: 1000 },
     carWashOffsets: [-28, 28],
     tireOffsets: [-28, 28],
     evOffsets: [-52, 0, 52],
     parkingPockets: [
-      { x: 380, y: 594, w: 220, h: 58 },
-      { x: 660, y: 594, w: 220, h: 58 },
+      { x: 1126, y: 350, w: 102, h: 210 },
+      { x: 1126, y: 610, w: 102, h: 210 },
     ],
     extraTrees: [
-      { x: 340, y: 626 },
-      { x: 630, y: 626 },
-      { x: 930, y: 626 },
-      { x: 1010, y: 626 },
-      { x: 1178, y: 354 },
-      { x: 1178, y: 480 },
+      { x: 1176, y: 310 },
+      { x: 1176, y: 585 },
+      { x: 1176, y: 860 },
+      { x: 390, y: 1004 },
+      { x: 860, y: 1004 },
     ],
   },
   4: {
     tier: 4,
-    worldW: 1380,
-    worldH: 920,
+    worldW: 1420,
+    worldH: 1200,
     plotTopY: 64,
-    plotW: 156,
+    plotW: 158,
     plotH: 118,
-    plotGap: 102,
+    plotGap: 104,
     walkwayY: 194,
-    serviceApronY: 226,
-    upperExitY: 304,
-    canopyRect: { x: 226, y: 372, w: 898, h: 160 },
+    serviceApronY: 216,
+    upperExitY: 270,
+    canopyRect: { x: 380, y: 316, w: 620, h: 612 },
     pumpCount: 6,
-    pumpStartX: 264,
-    pumpSpacing: 152,
-    laneOffset: 46,
-    lowerRoadY: 602,
-    highwayTopY: 744,
-    highwayEastY: 782,
-    highwayMedianY: 824,
-    highwayWestY: 866,
-    highwayBottomY: 904,
-    forecourtBounds: { x: 26, y: 210, w: 1328, h: 532 },
+    pumpX: 690,
+    pumpStartY: 370,
+    pumpSpacingY: 98,
+    laneOffsetY: 27,
+    tirBay: {
+      dispenserX: 690,
+      dispenserY: 964,
+      laneY: 998,
+      stopX: 690,
+      bounds: { x: 612, y: 950, w: 156, h: 28 },
+    },
+    queueX: 202,
+    queueStartY: 700,
+    queueSpacingY: 68,
+    queueCount: 5,
+    lowerRoadY: 1044,
+    highwayTopY: 1074,
+    highwayEastY: 1104,
+    highwayMedianY: 1136,
+    highwayWestY: 1168,
+    highwayBottomY: 1196,
+    forecourtBounds: { x: 26, y: 206, w: 1368, h: 868 },
     tankHatchX: 48,
-    tankerLaneX: 96,
-    entryX: 176,
-    exitX: 1226,
-    totemPos: { x: 280, y: 678 },
-    ledSignPos: { x: 1304, y: 678 },
+    tankerLaneX: 98,
+    entryX: 244,
+    exitX: 1176,
+    totemPos: { x: 314, y: 1044 },
+    ledSignPos: { x: 1296, y: 1044 },
     carWashOffsets: [-32, 32],
     tireOffsets: [-32, 32],
     evOffsets: [-75, -25, 25, 75],
     parkingPockets: [
-      { x: 390, y: 648, w: 230, h: 64 },
-      { x: 680, y: 648, w: 230, h: 64 },
-      { x: 960, y: 648, w: 210, h: 64 },
-      { x: 1272, y: 374, w: 72, h: 156 },
+      { x: 1244, y: 344, w: 116, h: 220 },
+      { x: 1244, y: 616, w: 116, h: 220 },
+      { x: 430, y: 1024, w: 210, h: 36 },
+      { x: 750, y: 1024, w: 210, h: 36 },
     ],
     extraTrees: [
-      { x: 352, y: 680 },
-      { x: 650, y: 680 },
-      { x: 935, y: 680 },
-      { x: 1316, y: 310 },
-      { x: 1316, y: 572 },
+      { x: 1302, y: 306 },
+      { x: 1302, y: 590 },
+      { x: 1302, y: 882 },
+      { x: 695, y: 1042 },
+      { x: 1020, y: 1042 },
     ],
   },
 };
 
 function buildStationLayout(spec: TierGeometrySpec): StationLayout {
-  const pumpY = Math.round(spec.canopyRect.y + spec.canopyRect.h / 2);
+  const canopyCenterY = Math.round(spec.canopyRect.y + spec.canopyRect.h / 2);
   const pumpBays: PumpBayLayout[] = [];
   for (let index = 0; index < spec.pumpCount; index++) {
-    const pumpX = spec.pumpStartX + index * spec.pumpSpacing;
-    const laneX = pumpX + spec.laneOffset;
+    const pumpX = spec.pumpX;
+    const pumpY = spec.pumpStartY + index * spec.pumpSpacingY;
+    const laneTopY = pumpY - spec.laneOffsetY;
+    const laneBottomY = pumpY + spec.laneOffsetY;
     pumpBays.push({
       index,
       pumpX,
       pumpY,
-      laneX,
-      stopY: pumpY,
+      laneTopY,
+      laneBottomY,
+      stopX: pumpX,
+      laneX: pumpX,
+      stopY: laneTopY,
       pumpBounds: {
-        x: pumpX - 13,
-        y: pumpY - 30,
-        w: 26,
-        h: 60,
+        x: pumpX - 56,
+        y: pumpY - 14,
+        w: 112,
+        h: 28,
       },
+    });
+  }
+
+  const queueEntrySlots: Vec2[] = [];
+  for (let i = 0; i < spec.queueCount; i++) {
+    queueEntrySlots.push({
+      x: spec.queueX,
+      y: spec.queueStartY + i * spec.queueSpacingY,
     });
   }
 
@@ -384,18 +455,25 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     serviceApronY: spec.serviceApronY,
     walkwayY: spec.walkwayY,
     tankerLaneX: spec.tankerLaneX,
-    tankerStopY: pumpY,
+    tankerStopY: canopyCenterY,
     tankHatchX: spec.tankHatchX,
-    tankHatchY: pumpY,
+    tankHatchY: canopyCenterY,
     tankHatchYs: {
-      benzin: pumpY - 30,
-      dizel: pumpY,
-      lpg: pumpY + 30,
+      benzin: canopyCenterY - 30,
+      dizel: canopyCenterY,
+      lpg: canopyCenterY + 30,
     },
     canopyRect: { ...spec.canopyRect },
     totemPos: { ...spec.totemPos },
     ledSignPos: { ...spec.ledSignPos },
     pumpBays,
+    tirBay: spec.tirBay
+      ? {
+          ...spec.tirBay,
+          bounds: { ...spec.tirBay.bounds },
+        }
+      : null,
+    queueEntrySlots,
     facilityPlots,
     facilityServiceSlots,
     landscapingTrees,
@@ -581,31 +659,90 @@ export function buildFacilityExitPathForLayout(layout: StationLayout, slot: Vec2
   );
 }
 
-export function getBayEntryPathForLayout(layout: StationLayout, bayIndex: number): SampledPath {
+export function getBayEntryPathForLayout(
+  layout: StationLayout,
+  bayIndex: number,
+  side: PumpSide = 'top'
+): SampledPath {
   const bay = layout.pumpBays[clampIndex(bayIndex, layout.pumpBays.length)];
+  const laneY = side === 'bottom' ? bay.laneBottomY : bay.laneTopY;
   return buildSmoothPath(
     [
       { x: -70, y: layout.highwayEastY },
       { x: layout.entryX, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.lowerRoadY },
-      { x: bay.laneX, y: layout.lowerRoadY },
-      { x: bay.laneX, y: bay.stopY },
+      { x: layout.entryX, y: laneY },
+      { x: bay.stopX, y: laneY },
     ],
-    22
+    18
   );
 }
 
-export function getBayExitPathForLayout(layout: StationLayout, bayIndex: number): SampledPath {
+export function getBayExitPathForLayout(
+  layout: StationLayout,
+  bayIndex: number,
+  side: PumpSide = 'top'
+): SampledPath {
   const bay = layout.pumpBays[clampIndex(bayIndex, layout.pumpBays.length)];
+  const laneY = side === 'bottom' ? bay.laneBottomY : bay.laneTopY;
   return buildSmoothPath(
     [
-      { x: bay.laneX, y: bay.stopY },
-      { x: bay.laneX, y: layout.upperExitY },
-      { x: layout.exitX, y: layout.upperExitY },
+      { x: bay.stopX, y: laneY },
+      { x: layout.exitX, y: laneY },
       { x: layout.exitX, y: layout.highwayEastY },
       { x: layout.worldW + 90, y: layout.highwayEastY },
     ],
-    22
+    18
+  );
+}
+
+export function getBayEntryFromQueuePathForLayout(
+  layout: StationLayout,
+  startPos: Vec2,
+  bayIndex: number,
+  side: PumpSide = 'top'
+): SampledPath {
+  const bay = layout.pumpBays[clampIndex(bayIndex, layout.pumpBays.length)];
+  const laneY = side === 'bottom' ? bay.laneBottomY : bay.laneTopY;
+  const pts: Vec2[] = [{ x: startPos.x, y: startPos.y }];
+  if (Math.abs(startPos.x - layout.entryX) > 2) {
+    pts.push({ x: layout.entryX, y: startPos.y });
+  }
+  if (Math.abs(startPos.y - laneY) > 2) {
+    pts.push({ x: layout.entryX, y: laneY });
+  }
+  pts.push({ x: bay.stopX, y: laneY });
+  return buildSmoothPath(pts, 18);
+}
+
+export function getTirBayEntryPathForLayout(layout: StationLayout): SampledPath {
+  const tir = layout.tirBay;
+  if (!tir) {
+    return getBayEntryPathForLayout(layout, layout.pumpBays.length - 1, 'top');
+  }
+  return buildSmoothPath(
+    [
+      { x: -120, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: tir.laneY },
+      { x: tir.stopX, y: tir.laneY },
+    ],
+    20
+  );
+}
+
+export function getTirBayExitPathForLayout(layout: StationLayout): SampledPath {
+  const tir = layout.tirBay;
+  if (!tir) {
+    return getBayExitPathForLayout(layout, layout.pumpBays.length - 1, 'top');
+  }
+  return buildSmoothPath(
+    [
+      { x: tir.stopX, y: tir.laneY },
+      { x: layout.exitX, y: tir.laneY },
+      { x: layout.exitX, y: layout.highwayEastY },
+      { x: layout.worldW + 140, y: layout.highwayEastY },
+    ],
+    20
   );
 }
 
@@ -664,22 +801,30 @@ export function getEvExitPathForLayout(layout: StationLayout, slotIndex = 0): Sa
 }
 
 // Overloaded path helpers supporting both (layout, ...) and Tier-1 legacy signatures
-export function getBayEntryPath(bayIndex: number): SampledPath;
-export function getBayEntryPath(layout: StationLayout, bayIndex: number): SampledPath;
-export function getBayEntryPath(first: number | StationLayout, second?: number): SampledPath {
+export function getBayEntryPath(bayIndex: number, side?: PumpSide): SampledPath;
+export function getBayEntryPath(layout: StationLayout, bayIndex: number, side?: PumpSide): SampledPath;
+export function getBayEntryPath(
+  first: number | StationLayout,
+  second?: number | PumpSide,
+  third?: PumpSide
+): SampledPath {
   if (typeof first === 'number') {
-    return getBayEntryPathForLayout(DEFAULT_LAYOUT, first);
+    return getBayEntryPathForLayout(DEFAULT_LAYOUT, first, typeof second === 'string' ? second : 'top');
   }
-  return getBayEntryPathForLayout(first, second ?? 0);
+  return getBayEntryPathForLayout(first, typeof second === 'number' ? second : 0, third ?? 'top');
 }
 
-export function getBayExitPath(bayIndex: number): SampledPath;
-export function getBayExitPath(layout: StationLayout, bayIndex: number): SampledPath;
-export function getBayExitPath(first: number | StationLayout, second?: number): SampledPath {
+export function getBayExitPath(bayIndex: number, side?: PumpSide): SampledPath;
+export function getBayExitPath(layout: StationLayout, bayIndex: number, side?: PumpSide): SampledPath;
+export function getBayExitPath(
+  first: number | StationLayout,
+  second?: number | PumpSide,
+  third?: PumpSide
+): SampledPath {
   if (typeof first === 'number') {
-    return getBayExitPathForLayout(DEFAULT_LAYOUT, first);
+    return getBayExitPathForLayout(DEFAULT_LAYOUT, first, typeof second === 'string' ? second : 'top');
   }
-  return getBayExitPathForLayout(first, second ?? 0);
+  return getBayExitPathForLayout(first, typeof second === 'number' ? second : 0, third ?? 'top');
 }
 
 export function getTankerEntryPath(layout: StationLayout = DEFAULT_LAYOUT): SampledPath {

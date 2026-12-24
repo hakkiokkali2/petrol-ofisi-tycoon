@@ -21,6 +21,7 @@ import type {
   SaveDataV3,
   SaveDataV4,
   SaveDataV5,
+  SaveDataV6,
   ShiftMode,
   ShiftModeDef,
   StaffId,
@@ -33,7 +34,7 @@ import type {
   VehicleSpec,
 } from './types';
 
-export const SAVE_VERSION = 5 as const;
+export const SAVE_VERSION = 6 as const;
 export const BASE_FUEL_PRICE_PER_LITER = 44.5; // ₺ display price for totem
 export const BASE_REVENUE_PER_LITER = 2.85; // Balanced gameplay cash/liter
 export const BASE_WHOLESALE_COST_PER_LITER = 0.55; // Tanker refill cost/liter
@@ -45,8 +46,8 @@ export const STATION_EXPANSIONS: readonly StationExpansionDef[] = [
     shortLabel: 'Seviye 1',
     description: '4 pompa peronu ve 5 temel tesis arsasıyla şehir içi başlangıç istasyonu.',
     cost: 0,
-    worldW: 880,
-    worldH: 680,
+    worldW: 960,
+    worldH: 840,
     maxPumps: 4,
     trafficMult: 1.0,
     profitMult: 1.0,
@@ -61,8 +62,8 @@ export const STATION_EXPANSIONS: readonly StationExpansionDef[] = [
     shortLabel: 'Seviye 2',
     description: 'Sahayı genişlet, 5. pompa peronunun kilidini aç ve ekstra EV şarj cebi ekle.',
     cost: 45_000,
-    worldW: 1060,
-    worldH: 760,
+    worldW: 1120,
+    worldH: 960,
     maxPumps: 5,
     trafficMult: 1.28,
     profitMult: 1.12,
@@ -81,8 +82,8 @@ export const STATION_EXPANSIONS: readonly StationExpansionDef[] = [
     shortLabel: 'Seviye 3',
     description: '6. pompa peronu, çift oto yıkama ve çift lastik servisiyle tam donanımlı dinlenme tesisi.',
     cost: 185_000,
-    worldW: 1220,
-    worldH: 840,
+    worldW: 1280,
+    worldH: 1140,
     maxPumps: 6,
     trafficMult: 1.6,
     profitMult: 1.28,
@@ -102,8 +103,8 @@ export const STATION_EXPANSIONS: readonly StationExpansionDef[] = [
     shortLabel: 'Seviye 4',
     description: 'Maksimum kapasiteli dev kompleks: 4 EV hızlı şarj, geniş TIR/VIP şeritleri ve park cepleri.',
     cost: 650_000,
-    worldW: 1380,
-    worldH: 920,
+    worldW: 1420,
+    worldH: 1200,
     maxPumps: 6,
     trafficMult: 2.0,
     profitMult: 1.5,
@@ -831,6 +832,26 @@ export const FACILITY_UPGRADES: UpgradeDef<FacilityId>[] = [
 
 export const INVESTMENT_UPGRADES: UpgradeDef<InvestmentId>[] = [
   {
+    id: 'dualSideFueling',
+    name: 'Çift Taraflı Pompa Sistemi',
+    description: 'Tüm aktif pompaların 2. tarafını (alt şerit) açarak aynı anda 2 kat fazla araca yakıt verir.',
+    icon: 'dualSide',
+    baseCost: 750_000,
+    costMultiplier: 1,
+    maxLevel: 1,
+    effectText: (lvl) => (lvl > 0 ? 'Aktif • Pompa Başına 2 Şerit (Maks 12)' : 'Kapalı • Sadece Üst Şerit'),
+  },
+  {
+    id: 'heavyTruckBay',
+    name: 'TIR & Ağır Vasıta Hızlı Dizel Peronu',
+    description: 'Dev tır ve otobüsler için özel yüksek debili dizel peronu açar (180–260 L/araç). Saha Seviye 3 gerektirir.',
+    icon: 'tirBay',
+    baseCost: 1_500_000,
+    costMultiplier: 1,
+    maxLevel: 1,
+    effectText: (lvl) => (lvl > 0 ? 'Aktif • Özel TIR Hızlı Dizel Peronu' : 'Kapalı • Saha Sv.3 Gerekli'),
+  },
+  {
     id: 'smartAutomation',
     name: 'Akıllı Pompa Otomasyonu',
     description: 'Sensörlü hızlı dolum valfleri ve temassız ödeme ile dolum hızını ve bahşişi büyütür.',
@@ -1508,6 +1529,8 @@ export function createInitialStaffOpsState(): StaffOpsState {
 
 export function createInitialInvestments(): Record<InvestmentId, number> {
   return {
+    dualSideFueling: 0,
+    heavyTruckBay: 0,
     smartAutomation: 0,
     vipLounge: 0,
     megaReserve: 0,
@@ -1517,7 +1540,7 @@ export function createInitialInvestments(): Record<InvestmentId, number> {
   };
 }
 
-export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV5 {
+export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV6 {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
@@ -1619,11 +1642,11 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
 }
 
 export function createRuntimeState(
-  save: SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
+  save: SaveDataV6 | SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
   hasExistingSave: boolean
 ): RuntimeGameState {
   const defaults = createInitialSaveData(save.stationName);
-  const maybeV5 = save as Partial<SaveDataV5>;
+  const maybeV5 = save as Partial<SaveDataV6>;
   const rawTier = Number(maybeV5.stationExpansion ?? 1);
   const stationExpansion: StationExpansionTier = (
     Number.isFinite(rawTier) ? Math.max(1, Math.min(4, Math.floor(rawTier))) : 1

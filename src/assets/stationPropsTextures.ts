@@ -4,6 +4,10 @@ export const TANK_PAD_TEX_W = 196;
 export const TANK_PAD_TEX_H = 296;
 export const PUMP_TEX_W = 112;
 export const PUMP_TEX_H = 224;
+export const PUMP_HORIZ_TEX_W = 240;
+export const PUMP_HORIZ_TEX_H = 68;
+export const TIR_BAY_TEX_W = 280;
+export const TIR_BAY_TEX_H = 72;
 export const TOTEM_TEX_W = 200;
 export const TOTEM_TEX_H = 144;
 export const CANOPY_SIGN_TEX_W = 460;
@@ -1863,6 +1867,1073 @@ function drawCanopyPlaqueNight(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.restore();
 }
 
+// ============================================================================
+// (e) HORIZONTAL DUAL-SIDE FUEL DISPENSER ISLAND (240 x 68)
+// ============================================================================
+function drawCrashHoopHoriz(
+  ctx: CanvasRenderingContext2D,
+  xBase: number,
+  cy: number,
+  height: number,
+  depth: number,
+  direction: 'west' | 'east'
+): void {
+  ctx.save();
+  const halfH = height / 2;
+  const dir = direction === 'west' ? -1 : 1;
+  const tipX = xBase + dir * depth;
+
+  // Steel mounting floor flanges
+  for (const fy of [cy - halfH, cy + halfH]) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
+    ctx.beginPath();
+    ctx.arc(xBase + 1.5, fy + 2, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(xBase, fy, 3.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.arc(xBase - 0.7, fy - 0.7, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cast shadow of stainless tubular U-hoop onto concrete nose
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.32)';
+  ctx.lineWidth = 4.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(xBase + 2.2, cy - halfH + 2.6);
+  ctx.quadraticCurveTo(tipX + 2.2, cy - halfH + 2.6, tipX + 2.2, cy + 2.6);
+  ctx.quadraticCurveTo(tipX + 2.2, cy + halfH + 2.6, xBase + 2.2, cy + halfH + 2.6);
+  ctx.stroke();
+
+  // Outer dark metallic contour
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 4.4;
+  ctx.beginPath();
+  ctx.moveTo(xBase, cy - halfH);
+  ctx.quadraticCurveTo(tipX, cy - halfH, tipX, cy);
+  ctx.quadraticCurveTo(tipX, cy + halfH, xBase, cy + halfH);
+  ctx.stroke();
+
+  // Brushed stainless steel core
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2.7;
+  ctx.stroke();
+
+  // Top-left specular chrome highlight
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(xBase - 0.4, cy - halfH - 0.4);
+  ctx.quadraticCurveTo(tipX - 0.4, cy - halfH - 0.4, tipX - 0.4, cy - 0.4);
+  ctx.quadraticCurveTo(tipX - 0.4, cy + halfH - 0.4, xBase - 0.4, cy + halfH - 0.4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawPumpIslandHorizBase(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  seed: number,
+  bumperColor: string | null
+): void {
+  const rad = h / 2 - 1;
+
+  // Multi-layer daylight shadow onto forecourt asphalt
+  drawMultiLayerShadow(ctx, x, y, w, h, rad, 5, 6, 1.05);
+
+  // Raised concrete curb outer body
+  const curbGrad = ctx.createLinearGradient(x, y, x + w * 0.35, y + h);
+  curbGrad.addColorStop(0, '#dde4ec');
+  curbGrad.addColorStop(0.5, '#bcc6d4');
+  curbGrad.addColorStop(1, '#8593a6');
+  ctx.fillStyle = curbGrad;
+  rrect(ctx, x, y, w, h, rad);
+  ctx.fill();
+
+  // Yellow-and-black (or amber-and-black) bumper guards on west & east curved noses
+  if (bumperColor) {
+    ctx.save();
+    rrect(ctx, x, y, w, h, rad);
+    ctx.clip();
+
+    const bandW = 28;
+    ctx.fillStyle = bumperColor;
+    ctx.fillRect(x, y, bandW, h);
+    ctx.fillRect(x + w - bandW, y, bandW, h);
+
+    // Angled black hazard chevrons along both curved noses
+    ctx.fillStyle = '#1e293b';
+    for (let sy = y - 20; sy < y + h + 20; sy += 13) {
+      ctx.beginPath();
+      ctx.moveTo(x, sy);
+      ctx.lineTo(x + bandW, sy - 9);
+      ctx.lineTo(x + bandW, sy - 3);
+      ctx.lineTo(x, sy + 6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(x + w - bandW, sy);
+      ctx.lineTo(x + w, sy - 9);
+      ctx.lineTo(x + w, sy - 3);
+      ctx.lineTo(x + w - bandW, sy + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Recessed inner brushed concrete island deck
+  const inX = x + 5;
+  const inY = y + 5;
+  const inW = w - 10;
+  const inH = h - 10;
+  const inR = rad - 4;
+
+  const deckGrad = ctx.createLinearGradient(inX, inY, inX + inW * 0.4, inY + inH);
+  deckGrad.addColorStop(0, '#d5dde6');
+  deckGrad.addColorStop(0.55, '#c2cbd7');
+  deckGrad.addColorStop(1, '#a9b5c5');
+  ctx.fillStyle = deckGrad;
+  rrect(ctx, inX, inY, inW, inH, inR);
+  ctx.fill();
+
+  ctx.save();
+  rrect(ctx, inX, inY, inW, inH, inR);
+  ctx.clip();
+  drawConcreteAggregate(ctx, inX, inY, inW, inH, seed, 240, [
+    'rgba(71, 85, 105, 0.14)',
+    'rgba(100, 116, 139, 0.16)',
+    'rgba(248, 250, 252, 0.22)',
+  ]);
+  ctx.restore();
+
+  // Crisp inner curb bevel & outer architectural border
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.lineWidth = 1.1;
+  rrect(ctx, inX, inY, inW, inH, inR);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.4;
+  rrect(ctx, x, y, w, h, rad);
+  ctx.stroke();
+}
+
+function drawPumpHorizActiveDay(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+  const islandX = 8;
+  const islandY = 7;
+  const islandW = 220;
+  const islandH = 48;
+  const cy = islandY + islandH / 2; // 31
+  const cx = Math.round(w / 2 - 2); // 118
+
+  // 1. Horizontal concrete island curb with yellow-and-black bumper noses at left & right ends
+  drawPumpIslandHorizBase(ctx, islandX, islandY, islandW, islandH, 5219, '#eab308');
+
+  // 2. Stainless steel protective crash hoops on left & right ends
+  drawCrashHoopHoriz(ctx, islandX + 34, cy, 24, 14, 'west');
+  drawCrashHoopHoriz(ctx, islandX + islandW - 34, cy, 24, 14, 'east');
+
+  // 3. Forecourt service accessories on left & right concrete aprons
+  ctx.save();
+  // Left apron: compact charcoal waste bin (top) + blue windshield squeegee bucket (bottom)
+  const binX = islandX + 39;
+  const binY = cy - 14.5;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  rrect(ctx, binX + 1.8, binY + 2.2, 13, 12, 2.5);
+  ctx.fill();
+  const binGrad = ctx.createLinearGradient(binX, binY, binX + 13, binY + 12);
+  binGrad.addColorStop(0, '#475569');
+  binGrad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = binGrad;
+  rrect(ctx, binX, binY, 13, 12, 2.5);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.fillStyle = '#090d16';
+  rrect(ctx, binX + 3, binY + 4, 7, 3.6, 1);
+  ctx.fill();
+
+  const sqX = islandX + 46;
+  const sqY = cy + 8.5;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+  ctx.beginPath();
+  ctx.arc(sqX + 1.8, sqY + 2.2, 5.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1d4ed8';
+  ctx.beginPath();
+  ctx.arc(sqX, sqY, 5.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#93c5fd';
+  ctx.beginPath();
+  ctx.arc(sqX, sqY, 3.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.9;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(sqX - 2.6, sqY + 1.8);
+  ctx.lineTo(sqX + 4.8, sqY - 3.8);
+  ctx.stroke();
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(sqX + 3, sqY - 2.4);
+  ctx.lineTo(sqX + 5.2, sqY - 4.1);
+  ctx.stroke();
+
+  // Right apron: paper towel service box (top) + red cylindrical fire extinguisher (bottom)
+  const boxX = islandX + islandW - 52;
+  const boxY = cy - 14;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+  rrect(ctx, boxX + 1.8, boxY + 2.2, 13, 11, 2.2);
+  ctx.fill();
+  ctx.fillStyle = '#cbd5e1';
+  rrect(ctx, boxX, boxY, 13, 11, 2.2);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(boxX + 2.5, boxY + 2.5, 8, 5.5);
+
+  const fcX = islandX + islandW - 45;
+  const fcY = cy + 8.5;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  ctx.beginPath();
+  ctx.arc(fcX + 1.8, fcY + 2, 4.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#b91c1c';
+  ctx.beginPath();
+  ctx.arc(fcX, fcY, 4.7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(fcX - 1.1, fcY - 1.1, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(fcX, fcY, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 4. Center horizontal brushed-aluminum dual-side fuel dispenser cabinet
+  const cabW = 104;
+  const cabH = 38;
+  const cabX = cx - cabW / 2; // 66
+  const cabY = cy - cabH / 2; // 12
+
+  drawMultiLayerShadow(ctx, cabX, cabY, cabW, cabH, 6, 4, 5, 1.15);
+
+  // Coiled black rubber hoses + 3 color-coded nozzle holsters on BOTH top (Side A) & bottom (Side B)
+  const nozzles: readonly { xOff: number; color: string; dark: string }[] = [
+    { xOff: 29, color: '#16a34a', dark: '#14532d' }, // Benzin (Green)
+    { xOff: 52, color: '#d97706', dark: '#78350f' }, // Dizel (Amber)
+    { xOff: 75, color: '#0284c7', dark: '#0c4a6e' }, // LPG (Blue)
+  ];
+
+  for (const side of [-1, 1] as const) {
+    const edgeY = side === -1 ? cabY : cabY + cabH;
+    for (const n of nozzles) {
+      const nx = cabX + n.xOff;
+      ctx.save();
+      // Coiled hose cast shadow
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(nx - 7.5, edgeY + side * 1.6);
+      ctx.bezierCurveTo(
+        nx - 6,
+        edgeY + side * 9.5,
+        nx + 6.5,
+        edgeY + side * 10,
+        nx + 7,
+        edgeY + side * 2
+      );
+      ctx.stroke();
+
+      // Matte black rubber fuel hose
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(nx - 8, edgeY + side * 1.2);
+      ctx.bezierCurveTo(
+        nx - 6.5,
+        edgeY + side * 8.6,
+        nx + 6,
+        edgeY + side * 9,
+        nx + 6.5,
+        edgeY + side * 1.6
+      );
+      ctx.stroke();
+
+      // Subtle rubber catchlight
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(nx - 7.5, edgeY + side * 1.4);
+      ctx.bezierCurveTo(
+        nx - 6,
+        edgeY + side * 7.8,
+        nx + 5.5,
+        edgeY + side * 8.2,
+        nx + 6,
+        edgeY + side * 1.8
+      );
+      ctx.stroke();
+
+      // Color-coded nozzle holster boot & grip handle
+      const hy = side === -1 ? edgeY - 5.2 : edgeY - 0.8;
+      ctx.fillStyle = '#334155';
+      rrect(ctx, nx - 5.5, hy, 11, 6, 1.8);
+      ctx.fill();
+
+      const gripGrad = ctx.createLinearGradient(nx - 4.5, hy, nx + 4.5, hy + 5.5);
+      gripGrad.addColorStop(0, n.color);
+      gripGrad.addColorStop(1, n.dark);
+      ctx.fillStyle = gripGrad;
+      rrect(ctx, nx - 4.4, hy + 0.8, 8.8, 4.4, 1.4);
+      ctx.fill();
+
+      // Metallic nozzle spout tip
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(nx - 6.2, hy + 2, 2, 2);
+      ctx.restore();
+    }
+  }
+
+  // Brushed aluminum/stainless steel dispenser main housing
+  const cabGrad = ctx.createLinearGradient(cabX, cabY, cabX + cabW * 0.4, cabY + cabH);
+  cabGrad.addColorStop(0, '#eef2f6');
+  cabGrad.addColorStop(0.45, '#cbd5e1');
+  cabGrad.addColorStop(1, '#7c8ba1');
+  ctx.fillStyle = cabGrad;
+  rrect(ctx, cabX, cabY, cabW, cabH, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Horizontal recessed metallic panel seam channels
+  ctx.fillStyle = 'rgba(51, 65, 85, 0.24)';
+  ctx.fillRect(cabX + 5, cabY + 3, cabW - 10, 1.2);
+  ctx.fillRect(cabX + 5, cabY + cabH - 4.2, cabW - 10, 1.2);
+
+  // Signature crimson architectural header stripes + white pinstripe on left & right crowns
+  const drawCrimsonEndCap = (hx: number, hw: number, isLeft: boolean) => {
+    const hGrad = ctx.createLinearGradient(hx, cabY, hx + hw, cabY);
+    hGrad.addColorStop(0, '#ef4444');
+    hGrad.addColorStop(0.48, '#dc2626');
+    hGrad.addColorStop(1, '#991b1b');
+    ctx.fillStyle = hGrad;
+    rrect(ctx, hx, cabY + 2, hw, cabH - 4, 4);
+    ctx.fill();
+
+    // Crisp white architectural pinstripe
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+    const pinX = isLeft ? hx + hw - 3.2 : hx + 1.6;
+    ctx.fillRect(pinX, cabY + 5, 1.6, cabH - 10);
+
+    // Subtle sunlit top bevel
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fillRect(hx + 2, cabY + 3.2, hw - 4, 1.2);
+  };
+
+  drawCrimsonEndCap(cabX + 2, 16, true);
+  drawCrimsonEndCap(cabX + cabW - 18, 16, false);
+
+  // Center brushed-aluminum & charcoal meter bridge housing top-facing AND bottom-facing LCDs
+  const midX = cabX + 20;
+  const midW = cabW - 40; // 64
+  const midY = cabY + 4.5;
+  const midH = cabH - 9; // 29
+
+  const innerGrad = ctx.createLinearGradient(midX, midY, midX, midY + midH);
+  innerGrad.addColorStop(0, '#334155');
+  innerGrad.addColorStop(0.5, '#1e293b');
+  innerGrad.addColorStop(1, '#0f172a');
+  ctx.fillStyle = innerGrad;
+  rrect(ctx, midX, midY, midW, midH, 3.5);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 0.95;
+  ctx.stroke();
+
+  const drawHorizLcd = (wy: number, wh: number) => {
+    const wx = midX + 3;
+    const ww = midW - 6; // 58
+    ctx.fillStyle = '#070c16';
+    rrect(ctx, wx, wy, ww, wh, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 0.75;
+    ctx.stroke();
+
+    // Grade color indicator dots along left of bezel
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(wx + 2.2, wy + 2, 2.2, 2);
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(wx + 2.2, wy + 4.7, 2.2, 2);
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(wx + 2.2, wy + 7.4, 2.2, 2);
+
+    // Crisp warm-white digital price & liter readout
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 6.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = '#fef3c7';
+    ctx.textAlign = 'left';
+    ctx.fillText('842.5', wx + 7, wy + wh / 2 + 0.4);
+
+    ctx.font = '700 5.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'right';
+    ctx.fillText('18.4L', wx + ww - 2.5, wy + wh / 2 + 0.4);
+
+    drawGlassReflection(ctx, wx, wy, ww, wh, 0.15);
+  };
+
+  // Top-facing LCD (Side A) & Bottom-facing LCD (Side B)
+  drawHorizLcd(midY + 2, 11);
+  drawHorizLcd(midY + midH - 13, 11);
+
+  // Center brushed steel divider ridge separating Side A & Side B displays
+  const divY = midY + midH / 2;
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(midX + 2, divY - 1.3, midW - 4, 2.6);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(midX + 4, divY - 0.8, midW - 8, 0.9);
+}
+
+function drawPumpHorizActiveNight(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+  const cx = Math.round(w / 2 - 2); // 118
+  const cy = 31;
+  const cabW = 104;
+  const cabH = 38;
+  const cabX = cx - cabW / 2; // 66
+  const cabY = cy - cabH / 2; // 12
+
+  // 1. Soft warm island edge halo (BlendModes.ADD, zero neon)
+  drawRadialLightPool(
+    ctx,
+    cx,
+    cy,
+    102,
+    29,
+    'rgba(254, 240, 200, 0.28)',
+    'rgba(253, 224, 150, 0.08)'
+  );
+
+  // 2. Warm white dispenser rim downlights along left & right crimson headers
+  for (const rimX of [cabX + 18, cabX + cabW - 18]) {
+    drawRadialLightPool(
+      ctx,
+      rimX,
+      cy,
+      11,
+      20,
+      'rgba(255, 249, 232, 0.44)',
+      'rgba(254, 235, 185, 0.12)'
+    );
+    ctx.fillStyle = 'rgba(255, 251, 238, 0.7)';
+    rrect(ctx, rimX - 1.1, cabY + 5, 2.2, cabH - 10, 1);
+    ctx.fill();
+  }
+
+  // 3. Backlit top & bottom LCD screen glow
+  const midX = cabX + 20;
+  const midW = cabW - 40;
+  const midY = cabY + 4.5;
+  const midH = cabH - 9;
+  const wx = midX + 3;
+  const ww = midW - 6;
+
+  for (const wy of [midY + 2, midY + midH - 13]) {
+    drawRadialLightPool(
+      ctx,
+      wx + ww / 2,
+      wy + 5.5,
+      32,
+      12,
+      'rgba(254, 243, 199, 0.56)',
+      'rgba(253, 224, 130, 0.14)'
+    );
+    ctx.fillStyle = 'rgba(254, 249, 220, 0.42)';
+    rrect(ctx, wx + 1, wy + 1, ww - 2, 9, 1.5);
+    ctx.fill();
+  }
+}
+
+function drawSteelBarricadeVert(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  h = 30
+): void {
+  ctx.save();
+  const y = cy - h / 2;
+  const w = 9;
+
+  // Cast shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
+  rrect(ctx, cx - w / 2 + 2.5, y + 2.8, w, h, 2);
+  ctx.fill();
+
+  // Galvanized steel side leg stanchions protruding slightly W/E
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(cx - 7, y + 4.5, 14, 3);
+  ctx.fillRect(cx - 7, y + h - 7.5, 14, 3);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(cx - 6.5, y + 5, 13, 1.2);
+  ctx.fillRect(cx - 6.5, y + h - 7, 13, 1.2);
+
+  // Reflective red & white caution plank
+  ctx.save();
+  rrect(ctx, cx - w / 2, y, w, h, 2);
+  ctx.clip();
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(cx - w / 2, y, w, h);
+  ctx.fillStyle = '#dc2626';
+  for (let sy = y - 8; sy < y + h + 8; sy += 10) {
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2, sy);
+    ctx.lineTo(cx + w / 2, sy - 5);
+    ctx.lineTo(cx + w / 2, sy);
+    ctx.lineTo(cx - w / 2, sy + 5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1;
+  rrect(ctx, cx - w / 2, y, w, h, 2);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.fillRect(cx - w / 2 + 0.8, y + 2, 1.3, h - 4);
+  ctx.restore();
+}
+
+function drawPumpHorizLockedDay(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+  const islandX = 8;
+  const islandY = 7;
+  const islandW = 220;
+  const islandH = 48;
+  const rad = islandH / 2 - 1;
+  const cy = islandY + islandH / 2; // 31
+  const cx = Math.round(w / 2 - 2); // 118
+
+  // 1. Clean horizontal concrete slab
+  drawPumpIslandHorizBase(ctx, islandX, islandY, islandW, islandH, 6891, null);
+
+  // 2. Yellow-and-black hazard perimeter stripes inside curb
+  ctx.save();
+  rrect(ctx, islandX + 7.5, islandY + 7.5, islandW - 15, islandH - 15, rad - 6.5);
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = 3.6;
+  ctx.stroke();
+
+  ctx.setLineDash([7, 7]);
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 3.6;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // 3. Center matte PERON KİLİTLİ stencil box & capped utility stub plate
+  ctx.save();
+  const boxW = 92;
+  const boxH = 26;
+  const boxX = cx - boxW / 2;
+  const boxY = cy - boxH / 2;
+
+  ctx.fillStyle = '#94a3b8';
+  rrect(ctx, boxX, boxY, boxW, boxH, 3.5);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([5, 3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.08)';
+  rrect(ctx, boxX + 2.5, boxY + 2.5, boxW - 5, boxH - 5, 2.5);
+  ctx.fill();
+
+  for (const [bx, by] of [
+    [boxX + 6, boxY + 5.5],
+    [boxX + boxW - 6, boxY + 5.5],
+    [boxX + 6, boxY + boxH - 5.5],
+    [boxX + boxW - 6, boxY + boxH - 5.5],
+  ]) {
+    drawHexBolt(ctx, bx, by, 1.45);
+  }
+
+  ctx.font = '800 8.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+  ctx.fillText('PERON KİLİTLİ', cx, cy + 0.5);
+  ctx.restore();
+
+  // 4. Steel construction barricades framing left & right of stencil bay
+  drawSteelBarricadeVert(ctx, cx - 58, cy, 28);
+  drawSteelBarricadeVert(ctx, cx + 58, cy, 28);
+
+  // 5. High-visibility safety cones guarding left & right curved island tips
+  drawTrafficCone(ctx, islandX + 26, cy);
+  drawTrafficCone(ctx, islandX + islandW - 26, cy);
+}
+
+// ============================================================================
+// (f) DEDICATED TIR / TRUCK FAST-DIESEL FUELING BAY (280 x 72)
+// ============================================================================
+function drawStainlessBollard(ctx: CanvasRenderingContext2D, cx: number, cy: number, r = 4.6): void {
+  ctx.save();
+  // Square steel floor baseplate + shadow
+  const bp = r * 1.35;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  rrect(ctx, cx - bp + 2, cy - bp + 2.4, bp * 2, bp * 2, 2);
+  ctx.fill();
+  ctx.fillStyle = '#475569';
+  rrect(ctx, cx - bp, cy - bp, bp * 2, bp * 2, 1.8);
+  ctx.fill();
+
+  // Cylindrical post shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 2.4, cy + 2.8, r * 1.05, r * 0.88, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer dark rim
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 0.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Brushed stainless steel dome cap
+  const grad = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.35, 0.6, cx, cy, r);
+  grad.addColorStop(0, '#f8fafc');
+  grad.addColorStop(0.55, '#cbd5e1');
+  grad.addColorStop(1, '#475569');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // High-visibility amber industrial safety collar ring
+  ctx.strokeStyle = '#d97706';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Specular glint
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.28, cy - r * 0.28, r * 0.24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTirBayDay(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  const islandX = 8;
+  const islandY = 7;
+  const islandW = 260;
+  const islandH = 52;
+  const cy = islandY + islandH / 2; // 33
+
+  // 1. Extra-long reinforced concrete island with amber-and-black industrial hazard bumpers
+  drawPumpIslandHorizBase(ctx, islandX, islandY, islandW, islandH, 9143, '#d97706');
+
+  // Saw-cut reinforced concrete expansion joints across the long TIR slab
+  ctx.save();
+  for (const jx of [islandX + 42, islandX + 166, islandX + islandW - 42]) {
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.32)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(jx, islandY + 6);
+    ctx.lineTo(jx, islandY + islandH - 6);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(jx + 1.2, islandY + 6);
+    ctx.lineTo(jx + 1.2, islandY + islandH - 6);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 2. Four stainless steel safety bollards guarding the commercial island ends
+  drawStainlessBollard(ctx, islandX + 26, cy - 11, 4.6);
+  drawStainlessBollard(ctx, islandX + 26, cy + 11, 4.6);
+  drawStainlessBollard(ctx, islandX + islandW - 26, cy - 11, 4.6);
+  drawStainlessBollard(ctx, islandX + islandW - 26, cy + 11, 4.6);
+
+  // 3. Heavy dual-hose high-flow yellow/amber diesel dispenser unit
+  const cabX = 52;
+  const cabW = 108;
+  const cabH = 40;
+  const cabY = cy - cabH / 2; // 13
+
+  drawMultiLayerShadow(ctx, cabX, cabY, cabW, cabH, 5.5, 4.5, 5.5, 1.2);
+
+  // Heavy-duty dual high-flow diesel hoses on BOTH top and bottom sides
+  const hoseOffsets = [32, 76];
+  for (const side of [-1, 1] as const) {
+    const edgeY = side === -1 ? cabY : cabY + cabH;
+    for (const xOff of hoseOffsets) {
+      const nx = cabX + xOff;
+      ctx.save();
+      // Wide-bore hose shadow
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(nx - 10, edgeY + side * 1.5);
+      ctx.bezierCurveTo(
+        nx - 8,
+        edgeY + side * 10,
+        nx + 8,
+        edgeY + side * 10.5,
+        nx + 9,
+        edgeY + side * 1.8
+      );
+      ctx.stroke();
+
+      // Thick industrial black high-flow hose
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.moveTo(nx - 10.5, edgeY + side * 1.2);
+      ctx.bezierCurveTo(
+        nx - 8.5,
+        edgeY + side * 9,
+        nx + 7.5,
+        edgeY + side * 9.5,
+        nx + 8.5,
+        edgeY + side * 1.5
+      );
+      ctx.stroke();
+
+      // Hose highlight
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(nx - 10, edgeY + side * 1.4);
+      ctx.bezierCurveTo(
+        nx - 8,
+        edgeY + side * 8.2,
+        nx + 7,
+        edgeY + side * 8.6,
+        nx + 8,
+        edgeY + side * 1.7
+      );
+      ctx.stroke();
+
+      // High-flow amber nozzle holster
+      const hy = side === -1 ? edgeY - 5.5 : edgeY - 1;
+      ctx.fillStyle = '#334155';
+      rrect(ctx, nx - 6.5, hy, 13, 6.5, 1.8);
+      ctx.fill();
+      const gGrad = ctx.createLinearGradient(nx - 5, hy, nx + 5, hy + 6);
+      gGrad.addColorStop(0, '#f59e0b');
+      gGrad.addColorStop(1, '#b45309');
+      ctx.fillStyle = gGrad;
+      rrect(ctx, nx - 5.2, hy + 0.9, 10.4, 4.7, 1.4);
+      ctx.fill();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(nx - 7.5, hy + 2.2, 2.5, 2.1);
+      ctx.restore();
+    }
+  }
+
+  // Heavy industrial brushed-steel & amber diesel dispenser body
+  const cabGrad = ctx.createLinearGradient(cabX, cabY, cabX + cabW * 0.35, cabY + cabH);
+  cabGrad.addColorStop(0, '#e2e8f0');
+  cabGrad.addColorStop(0.5, '#94a3b8');
+  cabGrad.addColorStop(1, '#475569');
+  ctx.fillStyle = cabGrad;
+  rrect(ctx, cabX, cabY, cabW, cabH, 5.5);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Industrial high-flow amber end crowns (#d97706) with dark charcoal trim
+  const drawAmberCrown = (hx: number, hw: number, isLeft: boolean) => {
+    const aGrad = ctx.createLinearGradient(hx, cabY, hx + hw, cabY);
+    aGrad.addColorStop(0, '#f59e0b');
+    aGrad.addColorStop(0.5, '#d97706');
+    aGrad.addColorStop(1, '#92400e');
+    ctx.fillStyle = aGrad;
+    rrect(ctx, hx, cabY + 2, hw, cabH - 4, 3.5);
+    ctx.fill();
+
+    // High-contrast dark charcoal industrial accent stripe
+    ctx.fillStyle = '#1e293b';
+    const stripeX = isLeft ? hx + hw - 3 : hx + 1.5;
+    ctx.fillRect(stripeX, cabY + 4.5, 1.6, cabH - 9);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.fillRect(hx + 2, cabY + 3, hw - 4, 1.2);
+  };
+
+  drawAmberCrown(cabX + 2, 13, true);
+  drawAmberCrown(cabX + cabW - 15, 13, false);
+
+  // Center recessed industrial meter & signage console
+  const conX = cabX + 17;
+  const conW = cabW - 34; // 74
+  const conY = cabY + 3;
+  const conH = cabH - 6; // 34
+
+  ctx.fillStyle = '#1e293b';
+  rrect(ctx, conX, conY, conW, conH, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // Top & bottom high-flow digital diesel LCD meters
+  const drawTirLcd = (wy: number, wh: number) => {
+    const wx = conX + 3;
+    const ww = conW - 6; // 68
+    ctx.fillStyle = '#070c16';
+    rrect(ctx, wx, wy, ww, wh, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(wx + 2, wy + 2, 2.4, wh - 4);
+
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 6px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = '#fde68a';
+    ctx.textAlign = 'left';
+    ctx.fillText('1840', wx + 6.5, wy + wh / 2 + 0.3);
+
+    ctx.font = '700 5.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'right';
+    ctx.fillText('42.5L', wx + ww - 2.5, wy + wh / 2 + 0.3);
+
+    drawGlassReflection(ctx, wx, wy, ww, wh, 0.14);
+  };
+
+  drawTirLcd(conY + 2, 9.5);
+  drawTirLcd(conY + conH - 11.5, 9.5);
+
+  // Crisp "TIR HIZLI DİZEL" signage plate mounted across center console bridge
+  const plateX = conX + 2;
+  const plateY = conY + 12.5;
+  const plateW = conW - 4; // 70
+  const plateH = 9;
+  ctx.fillStyle = '#0f172a';
+  rrect(ctx, plateX, plateY, plateW, plateH, 1.6);
+  ctx.fill();
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 0.95;
+  ctx.stroke();
+
+  ctx.font = '800 6.2px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fef3c7';
+  ctx.fillText('TIR HIZLI DİZEL', plateX + plateW / 2, plateY + plateH / 2 + 0.4);
+
+  // 4. AdBlue blue micro-dispenser side cabinet
+  const abX = 172;
+  const abW = 42;
+  const abH = 34;
+  const abY = cy - abH / 2; // 16
+
+  drawMultiLayerShadow(ctx, abX, abY, abW, abH, 4.5, 3.5, 4.5, 1.1);
+
+  // Compact AdBlue hoses & blue nozzles on top & bottom edges
+  for (const side of [-1, 1] as const) {
+    const edgeY = side === -1 ? abY : abY + abH;
+    const nx = abX + abW / 2;
+    ctx.save();
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(nx - 6, edgeY + side * 1);
+    ctx.bezierCurveTo(
+      nx - 4.5,
+      edgeY + side * 6.5,
+      nx + 4.5,
+      edgeY + side * 6.5,
+      nx + 5.5,
+      edgeY + side * 1.2
+    );
+    ctx.stroke();
+
+    const hy = side === -1 ? edgeY - 4.5 : edgeY - 0.5;
+    ctx.fillStyle = '#0c4a6e';
+    rrect(ctx, nx - 4.5, hy, 9, 5, 1.5);
+    ctx.fill();
+    ctx.fillStyle = '#0284c7';
+    rrect(ctx, nx - 3.6, hy + 0.7, 7.2, 3.6, 1.2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // AdBlue blue & brushed aluminum cabinet body
+  const abGrad = ctx.createLinearGradient(abX, abY, abX, abY + abH);
+  abGrad.addColorStop(0, '#0ea5e9');
+  abGrad.addColorStop(0.5, '#0284c7');
+  abGrad.addColorStop(1, '#0369a1');
+  ctx.fillStyle = abGrad;
+  rrect(ctx, abX, abY, abW, abH, 4.5);
+  ctx.fill();
+  ctx.strokeStyle = '#0c4a6e';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Crisp white top trim & AdBlue badge plate
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+  rrect(ctx, abX + 4, abY + 4, abW - 8, 9.5, 2);
+  ctx.fill();
+  ctx.font = '800 6.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#0369a1';
+  ctx.fillText('AdBlue', abX + abW / 2, abY + 9);
+
+  // Compact dark-glass AdBlue digital liter meter
+  ctx.fillStyle = '#070c16';
+  rrect(ctx, abX + 5, abY + 16.5, abW - 10, 12, 2);
+  ctx.fill();
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  ctx.font = '700 6px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fillText('12.0L', abX + abW / 2, abY + 22.8);
+
+  // 5. Commercial heavy-duty fire extinguisher & spill kit box on right apron
+  ctx.save();
+  const kitX = 220;
+  const kitY = cy - 13;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+  rrect(ctx, kitX + 1.8, kitY + 2, 12, 11, 2);
+  ctx.fill();
+  ctx.fillStyle = '#eab308';
+  rrect(ctx, kitX, kitY, 12, 11, 2);
+  ctx.fill();
+  ctx.strokeStyle = '#854d0e';
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(kitX + 2.5, kitY + 4.5, 7, 2);
+
+  const extX = 226;
+  const extY = cy + 9;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  ctx.beginPath();
+  ctx.arc(extX + 1.8, extY + 2, 5.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#b91c1c';
+  ctx.beginPath();
+  ctx.arc(extX, extY, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(extX - 1.1, extY - 1.1, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(extX, extY, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTirBayNight(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  const cy = 33;
+
+  // 1. Warm amber-white industrial worklight pools across the TIR bay island
+  drawRadialLightPool(
+    ctx,
+    106,
+    cy,
+    88,
+    30,
+    'rgba(254, 236, 186, 0.34)',
+    'rgba(245, 158, 11, 0.09)'
+  );
+  drawRadialLightPool(
+    ctx,
+    193,
+    cy,
+    46,
+    24,
+    'rgba(240, 249, 255, 0.28)',
+    'rgba(254, 240, 200, 0.07)'
+  );
+
+  // 2. Backlit high-flow diesel top & bottom LCD meters
+  const conX = 69;
+  const conW = 74;
+  const conY = 16;
+  const conH = 34;
+  for (const wy of [conY + 2, conY + conH - 11.5]) {
+    drawRadialLightPool(
+      ctx,
+      conX + conW / 2,
+      wy + 4.75,
+      36,
+      11,
+      'rgba(254, 243, 199, 0.54)',
+      'rgba(245, 158, 11, 0.14)'
+    );
+    ctx.fillStyle = 'rgba(254, 245, 208, 0.42)';
+    rrect(ctx, conX + 4, wy + 1, conW - 8, 7.5, 1.4);
+    ctx.fill();
+  }
+
+  // Soft backlit glow on the "TIR HIZLI DİZEL" center signage plate
+  ctx.fillStyle = 'rgba(254, 240, 199, 0.28)';
+  rrect(ctx, conX + 3, conY + 13, conW - 6, 8, 1.4);
+  ctx.fill();
+
+  // 3. Industrial worklight rim strips along amber dispenser crowns
+  for (const rx of [67, 145]) {
+    ctx.fillStyle = 'rgba(255, 248, 224, 0.68)';
+    rrect(ctx, rx - 1, 18, 2, 30, 1);
+    ctx.fill();
+  }
+
+  // 4. Practical backlit AdBlue micro-meter glow
+  drawRadialLightPool(
+    ctx,
+    193,
+    38.5,
+    22,
+    12,
+    'rgba(224, 242, 254, 0.48)',
+    'rgba(186, 230, 253, 0.12)'
+  );
+  ctx.fillStyle = 'rgba(224, 242, 254, 0.36)';
+  rrect(ctx, 178, 33.5, 30, 10, 1.6);
+  ctx.fill();
+}
+
 export function generateStationPropsTextures(scene: Phaser.Scene): void {
   // (a) Underground Fuel Tank Containment Pad + practical safety-lamp night overlay
   makeTex(scene, 'prop_tank_pad', TANK_PAD_TEX_W, TANK_PAD_TEX_H, drawTankPadDay);
@@ -1891,4 +2962,31 @@ export function generateStationPropsTextures(scene: Phaser.Scene): void {
     CANOPY_SIGN_TEX_H,
     drawCanopyPlaqueNight
   );
+
+  // (e) Horizontal Dual-Side Fuel Dispenser Island (Active, Night Glow, Locked Bay)
+  makeTex(
+    scene,
+    'prop_pump_horiz_active',
+    PUMP_HORIZ_TEX_W,
+    PUMP_HORIZ_TEX_H,
+    drawPumpHorizActiveDay
+  );
+  makeTex(
+    scene,
+    'prop_pump_horiz_active_night',
+    PUMP_HORIZ_TEX_W,
+    PUMP_HORIZ_TEX_H,
+    drawPumpHorizActiveNight
+  );
+  makeTex(
+    scene,
+    'prop_pump_horiz_locked',
+    PUMP_HORIZ_TEX_W,
+    PUMP_HORIZ_TEX_H,
+    drawPumpHorizLockedDay
+  );
+
+  // (f) Dedicated TIR / Truck Fast-Diesel Fueling Bay (Day + Industrial Worklight Night)
+  makeTex(scene, 'prop_tir_bay', TIR_BAY_TEX_W, TIR_BAY_TEX_H, drawTirBayDay);
+  makeTex(scene, 'prop_tir_bay_night', TIR_BAY_TEX_W, TIR_BAY_TEX_H, drawTirBayNight);
 }
