@@ -27,6 +27,7 @@ import {
   buyInvestmentUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
+  canBuyInvestment,
   canExpandStation,
   claimAchievement,
   claimActiveMission,
@@ -44,9 +45,12 @@ import {
   getStaffEfficiencyMultiplier,
   getStaffTrainingCost,
   getTankerRefillQuote,
+  getTotalActiveFuelingLanes,
   getUnclaimedAchievementCount,
   getUpgradeCost,
   getUrgentTankTarget,
+  isDualSideFuelingUnlocked,
+  isHeavyTruckBayUnlocked,
   launchCampaign,
   resolveDecision,
   setAdBudgetLevel,
@@ -999,7 +1003,17 @@ export class UIManager {
           this.bus.emit('upgrade:bought', { category: 'investment', id, level: res.level });
           const invDef = INVESTMENT_UPGRADES.find((u) => u.id === id);
           const invName = invDef ? invDef.name : 'Büyük Yatırım';
-          if (id === 'prestigeCanopy') {
+          if (id === 'dualSideFueling') {
+            this.showToast(
+              'Çift Taraflı Pompa Sistemi açıldı! Tüm aktif pompalarda 2. şerit hizmete girdi.',
+              'gold'
+            );
+          } else if (id === 'heavyTruckBay') {
+            this.showToast(
+              'TIR & Ağır Vasıta Hızlı Dizel Peronu açıldı! Dev tırlar yüksek ciroyla geliyor.',
+              'gold'
+            );
+          } else if (id === 'prestigeCanopy') {
             this.showToast(`Altın Kanopi yükseldi! ${invName} Sv.${res.level}`, 'gold');
           } else {
             this.showToast(`Yatırım tamamlandı: ${invName} Sv.${res.level}`, 'success');
@@ -1898,10 +1912,13 @@ export class UIManager {
         return s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
       const invAfford = INVESTMENT_UPGRADES.map((u) => {
-        const lvl = s.investments[u.id];
-        return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+        const lvl = s.investments[u.id] ?? 0;
+        if (lvl >= u.maxLevel) return 'M';
+        const check = canBuyInvestment(s, u.id);
+        if (check.requiredTier !== undefined) return `T${check.requiredTier}`;
+        return check.ok ? '1' : '0';
       }).join('');
-      const invLevels = INVESTMENT_UPGRADES.map((u) => s.investments[u.id]).join(',');
+      const invLevels = INVESTMENT_UPGRADES.map((u) => s.investments[u.id] ?? 0).join(',');
       const maxFuel = Math.max(1, getMaxFuelCapacity(s));
       const fuelsSig = FUEL_TYPE_LIST.map((ft) => {
         const stock = s.fuels[ft];
@@ -2335,6 +2352,7 @@ export class UIManager {
 
           <div class="expansion-stats-row">
             <span>Pompa: <strong>${curExp.maxPumps}</strong></span>
+            <span>Aktif Şerit: <strong>${getTotalActiveFuelingLanes(this.state)}</strong></span>
             <span>Trafik: <strong>+${curTrafficBonusPct}%</strong></span>
             <span>Gelir: <strong>+${curProfitBonusPct}%</strong></span>
             <span>EV: <strong>${curExp.evSlotCount}</strong></span>
@@ -2385,6 +2403,8 @@ export class UIManager {
     `;
 
     const maxPumpsAllowed = getMaxPumpsAllowed(this.state);
+    const dualSideUnlocked = isDualSideFuelingUnlocked(this.state);
+    const heavyTruckUnlocked = isHeavyTruckBayUnlocked(this.state);
     const stationCardsHtml = STATION_UPGRADES.map((def) => {
       const lvl = this.state.upgrades[def.id];
       const effectiveMax = def.id === 'pumps' ? Math.min(def.maxLevel, maxPumpsAllowed) : def.maxLevel;
@@ -2393,6 +2413,10 @@ export class UIManager {
       const requiredTier = lvl === 4 ? 2 : 3;
       const cost = getUpgradeCost(def, lvl);
       const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
+      const effectLabel =
+        def.id === 'pumps'
+          ? `${lvl} / ${def.maxLevel} Pompa Adası${dualSideUnlocked ? ` (${lvl * 2} Dolum Şeridi)` : ''}`
+          : def.effectText(lvl);
       return `
         <article class="upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="station-${def.id}">
           <div class="card-icon">${iconSvg(def.icon, 20)}</div>
@@ -2402,7 +2426,7 @@ export class UIManager {
               <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
             </div>
             <p class="card-desc">${def.description}</p>
-            <div class="card-effect">${def.effectText(lvl)}</div>
+            <div class="card-effect">${effectLabel}</div>
             ${
               cappedByExpansion
                 ? `<div class="pump-lock-hint">${iconSvg('expand', 11)} <span>${lvl + 1}. pompa için Saha Sv.${requiredTier} gerekli</span></div>`
@@ -2429,12 +2453,17 @@ export class UIManager {
     }).join('');
 
     const investmentCardsHtml = INVESTMENT_UPGRADES.map((def) => {
-      const lvl = this.state.investments[def.id];
+      const lvl = this.state.investments[def.id] ?? 0;
       const maxed = lvl >= def.maxLevel;
-      const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && this.state.cash >= cost;
+      const invCheck = canBuyInvestment(this.state, def.id);
+      const tierLocked = !maxed && invCheck.requiredTier !== undefined;
+      const cost = invCheck.cost;
+      const canBuy = !maxed && invCheck.ok;
+      const isFeatured =
+        (def.id === 'dualSideFueling' && !dualSideUnlocked) ||
+        (def.id === 'heavyTruckBay' && !heavyTruckUnlocked);
       return `
-        <article class="upgrade-card investment-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="investment-${def.id}">
+        <article class="upgrade-card investment-card ${lvl > 0 ? 'is-built' : ''} ${tierLocked ? 'is-expansion-capped' : ''} ${isFeatured ? 'is-featured-investment' : ''}" data-card-id="investment-${def.id}">
           <div class="card-icon card-icon-investment">${iconSvg(def.icon, 20)}</div>
           <div class="card-info">
             <div class="card-head">
@@ -2443,6 +2472,11 @@ export class UIManager {
             </div>
             <p class="card-desc">${def.description}</p>
             <div class="card-effect">${def.effectText(lvl)}</div>
+            ${
+              tierLocked
+                ? `<div class="pump-lock-hint">${iconSvg('expand', 12)} <span>Saha Sv.${invCheck.requiredTier} gerekli</span></div>`
+                : ''
+            }
           </div>
           <button
             type="button"
@@ -2451,7 +2485,13 @@ export class UIManager {
             data-id="${def.id}"
             ${!canBuy ? 'disabled' : ''}
           >
-            ${maxed ? `${iconSvg('check', 15)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+            ${
+              maxed
+                ? `${iconSvg('check', 15)} <span>MAKS</span>`
+                : tierLocked
+                  ? `<span>Saha Sv.${invCheck.requiredTier}</span>`
+                  : `<span>${formatTL(cost)}</span>`
+            }
           </button>
         </article>
       `;
@@ -3193,7 +3233,7 @@ export class UIManager {
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Kayıt Yedekleme</h3>
-            <p>İlerlemeni POT5: (POT4: / POT3: / POT2: uyumlu) kayıt koduyla kopyala veya başka cihazdan yükle</p>
+            <p>İlerlemeni POT6 (POT5/POT4/POT3/POT2 uyumlu) kayıt koduyla kopyala veya başka cihazdan yükle</p>
           </div>
           <div class="backup-actions">
             <button type="button" class="btn btn-secondary" data-action="export-save-code">

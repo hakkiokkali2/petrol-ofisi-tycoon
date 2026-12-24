@@ -4261,6 +4261,18 @@ body.reduce-motion .share-split-you {
   border-color: var(--amber-border);
 }
 
+.upgrade-card.is-featured-investment {
+  border-color: var(--amber-border);
+  border-left: 3px solid var(--amber);
+  background: linear-gradient(90deg, var(--amber-soft) 0%, var(--bg-surface) 28%);
+}
+
+.upgrade-card.is-featured-investment .card-icon-investment {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
 @media (max-width: 480px) {
   .camera-reset-btn span {
     display: none;

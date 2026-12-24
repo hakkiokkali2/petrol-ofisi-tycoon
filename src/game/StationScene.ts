@@ -3,10 +3,12 @@ import { FACILITY_TEX_H, FACILITY_TEX_W, generateFacilityTextures } from '../ass
 import {
   CANOPY_SIGN_TEX_H,
   CANOPY_SIGN_TEX_W,
-  PUMP_TEX_H,
-  PUMP_TEX_W,
+  PUMP_HORIZ_TEX_H,
+  PUMP_HORIZ_TEX_W,
   TANK_PAD_TEX_H,
   TANK_PAD_TEX_W,
+  TIR_BAY_TEX_H,
+  TIR_BAY_TEX_W,
   TOTEM_TEX_H,
   TOTEM_TEX_W,
   generateStationPropsTextures,
@@ -25,6 +27,7 @@ import {
   getFacilityServiceSpeedMultiplier,
   getFuelRetailPrice,
   getFuelRevenueForVehicle,
+  getHeavyTruckRevenue,
   getMaxFuelCapacity,
   getPedestrianShopPayout,
   getRepairBonus,
@@ -36,7 +39,10 @@ import {
   getTapFillBoost,
   getTapTipAmount,
   getTireServicePayout,
+  getTotalActiveFuelingLanes,
   handleSpecialCustomerServed,
+  isDualSideFuelingUnlocked,
+  isHeavyTruckBayUnlocked,
   isPriorityVehicle,
   isSpecialCustomer,
   pickFuelVehicleAndType,
@@ -49,6 +55,8 @@ import { formatTL } from '../core/format';
 import type { FacilityId, FuelType, RuntimeGameState, VehicleKind } from '../core/types';
 import { BIOMES, getBiomeByIndex, type BiomePalette } from './biomes';
 import {
+  buildSmoothPath,
+  getBayEntryFromQueuePathForLayout,
   getBayEntryPathForLayout,
   getBayExitPathForLayout,
   getCarWashEntryPathForLayout,
@@ -58,16 +66,21 @@ import {
   getStationLayout,
   getTankerEntryPathForLayout,
   getTankerExitPathForLayout,
+  getTirBayEntryPathForLayout,
+  getTirBayExitPathForLayout,
   getTireServiceEntryPathForLayout,
   getTireServiceExitPathForLayout,
   samplePathAtDistance,
+  type PumpSide,
   type SampledPath,
   type StationLayout,
+  type Vec2,
 } from './layout';
 
 type ServiceFacilityKind = 'carWash' | 'tireService' | 'evCharger';
 
-const PUMP_DISPLAY_SCALE = 0.36;
+const PUMP_HORIZ_SCALE = 0.48;
+const TIR_BAY_SCALE = 0.48;
 const TANK_PAD_DISPLAY_SCALE = 0.44;
 const TOTEM_DISPLAY_SCALE = 0.5;
 
@@ -121,12 +134,14 @@ interface PumpEntity {
   repairBarFill: Phaser.GameObjects.Rectangle;
   downlight: Phaser.GameObjects.Image;
   cbFuelStrip: Phaser.GameObjects.Container;
+  sideBLockBadge: Phaser.GameObjects.Container;
   unlocked: boolean;
   broken: boolean;
   repairProgress: number; // 0..1
   brokenSinceSec: number;
   smokeTimer: number;
-  reservedVehicleId: number | null;
+  reservedTopVehicleId: number | null;
+  reservedBottomVehicleId: number | null;
 }
 
 interface CustomerVehicle {
@@ -134,8 +149,12 @@ interface CustomerVehicle {
   kind: VehicleKind;
   fuelType: FuelType;
   bayIndex: number;
+  side: PumpSide;
+  isTirBay: boolean;
   bayReleased: boolean;
-  stage: 'entering' | 'fueling' | 'exiting';
+  stage: 'queued' | 'entering' | 'fueling' | 'exiting';
+  queueSlotIndex: number;
+  queueWaitSec: number;
   path: SampledPath;
   dist: number;
   speed: number;
@@ -289,14 +308,25 @@ export class StationScene extends Phaser.Scene {
   private renderedExpansionTier = 0;
 
   private pumps: PumpEntity[] = [];
-  private bayEntryPaths: SampledPath[] = [];
-  private bayExitPaths: SampledPath[] = [];
+  private bayEntryPathsTop: SampledPath[] = [];
+  private bayEntryPathsBottom: SampledPath[] = [];
+  private bayExitPathsTop: SampledPath[] = [];
+  private bayExitPathsBottom: SampledPath[] = [];
+  private tirEntryPath: SampledPath | null = null;
+  private tirExitPath: SampledPath | null = null;
   private carWashEntryPaths: SampledPath[] = [];
   private carWashExitPaths: SampledPath[] = [];
   private tireEntryPaths: SampledPath[] = [];
   private tireExitPaths: SampledPath[] = [];
   private evEntryPaths: SampledPath[] = [];
   private evExitPaths: SampledPath[] = [];
+
+  private tirBaySprite: Phaser.GameObjects.Image | null = null;
+  private tirBayNightOverlay: Phaser.GameObjects.Image | null = null;
+  private tirBayDownlight: Phaser.GameObjects.Image | null = null;
+  private tirBayLockBanner: Phaser.GameObjects.Container | null = null;
+  private tirBayShortcutZone: Phaser.GameObjects.Zone | null = null;
+  private tirBayReservedVehicleId: number | null = null;
 
   private vehicles: CustomerVehicle[] = [];
   private facilityVehicles: FacilityVehicle[] = [];
@@ -353,6 +383,7 @@ export class StationScene extends Phaser.Scene {
   private nextPedestrianId = 1;
   private nextSpillId = 1;
   private spawnTimer = 1.4;
+  private tirSpawnTimer = 6.5;
   private pendingBonusBuses = 0;
   private bonusBusSpawnTimer = 0;
   private carWashSpawnTimer = 2.6;
@@ -417,6 +448,8 @@ export class StationScene extends Phaser.Scene {
     this.overdriveEmitting = false;
     this.pendingBonusBuses = 0;
     this.bonusBusSpawnTimer = 0;
+    this.tirBayReservedVehicleId = null;
+    this.tirSpawnTimer = 6.5;
     this.spillSpawnTimer = 26;
     this.userZoomFactor = 1;
     this.camOffsetX = 0;
@@ -632,8 +665,12 @@ export class StationScene extends Phaser.Scene {
 
   private recomputePathsForLayout(): void {
     const L = this.layout;
-    this.bayEntryPaths = L.pumpBays.map((b) => getBayEntryPathForLayout(L, b.index));
-    this.bayExitPaths = L.pumpBays.map((b) => getBayExitPathForLayout(L, b.index));
+    this.bayEntryPathsTop = L.pumpBays.map((b) => getBayEntryPathForLayout(L, b.index, 'top'));
+    this.bayEntryPathsBottom = L.pumpBays.map((b) => getBayEntryPathForLayout(L, b.index, 'bottom'));
+    this.bayExitPathsTop = L.pumpBays.map((b) => getBayExitPathForLayout(L, b.index, 'top'));
+    this.bayExitPathsBottom = L.pumpBays.map((b) => getBayExitPathForLayout(L, b.index, 'bottom'));
+    this.tirEntryPath = L.tirBay ? getTirBayEntryPathForLayout(L) : null;
+    this.tirExitPath = L.tirBay ? getTirBayExitPathForLayout(L) : null;
     this.carWashEntryPaths = L.facilityServiceSlots.carWash.map((_, i) => getCarWashEntryPathForLayout(L, i));
     this.carWashExitPaths = L.facilityServiceSlots.carWash.map((_, i) => getCarWashExitPathForLayout(L, i));
     this.tireEntryPaths = L.facilityServiceSlots.tireService.map((_, i) => getTireServiceEntryPathForLayout(L, i));
@@ -643,18 +680,20 @@ export class StationScene extends Phaser.Scene {
     this.tankerEntryPath = getTankerEntryPathForLayout(L);
     this.tankerExitPath = getTankerExitPathForLayout(L);
 
-    const midYLower = Math.round((L.canopyRect.y + L.canopyRect.h + L.lowerRoadY) / 2);
     const midYUpper = Math.round((L.upperExitY + L.canopyRect.y) / 2);
-    const leftX = Math.round(L.entryX + 18);
+    const leftX = Math.round(L.entryX + 26);
     const rightX = Math.round(L.exitX - 58);
-    const centerLeftX = Math.round(L.canopyRect.x + L.canopyRect.w * 0.28);
-    const centerRightX = Math.round(L.canopyRect.x + L.canopyRect.w * 0.72);
+    const centerLeftX = Math.round(L.canopyRect.x + L.canopyRect.w * 0.25);
+    const centerRightX = Math.round(L.canopyRect.x + L.canopyRect.w * 0.75);
+    const lowerSafeY = L.tirBay
+      ? Math.round((L.canopyRect.y + L.canopyRect.h + L.tirBay.dispenserY - 14) / 2)
+      : Math.round((L.canopyRect.y + L.canopyRect.h + L.lowerRoadY) / 2);
     this.oilSpillCandidates = [
-      { x: leftX, y: midYLower },
-      { x: rightX, y: midYLower },
+      { x: leftX, y: lowerSafeY },
+      { x: rightX, y: lowerSafeY },
       { x: rightX, y: midYUpper },
-      { x: centerLeftX, y: midYLower },
-      { x: centerRightX, y: midYLower },
+      { x: centerLeftX, y: midYUpper },
+      { x: centerRightX, y: midYUpper },
       { x: leftX, y: midYUpper },
     ];
   }
@@ -685,8 +724,20 @@ export class StationScene extends Phaser.Scene {
       p.repairBarFill.destroy();
       p.downlight.destroy();
       p.cbFuelStrip.destroy();
+      p.sideBLockBadge.destroy();
     }
     this.pumps = [];
+
+    this.tirBaySprite?.destroy();
+    this.tirBaySprite = null;
+    this.tirBayNightOverlay?.destroy();
+    this.tirBayNightOverlay = null;
+    this.tirBayDownlight?.destroy();
+    this.tirBayDownlight = null;
+    this.tirBayLockBanner?.destroy();
+    this.tirBayLockBanner = null;
+    this.tirBayShortcutZone?.destroy();
+    this.tirBayShortcutZone = null;
 
     this.tankPadSprite?.destroy();
     this.tankPadNightOverlay?.destroy();
@@ -993,31 +1044,81 @@ export class StationScene extends Phaser.Scene {
     ctx.lineTo(ox + fb.x + fb.w - 2, oy + L.walkwayY + 7);
     ctx.stroke();
 
-    // Forecourt lane guidance lines (clean white road paint)
-    const lastBay = L.pumpBays[L.pumpBays.length - 1];
+    // Forecourt lane guidance lines (clean white road paint for horizontal flow)
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.lineWidth = 2;
     ctx.beginPath();
+    // Left vertical entry lane going UP along L.entryX
     ctx.moveTo(ox + L.entryX, oy + L.lowerRoadY);
-    ctx.lineTo(ox + (lastBay ? lastBay.laneX : L.exitX - 80), oy + L.lowerRoadY);
+    ctx.lineTo(ox + L.entryX, oy + L.upperExitY);
+    // Right vertical exit lane going DOWN along L.exitX
+    ctx.moveTo(ox + L.exitX, oy + L.upperExitY);
+    ctx.lineTo(ox + L.exitX, oy + L.lowerRoadY);
+    // Upper horizontal corridor for facility vehicles & tanker
     ctx.moveTo(ox + L.tankerLaneX, oy + L.upperExitY);
     ctx.lineTo(ox + L.exitX, oy + L.upperExitY);
     ctx.stroke();
 
-    // Pump bay parking boxes + crisp white bay numbers (4 to 6 bays per tier)
+    // Subtle dashed live entry queue lane markings along L.queueEntrySlots
+    if (L.queueEntrySlots.length > 0) {
+      const qx = L.queueEntrySlots[0].x;
+      const qTopY = L.queueEntrySlots[0].y - 18;
+      const qBotY = L.lowerRoadY;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      ctx.moveTo(ox + qx, oy + qBotY);
+      ctx.lineTo(ox + qx, oy + qTopY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Horizontal pump bay parking boxes: Side A (Top) & Side B (Bottom)
+    ctx.font = '800 11px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     for (const bay of L.pumpBays) {
+      // Side A (Top) — always open when pump is unlocked
       ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
-      rrect(ox + bay.laneX - 20, oy + bay.stopY - 48, 40, 96, 8);
+      rrect(ox + bay.stopX - 46, oy + bay.laneTopY - 15, 92, 30, 6);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
-      ctx.font = '800 15px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(bay.index + 1), ox + bay.laneX, oy + bay.stopY + 34);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.fillText(`${bay.index + 1}A`, ox + bay.stopX + 34, oy + bay.laneTopY);
+
+      // Side B (Bottom) — subtle dashed/muted paint (unlocked via dualSideFueling)
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+      rrect(ox + bay.stopX - 46, oy + bay.laneBottomY - 15, 92, 30, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
+      ctx.fillText(`${bay.index + 1}B`, ox + bay.stopX + 34, oy + bay.laneBottomY);
+    }
+
+    // Dedicated commercial heavy-vehicle TIR Fast Diesel lane box (Tier 3–4)
+    if (L.tirBay) {
+      const tir = L.tirBay;
+      ctx.fillStyle = 'rgba(217, 119, 6, 0.10)';
+      rrect(ox + tir.stopX - 69, oy + tir.laneY - 18, 138, 36, 7);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.88)';
+      ctx.font = '800 11.5px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText('TIR', ox + tir.stopX + 52, oy + tir.laneY);
     }
 
     // Tier 3 & 4 rest-area parking pockets with painted stall stripes
@@ -1076,7 +1177,7 @@ export class StationScene extends Phaser.Scene {
       ctx.stroke();
     }
 
-    // Clean white entry & exit road arrows
+    // Clean white entry & exit road arrows at L.lowerRoadY
     const drawArrow = (ax: number, ay: number, dirY: number, color: string) => {
       ctx.fillStyle = color;
       ctx.beginPath();
@@ -1086,9 +1187,8 @@ export class StationScene extends Phaser.Scene {
       ctx.closePath();
       ctx.fill();
     };
-    const arrowY = Math.round((L.lowerRoadY + L.highwayTopY) / 2);
-    drawArrow(ox + L.entryX, oy + arrowY, -1, 'rgba(255, 255, 255, 0.85)');
-    drawArrow(ox + L.exitX, oy + arrowY, 1, 'rgba(255, 255, 255, 0.85)');
+    drawArrow(ox + L.entryX, oy + L.lowerRoadY, -1, 'rgba(255, 255, 255, 0.88)');
+    drawArrow(ox + L.exitX, oy + L.lowerRoadY, 1, 'rgba(255, 255, 255, 0.88)');
 
     // Dual-lane highway harmonized with realistic daytime asphalt
     ctx.fillStyle = biome.asphaltMain;
@@ -1154,25 +1254,25 @@ export class StationScene extends Phaser.Scene {
     g.fillStyle(0x0f172a, 0.12);
     g.fillRoundedRect(x, y, w, h, 11);
 
-    // Subtle structural steel roof rib seams across bays + longitudinal purlin lines
+    // Subtle horizontal structural steel roof rib seams across each pump's pumpY + central spine
     g.lineStyle(2, 0x64748b, 0.34);
     for (const bay of this.layout.pumpBays) {
       g.beginPath();
-      g.moveTo(bay.pumpX, y + 12);
-      g.lineTo(bay.pumpX, y + h - 9);
+      g.moveTo(x + 12, bay.pumpY);
+      g.lineTo(x + w - 12, bay.pumpY);
       g.strokePath();
     }
     g.lineStyle(1, 0xe2e8f0, 0.2);
     for (const bay of this.layout.pumpBays) {
       g.beginPath();
-      g.moveTo(bay.pumpX + 2, y + 12);
-      g.lineTo(bay.pumpX + 2, y + h - 9);
+      g.moveTo(x + 12, bay.pumpY + 2);
+      g.lineTo(x + w - 12, bay.pumpY + 2);
       g.strokePath();
     }
     g.lineStyle(1, 0x94a3b8, 0.22);
     g.beginPath();
-    g.moveTo(x + 8, y + h * 0.5);
-    g.lineTo(x + w - 8, y + h * 0.5);
+    g.moveTo(x + w * 0.5, y + 12);
+    g.lineTo(x + w * 0.5, y + h - 9);
     g.strokePath();
 
     // 3. 3D Composite architectural box fascia beams (North, South, West, East)
@@ -1342,8 +1442,8 @@ export class StationScene extends Phaser.Scene {
 
   private createPumpsAndCanopy(): void {
     const L = this.layout;
-    const pumpDispW = PUMP_TEX_W * PUMP_DISPLAY_SCALE;
-    const pumpDispH = PUMP_TEX_H * PUMP_DISPLAY_SCALE;
+    const pumpDispW = PUMP_HORIZ_TEX_W * PUMP_HORIZ_SCALE;
+    const pumpDispH = PUMP_HORIZ_TEX_H * PUMP_HORIZ_SCALE;
 
     // Realistic Underground Fuel Tank Pad (with pixel-accurate hatch coordinates for hoses & badges)
     const tankPadScale = TANK_PAD_DISPLAY_SCALE;
@@ -1366,58 +1466,77 @@ export class StationScene extends Phaser.Scene {
       .setAlpha(0)
       .setDepth(28.45);
 
-    // Dynamic 4–6 Double-Sided Fuel Dispenser Islands
+    // Dynamic 4–6 Vertically Stacked Horizontal Dual-Side Fuel Dispenser Islands
+    const dualUnlocked = isDualSideFuelingUnlocked(this.state);
     for (const bay of L.pumpBays) {
       const sprite = this.add
-        .image(bay.pumpX, bay.pumpY, 'prop_pump_locked')
-        .setScale(PUMP_DISPLAY_SCALE)
+        .image(bay.pumpX, bay.pumpY, 'prop_pump_horiz_locked')
+        .setScale(PUMP_HORIZ_SCALE)
         .setDepth(12);
       const nightOverlay = this.add
-        .image(bay.pumpX, bay.pumpY, 'prop_pump_active_night')
-        .setScale(PUMP_DISPLAY_SCALE)
+        .image(bay.pumpX, bay.pumpY, 'prop_pump_horiz_active_night')
+        .setScale(PUMP_HORIZ_SCALE)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setAlpha(0)
         .setDepth(28.45);
       const downlight = this.add
-        .image(bay.laneX - 14, bay.pumpY, 'p_glow')
-        .setScale(1.65)
+        .image(bay.pumpX, bay.pumpY, 'p_glow')
+        .setScale(2.1, 1.05)
         .setTint(0xfff6dc)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setAlpha(0)
         .setDepth(28.5);
 
       const repairBadge = this.add
-        .image(bay.pumpX, bay.pumpY - 30, 'repair_badge')
-        .setScale(0.55)
+        .image(bay.pumpX, bay.pumpY - 14, 'repair_badge')
+        .setScale(0.52)
         .setVisible(false)
         .setDepth(32);
 
       const repairBarBg = this.add
-        .rectangle(bay.pumpX, bay.pumpY - 52, 42, 6, 0x0f172a, 0.92)
+        .rectangle(bay.pumpX, bay.pumpY - 34, 42, 6, 0x0f172a, 0.92)
         .setVisible(false)
         .setDepth(32);
       const repairBarFill = this.add
-        .rectangle(bay.pumpX - 20, bay.pumpY - 52, 0, 4, 0x22c55e, 1)
+        .rectangle(bay.pumpX - 20, bay.pumpY - 34, 0, 4, 0x22c55e, 1)
         .setOrigin(0, 0.5)
         .setVisible(false)
         .setDepth(33);
 
-      // Color-blind safe geometric fuel markers (B circle, D square, L diamond) on pump island
-      const cbB = this.add.image(-12, 0, 'fuel_badge_cb_benzin').setScale(0.32);
+      // Color-blind safe geometric fuel markers (B circle, D square, L diamond) on horizontal pump island
+      const cbB = this.add.image(-13, 0, 'fuel_badge_cb_benzin').setScale(0.32);
       const cbD = this.add.image(0, 0, 'fuel_badge_cb_dizel').setScale(0.32);
-      const cbL = this.add.image(12, 0, 'fuel_badge_cb_lpg').setScale(0.32);
+      const cbL = this.add.image(13, 0, 'fuel_badge_cb_lpg').setScale(0.32);
       const cbFuelStrip = this.add
-        .container(bay.pumpX, bay.pumpY + Math.round(pumpDispH * 0.42), [cbB, cbD, cbL])
+        .container(bay.pumpX, bay.pumpY, [cbB, cbD, cbL])
         .setDepth(23)
         .setVisible(false);
 
-      // Generous >= 64x72 interactive tap zone covering both pump & lane
+      // Subtle matte lock indicator on Side B (Bottom) until dualSideFueling investment is unlocked
+      const lockPillBg = this.add
+        .rectangle(0, 0, 82, 14, 0x0f172a, 0.78)
+        .setStrokeStyle(1, 0x64748b, 0.85);
+      const lockPillText = this.add
+        .text(0, 0, '2. TARAF KİLİTLİ', {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '7.5px',
+          fontStyle: '800',
+          color: '#cbd5e1',
+          letterSpacing: 0.4,
+        })
+        .setOrigin(0.5);
+      const sideBLockBadge = this.add
+        .container(bay.stopX, bay.laneBottomY, [lockPillBg, lockPillText])
+        .setDepth(13)
+        .setVisible(bay.index === 0 && !dualUnlocked);
+
+      // Generous interactive hitZone covering full horizontal island + both A & B lanes
       const hitZone = this.add
         .zone(
-          bay.pumpX + 18,
+          bay.pumpX,
           bay.pumpY,
-          Math.max(74, Math.round(pumpDispW + 34)),
-          Math.max(94, Math.round(pumpDispH + 14))
+          Math.max(124, Math.round(pumpDispW + 10)),
+          Math.max(80, Math.round(pumpDispH + 48))
         )
         .setInteractive({ useHandCursor: true })
         .setDepth(34);
@@ -1432,16 +1551,84 @@ export class StationScene extends Phaser.Scene {
         repairBarFill,
         downlight,
         cbFuelStrip,
+        sideBLockBadge,
         unlocked: bay.index === 0,
         broken: false,
         repairProgress: 0,
         brokenSinceSec: 0,
         smokeTimer: 0,
-        reservedVehicleId: null,
+        reservedTopVehicleId: null,
+        reservedBottomVehicleId: null,
       };
 
-      hitZone.on('pointerdown', () => this.handleBayTap(entity));
+      hitZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => this.handleBayTap(entity, pointer));
       this.pumps.push(entity);
+    }
+
+    // Dedicated TIR Fast Diesel Bay (Tier 3–4)
+    if (L.tirBay) {
+      const tir = L.tirBay;
+      const tirUnlocked = isHeavyTruckBayUnlocked(this.state);
+      const tirDispW = TIR_BAY_TEX_W * TIR_BAY_SCALE;
+      const tirDispH = TIR_BAY_TEX_H * TIR_BAY_SCALE;
+
+      this.tirBaySprite = this.add
+        .image(tir.dispenserX, tir.dispenserY, 'prop_tir_bay')
+        .setScale(TIR_BAY_SCALE)
+        .setAlpha(tirUnlocked ? 1.0 : 0.45)
+        .setDepth(12);
+      this.tirBayNightOverlay = this.add
+        .image(tir.dispenserX, tir.dispenserY, 'prop_tir_bay_night')
+        .setScale(TIR_BAY_SCALE)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setDepth(28.45);
+      this.tirBayDownlight = this.add
+        .image(tir.dispenserX, tir.laneY - 8, 'p_glow')
+        .setScale(2.4, 1.15)
+        .setTint(0xffedd5)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setDepth(28.5);
+
+      const lockBg = this.add
+        .rectangle(0, 0, 148, 20, 0x0f172a, 0.86)
+        .setStrokeStyle(1.4, 0xf59e0b, 0.9);
+      const lockTxt = this.add
+        .text(0, 0, 'TIR HIZLI DİZEL • KİLİTLİ', {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '8.5px',
+          fontStyle: '800',
+          color: '#fde68a',
+          letterSpacing: 0.5,
+        })
+        .setOrigin(0.5);
+      this.tirBayLockBanner = this.add
+        .container(tir.stopX, tir.laneY, [lockBg, lockTxt])
+        .setDepth(14)
+        .setVisible(!tirUnlocked);
+
+      const tirZoneY = Math.round((tir.dispenserY + tir.laneY) / 2);
+      this.tirBayShortcutZone = this.add
+        .zone(tir.stopX, tirZoneY, Math.max(152, Math.round(tirDispW + 18)), Math.max(66, Math.round(tirDispH + 34)))
+        .setInteractive({ useHandCursor: true })
+        .setDepth(34);
+      this.tirBayShortcutZone.on('pointerdown', () => {
+        soundEngine.unlock();
+        if (!this.state.started) return;
+        const tirCar = this.vehicles.find((v) => v.isTirBay && v.stage === 'fueling');
+        if (tirCar) {
+          this.tapFuelingVehicle(tirCar);
+          return;
+        }
+        if (!isHeavyTruckBayUnlocked(this.state)) {
+          soundEngine.playUiClick();
+          this.bus.emit('scene:focusUpgrade', {
+            tab: 'station',
+            selector: '[data-card-id="investment-heavyTruckBay"]',
+          });
+        }
+      });
     }
 
     // Color-blind safe geometric tank hatch overlays (B circle, D square, L diamond)
@@ -1736,26 +1923,41 @@ export class StationScene extends Phaser.Scene {
   private syncAllVisualsFromState(animateNew: boolean, justBoughtFacility?: FacilityId): void {
     const L = this.layout;
 
-    // 1. Sync Pumps
+    // 1. Sync Pumps (Horizontal Stacked Dual-Side)
+    const dualUnlocked = isDualSideFuelingUnlocked(this.state);
     for (const p of this.pumps) {
       const shouldBeUnlocked = p.index < this.state.upgrades.pumps;
       if (shouldBeUnlocked && !p.unlocked) {
         p.unlocked = true;
-        p.sprite.setTexture('prop_pump_active').setScale(PUMP_DISPLAY_SCALE);
+        p.sprite.setTexture('prop_pump_horiz_active').setScale(PUMP_HORIZ_SCALE);
         if (animateNew) {
           this.burstParticles(p.sprite.x, p.sprite.y, 'p_spark', 12);
-          this.popObject(p.sprite, PUMP_DISPLAY_SCALE, PUMP_DISPLAY_SCALE);
+          this.popObject(p.sprite, PUMP_HORIZ_SCALE, PUMP_HORIZ_SCALE);
         }
       } else {
         p.unlocked = shouldBeUnlocked;
         p.sprite
-          .setTexture(shouldBeUnlocked ? 'prop_pump_active' : 'prop_pump_locked')
-          .setScale(PUMP_DISPLAY_SCALE);
+          .setTexture(shouldBeUnlocked ? 'prop_pump_horiz_active' : 'prop_pump_horiz_locked')
+          .setScale(PUMP_HORIZ_SCALE);
       }
       if (!p.unlocked) {
         p.nightOverlay.setAlpha(0);
       }
       p.cbFuelStrip.setVisible(this.state.settings.colorBlindSafe && p.unlocked);
+      p.sideBLockBadge.setVisible(p.unlocked && !dualUnlocked);
+    }
+
+    // 1b. Sync Dedicated TIR Fast Diesel Bay (Tier 3–4)
+    const tirUnlocked = isHeavyTruckBayUnlocked(this.state);
+    if (this.tirBaySprite) {
+      this.tirBaySprite.setAlpha(tirUnlocked ? 1.0 : 0.45);
+    }
+    if (this.tirBayLockBanner) {
+      this.tirBayLockBanner.setVisible(!tirUnlocked);
+    }
+    if (!tirUnlocked) {
+      this.tirBayNightOverlay?.setAlpha(0);
+      this.tirBayDownlight?.setAlpha(0);
     }
 
     // 2. Sync Facilities (day texture + realistic night interior glow overlay)
@@ -1825,18 +2027,15 @@ export class StationScene extends Phaser.Scene {
       this.solarGroup.add(g);
     }
 
-    // 4. Sync Attendants (up to 8, cleanly distributed across pumpBays with neat horizontal wrap)
+    // 4. Sync Attendants (up to 8, positioned neatly along the top edge of canopy, clear of lanes)
     const targetCount = this.state.staff.attendant;
     const attHomeY = Math.round((L.upperExitY + L.canopyRect.y) / 2) + 2;
-    const bayCount = Math.max(1, L.pumpBays.length);
+    const usableW = Math.max(180, L.canopyRect.w - 48);
+    const stepX = Math.min(48, usableW / Math.max(1, Math.min(8, Math.max(4, targetCount))));
     while (this.attendants.length < targetCount) {
       const idx = this.attendants.length;
-      const bay = L.pumpBays[idx % bayCount];
-      const wrapRow = Math.floor(idx / bayCount);
-      const wrapOffsetX = wrapRow > 0 ? (idx % 2 === 0 ? 18 : -18) * wrapRow : 0;
-      const wrapOffsetY = wrapRow > 0 ? 6 : 0;
-      const homeX = bay ? bay.pumpX + wrapOffsetX : L.canopyRect.x + 36 + idx * 96;
-      const homeY = attHomeY + wrapOffsetY;
+      const homeX = Math.round(L.canopyRect.x + 28 + (idx % 8) * stepX);
+      const homeY = attHomeY;
       const sprite = this.add.image(homeX, homeY, 'attendant').setScale(0.62).setDepth(20);
       this.attendants.push({
         index: idx,
@@ -1904,14 +2103,84 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
-  private destroyCustomerVehicle(car: CustomerVehicle): void {
-    if (!car.bayReleased) {
-      const pump = this.pumps[car.bayIndex];
-      if (pump && pump.reservedVehicleId === car.id) {
-        pump.reservedVehicleId = null;
+  private findFreePumpLane(priority: boolean): { pump: PumpEntity; side: PumpSide } | null {
+    const dualUnlocked = isDualSideFuelingUnlocked(this.state);
+    const candidates: { pump: PumpEntity; side: PumpSide }[] = [];
+    for (const pump of this.pumps) {
+      if (!pump.unlocked || pump.broken) continue;
+      if (pump.reservedTopVehicleId === null) {
+        candidates.push({ pump, side: 'top' });
       }
-      car.bayReleased = true;
+      if (dualUnlocked && pump.reservedBottomVehicleId === null) {
+        candidates.push({ pump, side: 'bottom' });
+      }
     }
+    if (candidates.length === 0) return null;
+    if (priority) {
+      candidates.sort((a, b) => a.pump.index - b.pump.index || (a.side === 'top' ? -1 : 1));
+      return candidates[0];
+    }
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
+  private reservePumpSide(pump: PumpEntity, side: PumpSide, vehicleId: number): void {
+    if (side === 'bottom') {
+      pump.reservedBottomVehicleId = vehicleId;
+    } else {
+      pump.reservedTopVehicleId = vehicleId;
+    }
+  }
+
+  private releaseVehicleReservation(car: CustomerVehicle): void {
+    if (car.bayReleased) return;
+    if (car.isTirBay) {
+      if (this.tirBayReservedVehicleId === car.id) {
+        this.tirBayReservedVehicleId = null;
+      }
+    } else {
+      const pump = this.pumps[car.bayIndex];
+      if (pump) {
+        if (pump.reservedTopVehicleId === car.id) pump.reservedTopVehicleId = null;
+        if (pump.reservedBottomVehicleId === car.id) pump.reservedBottomVehicleId = null;
+      }
+    }
+    car.bayReleased = true;
+  }
+
+  private getQueueSlotPath(start: Vec2, slotIndex: number): SampledPath {
+    const slots = this.layout.queueEntrySlots;
+    const clampedIdx = Math.max(0, Math.min(slots.length - 1, slotIndex));
+    const slot = slots[clampedIdx];
+    if (Math.abs(start.x - slot.x) <= 2) {
+      return buildSmoothPath([start, slot], 12);
+    }
+    return buildSmoothPath([start, { x: slot.x, y: start.y }, slot], 18);
+  }
+
+  private isEntryMergeClear(y: number): boolean {
+    const L = this.layout;
+    for (const v of this.vehicles) {
+      if (v.stage === 'queued' || v.stage === 'fueling') continue;
+      if (v.x >= L.entryX - 38 && v.x <= L.entryX + 44 && Math.abs(v.y - y) < 68) {
+        return false;
+      }
+    }
+    for (const fv of this.facilityVehicles) {
+      if (fv.stage === 'servicing') continue;
+      if (fv.x >= L.entryX - 38 && fv.x <= L.entryX + 44 && Math.abs(fv.y - y) < 68) {
+        return false;
+      }
+    }
+    if (this.tanker.stage !== 'idle') {
+      if (this.tanker.x >= L.entryX - 46 && this.tanker.x <= L.entryX + 52 && Math.abs(this.tanker.y - y) < 84) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private destroyCustomerVehicle(car: CustomerVehicle): void {
+    this.releaseVehicleReservation(car);
     car.sprite.destroy();
     car.fuelBadge.destroy();
     car.priorityBadge?.destroy();
@@ -1959,11 +2228,13 @@ export class StationScene extends Phaser.Scene {
     for (const p of this.pumps) {
       p.broken = false;
       p.repairProgress = 0;
-      p.reservedVehicleId = null;
+      p.reservedTopVehicleId = null;
+      p.reservedBottomVehicleId = null;
       p.repairBadge.setVisible(false);
       p.repairBarBg.setVisible(false);
       p.repairBarFill.setVisible(false);
     }
+    this.tirBayReservedVehicleId = null;
 
     if (this.tanker) {
       this.tanker.stage = 'idle';
@@ -1977,6 +2248,7 @@ export class StationScene extends Phaser.Scene {
     this.state.tankerActive = false;
     this.state.tankerStage = 'idle';
     this.spawnTimer = 1.1;
+    this.tirSpawnTimer = 6.5;
     this.pendingBonusBuses = 0;
     this.bonusBusSpawnTimer = 0;
     this.carWashSpawnTimer = 2.6;
@@ -2058,24 +2330,33 @@ export class StationScene extends Phaser.Scene {
     soundEngine.playTankerHorn();
   }
 
-  private handleBayTap(pump: PumpEntity): void {
+  private handleBayTap(pump: PumpEntity, pointer?: Phaser.Input.Pointer): void {
     soundEngine.unlock();
     if (!this.state.started) return;
 
     if (pump.broken) {
       pump.repairProgress = Math.min(1, pump.repairProgress + 0.36);
       soundEngine.playRepairTap();
-      this.popObject(pump.repairBadge, 0.55, 0.55);
-      this.burstParticles(pump.sprite.x, pump.sprite.y - 16, 'p_spark', 6);
+      this.popObject(pump.repairBadge, 0.52, 0.52);
+      this.burstParticles(pump.sprite.x, pump.sprite.y - 12, 'p_spark', 6);
       if (pump.repairProgress >= 1) {
         this.finishPumpRepair(pump, true);
       }
       return;
     }
 
-    const car = this.vehicles.find((v) => v.bayIndex === pump.index && v.stage === 'fueling');
-    if (car) {
-      this.tapFuelingVehicle(car);
+    const fuelingCars = this.vehicles.filter(
+      (v) => !v.isTirBay && v.bayIndex === pump.index && v.stage === 'fueling'
+    );
+    if (fuelingCars.length > 0) {
+      let chosen = fuelingCars[0];
+      if (fuelingCars.length > 1 && pointer) {
+        const tapY = pointer.worldY;
+        chosen = fuelingCars.reduce((best, curr) =>
+          Math.abs(curr.y - tapY) < Math.abs(best.y - tapY) ? curr : best
+        );
+      }
+      this.tapFuelingVehicle(chosen);
       return;
     }
 
@@ -2084,6 +2365,16 @@ export class StationScene extends Phaser.Scene {
       this.bus.emit('scene:focusUpgrade', {
         tab: 'station',
         selector: '[data-card-id="station-pumps"]',
+      });
+      return;
+    }
+
+    const bay = this.layout.pumpBays[pump.index];
+    if (!isDualSideFuelingUnlocked(this.state) && pointer && bay && pointer.worldY > bay.pumpY + 10) {
+      soundEngine.playUiClick();
+      this.bus.emit('scene:focusUpgrade', {
+        tab: 'station',
+        selector: '[data-card-id="investment-dualSideFueling"]',
       });
     }
   }
@@ -2213,12 +2504,12 @@ export class StationScene extends Phaser.Scene {
 
   private isEntranceClear(incomingLength = 62): boolean {
     const L = this.layout;
-    const spawnX = -70;
+    const spawnX = incomingLength >= 86 ? -120 : -70;
     const spawnY = L.highwayEastY;
     const minDist = Math.max(125, incomingLength + 66);
 
     for (const v of this.vehicles) {
-      if (v.stage === 'entering' && v.dist < minDist) return false;
+      if ((v.stage === 'entering' || v.stage === 'queued') && v.dist < minDist) return false;
       if (Math.hypot(v.x - spawnX, v.y - spawnY) < minDist) return false;
       if (v.y > L.lowerRoadY - 12 && v.x < L.entryX + 46) return false;
     }
@@ -2233,7 +2524,7 @@ export class StationScene extends Phaser.Scene {
       if (this.tanker.y > L.lowerRoadY - 12 && this.tanker.x < L.entryX + 54) return false;
     }
     for (const ac of this.ambientCars) {
-      if (ac.dir === 1 && Math.abs(ac.x - spawnX) < 105) return false;
+      if (ac.dir === 1 && Math.abs(ac.x - spawnX) < 115) return false;
     }
     return true;
   }
@@ -2249,53 +2540,39 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
-  private spawnCustomerVehicle(
-    initialDist = 0,
-    forcedKind?: VehicleKind,
-    forcedFuelType?: FuelType,
-    ignoreEntranceCheck = false
-  ): boolean {
-    const freeBays = this.pumps.filter((p) => p.unlocked && !p.broken && p.reservedVehicleId === null);
-    if (freeBays.length === 0) return false;
-
-    const stockedFuels = FUEL_TYPE_LIST.filter((ft) => this.state.fuels[ft] >= 15);
-    if (this.state.started && !forcedFuelType && stockedFuels.length === 0) return false;
-
-    let kind: VehicleKind;
-    let fuelType: FuelType;
-    if (forcedKind && forcedFuelType) {
-      kind = forcedKind;
-      fuelType = forcedFuelType;
-    } else {
-      const picked = pickFuelVehicleAndType(this.state);
-      kind = picked.kind;
-      fuelType = picked.fuelType;
-      if (this.state.started && this.state.fuels[fuelType] < 15 && stockedFuels.length > 0) {
-        kind = 'sedan';
-        fuelType = stockedFuels[Math.floor(Math.random() * stockedFuels.length)];
-      }
-    }
-
-    if (!ignoreEntranceCheck && !this.isEntranceClear(getVehiclePhysicalLength(kind))) return false;
-
-    const priority = isPriorityVehicle(kind);
-    let chosenBay: PumpEntity;
-    if (priority) {
-      // Priority vehicles prefer the closest/frontmost available bay (lowest index)
-      const sorted = [...freeBays].sort((a, b) => a.index - b.index);
-      chosenBay = sorted[0];
-    } else {
-      chosenBay = freeBays[Math.floor(Math.random() * freeBays.length)];
-    }
-
+  private createCustomerVehicleEntity(params: {
+    id: number;
+    kind: VehicleKind;
+    fuelType: FuelType;
+    bayIndex: number;
+    side: PumpSide;
+    isTirBay: boolean;
+    bayReleased: boolean;
+    stage: 'queued' | 'entering';
+    queueSlotIndex: number;
+    path: SampledPath;
+    startDist: number;
+    fuelNeeded: number;
+  }): CustomerVehicle {
+    const {
+      id,
+      kind,
+      fuelType,
+      bayIndex,
+      side,
+      isTirBay,
+      bayReleased,
+      stage,
+      queueSlotIndex,
+      path,
+      startDist,
+      fuelNeeded,
+    } = params;
     const spec = VEHICLE_SPECS[kind];
-    const fuelNeeded = Math.max(10, Math.round(spec.fuelMin + Math.random() * (spec.fuelMax - spec.fuelMin)));
     const baseScale = getVehicleBaseScale(kind);
-
     const texKey = this.pickTextureForKind(kind);
-    const path = this.bayEntryPaths[chosenBay.index];
-    const startDist = Math.max(0, Math.min(path.totalLength * 0.55, initialDist));
     const startPose = samplePathAtDistance(path, startDist);
+    const priority = isPriorityVehicle(kind);
 
     const headlight = this.add
       .image(startPose.x, startPose.y, 'headlight_cone')
@@ -2313,7 +2590,7 @@ export class StationScene extends Phaser.Scene {
 
     const cb = this.state.settings.colorBlindSafe;
     const fuelBadge = this.add
-      .image(startPose.x - 28, startPose.y - 38, cb ? `fuel_badge_cb_${fuelType}` : `fuel_badge_${fuelType}`)
+      .image(startPose.x - 24, startPose.y - 24, cb ? `fuel_badge_cb_${fuelType}` : `fuel_badge_${fuelType}`)
       .setScale(cb ? 0.56 : 0.46)
       .setVisible(false)
       .setDepth(28);
@@ -2323,13 +2600,13 @@ export class StationScene extends Phaser.Scene {
     if (priority) {
       const ringColor = kind === 'ambulance' ? 0xef4444 : 0x2563eb;
       priorityRing = this.add
-        .circle(startPose.x, startPose.y - 26, 11, ringColor, 0.14)
+        .circle(startPose.x, startPose.y - 24, 11, ringColor, 0.14)
         .setStrokeStyle(2, ringColor, 0.82)
         .setDepth(28.2);
       priorityBadge = this.add
         .image(
           startPose.x,
-          startPose.y - 26,
+          startPose.y - 24,
           kind === 'ambulance' ? 'badge_priority_ambulance' : 'badge_priority_police'
         )
         .setScale(0.46)
@@ -2340,13 +2617,14 @@ export class StationScene extends Phaser.Scene {
     }
 
     const barBg = this.add
-      .rectangle(startPose.x + 8, startPose.y - 38, 42, 7, 0x0b1426, 0.9)
+      .rectangle(startPose.x + 8, startPose.y - 24, 42, 7, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.9)
       .setVisible(false)
       .setDepth(27);
 
-    const barColor =
-      kind === 'vip'
+    const barColor = isTirBay
+      ? 0xf59e0b
+      : kind === 'vip'
         ? 0xf5b841
         : kind === 'influencer'
           ? 0xec4899
@@ -2354,38 +2632,41 @@ export class StationScene extends Phaser.Scene {
             ? 0xef4444
             : FUEL_TYPES[fuelType].hex;
     const barFill = this.add
-      .rectangle(startPose.x - 12, startPose.y - 38, 0, 5, barColor, 1)
+      .rectangle(startPose.x - 12, startPose.y - 24, 0, 5, barColor, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
       .setDepth(27);
 
     const patBarBg = this.add
-      .rectangle(startPose.x, startPose.y + 34, 38, 5, 0x0b1426, 0.92)
+      .rectangle(startPose.x, startPose.y + 22, 38, 5, 0x0b1426, 0.92)
       .setStrokeStyle(1, 0x7f1d1d, 0.95)
       .setVisible(false)
       .setDepth(27);
 
     const patBarFill = this.add
-      .rectangle(startPose.x - 18, startPose.y + 34, 36, 3, 0xef4444, 1)
+      .rectangle(startPose.x - 18, startPose.y + 22, 36, 3, 0xef4444, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
       .setDepth(27);
 
+    const hitW = isTirBay || kind === 'truck' || kind === 'bus' ? 88 : 64;
+    const hitH = isTirBay || kind === 'truck' || kind === 'bus' ? 46 : 42;
     const hitZone = this.add
-      .zone(startPose.x, startPose.y, 58, 62)
+      .zone(startPose.x, startPose.y, hitW, hitH)
       .setInteractive({ useHandCursor: true })
       .setDepth(35);
-
-    const id = this.nextVehicleId++;
-    chosenBay.reservedVehicleId = id;
 
     const car: CustomerVehicle = {
       id,
       kind,
       fuelType,
-      bayIndex: chosenBay.index,
-      bayReleased: false,
-      stage: 'entering',
+      bayIndex,
+      side,
+      isTirBay,
+      bayReleased,
+      stage,
+      queueSlotIndex,
+      queueWaitSec: 0,
       path,
       dist: startDist,
       speed: spec.speed,
@@ -2421,6 +2702,138 @@ export class StationScene extends Phaser.Scene {
     });
 
     this.vehicles.push(car);
+    return car;
+  }
+
+  private spawnCustomerVehicle(
+    initialDist = 0,
+    forcedKind?: VehicleKind,
+    forcedFuelType?: FuelType,
+    ignoreEntranceCheck = false
+  ): boolean {
+    const stockedFuels = FUEL_TYPE_LIST.filter((ft) => this.state.fuels[ft] >= 15);
+    if (this.state.started && !forcedFuelType && stockedFuels.length === 0) return false;
+
+    let kind: VehicleKind;
+    let fuelType: FuelType;
+    if (forcedKind && forcedFuelType) {
+      kind = forcedKind;
+      fuelType = forcedFuelType;
+    } else {
+      const picked = pickFuelVehicleAndType(this.state);
+      kind = picked.kind;
+      fuelType = picked.fuelType;
+      if (this.state.started && this.state.fuels[fuelType] < 15 && stockedFuels.length > 0) {
+        kind = 'sedan';
+        fuelType = stockedFuels[Math.floor(Math.random() * stockedFuels.length)];
+      }
+    }
+
+    const priority = isPriorityVehicle(kind);
+    const freeLane = this.findFreePumpLane(priority);
+    const queuedCars = this.vehicles.filter((v) => v.stage === 'queued');
+    const maxQueue = Math.min(4, this.layout.queueEntrySlots.length);
+
+    // Option A: Live Entry Queue when all lanes are busy (or when cars are already queued so FIFO order holds)
+    const shouldEnqueue =
+      freeLane === null || (queuedCars.length > 0 && initialDist === 0 && !forcedKind && !priority);
+
+    if (shouldEnqueue) {
+      if (!this.state.started || initialDist > 0 || queuedCars.length >= maxQueue) return false;
+      // Keep queued vehicles standard-length so queue slots stay cleanly separated with zero overlap
+      if (kind === 'truck' || kind === 'bus') {
+        kind = 'suv';
+      }
+      if (!ignoreEntranceCheck && !this.isEntranceClear(getVehiclePhysicalLength(kind))) return false;
+
+      const takenSlots = new Set(queuedCars.map((v) => v.queueSlotIndex));
+      let nextSlot = -1;
+      for (let s = 0; s < maxQueue; s++) {
+        if (!takenSlots.has(s)) {
+          nextSlot = s;
+          break;
+        }
+      }
+      if (nextSlot === -1) return false;
+
+      const spec = VEHICLE_SPECS[kind];
+      const fuelNeeded = Math.max(10, Math.round(spec.fuelMin + Math.random() * (spec.fuelMax - spec.fuelMin)));
+      const queuePath = this.getQueueSlotPath({ x: -70, y: this.layout.highwayEastY }, nextSlot);
+      const id = this.nextVehicleId++;
+
+      this.createCustomerVehicleEntity({
+        id,
+        kind,
+        fuelType,
+        bayIndex: -1,
+        side: 'top',
+        isTirBay: false,
+        bayReleased: true,
+        stage: 'queued',
+        queueSlotIndex: nextSlot,
+        path: queuePath,
+        startDist: 0,
+        fuelNeeded,
+      });
+      return true;
+    }
+
+    if (!freeLane) return false;
+    if (!ignoreEntranceCheck && !this.isEntranceClear(getVehiclePhysicalLength(kind))) return false;
+
+    const spec = VEHICLE_SPECS[kind];
+    const fuelNeeded = Math.max(10, Math.round(spec.fuelMin + Math.random() * (spec.fuelMax - spec.fuelMin)));
+    const path =
+      freeLane.side === 'bottom'
+        ? this.bayEntryPathsBottom[freeLane.pump.index]
+        : this.bayEntryPathsTop[freeLane.pump.index];
+    const startDist = Math.max(0, Math.min(path.totalLength * 0.55, initialDist));
+    const id = this.nextVehicleId++;
+    this.reservePumpSide(freeLane.pump, freeLane.side, id);
+
+    this.createCustomerVehicleEntity({
+      id,
+      kind,
+      fuelType,
+      bayIndex: freeLane.pump.index,
+      side: freeLane.side,
+      isTirBay: false,
+      bayReleased: false,
+      stage: 'entering',
+      queueSlotIndex: -1,
+      path,
+      startDist,
+      fuelNeeded,
+    });
+    return true;
+  }
+
+  private spawnTirVehicle(): boolean {
+    if (!this.state.started) return false;
+    if (!isHeavyTruckBayUnlocked(this.state)) return false;
+    if (!this.layout.tirBay || !this.tirEntryPath) return false;
+    if (this.tirBayReservedVehicleId !== null) return false;
+    if (this.state.fuels.dizel < 80) return false;
+    if (!this.isEntranceClear(92)) return false;
+
+    const id = this.nextVehicleId++;
+    this.tirBayReservedVehicleId = id;
+    const fuelNeeded = 180 + Math.round(Math.random() * 80); // 180–260 L heavy commercial load
+
+    this.createCustomerVehicleEntity({
+      id,
+      kind: 'truck',
+      fuelType: 'dizel',
+      bayIndex: -1,
+      side: 'top',
+      isTirBay: true,
+      bayReleased: false,
+      stage: 'entering',
+      queueSlotIndex: -1,
+      path: this.tirEntryPath,
+      startDist: 0,
+      fuelNeeded,
+    });
     return true;
   }
 
@@ -2696,13 +3109,17 @@ export class StationScene extends Phaser.Scene {
   private collectRoadOccupants(): RoadOccupant[] {
     const list: RoadOccupant[] = [];
     for (const v of this.vehicles) {
+      const moving =
+        v.stage === 'entering' ||
+        v.stage === 'exiting' ||
+        (v.stage === 'queued' && v.dist < v.path.totalLength);
       list.push({
         uid: `c_${v.id}`,
         x: v.x,
         y: v.y,
         angle: v.angle,
         length: getVehiclePhysicalLength(v.kind),
-        moving: v.stage !== 'fueling',
+        moving,
         stage: v.stage,
         waitTimer: v.waitTimer,
       });
@@ -2747,6 +3164,7 @@ export class StationScene extends Phaser.Scene {
     const fx = Math.cos(angle);
     const fy = Math.sin(angle);
     const selfVertical = Math.abs(fy) > 0.55;
+    const selfHorizontal = Math.abs(fx) > 0.55;
 
     for (const other of occupants) {
       if (other.uid === selfUid) continue;
@@ -2754,7 +3172,7 @@ export class StationScene extends Phaser.Scene {
       const dx = other.x - x;
       const dy = other.y - y;
       const distSq = dx * dx + dy * dy;
-      if (distSq > 220 * 220) continue;
+      if (distSq > 230 * 230) continue;
 
       const heavyExtra = selfLen >= 74 || other.length >= 74 ? 8 : 0;
       const exitYieldExtra = selfStage === 'entering' && other.stage === 'exiting' ? 10 : 0;
@@ -2779,12 +3197,23 @@ export class StationScene extends Phaser.Scene {
         return true;
       }
 
-      // 2. Merge / cross-traffic yield: vertical merging vehicle yields to horizontal cruising traffic
+      // 2a. Merge / cross-traffic yield: vertical merging vehicle yields to horizontal cruising traffic
       const otherHorizontal = Math.abs(Math.cos(other.angle)) > 0.55;
+      const otherVertical = Math.abs(Math.sin(other.angle)) > 0.55;
       if (selfVertical && otherHorizontal && other.moving) {
         const approachingOrCrossing =
           other.x <= x + other.length * 0.5 + 18 && other.x >= x - other.length - 44;
         if (approachingOrCrossing && fwd > -6 && fwd < minGap + 14 && lat < other.length * 0.5 + 24) {
+          if (canBreakMutualDeadlock) continue;
+          return true;
+        }
+      }
+
+      // 2b. Symmetric merge yield: horizontal vehicle exiting into vertical exitX yields to southbound traffic
+      if (selfHorizontal && otherVertical && other.moving && other.stage === 'exiting') {
+        const approachingVertical =
+          other.y <= y + other.length * 0.5 + 18 && other.y >= y - other.length - 46;
+        if (approachingVertical && fwd > 6 && fwd < minGap + 18 && lat < other.length * 0.5 + 24) {
           if (canBreakMutualDeadlock) continue;
           return true;
         }
@@ -2900,6 +3329,15 @@ export class StationScene extends Phaser.Scene {
       const base = getSpawnIntervalSec(this.state);
       this.spawnTimer = this.state.started ? base * (0.75 + Math.random() * 0.5) : 3.5;
     }
+
+    // Option B: Dedicated TIR Fast Diesel Bay spawning (Tier 3–4)
+    if (this.state.started && isHeavyTruckBayUnlocked(this.state) && this.layout.tirBay) {
+      this.tirSpawnTimer -= simDt;
+      if (this.tirSpawnTimer <= 0) {
+        const spawned = this.spawnTirVehicle();
+        this.tirSpawnTimer = spawned ? 8.5 + Math.random() * 5.0 : 1.6;
+      }
+    }
   }
 
   private findFreeFacilitySlot(facility: ServiceFacilityKind, slotCount: number): number | undefined {
@@ -2962,9 +3400,97 @@ export class StationScene extends Phaser.Scene {
       nightFactor > 0.25 && this.state.staff.security > 0 ? getSecurityNightBonus(this.state) : null;
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const car = this.vehicles[i];
-      const pump = this.pumps[car.bayIndex];
+      const pump = car.isTirBay || car.bayIndex < 0 ? undefined : this.pumps[car.bayIndex];
 
-      if (car.stage === 'entering') {
+      if (car.stage === 'queued') {
+        // Advance forward smoothly if a lower-index queue slot is now empty
+        if (car.queueSlotIndex > 0) {
+          const lowerIdx = car.queueSlotIndex - 1;
+          const slotTaken = this.vehicles.some(
+            (v) => v.id !== car.id && v.stage === 'queued' && v.queueSlotIndex === lowerIdx
+          );
+          if (!slotTaken) {
+            car.queueSlotIndex = lowerIdx;
+            car.path = this.getQueueSlotPath({ x: car.x, y: car.y }, lowerIdx);
+            car.dist = 0;
+            car.waitTimer = 0;
+          }
+        }
+
+        if (car.dist < car.path.totalLength) {
+          const occupants = this.collectRoadOccupants();
+          const blocked = this.isPathBlockedAhead(
+            `c_${car.id}`,
+            car.x,
+            car.y,
+            car.angle,
+            getVehiclePhysicalLength(car.kind),
+            'queued',
+            car.waitTimer,
+            occupants
+          );
+          if (blocked) {
+            car.waitTimer += simDt;
+          } else {
+            car.waitTimer = 0;
+            car.dist += car.speed * 0.92 * simDt;
+          }
+          const pose = samplePathAtDistance(car.path, car.dist);
+          car.x = pose.x;
+          car.y = pose.y;
+          car.angle = pose.angle;
+        } else {
+          // Parked at queue slot facing North
+          car.angle = -Math.PI / 2;
+          car.waitTimer = 0;
+          car.queueWaitSec += simDt;
+
+          // Frontmost queued car enters immediately when a pump bay+side is free and entryX merge is clear
+          if (car.queueSlotIndex === 0) {
+            const freeLane = this.findFreePumpLane(isPriorityVehicle(car.kind));
+            if (freeLane && this.isEntryMergeClear(car.y)) {
+              this.reservePumpSide(freeLane.pump, freeLane.side, car.id);
+              car.bayIndex = freeLane.pump.index;
+              car.side = freeLane.side;
+              car.bayReleased = false;
+              car.path = getBayEntryFromQueuePathForLayout(
+                L,
+                { x: car.x, y: car.y },
+                freeLane.pump.index,
+                freeLane.side
+              );
+              car.dist = 0;
+              car.waitTimer = 0;
+              car.stage = 'entering';
+              car.queueSlotIndex = -1;
+            }
+          }
+
+          // Gentle patience drain ONLY if stuck waiting > 25s
+          if (car.stage === 'queued' && car.queueWaitSec > 25 && this.state.started) {
+            const drain = securityBonus ? 0.025 / Math.max(1, securityBonus.patienceMult) : 0.025;
+            car.patience = Math.max(0, car.patience - drain * simDt);
+            if (car.patience <= 0 && this.isEntryMergeClear(car.y)) {
+              car.stage = 'exiting';
+              car.queueSlotIndex = -1;
+              car.bayReleased = true;
+              car.path = buildSmoothPath(
+                [
+                  { x: car.x, y: car.y },
+                  { x: L.entryX, y: car.y },
+                  { x: L.entryX, y: L.upperExitY },
+                  { x: L.exitX, y: L.upperExitY },
+                  { x: L.exitX, y: L.highwayEastY },
+                  { x: L.worldW + 90, y: L.highwayEastY },
+                ],
+                18
+              );
+              car.dist = 0;
+              car.waitTimer = 0;
+            }
+          }
+        }
+      } else if (car.stage === 'entering') {
         const occupants = this.collectRoadOccupants();
         const blocked = this.isPathBlockedAhead(
           `c_${car.id}`,
@@ -2991,24 +3517,29 @@ export class StationScene extends Phaser.Scene {
         if (car.dist >= car.path.totalLength) {
           car.stage = 'fueling';
           car.waitTimer = 0;
-          car.angle = -Math.PI / 2; // Facing North neatly beside pump
+          car.angle = 0; // Facing East neatly beside horizontal pump island or TIR dispenser
           car.fuelingElapsedSec = 0;
-          car.expectedFillDurationSec = 1 / Math.max(0.05, getBaseFillRatePerSec(this.state, false));
+          const baseRate = getBaseFillRatePerSec(this.state, false) * (car.isTirBay ? 1.45 : 1.0);
+          car.expectedFillDurationSec = 1 / Math.max(0.05, baseRate);
           car.fuelBadge.setVisible(true);
           car.barBg.setVisible(true);
           car.barFill.setVisible(true);
-          this.maybeSpawnPedestrianFromCar(car);
+          if (!car.isTirBay) {
+            this.maybeSpawnPedestrianFromCar(car);
+          }
         }
       } else if (car.stage === 'fueling') {
         car.fuelingElapsedSec += simDt;
         const hasFuel = this.state.fuels[car.fuelType] > 0.5 || !this.state.started;
-        const stalled = this.state.started && (!hasFuel || pump.broken);
+        const stalled = this.state.started && (!hasFuel || Boolean(pump?.broken));
         const hasAttendant =
+          !car.isTirBay &&
           this.state.staffOps.restingSec <= 0 &&
           this.attendants.some((a) => a.assignedBay === car.bayIndex);
         if (!stalled) {
-          // Overdrive 2.0x & staff efficiency multipliers are applied inside getBaseFillRatePerSec
-          const fillRate = getBaseFillRatePerSec(this.state, hasAttendant);
+          // Overdrive 2.0x & staff efficiency multipliers are applied inside getBaseFillRatePerSec;
+          // TIR Fast Diesel Bay fills at 1.45x high-flow rate
+          const fillRate = getBaseFillRatePerSec(this.state, hasAttendant) * (car.isTirBay ? 1.45 : 1.0);
           const deltaProgress = fillRate * simDt;
           car.fuelProgress = Math.min(1, car.fuelProgress + deltaProgress);
           if (this.state.started) {
@@ -3023,16 +3554,16 @@ export class StationScene extends Phaser.Scene {
           car.patience = Math.max(0, car.patience - patienceDrain * simDt);
         }
 
-        // Fuel badge + progress bar aligned neatly above vehicle
-        const barY = car.y - (car.kind === 'truck' ? 46 : car.kind === 'bus' ? 43 : 38);
+        // Fuel badge + progress bar neatly above horizontal vehicle
+        const barY = car.y - 24;
         car.fuelBadge.setPosition(car.x - 24, barY);
         car.barBg.setPosition(car.x + 8, barY);
         car.barFill.setPosition(car.x - 12, barY);
         car.barFill.width = Math.round(40 * car.fuelProgress);
 
-        // Tiny red patience bar below vehicle when stalled
+        // Tiny red patience bar below horizontal vehicle when stalled
         if (stalled) {
-          const patY = car.y + (car.kind === 'truck' ? 42 : car.kind === 'bus' ? 40 : 34);
+          const patY = car.y + 22;
           car.patBarBg.setVisible(true).setPosition(car.x, patY);
           car.patBarFill.setVisible(true).setPosition(car.x - 18, patY);
           car.patBarFill.width = Math.max(0, Math.round(36 * car.patience));
@@ -3046,9 +3577,16 @@ export class StationScene extends Phaser.Scene {
           car.patBarFill.setVisible(false);
         }
 
+        const resolveExitPath = (): SampledPath => {
+          if (car.isTirBay && this.tirExitPath) return this.tirExitPath;
+          return car.side === 'bottom'
+            ? this.bayExitPathsBottom[car.bayIndex]
+            : this.bayExitPathsTop[car.bayIndex];
+        };
+
         if (car.patience <= 0) {
           car.stage = 'exiting';
-          car.path = this.bayExitPaths[car.bayIndex];
+          car.path = resolveExitPath();
           car.dist = 0;
           car.waitTimer = 0;
           car.fuelBadge.setVisible(false);
@@ -3058,10 +3596,10 @@ export class StationScene extends Phaser.Scene {
           car.barFill.setVisible(false);
           car.patBarBg.setVisible(false);
           car.patBarFill.setVisible(false);
-          // Delayed bay release: keep pump.reservedVehicleId locked until car clears the bay!
+          // Delayed bay/side release: keep slot locked until car physically clears the island!
 
           adjustStarRating(this.state, -0.12);
-          this.spawnFloatingText(car.x, car.y - 34, '-0.12 Puan', '#f87171');
+          this.spawnFloatingText(car.x, car.y - 28, '-0.12 Puan', '#f87171');
           this.bus.emit('toast', {
             text: 'Bir müşteri beklemekten sıkılıp ayrıldı (-0.12 Puan).',
             tone: 'warn',
@@ -3069,7 +3607,7 @@ export class StationScene extends Phaser.Scene {
           this.bus.emit('state:changed');
         } else if (car.fuelProgress >= 1) {
           car.stage = 'exiting';
-          car.path = this.bayExitPaths[car.bayIndex];
+          car.path = resolveExitPath();
           car.dist = 0;
           car.waitTimer = 0;
           car.fuelBadge.setVisible(false);
@@ -3079,84 +3617,113 @@ export class StationScene extends Phaser.Scene {
           car.barFill.setVisible(false);
           car.patBarBg.setVisible(false);
           car.patBarFill.setVisible(false);
-          // Delayed bay release: keep pump.reservedVehicleId locked until car clears the bay!
+          // Delayed bay/side release: keep slot locked until car physically clears the island!
 
           if (this.state.started) {
-            const revenue = getFuelRevenueForVehicle(this.state, car.kind, car.fuelType, car.fuelNeeded);
-            addCash(this.state, revenue);
-            this.state.stats.carsServed += 1;
-            this.state.stats.litersSold += car.fuelNeeded;
-            adjustStarRating(this.state, car.kind === 'vip' ? 0.05 : 0.02);
-            if (car.kind === 'vip') {
-              this.state.stats.vipServed += 1;
-              this.addTrauma(0.24);
-            }
-            if (this.state.loyalty.tier > 0) {
-              recordLoyaltyVisit(this.state, car.fuelNeeded);
-            }
+            if (car.isTirBay) {
+              const revenue = getHeavyTruckRevenue(this.state, car.fuelNeeded);
+              addCash(this.state, revenue);
+              this.state.stats.carsServed += 1;
+              this.state.stats.litersSold += car.fuelNeeded;
+              adjustStarRating(this.state, 0.04);
+              if (this.state.loyalty.tier > 0) {
+                recordLoyaltyVisit(this.state, car.fuelNeeded);
+              }
+              soundEngine.playCashRegister(true);
+              this.burstParticles(car.x, car.y - 10, 'p_spark', 12);
+              this.spawnFloatingText(car.x, car.y - 30, `TIR +${formatTL(revenue)}`, '#fde047', {
+                pill: true,
+                pillColor: 0xf59e0b,
+                fontSize: '13px',
+              });
+              this.handleContractResult(
+                recordContractProgress(this.state, 'cars', 1),
+                car.x,
+                car.y - 30
+              );
+              this.handleContractResult(
+                recordContractProgress(this.state, 'liters', car.fuelNeeded),
+                car.x,
+                car.y - 30
+              );
+              this.bus.emit('state:changed');
+            } else {
+              const revenue = getFuelRevenueForVehicle(this.state, car.kind, car.fuelType, car.fuelNeeded);
+              addCash(this.state, revenue);
+              this.state.stats.carsServed += 1;
+              this.state.stats.litersSold += car.fuelNeeded;
+              adjustStarRating(this.state, car.kind === 'vip' ? 0.05 : 0.02);
+              if (car.kind === 'vip') {
+                this.state.stats.vipServed += 1;
+                this.addTrauma(0.24);
+              }
+              if (this.state.loyalty.tier > 0) {
+                recordLoyaltyVisit(this.state, car.fuelNeeded);
+              }
 
-            const fastServed =
-              car.playerBoosted || car.fuelingElapsedSec <= car.expectedFillDurationSec * 1.15;
-            const special = isSpecialCustomer(car.kind)
-              ? handleSpecialCustomerServed(this.state, car.kind, fastServed)
-              : null;
+              const fastServed =
+                car.playerBoosted || car.fuelingElapsedSec <= car.expectedFillDurationSec * 1.15;
+              const special = isSpecialCustomer(car.kind)
+                ? handleSpecialCustomerServed(this.state, car.kind, fastServed)
+                : null;
 
-            const isHighlight = car.kind === 'vip' || car.kind === 'influencer' || isPriorityVehicle(car.kind);
-            soundEngine.playCashRegister(isHighlight);
-            this.burstParticles(car.x, car.y - 10, 'p_spark', isHighlight ? 12 : 7);
+              const isHighlight = car.kind === 'vip' || car.kind === 'influencer' || isPriorityVehicle(car.kind);
+              soundEngine.playCashRegister(isHighlight);
+              this.burstParticles(car.x, car.y - 10, 'p_spark', isHighlight ? 12 : 7);
 
-            if (special && special.isSpecial) {
-              const totalCash = revenue + special.bonusCash;
-              if (isPriorityVehicle(car.kind)) {
-                if (fastServed) {
+              if (special && special.isSpecial) {
+                const totalCash = revenue + special.bonusCash;
+                if (isPriorityVehicle(car.kind)) {
+                  if (fastServed) {
+                    this.spawnFloatingText(
+                      car.x,
+                      car.y - 34,
+                      `Öncelik +${formatTL(totalCash)} • +${special.starDelta.toFixed(1)}★`,
+                      '#7dd3fc',
+                      {
+                        pill: true,
+                        pillColor: car.kind === 'ambulance' ? 0xef4444 : 0x2563eb,
+                        fontSize: '12px',
+                      }
+                    );
+                    this.bus.emit('toast', { text: special.toast, tone: 'success' });
+                  } else {
+                    this.spawnFloatingText(car.x, car.y - 28, `+${formatTL(totalCash)}`, '#4ade80');
+                  }
+                } else if (car.kind === 'influencer') {
                   this.spawnFloatingText(
                     car.x,
-                    car.y - 38,
-                    `Öncelik +${formatTL(totalCash)} • +${special.starDelta.toFixed(1)}★`,
-                    '#7dd3fc',
-                    {
-                      pill: true,
-                      pillColor: car.kind === 'ambulance' ? 0xef4444 : 0x2563eb,
-                      fontSize: '12px',
-                    }
+                    car.y - 34,
+                    `İnfluencer +${special.starDelta.toFixed(1)}★ • +%${special.marketShareDelta.toFixed(1)} Pazar!`,
+                    '#f472b6',
+                    { pill: true, pillColor: 0xec4899, fontSize: '12px' }
                   );
-                  this.bus.emit('toast', { text: special.toast, tone: 'success' });
+                  this.bus.emit('toast', { text: special.toast, tone: 'gold' });
                 } else {
-                  this.spawnFloatingText(car.x, car.y - 34, `+${formatTL(totalCash)}`, '#4ade80');
+                  const tag = car.kind === 'taxi' ? 'Taksi' : 'Kurye';
+                  this.spawnFloatingText(car.x, car.y - 28, `+${formatTL(totalCash)} ${tag}`, '#fde047');
                 }
-              } else if (car.kind === 'influencer') {
+              } else {
                 this.spawnFloatingText(
                   car.x,
-                  car.y - 38,
-                  `İnfluencer +${special.starDelta.toFixed(1)}★ • +%${special.marketShareDelta.toFixed(1)} Pazar!`,
-                  '#f472b6',
-                  { pill: true, pillColor: 0xec4899, fontSize: '12px' }
+                  car.y - 28,
+                  car.kind === 'vip' ? `VIP +${formatTL(revenue)}` : `+${formatTL(revenue)}`,
+                  car.kind === 'vip' ? '#fde047' : '#4ade80'
                 );
-                this.bus.emit('toast', { text: special.toast, tone: 'gold' });
-              } else {
-                const tag = car.kind === 'taxi' ? 'Taksi' : 'Kurye';
-                this.spawnFloatingText(car.x, car.y - 34, `+${formatTL(totalCash)} ${tag}`, '#fde047');
               }
-            } else {
-              this.spawnFloatingText(
-                car.x,
-                car.y - 34,
-                car.kind === 'vip' ? `VIP +${formatTL(revenue)}` : `+${formatTL(revenue)}`,
-                car.kind === 'vip' ? '#fde047' : '#4ade80'
-              );
-            }
 
-            this.handleContractResult(
-              recordContractProgress(this.state, 'cars', 1),
-              car.x,
-              car.y - 34
-            );
-            this.handleContractResult(
-              recordContractProgress(this.state, 'liters', car.fuelNeeded),
-              car.x,
-              car.y - 34
-            );
-            this.bus.emit('state:changed');
+              this.handleContractResult(
+                recordContractProgress(this.state, 'cars', 1),
+                car.x,
+                car.y - 28
+              );
+              this.handleContractResult(
+                recordContractProgress(this.state, 'liters', car.fuelNeeded),
+                car.x,
+                car.y - 28
+              );
+              this.bus.emit('state:changed');
+            }
           }
         }
       } else if (car.stage === 'exiting') {
@@ -3183,12 +3750,18 @@ export class StationScene extends Phaser.Scene {
         car.y = pose.y;
         car.angle = pose.angle;
 
-        // Release bay ONLY once the exiting vehicle has physically cleared the pump island & reached upperExitY
-        if (!car.bayReleased && car.dist >= 74 && car.y <= L.upperExitY + 18) {
-          if (pump && pump.reservedVehicleId === car.id) {
-            pump.reservedVehicleId = null;
+        // Delayed bay/side release ONLY after fully clearing the horizontal pump island or TIR bay
+        if (!car.bayReleased) {
+          if (car.isTirBay && L.tirBay) {
+            if (car.dist >= 96 && car.x >= L.tirBay.stopX + 86) {
+              this.releaseVehicleReservation(car);
+            }
+          } else {
+            const bay = L.pumpBays[car.bayIndex];
+            if (bay && car.dist >= 78 && car.x >= bay.stopX + 68) {
+              this.releaseVehicleReservation(car);
+            }
           }
-          car.bayReleased = true;
         }
 
         if (car.dist >= car.path.totalLength) {
@@ -3213,7 +3786,7 @@ export class StationScene extends Phaser.Scene {
         car.priorityBadge.setVisible(showPriority);
         car.priorityRing.setVisible(showPriority);
         if (showPriority) {
-          const badgeY = car.stage === 'fueling' ? car.y - 55 : car.y - 26;
+          const badgeY = car.stage === 'fueling' ? car.y - 40 : car.y - 24;
           car.priorityBadge.setPosition(car.x, badgeY);
           car.priorityRing.setPosition(car.x, badgeY);
           if (this.isReduceMotion()) {
@@ -3236,7 +3809,7 @@ export class StationScene extends Phaser.Scene {
       const hy = car.y + Math.sin(car.angle) * hOffset;
       car.headlight.setPosition(hx, hy);
       car.headlight.setRotation(car.angle);
-      car.headlight.setAlpha(lightsOn ? (car.stage === 'fueling' ? 0.35 : 0.7) : 0);
+      car.headlight.setAlpha(lightsOn ? (car.stage === 'fueling' || car.stage === 'queued' ? 0.35 : 0.7) : 0);
     }
   }
 
@@ -3631,7 +4204,9 @@ export class StationScene extends Phaser.Scene {
     }
 
     const busyFuelingBays = new Set<number>(
-      this.vehicles.filter((v) => v.stage === 'fueling').map((v) => v.bayIndex)
+      this.vehicles
+        .filter((v) => !v.isTirBay && v.stage === 'fueling' && v.bayIndex >= 0)
+        .map((v) => v.bayIndex)
     );
 
     const claimedBays = new Set<number>();
@@ -3663,8 +4238,8 @@ export class StationScene extends Phaser.Scene {
       let ty = att.homeY;
       if (att.assignedBay !== null && L.pumpBays[att.assignedBay]) {
         const bay = L.pumpBays[att.assignedBay];
-        tx = bay.pumpX + 16;
-        ty = bay.pumpY + 18;
+        tx = bay.pumpX - 42;
+        ty = bay.pumpY;
       }
       const dx = tx - att.sprite.x;
       const dy = ty - att.sprite.y;
@@ -3692,7 +4267,13 @@ export class StationScene extends Phaser.Scene {
     if (this.state.stats.carsServed >= 3) {
       this.breakdownTimer -= simDt;
       if (this.breakdownTimer <= 0) {
-        const candidates = this.pumps.filter((p) => p.unlocked && !p.broken && p.reservedVehicleId === null);
+        const candidates = this.pumps.filter(
+          (p) =>
+            p.unlocked &&
+            !p.broken &&
+            p.reservedTopVehicleId === null &&
+            p.reservedBottomVehicleId === null
+        );
         if (candidates.length > 0 && !this.pumps.some((p) => p.broken)) {
           const target = candidates[Math.floor(Math.random() * candidates.length)];
           target.broken = true;
@@ -3853,17 +4434,42 @@ export class StationScene extends Phaser.Scene {
     const g = this.dynamicGfx;
     g.clear();
 
-    // 1. Active fuel hoses from pump nozzle to fueling cars (color-coded by FuelType)
+    // 1. Active fuel hoses from horizontal pump edges (Side A top / Side B bottom) & TIR Fast Diesel Bay
     for (const car of this.vehicles) {
       if (car.stage !== 'fueling') continue;
+      if (car.isTirBay && L.tirBay) {
+        const startX = L.tirBay.dispenserX;
+        const startY = L.tirBay.dispenserY + 12;
+        const endX = car.x - 8;
+        const endY = car.y - 8;
+        const midX = (startX + endX) / 2 - 6;
+        const midY = (startY + endY) / 2 + 4;
+
+        g.lineStyle(5, 0x0f172a, 0.95);
+        g.beginPath();
+        g.moveTo(startX, startY);
+        g.lineTo(midX, midY);
+        g.lineTo(endX, endY);
+        g.strokePath();
+
+        g.lineStyle(2.8, 0xf59e0b, 0.98);
+        g.beginPath();
+        g.moveTo(startX, startY);
+        g.lineTo(midX, midY);
+        g.lineTo(endX, endY);
+        g.strokePath();
+        continue;
+      }
+
       const bay = L.pumpBays[car.bayIndex];
       if (!bay) continue;
-      const startX = bay.pumpX + 8;
-      const startY = bay.pumpY - 2;
-      const endX = car.x - 12;
-      const endY = car.y + 4;
-      const midX = (startX + endX) / 2;
-      const midY = (startY + endY) / 2 + 12;
+      const isBottom = car.side === 'bottom';
+      const startX = bay.pumpX - 6;
+      const startY = isBottom ? bay.pumpY + 12 : bay.pumpY - 12;
+      const endX = car.x - 4;
+      const endY = isBottom ? car.y - 8 : car.y + 8;
+      const midX = (startX + endX) / 2 - 5;
+      const midY = (startY + endY) / 2;
 
       g.lineStyle(3.5, 0x0f172a, 0.95);
       g.beginPath();
@@ -4003,6 +4609,9 @@ export class StationScene extends Phaser.Scene {
       p.downlight.setAlpha(p.unlocked ? lampStrength * 0.68 : 0);
       p.nightOverlay.setAlpha(p.unlocked ? lampStrength * 0.92 : 0);
     }
+    const tirUnlocked = isHeavyTruckBayUnlocked(this.state);
+    this.tirBayNightOverlay?.setAlpha(tirUnlocked ? lampStrength * 0.92 : 0);
+    this.tirBayDownlight?.setAlpha(tirUnlocked ? lampStrength * 0.65 : 0);
     this.tankPadNightOverlay?.setAlpha(lampStrength * 0.9);
     this.totemNightOverlay?.setAlpha(lampStrength * 0.9);
     this.canopyPlaqueNight?.setAlpha(lampStrength * 0.85);
@@ -4303,6 +4912,11 @@ export class StationScene extends Phaser.Scene {
       staffFatigue: Math.round(this.state.staffOps.fatigue),
       investments: { ...this.state.investments },
       staffCounts: { ...this.state.staff },
+      dualSideUnlocked: isDualSideFuelingUnlocked(this.state),
+      tirBayUnlocked: isHeavyTruckBayUnlocked(this.state),
+      queuedVehicles: this.vehicles.filter((v) => v.stage === 'queued').length,
+      activeFuelingLanes: getTotalActiveFuelingLanes(this.state),
+      pumpOrientation: 'horizontal-stacked' as const,
     };
   }
 }
