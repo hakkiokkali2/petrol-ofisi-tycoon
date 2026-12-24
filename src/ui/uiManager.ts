@@ -14,6 +14,7 @@ import {
   SHIFT_MODES,
   STAFF_TRAINING_MAX_LEVEL,
   STAFF_UPGRADES,
+  STATION_EXPANSIONS,
   STATION_UPGRADES,
 } from '../core/config';
 import {
@@ -24,14 +25,17 @@ import {
   buyFacilityUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
+  canExpandStation,
   claimAchievement,
   claimActiveMission,
+  expandStation,
   getActiveMission,
   getAvailableContracts,
   getBranchMultiplier,
   getFuelRetailPrice,
   getInstantRotationCost,
   getMaxFuelCapacity,
+  getMaxPumpsAllowed,
   getPassiveIncomePerSec,
   getStaffEfficiencyMultiplier,
   getStaffTrainingCost,
@@ -408,6 +412,17 @@ export class UIManager {
             <div class="combo-bar-fill" data-bind="combo-bar-fill" style="width:0%"></div>
           </div>
         </div>
+
+        <button
+          type="button"
+          class="camera-reset-btn"
+          data-action="reset-camera"
+          aria-label="Kamerayı sıfırla ve tüm istasyonu gör"
+          title="Tümünü Gör"
+        >
+          ${iconSvg('fitView', 16)}
+          <span>Tümünü Gör</span>
+        </button>
       </div>
     `;
 
@@ -782,6 +797,10 @@ export class UIManager {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
         this.advanceFtue(true);
+      } else if (action === 'reset-camera') {
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(8);
+        this.bus.emit('camera:resetView');
       }
     });
 
@@ -843,6 +862,33 @@ export class UIManager {
           this.bus.emit('policy:changed', policy);
           this.bus.emit('state:changed');
         }
+      } else if (action === 'expand-station') {
+        const check = canExpandStation(this.state);
+        if (!check.canExpand || !check.next) {
+          soundEngine.playError();
+          return;
+        }
+        const next = check.next;
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.openConfirmDialog(
+          `Sahayı Büyüt • ${next.shortLabel}`,
+          `${formatTL(next.cost)} ödeyerek istasyonunuzu "${next.name}" seviyesine büyütmek istiyor musun? Yeni kazanımlar: ${next.highlights.join(', ')}.`,
+          `Büyüt (${formatTL(next.cost)})`,
+          false,
+          () => {
+            const res = expandStation(this.state);
+            if (res.ok && res.newTier) {
+              soundEngine.playUpgradeBuy();
+              soundEngine.triggerHaptic([14, 24, 14]);
+              this.bus.emit('station:expanded', res.newTier);
+              this.bus.emit('state:changed');
+            } else {
+              soundEngine.playError();
+              this.showToast('Saha büyütülemedi — yeterli bakiye veya seviye kontrolü.', 'warn');
+            }
+          }
+        );
       } else if (action === 'call-tanker') {
         soundEngine.triggerHaptic(10);
         this.callbacks.onDispatchTanker(getUrgentTankTarget(this.state), false);
@@ -1808,7 +1854,12 @@ export class UIManager {
       const campSig = comp.activeCampaign ? comp.activeCampaign.id : 'none';
       const nextLoyalty = LOYALTY_TIERS[s.loyalty.tier + 1];
       const loyAff = nextLoyalty ? (s.cash >= nextLoyalty.upgradeCost ? '1' : '0') : 'M';
-      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|${Object.values(s.upgrades).join(',')}`;
+      const expCheck = canExpandStation(s);
+      const expAff = expCheck.next ? (expCheck.canExpand ? '1' : '0') : 'M';
+      const expPctBucket = expCheck.next
+        ? Math.min(20, Math.floor((s.cash / Math.max(1, expCheck.next.cost)) * 20))
+        : 20;
+      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
@@ -1988,13 +2039,17 @@ export class UIManager {
           ? 'Tüm Depolar Dolu'
           : `Yetersiz Bakiye (${formatTL(allQuote.fullCost)})`;
 
+    const maxPumpsAllowed = getMaxPumpsAllowed(this.state);
     const cardsHtml = STATION_UPGRADES.map((def) => {
       const lvl = this.state.upgrades[def.id];
+      const effectiveMax = def.id === 'pumps' ? Math.min(def.maxLevel, maxPumpsAllowed) : def.maxLevel;
       const maxed = lvl >= def.maxLevel;
+      const cappedByExpansion = def.id === 'pumps' && !maxed && lvl >= effectiveMax;
+      const requiredTier = lvl === 4 ? 2 : 3;
       const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && this.state.cash >= cost;
+      const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
       return `
-        <article class="upgrade-card" data-card-id="station-${def.id}">
+        <article class="upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="station-${def.id}">
           <div class="card-icon">${iconSvg(def.icon, 22)}</div>
           <div class="card-info">
             <div class="card-head">
@@ -2003,6 +2058,11 @@ export class UIManager {
             </div>
             <p class="card-desc">${def.description}</p>
             <div class="card-effect">${def.effectText(lvl)}</div>
+            ${
+              cappedByExpansion
+                ? `<div class="pump-lock-hint">${iconSvg('expand', 12)} <span>${lvl + 1}. pompa için Saha Seviye ${requiredTier} gerekli</span></div>`
+                : ''
+            }
           </div>
           <button
             type="button"
@@ -2011,7 +2071,13 @@ export class UIManager {
             data-id="${def.id}"
             ${!canBuy ? 'disabled' : ''}
           >
-            ${maxed ? `${iconSvg('check', 16)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+            ${
+              maxed
+                ? `${iconSvg('check', 16)} <span>MAKS</span>`
+                : cappedByExpansion
+                  ? `<span>Saha Sv.${requiredTier}</span>`
+                  : `<span>${formatTL(cost)}</span>`
+            }
           </button>
         </article>
       `;
@@ -2175,6 +2241,96 @@ export class UIManager {
     const nextLoyalty = LOYALTY_TIERS[loyaltyIdx + 1] ?? null;
     const canUpgradeLoyalty = nextLoyalty !== null && this.state.cash >= nextLoyalty.upgradeCost;
 
+    const expCheck = canExpandStation(this.state);
+    const curExp = expCheck.current;
+    const nextExp = expCheck.next;
+    const expPct = nextExp ? Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100)) : 100;
+    const curTrafficBonusPct = Math.round((curExp.trafficMult - 1) * 100);
+    const curProfitBonusPct = Math.round((curExp.profitMult - 1) * 100);
+    const expStepperHtml = STATION_EXPANSIONS.map((tierDef) => {
+      const stateCls =
+        tierDef.tier < curExp.tier
+          ? 'is-done'
+          : tierDef.tier === curExp.tier
+            ? 'is-current'
+            : nextExp && tierDef.tier === nextExp.tier
+              ? 'is-next'
+              : '';
+      return `
+        <div class="exp-step ${stateCls}">
+          <span class="exp-step-dot">${tierDef.tier}</span>
+          <span class="exp-step-label">Sv.${tierDef.tier}</span>
+        </div>
+      `;
+    }).join('');
+
+    const expansionSectionHtml = `
+      <div id="expansion-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('expand', 16)} İstasyon Büyütme</h2>
+          <span class="section-hint">${escapeHtml(curExp.shortLabel)} / 4 • Tek Saha Gelişimi</span>
+        </div>
+        <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''}">
+          <div class="expansion-top">
+            <div class="expansion-title-wrap">
+              <span class="expansion-tier-pill">${escapeHtml(curExp.shortLabel)}</span>
+              <strong class="expansion-name">${escapeHtml(curExp.name)}</strong>
+            </div>
+            <div class="expansion-stepper" aria-label="Saha seviyesi ${curExp.tier} / 4">
+              ${expStepperHtml}
+            </div>
+          </div>
+
+          <div class="expansion-stats-row">
+            <span>Pompa Kapasitesi: <strong>${curExp.maxPumps}</strong></span>
+            <span>Trafik: <strong>+${curTrafficBonusPct}%</strong></span>
+            <span>Gelir: <strong>+${curProfitBonusPct}%</strong></span>
+            <span>EV Slot: <strong>${curExp.evSlotCount}</strong></span>
+            <span>Yıkama/Lastik: <strong>${curExp.carWashSlotCount}x</strong></span>
+          </div>
+
+          ${
+            nextExp
+              ? `
+            <div class="expansion-next-box">
+              <div class="expansion-next-head">
+                <strong>Sonraki: ${escapeHtml(nextExp.name)} (${escapeHtml(nextExp.shortLabel)})</strong>
+                <span class="expansion-next-cost">${formatTL(nextExp.cost)}</span>
+              </div>
+              <p class="expansion-next-desc">${escapeHtml(nextExp.description)}</p>
+              <div class="expansion-highlights">
+                ${nextExp.highlights
+                  .map((hl) => `<span class="expansion-hl-chip">${iconSvg('check', 12)} ${escapeHtml(hl)}</span>`)
+                  .join('')}
+              </div>
+              <div class="expansion-progress-row">
+                <div class="fuel-bar-track expansion-bar-track">
+                  <div class="fuel-bar-fill ${expCheck.canExpand ? 'tone-ok' : 'tone-gold'}" style="width:${expPct.toFixed(1)}%"></div>
+                </div>
+                <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, nextExp.cost))} / ${formatTL(nextExp.cost)}</span>
+              </div>
+              <button
+                type="button"
+                class="btn ${expCheck.canExpand ? 'btn-gold' : 'btn-secondary'} expansion-buy-btn"
+                data-action="expand-station"
+                ${!expCheck.canExpand ? 'disabled' : ''}
+              >
+                ${iconSvg('expand', 17)}
+                <span>${expCheck.canExpand ? `Sahayı Büyüt • ${formatTL(nextExp.cost)}` : `Yetersiz Bakiye • ${formatTL(nextExp.cost)}`}</span>
+              </button>
+            </div>
+          `
+              : `
+            <div class="expansion-max-banner">
+              ${iconSvg('crown', 18)}
+              <span>Maksimum saha büyüklüğüne ulaşıldı! Mega Otoyol Kompleksi tam kapasite çalışıyor.</span>
+            </div>
+          `
+          }
+        </div>
+      </div>
+    `;
+
     return `
       <div id="policy-section" class="panel-section">
         <div class="section-row">
@@ -2183,6 +2339,8 @@ export class UIManager {
         </div>
         <div class="policy-grid">${policiesHtml}</div>
       </div>
+
+      ${expansionSectionHtml}
 
       <div id="competitor-section" class="panel-section">
         <div class="section-row">
@@ -2827,7 +2985,7 @@ export class UIManager {
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Kayıt Yedekleme</h3>
-            <p>İlerlemeni POT3 (POT2 uyumlu) kayıt koduyla kopyala veya başka cihazdan yükle</p>
+            <p>İlerlemeni POT4 (POT3/POT2 uyumlu) kayıt koduyla kopyala veya başka cihazdan yükle</p>
           </div>
           <div class="backup-actions">
             <button type="button" class="btn btn-secondary" data-action="export-save-code">

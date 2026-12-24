@@ -76,6 +76,8 @@ const SVG_PATHS: Record<string, string> = {
   contract: `<rect x="5" y="4" width="14" height="16.5" rx="2" fill="currentColor" fill-opacity="0.16" /><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" /><path d="M13.5 16.5l1.3 1.2 2.4-2.5" />`,
   gauge: `<path d="M4.2 16.5a8.5 8.5 0 1 1 15.6 0" /><path d="M12 13l3.6-4.2" /><circle cx="12" cy="13.5" r="1.6" fill="currentColor" /><path d="M7.5 17h9" />`,
   lightbulb: `<path d="M9 17.5h6M10 20.5h4" /><path d="M8.5 14.5c-.8-.9-2-2.2-2-4.5a5.5 5.5 0 1 1 11 0c0 2.3-1.2 3.6-2 4.5-.5.5-.8 1.2-.8 2h-5.4c0-.8-.3-1.5-.8-2Z" fill="currentColor" fill-opacity="0.22" />`,
+  expand: `<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" /><rect x="8.5" y="8.5" width="7" height="7" rx="1.2" fill="currentColor" fill-opacity="0.16" />`,
+  fitView: `<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" /><circle cx="12" cy="12" r="2.2" fill="currentColor" fill-opacity="0.24" />`,
 };
 
 export function iconSvg(name: string, size = 20, className = ''): string {

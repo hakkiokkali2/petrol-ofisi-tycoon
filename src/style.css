@@ -3921,9 +3921,304 @@ body.reduce-motion .share-split-you {
   }
 }
 
+/* ==========================================================================
+   v4.0: Single-Station Expansion Card, Pump Cap Hint & Camera Reset Control
+   ========================================================================== */
+
+.camera-reset-btn {
+  pointer-events: auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: var(--target-min);
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-glass);
+  background: var(--bg-surface-alpha);
+  color: var(--text-main);
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.camera-reset-btn:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+.camera-reset-btn:active {
+  transform: scale(0.96);
+}
+
+.expansion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-left: 3.5px solid var(--amber);
+  box-shadow: var(--shadow-xs);
+}
+
+.expansion-card.is-ready {
+  border-color: var(--amber-border);
+  border-left-color: var(--amber);
+}
+
+.expansion-card.is-maxed {
+  border-left-color: var(--emerald);
+}
+
+.expansion-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.expansion-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.expansion-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.69rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.expansion-name {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.expansion-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.exp-step-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.62rem;
+  font-weight: 800;
+}
+
+.exp-step.is-done {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald-text);
+}
+
+.exp-step.is-done .exp-step-dot {
+  background: var(--emerald);
+  color: #ffffff;
+}
+
+.exp-step.is-current {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
+.exp-step.is-current .exp-step-dot {
+  background: var(--amber);
+  color: var(--on-amber);
+}
+
+.exp-step.is-next {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.expansion-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+}
+
+.expansion-stats-row strong {
+  color: var(--text-main);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.expansion-next-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.expansion-next-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--text-main);
+}
+
+.expansion-next-cost {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--amber-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.expansion-next-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.expansion-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.expansion-hl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-text);
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.expansion-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.expansion-bar-track {
+  flex: 1;
+  height: 8px;
+}
+
+.expansion-progress-text {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.expansion-buy-btn {
+  width: 100%;
+  min-height: var(--target-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-weight: 800;
+}
+
+.expansion-max-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-text);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.pump-lock-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.67rem;
+  font-weight: 800;
+  width: fit-content;
+}
+
+.upgrade-card.is-expansion-capped {
+  border-color: var(--amber-border);
+}
+
+@media (max-width: 480px) {
+  .camera-reset-btn span {
+    display: none;
+  }
+
+  .camera-reset-btn {
+    min-width: var(--target-min);
+    padding: 6px 10px;
+  }
+
+  .exp-step-label {
+    display: none;
+  }
+}
+
 @media (forced-colors: active) {
   .top-hud,
   .upgrade-card,
+  .expansion-card,
+  .camera-reset-btn,
   .fuel-card,
   .contract-card,
   .competitor-card,
