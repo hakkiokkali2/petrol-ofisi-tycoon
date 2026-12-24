@@ -12,6 +12,7 @@ import {
   FUEL_TYPE_LIST,
   LOYALTY_TIERS,
   MISSIONS,
+  STATION_EXPANSIONS,
   VEHICLE_SPECS,
   createInitialSaveData,
   createRuntimeState,
@@ -29,19 +30,25 @@ import {
   buyFacilityUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
+  canExpandStation,
   canExpandToNextBranch,
+  expandStation,
   expandToNextBranch,
   getAvailableContracts,
   getBaseFillRatePerSec,
+  getExpansionTrafficMultiplier,
   getGlobalProfitMultiplier,
   getInstantRotationCost,
   getLoyaltyModifiers,
   getMarketShareModifiers,
+  getMaxPumpsAllowed,
   getPassiveIncomePerSec,
+  getSpawnIntervalSec,
   getSpillCleanBonus,
   getStaffEfficiencyMultiplier,
   getStaffTrainingCost,
   getStarRatingModifiers,
+  getStationExpansionDef,
   getTankerRefillQuote,
   getTapTipAmount,
   handleSpecialCustomerServed,
@@ -63,6 +70,9 @@ import {
   LEGACY_SAVE_CODE_PREFIX,
   LEGACY_V1_PRIMARY_KEY,
   LEGACY_V2_PRIMARY_KEY,
+  LEGACY_V3_BACKUP_KEY,
+  LEGACY_V3_PRIMARY_KEY,
+  LEGACY_V3_SAVE_CODE_PREFIX,
   SAVE_CODE_PREFIX,
   SAVE_PRIMARY_KEY,
   exportSaveCode,
@@ -72,7 +82,7 @@ import {
   saveGameAtomic,
   type StorageLike,
 } from '../src/core/saveSystem.ts';
-import type { SaveDataV1, SaveDataV2 } from '../src/core/types.ts';
+import type { SaveDataV1, SaveDataV2, SaveDataV3, StationExpansionTier } from '../src/core/types.ts';
 import {
   FACILITY_PLOTS,
   PUMP_BAYS,
@@ -82,6 +92,7 @@ import {
   getCarWashExitPath,
   getEvEntryPath,
   getEvExitPath,
+  getStationLayout,
   getTankerEntryPath,
   getTankerExitPath,
   getTireServiceEntryPath,
@@ -120,55 +131,212 @@ function makeEnvelope(payload: Record<string, unknown>): string {
   });
 }
 
-test('No vehicle, tanker, or facility waypoint path ever intersects buildings or pump islands', () => {
-  const paths = [
-    ...PUMP_BAYS.map((b) => ({ name: `entry_bay_${b.index}`, path: getBayEntryPath(b.index) })),
-    ...PUMP_BAYS.map((b) => ({ name: `exit_bay_${b.index}`, path: getBayExitPath(b.index) })),
-    { name: 'tanker_entry', path: getTankerEntryPath() },
-    { name: 'tanker_exit', path: getTankerExitPath() },
-    { name: 'carwash_entry', path: getCarWashEntryPath() },
-    { name: 'carwash_exit', path: getCarWashExitPath() },
-    { name: 'tireservice_entry', path: getTireServiceEntryPath() },
-    { name: 'tireservice_exit', path: getTireServiceExitPath() },
-    { name: 'ev_entry_0', path: getEvEntryPath(0) },
-    { name: 'ev_exit_0', path: getEvExitPath(0) },
-    { name: 'ev_entry_1', path: getEvEntryPath(1) },
-    { name: 'ev_exit_1', path: getEvExitPath(1) },
-  ];
+test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility spacing, and slot separation invariants', () => {
+  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
+  const minFacilityGaps: number[] = [];
 
-  assert.equal(paths.length, 18);
-  assert.equal(FACILITY_PLOTS.length, 5);
-  assert.equal(PUMP_BAYS.length, 4);
+  for (const tier of tiers) {
+    const layout = getStationLayout(tier);
+    const expDef = getStationExpansionDef(tier);
 
-  for (const { name, path } of paths) {
-    assert.ok(path.totalLength > 100, `${name} should have valid length`);
-    const samples = 160;
-    for (let i = 0; i <= samples; i++) {
-      const dist = (path.totalLength * i) / samples;
-      const p = samplePathAtDistance(path, dist);
+    // Sync checks with STATION_EXPANSIONS config
+    assert.equal(layout.tier, tier);
+    assert.equal(layout.worldW, expDef.worldW, `Tier ${tier} worldW mismatch`);
+    assert.equal(layout.worldH, expDef.worldH, `Tier ${tier} worldH mismatch`);
+    assert.equal(layout.pumpBays.length, expDef.maxPumps, `Tier ${tier} pump count mismatch`);
+    assert.equal(layout.facilityPlots.length, 5, `Tier ${tier} must have 5 facilities`);
+    assert.equal(layout.facilityServiceSlots.carWash.length, expDef.carWashSlotCount);
+    assert.equal(layout.facilityServiceSlots.tireService.length, expDef.tireSlotCount);
+    assert.equal(layout.facilityServiceSlots.evSlots.length, expDef.evSlotCount);
 
-      // Must never clip any of the 5 facility buildings (pad 8)
-      for (const plot of FACILITY_PLOTS) {
-        assert.equal(
-          pointInRect(p.x, p.y, plot.bounds, 8),
-          false,
-          `${name} clipped facility ${plot.id} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-        );
+    // Road & apron spacing invariants
+    assert.ok(
+      layout.entryX - layout.tankerLaneX >= 56,
+      `Tier ${tier}: entryX (${layout.entryX}) - tankerLaneX (${layout.tankerLaneX}) must be >= 56`
+    );
+    assert.ok(
+      layout.entryX < layout.canopyRect.x,
+      `Tier ${tier}: entryX must be left of canopy`
+    );
+    assert.ok(
+      layout.exitX > layout.canopyRect.x + layout.canopyRect.w,
+      `Tier ${tier}: exitX must be right of canopy`
+    );
+    assert.ok(
+      layout.upperExitY - layout.serviceApronY >= 48,
+      `Tier ${tier}: upperExitY - serviceApronY must be >= 48`
+    );
+    assert.ok(
+      layout.canopyRect.y - layout.upperExitY >= 42,
+      `Tier ${tier}: canopyRect.y - upperExitY must be >= 42`
+    );
+    assert.ok(
+      layout.lowerRoadY - (layout.canopyRect.y + layout.canopyRect.h) >= 42,
+      `Tier ${tier}: lowerRoadY - canopyBottom must be >= 42`
+    );
+    assert.ok(
+      layout.highwayTopY > layout.lowerRoadY,
+      `Tier ${tier}: highwayTopY must be below lowerRoadY`
+    );
+
+    // Facility plots: top HUD clearance >= 58, non-overlapping, generous horizontal gaps
+    let minGap = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < layout.facilityPlots.length; i++) {
+      const plot = layout.facilityPlots[i];
+      assert.ok(plot.bounds.y >= 58, `Tier ${tier} plot ${plot.id} encroaches on top 58px HUD band`);
+      assert.ok(plot.bounds.x > 0 && plot.bounds.x + plot.bounds.w < layout.worldW);
+      if (i > 0) {
+        const prev = layout.facilityPlots[i - 1];
+        const gap = plot.bounds.x - (prev.bounds.x + prev.bounds.w);
+        assert.ok(gap >= 20, `Tier ${tier} gap between ${prev.id} and ${plot.id} too small: ${gap}`);
+        minGap = Math.min(minGap, gap);
       }
+    }
+    minFacilityGaps.push(minGap);
 
-      // Must never clip any of the 4 pump islands (pad 8)
-      for (const bay of PUMP_BAYS) {
-        assert.equal(
-          pointInRect(p.x, p.y, bay.pumpBounds, 8),
-          false,
-          `${name} clipped pump ${bay.index} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-        );
+    // Service slot separation >= 44px within each facility and across all apron slots
+    const checkSlotSpacing = (label: string, slots: { x: number; y: number }[]) => {
+      for (let i = 1; i < slots.length; i++) {
+        const dist = Math.hypot(slots[i].x - slots[i - 1].x, slots[i].y - slots[i - 1].y);
+        assert.ok(dist >= 44, `Tier ${tier} ${label} slots ${i - 1} & ${i} too close: ${dist}`);
+      }
+    };
+    checkSlotSpacing('carWash', layout.facilityServiceSlots.carWash);
+    checkSlotSpacing('tireService', layout.facilityServiceSlots.tireService);
+    checkSlotSpacing('evSlots', layout.facilityServiceSlots.evSlots);
+
+    const allApronSlots = [
+      ...layout.facilityServiceSlots.carWash,
+      ...layout.facilityServiceSlots.tireService,
+      ...layout.facilityServiceSlots.evSlots,
+    ].sort((a, b) => a.x - b.x);
+    checkSlotSpacing('allApron', allApronSlots);
+
+    // Parking pockets present on Tiers 3 & 4, empty on Tiers 1 & 2
+    if (tier <= 2) {
+      assert.equal(layout.parkingPockets.length, 0);
+    } else {
+      assert.ok(layout.parkingPockets.length >= 2, `Tier ${tier} should include visitor parking pockets`);
+    }
+
+    // Build ALL vehicle, tanker, and facility service paths for this tier
+    const paths = [
+      ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}`, path: getBayEntryPath(layout, b.index) })),
+      ...layout.pumpBays.map((b) => ({ name: `t${tier}_exit_bay_${b.index}`, path: getBayExitPath(layout, b.index) })),
+      { name: `t${tier}_tanker_entry`, path: getTankerEntryPath(layout) },
+      { name: `t${tier}_tanker_exit`, path: getTankerExitPath(layout) },
+      ...layout.facilityServiceSlots.carWash.map((_, i) => ({
+        name: `t${tier}_carwash_entry_${i}`,
+        path: getCarWashEntryPath(layout, i),
+      })),
+      ...layout.facilityServiceSlots.carWash.map((_, i) => ({
+        name: `t${tier}_carwash_exit_${i}`,
+        path: getCarWashExitPath(layout, i),
+      })),
+      ...layout.facilityServiceSlots.tireService.map((_, i) => ({
+        name: `t${tier}_tire_entry_${i}`,
+        path: getTireServiceEntryPath(layout, i),
+      })),
+      ...layout.facilityServiceSlots.tireService.map((_, i) => ({
+        name: `t${tier}_tire_exit_${i}`,
+        path: getTireServiceExitPath(layout, i),
+      })),
+      ...layout.facilityServiceSlots.evSlots.map((_, i) => ({
+        name: `t${tier}_ev_entry_${i}`,
+        path: getEvEntryPath(layout, i),
+      })),
+      ...layout.facilityServiceSlots.evSlots.map((_, i) => ({
+        name: `t${tier}_ev_exit_${i}`,
+        path: getEvExitPath(layout, i),
+      })),
+    ];
+
+    for (const { name, path } of paths) {
+      assert.ok(path.totalLength > 100, `${name} should have valid length`);
+      const samples = 160;
+      for (let i = 0; i <= samples; i++) {
+        const dist = (path.totalLength * i) / samples;
+        const p = samplePathAtDistance(path, dist);
+
+        // Must never clip any of the 5 facility buildings (pad 8 >= 4)
+        for (const plot of layout.facilityPlots) {
+          assert.equal(
+            pointInRect(p.x, p.y, plot.bounds, 8),
+            false,
+            `${name} clipped facility ${plot.id} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+          );
+        }
+
+        // Must never clip any pump island (pad 8 >= 4)
+        for (const bay of layout.pumpBays) {
+          assert.equal(
+            pointInRect(p.x, p.y, bay.pumpBounds, 8),
+            false,
+            `${name} clipped pump ${bay.index} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+          );
+        }
+
+        // Must never clip decorative parking pockets
+        for (const pocket of layout.parkingPockets) {
+          assert.equal(
+            pointInRect(p.x, p.y, pocket, 4),
+            false,
+            `${name} clipped parking pocket at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+          );
+        }
+
+        // Landscaping trees must never block any path
+        for (const tree of layout.landscapingTrees) {
+          assert.ok(
+            Math.hypot(p.x - tree.x, p.y - tree.y) >= 12,
+            `${name} clipped tree at (${tree.x}, ${tree.y}) from (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+          );
+        }
+      }
+    }
+
+    // Landscaping trees must never sit inside any facility plot or parking pocket
+    for (const tree of layout.landscapingTrees) {
+      for (const plot of layout.facilityPlots) {
+        assert.equal(pointInRect(tree.x, tree.y, plot.bounds, 2), false, `Tier ${tier} tree inside ${plot.id}`);
+      }
+      for (const pocket of layout.parkingPockets) {
+        assert.equal(pointInRect(tree.x, tree.y, pocket, 2), false, `Tier ${tier} tree inside parking pocket`);
       }
     }
   }
+
+  // Facility horizontal gap grows strictly across all 4 tiers: gap(4) > gap(3) > gap(2) > gap(1) >= 20
+  assert.ok(minFacilityGaps[0] >= 20, `Tier 1 facility gap expected >= 20, got ${minFacilityGaps[0]}`);
+  assert.ok(
+    minFacilityGaps[1] > minFacilityGaps[0],
+    `Tier 2 gap (${minFacilityGaps[1]}) must exceed Tier 1 (${minFacilityGaps[0]})`
+  );
+  assert.ok(
+    minFacilityGaps[2] > minFacilityGaps[1],
+    `Tier 3 gap (${minFacilityGaps[2]}) must exceed Tier 2 (${minFacilityGaps[1]})`
+  );
+  assert.ok(
+    minFacilityGaps[3] > minFacilityGaps[2],
+    `Tier 4 gap (${minFacilityGaps[3]}) must exceed Tier 3 (${minFacilityGaps[2]})`
+  );
+
+  // Backwards-compatible Tier-1 default exports remain intact
+  assert.equal(FACILITY_PLOTS.length, 5);
+  assert.equal(PUMP_BAYS.length, 4);
+  assert.ok(getBayEntryPath(0).totalLength > 100);
+  assert.ok(getBayExitPath(0).totalLength > 100);
+  assert.ok(getCarWashEntryPath().totalLength > 100);
+  assert.ok(getCarWashExitPath().totalLength > 100);
+  assert.ok(getTireServiceEntryPath().totalLength > 100);
+  assert.ok(getTireServiceExitPath().totalLength > 100);
+  assert.ok(getEvEntryPath(0).totalLength > 100);
+  assert.ok(getEvExitPath(1).totalLength > 100);
+  assert.ok(getTankerEntryPath().totalLength > 100);
+  assert.ok(getTankerExitPath().totalLength > 100);
 });
 
-test('Legacy v1 save envelope migrates cleanly through v2 to v3 format', () => {
+test('Legacy v1 save envelope migrates cleanly through v2 and v3 to v4 format', () => {
   const storage = makeMemoryStorage();
   const frozenV1: SaveDataV1 = {
     version: 1,
@@ -239,7 +407,8 @@ test('Legacy v1 save envelope migrates cleanly through v2 to v3 format', () => {
   assert.equal(loaded.recoveredFromBackup, false);
   assert.equal(loaded.refusedNewerVersion, false);
 
-  assert.equal(loaded.data.version, 3);
+  assert.equal(loaded.data.version, 4);
+  assert.equal(loaded.data.stationExpansion, 1);
   assert.equal(loaded.data.stationName, 'Anadolu Yıldız');
   assert.equal(loaded.data.cash, 4200);
   assert.equal(loaded.data.upgrades.pumps, 2);
@@ -272,12 +441,13 @@ test('Legacy v1 save envelope migrates cleanly through v2 to v3 format', () => {
   assert.equal(loaded.data.settings.ftueCompleted, true);
 });
 
-test('Save system v3 atomic round-trip, backup corruption recovery, and newer-version (99) refusal', () => {
-  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v3');
+test('Save system v4 atomic round-trip, stationExpansion & 6-pump persistence, backup recovery, and newer-version (99) refusal', () => {
+  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v4');
   const storage = makeMemoryStorage();
   const s1 = createRuntimeState(createInitialSaveData('Anadolu Petrol'), false);
   s1.cash = 1234;
-  s1.upgrades.pumps = 2;
+  s1.stationExpansion = 2;
+  s1.upgrades.pumps = 5;
   s1.fuels = { benzin: 140, dizel: 200, lpg: 90 };
   s1.competitor.marketShare = 61.5;
   s1.loyalty.tier = 2;
@@ -289,34 +459,37 @@ test('Save system v3 atomic round-trip, backup corruption recovery, and newer-ve
 
   const s2 = createRuntimeState(createInitialSaveData('Anadolu Petrol'), true);
   s2.cash = 9876;
-  s2.upgrades.pumps = 3;
+  s2.stationExpansion = 4;
+  s2.upgrades.pumps = 6;
   s2.fuels = { benzin: 260, dizel: 280, lpg: 210 };
   s2.competitor.marketShare = 74;
   s2.settings.fontSize = 'large';
   assert.equal(saveGameAtomic(extractSaveData(s2), storage), true);
 
-  // Normal load returns latest v3 save
+  // Normal load returns latest v4 save
   const loadedOk = loadGameSafe(storage);
   assert.equal(loadedOk.found, true);
   assert.equal(loadedOk.recoveredFromBackup, false);
   assert.equal(loadedOk.migratedFromV1, false);
   assert.equal(loadedOk.migratedFromLegacy, false);
   assert.equal(loadedOk.refusedNewerVersion, false);
-  assert.equal(loadedOk.data.version, 3);
+  assert.equal(loadedOk.data.version, 4);
+  assert.equal(loadedOk.data.stationExpansion, 4);
   assert.equal(loadedOk.data.cash, 9876);
-  assert.equal(loadedOk.data.upgrades.pumps, 3);
+  assert.equal(loadedOk.data.upgrades.pumps, 6);
   assert.equal(loadedOk.data.fuels.lpg, 210);
   assert.equal(loadedOk.data.competitor.marketShare, 74);
   assert.equal(loadedOk.data.settings.fontSize, 'large');
 
   // Corrupt primary save -> falls back to backup (s1) and self-heals primary
-  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":3');
+  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":4');
   const recovered = loadGameSafe(storage);
   assert.equal(recovered.found, true);
   assert.equal(recovered.recoveredFromBackup, true);
   assert.equal(recovered.refusedNewerVersion, false);
+  assert.equal(recovered.data.stationExpansion, 2);
   assert.equal(recovered.data.cash, 1234);
-  assert.equal(recovered.data.upgrades.pumps, 2);
+  assert.equal(recovered.data.upgrades.pumps, 5);
   assert.equal(recovered.data.fuels.benzin, 140);
   assert.equal(recovered.data.competitor.marketShare, 61.5);
   assert.equal(recovered.data.loyalty.tier, 2);
@@ -329,6 +502,7 @@ test('Save system v3 atomic round-trip, backup corruption recovery, and newer-ve
   assert.equal(healed.found, true);
   assert.equal(healed.recoveredFromBackup, false);
   assert.equal(healed.data.cash, 1234);
+  assert.equal(healed.data.stationExpansion, 2);
 
   // Forged valid FNV-1a envelope with version 99 -> refused cleanly
   const sFuture = makeMemoryStorage();
@@ -339,7 +513,7 @@ test('Save system v3 atomic round-trip, backup corruption recovery, and newer-ve
   assert.equal(refused.refusedNewerVersion, true);
   assert.equal(refused.found, false);
   assert.equal(refused.recoveredFromBackup, false);
-  assert.equal(refused.data.version, 3);
+  assert.equal(refused.data.version, 4);
 });
 
 test('3-tank getTankerRefillQuote supports single fuel, all, partial low-cash, and emergency free refill', () => {
@@ -842,7 +1016,8 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   const state = createRuntimeState(createInitialSaveData('Yıldız Göktürk'), true);
   state.cash = 15432;
   state.branchIndex = 3;
-  state.upgrades.pumps = 3;
+  state.stationExpansion = 3;
+  state.upgrades.pumps = 6;
   state.fuels = { benzin: 245, dizel: 190, lpg: 165 };
   state.activeContract = {
     id: 'turkish_utf8_test',
@@ -857,7 +1032,7 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   };
 
   const exported = exportSaveCode(extractSaveData(state));
-  assert.equal(SAVE_CODE_PREFIX, 'POT3:');
+  assert.equal(SAVE_CODE_PREFIX, 'POT4:');
   assert.ok(exported.startsWith(SAVE_CODE_PREFIX), `Expected ${SAVE_CODE_PREFIX} prefix`);
 
   const imported = importSaveCode(exported);
@@ -865,11 +1040,12 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   if (imported.ok) {
     assert.equal(imported.migratedFromV1, false);
     assert.equal(imported.migratedFromLegacy, false);
-    assert.equal(imported.data.version, 3);
+    assert.equal(imported.data.version, 4);
+    assert.equal(imported.data.stationExpansion, 3);
     assert.equal(imported.data.stationName, 'Yıldız Göktürk');
     assert.equal(imported.data.cash, 15432);
     assert.equal(imported.data.branchIndex, 3);
-    assert.equal(imported.data.upgrades.pumps, 3);
+    assert.equal(imported.data.upgrades.pumps, 6);
     assert.deepEqual(imported.data.fuels, { benzin: 245, dizel: 190, lpg: 165 });
     assert.equal(imported.data.activeContract?.title, 'Şahinbey Göktürk İstasyonu ₺');
     assert.equal(imported.data.activeContract?.progress, 4);
@@ -1035,7 +1211,8 @@ test('importSaveCode migrates legacy v1 envelope from raw JSON and POT2 code wit
     if (res.ok) {
       assert.equal(res.migratedFromV1, true);
       assert.equal(res.migratedFromLegacy, true);
-      assert.equal(res.data.version, 3);
+      assert.equal(res.data.version, 4);
+      assert.equal(res.data.stationExpansion, 1);
       assert.equal(res.data.stationName, 'Eski Şube Çağrı');
       assert.equal(res.data.branchIndex, 1);
       assert.equal(res.data.cash, 6100);
@@ -1131,7 +1308,8 @@ test('Legacy v2 storage and POT2: code migrate cleanly to v3 with migratedFromLe
   assert.equal(loaded.found, true);
   assert.equal(loaded.migratedFromLegacy, true);
   assert.equal(loaded.migratedFromV1, false);
-  assert.equal(loaded.data.version, 3);
+  assert.equal(loaded.data.version, 4);
+  assert.equal(loaded.data.stationExpansion, 1);
   assert.equal(loaded.data.stationName, 'Marmara Petrol');
   assert.equal(loaded.data.cash, 7350);
   assert.equal(loaded.data.starRating, 4.2);
@@ -1144,16 +1322,73 @@ test('Legacy v2 storage and POT2: code migrate cleanly to v3 with migratedFromLe
   assert.equal(loaded.data.settings.ftueCompleted, true);
   assert.equal(loaded.data.stats.specialServed, 0);
 
-  // POT2: code import migrates to V3 cleanly
+  // POT2: code import migrates to V4 cleanly
   const pot2Code = `${LEGACY_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
   const imported = importSaveCode(pot2Code);
   assert.equal(imported.ok, true);
   if (imported.ok) {
     assert.equal(imported.migratedFromLegacy, true);
     assert.equal(imported.migratedFromV1, false);
-    assert.equal(imported.data.version, 3);
+    assert.equal(imported.data.version, 4);
+    assert.equal(imported.data.stationExpansion, 1);
     assert.equal(imported.data.stationName, 'Marmara Petrol');
     assert.equal(imported.data.competitor.marketShare, 52);
+  }
+});
+
+test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v4 with stationExpansion=1', () => {
+  const baseV4 = createInitialSaveData('Ege Otoyol');
+  const { stationExpansion: _unused, ...restV4 } = baseV4;
+  void _unused;
+  const frozenV3: SaveDataV3 = {
+    ...restV4,
+    version: 3,
+    cash: 18400,
+    starRating: 4.35,
+    upgrades: {
+      ...restV4.upgrades,
+      pumps: 4,
+    },
+  };
+  const envelopeStr = makeEnvelope(frozenV3 as unknown as Record<string, unknown>);
+
+  // V3 primary fallback
+  assert.equal(LEGACY_V3_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v3');
+  assert.equal(LEGACY_V3_BACKUP_KEY, 'petrol_ofisi_tycoon_save_v3_bak');
+  const storagePrimary = makeMemoryStorage();
+  storagePrimary.setItem(LEGACY_V3_PRIMARY_KEY, envelopeStr);
+  const loadedPrimary = loadGameSafe(storagePrimary);
+  assert.equal(loadedPrimary.found, true);
+  assert.equal(loadedPrimary.recoveredFromBackup, false);
+  assert.equal(loadedPrimary.migratedFromLegacy, true);
+  assert.equal(loadedPrimary.migratedFromV1, false);
+  assert.equal(loadedPrimary.data.version, 4);
+  assert.equal(loadedPrimary.data.stationExpansion, 1);
+  assert.equal(loadedPrimary.data.cash, 18400);
+  assert.equal(loadedPrimary.data.upgrades.pumps, 4);
+
+  // V3 backup fallback
+  const storageBackup = makeMemoryStorage();
+  storageBackup.setItem(LEGACY_V3_BACKUP_KEY, envelopeStr);
+  const loadedBackup = loadGameSafe(storageBackup);
+  assert.equal(loadedBackup.found, true);
+  assert.equal(loadedBackup.recoveredFromBackup, true);
+  assert.equal(loadedBackup.migratedFromLegacy, true);
+  assert.equal(loadedBackup.data.version, 4);
+  assert.equal(loadedBackup.data.stationExpansion, 1);
+  assert.equal(loadedBackup.data.stationName, 'Ege Otoyol');
+
+  // POT3: code import migrates to V4 cleanly
+  assert.equal(LEGACY_V3_SAVE_CODE_PREFIX, 'POT3:');
+  const pot3Code = `${LEGACY_V3_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
+  const imported = importSaveCode(pot3Code);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.migratedFromLegacy, true);
+    assert.equal(imported.migratedFromV1, false);
+    assert.equal(imported.data.version, 4);
+    assert.equal(imported.data.stationExpansion, 1);
+    assert.equal(imported.data.cash, 18400);
   }
 });
 
@@ -1418,7 +1653,128 @@ test('Staff management: shifts, fatigue buildup, training dampening, breaks, and
   assert.ok(state.staffOps.fatigue < untrainedFatigueDelta);
 });
 
-test('Single-station missions/achievements, stats export helpers, and zero-emoji invariant in src/core/', () => {
+test('4-tier station expansion economy: pricing, boosts, pump cap gating, multipliers, achievements, and exports', () => {
+  assert.equal(STATION_EXPANSIONS.length, 4);
+  assert.deepEqual(
+    STATION_EXPANSIONS.map((e) => e.cost),
+    [0, 45_000, 185_000, 650_000]
+  );
+
+  // Clamping safety on getStationExpansionDef
+  assert.equal(getStationExpansionDef(-5).tier, 1);
+  assert.equal(getStationExpansionDef(0).tier, 1);
+  assert.equal(getStationExpansionDef(99).tier, 4);
+  assert.equal(getStationExpansionDef(Number.NaN).tier, 1);
+
+  const state = createRuntimeState(createInitialSaveData('Kompleks Test'), false);
+  assert.equal(state.stationExpansion, 1);
+  assert.equal(getMaxPumpsAllowed(state), 4);
+  assert.equal(getExpansionTrafficMultiplier(state), 1.0);
+
+  const baseProfitMult = getGlobalProfitMultiplier(state);
+  const baseSpawnSec = getSpawnIntervalSec(state);
+
+  // Tier 1 allows pumps up to 4 and blocks pump 5 even with abundant cash
+  state.cash = 1_000_000;
+  assert.equal(buyStationUpgrade(state, 'pumps').level, 2);
+  assert.equal(buyStationUpgrade(state, 'pumps').level, 3);
+  assert.equal(buyStationUpgrade(state, 'pumps').level, 4);
+  const blockedPump5 = buyStationUpgrade(state, 'pumps');
+  assert.equal(blockedPump5.ok, false);
+  assert.equal(state.upgrades.pumps, 4);
+
+  // Insufficient cash blocks Tier 2 expansion and reports progressPct < 100
+  state.cash = 22_500;
+  const halfCheck = canExpandStation(state);
+  assert.equal(halfCheck.canExpand, false);
+  assert.equal(halfCheck.isMax, false);
+  assert.equal(halfCheck.current.tier, 1);
+  assert.equal(halfCheck.next?.tier, 2);
+  assert.equal(halfCheck.next?.cost, 45_000);
+  assert.equal(halfCheck.progressPct, 50);
+  assert.equal(expandStation(state).ok, false);
+  assert.equal(state.stationExpansion, 1);
+
+  // Just shy of cost (44_999) stays at 99% and cannot expand
+  state.cash = 44_999;
+  assert.equal(canExpandStation(state).progressPct, 99);
+  assert.equal(expandStation(state).ok, false);
+
+  // Expand Tier 1 -> Tier 2 (45_000): deducts cash, boosts starRating (+0.25) & marketShare (+3.5)
+  state.cash = 50_000;
+  state.starRating = 3.5;
+  state.competitor.marketShare = 52;
+  const exp2 = expandStation(state);
+  assert.equal(exp2.ok, true);
+  assert.equal(exp2.newTier, 2);
+  assert.equal(exp2.def?.name, 'Geniş Otoyol İstasyonu');
+  assert.equal(state.stationExpansion, 2);
+  assert.equal(state.cash, 5_000);
+  assert.equal(state.starRating, 3.75);
+  assert.equal(state.competitor.marketShare, 55.5);
+  assert.equal(getMaxPumpsAllowed(state), 5);
+  assert.equal(getExpansionTrafficMultiplier(state), 1.28);
+
+  // Tier 2 unlocks pump 5 and still blocks pump 6
+  state.cash = 500_000;
+  assert.equal(buyStationUpgrade(state, 'pumps').ok, true);
+  assert.equal(state.upgrades.pumps, 5);
+  assert.equal(buyStationUpgrade(state, 'pumps').ok, false);
+  assert.equal(state.upgrades.pumps, 5);
+
+  // Expand Tier 2 -> Tier 3 (185_000)
+  state.cash = 200_000;
+  const exp3 = expandStation(state);
+  assert.equal(exp3.ok, true);
+  assert.equal(exp3.newTier, 3);
+  assert.equal(state.cash, 15_000);
+  assert.equal(getMaxPumpsAllowed(state), 6);
+  assert.equal(getExpansionTrafficMultiplier(state), 1.6);
+
+  // Tier 3 unlocks pump 6 and caps at 6
+  state.cash = 100_000;
+  assert.equal(buyStationUpgrade(state, 'pumps').ok, true);
+  assert.equal(state.upgrades.pumps, 6);
+  assert.equal(buyStationUpgrade(state, 'pumps').ok, false);
+
+  // Expand Tier 3 -> Tier 4 (650_000)
+  state.cash = 700_000;
+  const exp4 = expandStation(state);
+  assert.equal(exp4.ok, true);
+  assert.equal(exp4.newTier, 4);
+  assert.equal(state.cash, 50_000);
+  assert.equal(getMaxPumpsAllowed(state), 6);
+  assert.equal(getExpansionTrafficMultiplier(state), 2.0);
+
+  // Max tier check & rejection
+  const maxCheck = canExpandStation(state);
+  assert.equal(maxCheck.canExpand, false);
+  assert.equal(maxCheck.isMax, true);
+  assert.equal(maxCheck.next, null);
+  assert.equal(maxCheck.progressPct, 100);
+  assert.equal(expandStation(state).ok, false);
+
+  // Profit multiplier & traffic speed increase cleanly across tiers (isolate expansion effect)
+  const freshT1 = createRuntimeState(createInitialSaveData('Çarpan Karşılaştırma'), false);
+  const freshT4 = createRuntimeState(createInitialSaveData('Çarpan Karşılaştırma'), false);
+  freshT4.stationExpansion = 4;
+  assert.ok(Math.abs(getGlobalProfitMultiplier(freshT4) / getGlobalProfitMultiplier(freshT1) - 1.5) < 1e-12);
+  assert.ok(getSpawnIntervalSec(freshT4) < getSpawnIntervalSec(freshT1));
+  assert.ok(getGlobalProfitMultiplier(state) > baseProfitMult);
+  assert.ok(getSpawnIntervalSec(state) < baseSpawnSec);
+
+  // Expansion achievements exist & check properly
+  const ach2 = ACHIEVEMENTS.find((a) => a.id === 'ach_expand_2');
+  const ach4 = ACHIEVEMENTS.find((a) => a.id === 'ach_expand_4');
+  assert.ok(ach2 && ach2.reward === 3500);
+  assert.ok(ach4 && ach4.reward === 25000);
+  assert.equal(ach2.check(freshT1), false);
+  assert.equal(ach4.check(freshT1), false);
+  assert.equal(ach2.check(freshT4), true);
+  assert.equal(ach4.check(freshT4), true);
+});
+
+test('Single-station missions/achievements, stats export helpers, and zero-emoji invariant in src/core/ and layout.ts', () => {
   // Single-station mission & achievement replacements
   assert.equal(MISSIONS.some((m) => m.id === 'm_branch_2'), false);
   assert.equal(MISSIONS.some((m) => m.id === 'm_market_leader'), true);
@@ -1427,9 +1783,12 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
   assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_loyalty_club'), true);
   assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_emergency_hero'), true);
   assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_trained_crew'), true);
+  assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_expand_2'), true);
+  assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_expand_4'), true);
 
-  // Stats export JSON, CSV, and Turkish summary
+  // Stats export JSON, CSV, and Turkish summary include stationExpansion & name
   const state = createRuntimeState(createInitialSaveData('Boğaziçi Petrol'), true);
+  state.stationExpansion = 3;
   state.cash = 4850;
   state.stats.totalEarned = 31200;
   state.stats.carsServed = 88;
@@ -1444,6 +1803,8 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
   const jsonText = buildStatsExportJson(state);
   const parsed = JSON.parse(jsonText) as Record<string, unknown>;
   assert.equal(parsed.stationName, 'Boğaziçi Petrol');
+  assert.equal(parsed.stationExpansion, 3);
+  assert.equal(parsed.stationExpansionName, 'Bölge Dinlenme Tesisi');
   assert.equal(parsed.marketShare, 68.4);
   assert.equal(parsed.loyaltyMembers, 35);
   assert.equal(parsed.specialServed, 11);
@@ -1451,15 +1812,17 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
   const csvText = buildStatsExportCsv(state);
   assert.ok(csvText.startsWith('Metrik,Değer\n'));
   assert.ok(csvText.includes('Boğaziçi Petrol'));
+  assert.ok(csvText.includes('Bölge Dinlenme Tesisi'));
   assert.ok(csvText.includes('Gümüş Kart'));
 
   const summary = buildStatsSummaryText(state);
   assert.ok(summary.includes('Boğaziçi Petrol'));
+  assert.ok(summary.includes('Bölge Dinlenme Tesisi'));
   assert.ok(summary.includes('₺'));
   assert.ok(summary.includes('%68.4'));
   assert.ok(summary.includes('Gümüş Kart'));
 
-  // Zero Unicode emojis across all src/core/*.ts files
+  // Zero Unicode emojis across all src/core/*.ts files and src/game/layout.ts
   const emojiRegex = /\p{Extended_Pictographic}/u;
   const coreDir = new URL('../src/core', import.meta.url).pathname;
   for (const file of readdirSync(coreDir)) {
@@ -1467,4 +1830,6 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
     const content = readFileSync(join(coreDir, file), 'utf8');
     assert.equal(emojiRegex.test(content), false, `Found Unicode emoji in src/core/${file}`);
   }
+  const layoutContent = readFileSync(new URL('../src/game/layout.ts', import.meta.url).pathname, 'utf8');
+  assert.equal(emojiRegex.test(layoutContent), false, 'Found Unicode emoji in src/game/layout.ts');
 });

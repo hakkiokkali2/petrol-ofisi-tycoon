@@ -26,19 +26,24 @@ import type {
   RuntimeGameState,
   SaveDataV2,
   SaveDataV3,
+  SaveDataV4,
   ShiftMode,
   StaffOpsState,
+  StationExpansionTier,
   ThemeMode,
 } from './types';
 
-export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v3';
-export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v3_bak';
-export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v3_tmp';
+export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v4';
+export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v4_bak';
+export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v4_tmp';
+export const LEGACY_V3_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v3';
+export const LEGACY_V3_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v3_bak';
 export const LEGACY_V2_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v2';
 export const LEGACY_V2_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v2_bak';
 export const LEGACY_V1_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v1';
 export const LEGACY_V1_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v1_bak';
-export const SAVE_CODE_PREFIX = 'POT3:';
+export const SAVE_CODE_PREFIX = 'POT4:';
+export const LEGACY_V3_SAVE_CODE_PREFIX = 'POT3:';
 export const LEGACY_SAVE_CODE_PREFIX = 'POT2:';
 
 export interface StorageLike {
@@ -53,7 +58,7 @@ interface SaveEnvelope {
 }
 
 export interface LoadSaveResult {
-  data: SaveDataV3;
+  data: SaveDataV4;
   found: boolean;
   recoveredFromBackup: boolean;
   migratedFromV1: boolean;
@@ -308,12 +313,21 @@ export function migrateV2ToV3(d: Record<string, unknown>): Record<string, unknow
   };
 }
 
+export function migrateV3ToV4(d: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...d,
+    version: 4,
+    stationExpansion: 1,
+  };
+}
+
 export const MIGRATIONS: Record<number, MigrationFn> = {
   1: migrateV1ToV2,
   2: migrateV2ToV3,
+  3: migrateV3ToV4,
 };
 
-export function extractSaveData(state: RuntimeGameState): SaveDataV3 {
+export function extractSaveData(state: RuntimeGameState): SaveDataV4 {
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
   const maxCap = 300 + tankCapLvl * 150;
 
@@ -322,6 +336,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV3 {
     savedAt: Date.now(),
     stationName: (state.stationName || 'Yıldız Petrol').trim().slice(0, 24) || 'Yıldız Petrol',
     branchIndex: clampInt(state.branchIndex, 0, 0, 4),
+    stationExpansion: clampInt(state.stationExpansion, 1, 1, 4) as StationExpansionTier,
     cash: clampFinite(state.cash, 350, 0),
     fuels: {
       benzin: clampFinite(state.fuels.benzin, 250, 0, maxCap),
@@ -356,7 +371,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV3 {
     loyalty: normalizeLoyalty(state.loyalty),
     staffOps: normalizeStaffOps(state.staffOps),
     upgrades: {
-      pumps: clampInt(state.upgrades.pumps, 1, 1, 4),
+      pumps: clampInt(state.upgrades.pumps, 1, 1, 6),
       turboNozzle: clampInt(state.upgrades.turboNozzle, 0, 0, 10),
       fuelQuality: clampInt(state.upgrades.fuelQuality, 0, 0, 10),
       tankCapacity: tankCapLvl,
@@ -433,7 +448,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV3 {
 }
 
 interface ValidationOutcome {
-  data: SaveDataV3 | null;
+  data: SaveDataV4 | null;
   newerVersion: boolean;
   migratedFromV1: boolean;
   migratedFromLegacy: boolean;
@@ -492,7 +507,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     }
   }
 
-  const normalized: SaveDataV3 = {
+  const normalized: SaveDataV4 = {
     version: SAVE_VERSION,
     savedAt: clampFinite(record.savedAt, Date.now(), 0),
     stationName:
@@ -500,6 +515,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
         ? record.stationName.trim().slice(0, 24)
         : defaults.stationName,
     branchIndex: clampInt(record.branchIndex, 0, 0, 4),
+    stationExpansion: clampInt(record.stationExpansion, 1, 1, 4) as StationExpansionTier,
     cash: clampFinite(record.cash, defaults.cash, 0),
     fuels: {
       benzin: clampFinite(fuelsRaw.benzin, defaults.fuels.benzin, 0, maxCap),
@@ -524,7 +540,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     loyalty: normalizeLoyalty(record.loyalty),
     staffOps: normalizeStaffOps(record.staffOps),
     upgrades: {
-      pumps: clampInt(upg.pumps, 1, 1, 4),
+      pumps: clampInt(upg.pumps, 1, 1, 6),
       turboNozzle: clampInt(upg.turboNozzle, 0, 0, 10),
       fuelQuality: clampInt(upg.fuelQuality, 0, 0, 10),
       tankCapacity: tankCapLvl,
@@ -619,12 +635,18 @@ function parseEnvelope(rawText: string | null): ValidationOutcome {
 }
 
 export function saveGameAtomic(
-  data: SaveDataV3 | SaveDataV2,
+  data: SaveDataV4 | SaveDataV3 | SaveDataV2,
   storage: StorageLike = window.localStorage
 ): boolean {
   try {
-    let payloadData: SaveDataV3;
-    if (data.version === SAVE_VERSION && 'competitor' in data && 'loyalty' in data && 'staffOps' in data) {
+    let payloadData: SaveDataV4;
+    if (
+      data.version === SAVE_VERSION &&
+      'stationExpansion' in data &&
+      'competitor' in data &&
+      'loyalty' in data &&
+      'staffOps' in data
+    ) {
       payloadData = data;
     } else {
       const normalized = validateAndNormalize(data);
@@ -667,7 +689,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     refusedNewerVersion: true,
   };
 
-  // 1. V3 primary
+  // 1. V4 primary
   const primary = parseEnvelope(storage.getItem(SAVE_PRIMARY_KEY));
   if (primary.newerVersion) return refuseResult;
   if (primary.data) {
@@ -681,7 +703,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 2. V3 backup (with primary self-heal)
+  // 2. V4 backup (with primary self-heal)
   const backupRaw = storage.getItem(SAVE_BACKUP_KEY);
   const backup = parseEnvelope(backupRaw);
   if (backup.newerVersion) return refuseResult;
@@ -701,7 +723,35 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 3. Legacy V2 primary
+  // 3. Legacy V3 primary
+  const legacyV3Primary = parseEnvelope(storage.getItem(LEGACY_V3_PRIMARY_KEY));
+  if (legacyV3Primary.newerVersion) return refuseResult;
+  if (legacyV3Primary.data) {
+    return {
+      data: legacyV3Primary.data,
+      found: true,
+      recoveredFromBackup: false,
+      migratedFromV1: legacyV3Primary.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 4. Legacy V3 backup
+  const legacyV3Backup = parseEnvelope(storage.getItem(LEGACY_V3_BACKUP_KEY));
+  if (legacyV3Backup.newerVersion) return refuseResult;
+  if (legacyV3Backup.data) {
+    return {
+      data: legacyV3Backup.data,
+      found: true,
+      recoveredFromBackup: true,
+      migratedFromV1: legacyV3Backup.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 5. Legacy V2 primary
   const legacyV2Primary = parseEnvelope(storage.getItem(LEGACY_V2_PRIMARY_KEY));
   if (legacyV2Primary.newerVersion) return refuseResult;
   if (legacyV2Primary.data) {
@@ -715,7 +765,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 4. Legacy V2 backup
+  // 6. Legacy V2 backup
   const legacyV2Backup = parseEnvelope(storage.getItem(LEGACY_V2_BACKUP_KEY));
   if (legacyV2Backup.newerVersion) return refuseResult;
   if (legacyV2Backup.data) {
@@ -729,7 +779,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 5. Legacy V1 primary
+  // 7. Legacy V1 primary
   const legacyV1Primary = parseEnvelope(storage.getItem(LEGACY_V1_PRIMARY_KEY));
   if (legacyV1Primary.data) {
     return {
@@ -742,7 +792,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 6. Legacy V1 backup
+  // 8. Legacy V1 backup
   const legacyV1Backup = parseEnvelope(storage.getItem(LEGACY_V1_BACKUP_KEY));
   if (legacyV1Backup.data) {
     return {
@@ -770,6 +820,8 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
     storage.removeItem(SAVE_PRIMARY_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);
     storage.removeItem(SAVE_TEMP_KEY);
+    storage.removeItem(LEGACY_V3_PRIMARY_KEY);
+    storage.removeItem(LEGACY_V3_BACKUP_KEY);
     storage.removeItem(LEGACY_V2_PRIMARY_KEY);
     storage.removeItem(LEGACY_V2_BACKUP_KEY);
     storage.removeItem(LEGACY_V1_PRIMARY_KEY);
@@ -780,7 +832,7 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
 }
 
 export type ImportSaveResult =
-  | { ok: true; data: SaveDataV3; migratedFromV1: boolean; migratedFromLegacy: boolean }
+  | { ok: true; data: SaveDataV4; migratedFromV1: boolean; migratedFromLegacy: boolean }
   | { ok: false; error: string };
 
 function utf8ToBase64(text: string): string {
@@ -807,7 +859,7 @@ function base64ToUtf8(base64: string): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-export function exportSaveCode(data: SaveDataV3 | SaveDataV2): string {
+export function exportSaveCode(data: SaveDataV4 | SaveDataV3 | SaveDataV2): string {
   const envelope: SaveEnvelope = {
     checksum: fnv1aHash(JSON.stringify(data)),
     payload: data as unknown as Record<string, unknown>,
@@ -822,12 +874,13 @@ export function importSaveCode(raw: string): ImportSaveResult {
     return { ok: false, error: 'Lütfen geçerli bir kayıt kodu yapıştırın.' };
   }
 
+  const matchedPrefix = [SAVE_CODE_PREFIX, LEGACY_V3_SAVE_CODE_PREFIX, LEGACY_SAVE_CODE_PREFIX].find((p) =>
+    compact.startsWith(p)
+  );
+
   let jsonText: string;
-  if (compact.startsWith(SAVE_CODE_PREFIX) || compact.startsWith(LEGACY_SAVE_CODE_PREFIX)) {
-    const prefixLen = compact.startsWith(SAVE_CODE_PREFIX)
-      ? SAVE_CODE_PREFIX.length
-      : LEGACY_SAVE_CODE_PREFIX.length;
-    const encoded = compact.slice(prefixLen);
+  if (matchedPrefix) {
+    const encoded = compact.slice(matchedPrefix.length);
     if (!encoded) {
       return { ok: false, error: 'Kayıt kodu çözülemedi. Kod eksik veya bozuk.' };
     }

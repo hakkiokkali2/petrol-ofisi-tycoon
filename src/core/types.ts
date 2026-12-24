@@ -291,6 +291,25 @@ export interface SaveDataV2 {
   settings: GameSettingsV2;
 }
 
+export type StationExpansionTier = 1 | 2 | 3 | 4;
+
+export interface StationExpansionDef {
+  tier: StationExpansionTier;
+  name: string;
+  shortLabel: string;
+  description: string;
+  cost: number;
+  worldW: number;
+  worldH: number;
+  maxPumps: number;
+  trafficMult: number;
+  profitMult: number;
+  evSlotCount: number;
+  carWashSlotCount: number;
+  tireSlotCount: number;
+  highlights: string[];
+}
+
 export interface SaveDataV3 extends Omit<SaveDataV2, 'version' | 'stats' | 'settings'> {
   version: 3;
   competitor: CompetitorState;
@@ -300,9 +319,14 @@ export interface SaveDataV3 extends Omit<SaveDataV2, 'version' | 'stats' | 'sett
   settings: GameSettings;
 }
 
-export type SaveData = SaveDataV3;
+export interface SaveDataV4 extends Omit<SaveDataV3, 'version'> {
+  version: 4;
+  stationExpansion: StationExpansionTier;
+}
 
-export interface RuntimeGameState extends SaveDataV3 {
+export type SaveData = SaveDataV4;
+
+export interface RuntimeGameState extends SaveDataV4 {
   started: boolean;
   activeTab: TabId;
   activeEvent: ActiveDynamicEvent | null;

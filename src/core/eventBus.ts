@@ -4,6 +4,7 @@ import type {
   FuelType,
   PricingPolicy,
   StaffId,
+  StationExpansionTier,
   StationUpgradeId,
   TabId,
   ThemeMode,
@@ -13,6 +14,8 @@ export interface GameEvents {
   'state:changed': void;
   'hud:tick': void;
   'station:nameChanged': string;
+  'station:expanded': StationExpansionTier;
+  'camera:resetView': void;
   'policy:changed': PricingPolicy;
   'upgrade:bought': { category: 'station' | 'staff' | 'facility'; id: StationUpgradeId | StaffId | FacilityId; level: number };
   'tanker:dispatch': {

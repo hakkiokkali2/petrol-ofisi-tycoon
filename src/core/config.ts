@@ -18,20 +18,104 @@ import type {
   RuntimeGameState,
   SaveDataV2,
   SaveDataV3,
+  SaveDataV4,
   ShiftMode,
   ShiftModeDef,
   StaffId,
   StaffOpsState,
+  StationExpansionDef,
+  StationExpansionTier,
   StationUpgradeId,
   UpgradeDef,
   VehicleKind,
   VehicleSpec,
 } from './types';
 
-export const SAVE_VERSION = 3 as const;
+export const SAVE_VERSION = 4 as const;
 export const BASE_FUEL_PRICE_PER_LITER = 44.5; // ₺ display price for totem
 export const BASE_REVENUE_PER_LITER = 2.85; // Balanced gameplay cash/liter
 export const BASE_WHOLESALE_COST_PER_LITER = 0.55; // Tanker refill cost/liter
+
+export const STATION_EXPANSIONS: readonly StationExpansionDef[] = [
+  {
+    tier: 1,
+    name: 'Standart İstasyon',
+    shortLabel: 'Seviye 1',
+    description: '4 pompa peronu ve 5 temel tesis arsasıyla şehir içi başlangıç istasyonu.',
+    cost: 0,
+    worldW: 880,
+    worldH: 680,
+    maxPumps: 4,
+    trafficMult: 1.0,
+    profitMult: 1.0,
+    evSlotCount: 2,
+    carWashSlotCount: 1,
+    tireSlotCount: 1,
+    highlights: ['4 pompa peronu', '5 temel tesis arsası', 'Standart giriş-çıkış'],
+  },
+  {
+    tier: 2,
+    name: 'Geniş Otoyol İstasyonu',
+    shortLabel: 'Seviye 2',
+    description: 'Sahayı genişlet, 5. pompa peronunun kilidini aç ve ekstra EV şarj cebi ekle.',
+    cost: 45_000,
+    worldW: 1060,
+    worldH: 760,
+    maxPumps: 5,
+    trafficMult: 1.28,
+    profitMult: 1.12,
+    evSlotCount: 3,
+    carWashSlotCount: 1,
+    tireSlotCount: 1,
+    highlights: [
+      '5. pompa peronu kilidi açılır',
+      '+%28 araç girişi ve +%12 gelir',
+      '3 EV şarj slotu ve ferah arsa aralığı',
+    ],
+  },
+  {
+    tier: 3,
+    name: 'Bölge Dinlenme Tesisi',
+    shortLabel: 'Seviye 3',
+    description: '6. pompa peronu, çift oto yıkama ve çift lastik servisiyle tam donanımlı dinlenme tesisi.',
+    cost: 185_000,
+    worldW: 1220,
+    worldH: 840,
+    maxPumps: 6,
+    trafficMult: 1.6,
+    profitMult: 1.28,
+    evSlotCount: 3,
+    carWashSlotCount: 2,
+    tireSlotCount: 2,
+    highlights: [
+      '6. pompa peronu kilidi açılır',
+      '+%60 araç girişi ve +%28 gelir',
+      'Çift Oto Yıkama & Lastik servis cebi',
+      'Ağaçlı refüj ve geniş servis yolu',
+    ],
+  },
+  {
+    tier: 4,
+    name: 'Dev Otoyol Kompleksi',
+    shortLabel: 'Seviye 4',
+    description: 'Maksimum kapasiteli dev kompleks: 4 EV hızlı şarj, geniş TIR/VIP şeritleri ve park cepleri.',
+    cost: 650_000,
+    worldW: 1380,
+    worldH: 920,
+    maxPumps: 6,
+    trafficMult: 2.0,
+    profitMult: 1.5,
+    evSlotCount: 4,
+    carWashSlotCount: 2,
+    tireSlotCount: 2,
+    highlights: [
+      'Maksimum ferah kompleks & park cepleri',
+      '+%100 araç girişi ve +%50 gelir',
+      '4 EV hızlı şarj + geniş VIP/TIR şeritleri',
+      'Çift yönlü geniş otoyol giriş bulvarı',
+    ],
+  },
+];
 
 export const FUEL_TYPE_LIST: FuelType[] = ['benzin', 'dizel', 'lpg'];
 
@@ -526,8 +610,8 @@ export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
     icon: 'pump',
     baseCost: 220,
     costMultiplier: 3.1,
-    maxLevel: 4,
-    effectText: (lvl) => `${lvl} / 4 Peron Aktif`,
+    maxLevel: 6,
+    effectText: (lvl) => `${lvl} / 6 Peron Aktif`,
   },
   {
     id: 'turboNozzle',
@@ -1237,6 +1321,22 @@ export const ACHIEVEMENTS: AchievementDef[] = [
         s.staffOps.training.manager >=
       6,
   },
+  {
+    id: 'ach_expand_2',
+    title: 'Genişleyen Saha',
+    description: "İstasyonu Seviye 2'ye büyüt.",
+    icon: 'station',
+    reward: 3500,
+    check: (s) => s.stationExpansion >= 2,
+  },
+  {
+    id: 'ach_expand_4',
+    title: 'Dev Kompleks',
+    description: "İstasyonu Seviye 4'e büyüt.",
+    icon: 'trophy',
+    reward: 25000,
+    check: (s) => s.stationExpansion >= 4,
+  },
 ];
 
 export function createInitialCompetitorState(): CompetitorState {
@@ -1274,12 +1374,13 @@ export function createInitialStaffOpsState(): StaffOpsState {
   };
 }
 
-export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV3 {
+export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV4 {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
     stationName,
     branchIndex: 0,
+    stationExpansion: 1,
     cash: 350,
     fuels: {
       benzin: 250,
@@ -1369,28 +1470,35 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
   };
 }
 
-export function createRuntimeState(save: SaveDataV3 | SaveDataV2, hasExistingSave: boolean): RuntimeGameState {
+export function createRuntimeState(
+  save: SaveDataV4 | SaveDataV3 | SaveDataV2,
+  hasExistingSave: boolean
+): RuntimeGameState {
   const defaults = createInitialSaveData(save.stationName);
-  const maybeV3 = save as Partial<SaveDataV3>;
-  const competitor: CompetitorState = maybeV3.competitor
+  const maybeV4 = save as Partial<SaveDataV4>;
+  const rawTier = Number(maybeV4.stationExpansion ?? 1);
+  const stationExpansion: StationExpansionTier = (
+    Number.isFinite(rawTier) ? Math.max(1, Math.min(4, Math.floor(rawTier))) : 1
+  ) as StationExpansionTier;
+  const competitor: CompetitorState = maybeV4.competitor
     ? {
         ...defaults.competitor,
-        ...maybeV3.competitor,
-        activeCampaign: maybeV3.competitor.activeCampaign
-          ? { ...maybeV3.competitor.activeCampaign }
+        ...maybeV4.competitor,
+        activeCampaign: maybeV4.competitor.activeCampaign
+          ? { ...maybeV4.competitor.activeCampaign }
           : null,
       }
     : defaults.competitor;
-  const loyalty: LoyaltyState = maybeV3.loyalty
-    ? { ...defaults.loyalty, ...maybeV3.loyalty }
+  const loyalty: LoyaltyState = maybeV4.loyalty
+    ? { ...defaults.loyalty, ...maybeV4.loyalty }
     : defaults.loyalty;
-  const staffOps: StaffOpsState = maybeV3.staffOps
+  const staffOps: StaffOpsState = maybeV4.staffOps
     ? {
         ...defaults.staffOps,
-        ...maybeV3.staffOps,
+        ...maybeV4.staffOps,
         training: {
           ...defaults.staffOps.training,
-          ...(maybeV3.staffOps.training ?? {}),
+          ...(maybeV4.staffOps.training ?? {}),
         },
       }
     : defaults.staffOps;
@@ -1398,6 +1506,7 @@ export function createRuntimeState(save: SaveDataV3 | SaveDataV2, hasExistingSav
   return {
     ...save,
     version: SAVE_VERSION,
+    stationExpansion,
     competitor,
     loyalty,
     staffOps,

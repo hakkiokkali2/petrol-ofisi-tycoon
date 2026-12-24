@@ -17,6 +17,7 @@ import {
   STAFF_TRAINING_BASE_COST,
   STAFF_TRAINING_MAX_LEVEL,
   STAFF_UPGRADES,
+  STATION_EXPANSIONS,
   STATION_UPGRADES,
   VEHICLE_SPECS,
   createInitialSaveData,
@@ -37,6 +38,8 @@ import type {
   RuntimeGameState,
   ShiftMode,
   StaffId,
+  StationExpansionDef,
+  StationExpansionTier,
   StationUpgradeId,
   TankerQuote,
   UpgradeDef,
@@ -53,6 +56,68 @@ export function getUpgradeCost<T extends string>(def: UpgradeDef<T>, currentLeve
 export function getBranchMultiplier(state: RuntimeGameState): number {
   const branch = BRANCHES[Math.min(state.branchIndex, BRANCHES.length - 1)];
   return branch ? branch.multiplier : 1.0;
+}
+
+export function getStationExpansionDef(tier: number): StationExpansionDef {
+  const safe = Number.isFinite(tier) ? Math.floor(tier) : 1;
+  const clamped = Math.max(1, Math.min(STATION_EXPANSIONS.length, safe));
+  return STATION_EXPANSIONS[clamped - 1];
+}
+
+export function getMaxPumpsAllowed(state: RuntimeGameState): number {
+  return getStationExpansionDef(state.stationExpansion).maxPumps;
+}
+
+export function getExpansionTrafficMultiplier(state: RuntimeGameState): number {
+  return getStationExpansionDef(state.stationExpansion).trafficMult;
+}
+
+export function canExpandStation(state: RuntimeGameState): {
+  canExpand: boolean;
+  isMax: boolean;
+  current: StationExpansionDef;
+  next: StationExpansionDef | null;
+  progressPct: number;
+} {
+  const current = getStationExpansionDef(state.stationExpansion);
+  const next = STATION_EXPANSIONS.find((d) => d.tier === current.tier + 1) ?? null;
+  if (!next) {
+    return {
+      canExpand: false,
+      isMax: true,
+      current,
+      next: null,
+      progressPct: 100,
+    };
+  }
+  const canExpand = state.cash >= next.cost;
+  const ratio = next.cost > 0 ? Math.min(1, Math.max(0, state.cash / next.cost)) : 1;
+  const progressPct = canExpand ? 100 : Math.min(99, Math.floor(ratio * 100));
+  return {
+    canExpand,
+    isMax: false,
+    current,
+    next,
+    progressPct,
+  };
+}
+
+export function expandStation(
+  state: RuntimeGameState
+): { ok: boolean; newTier?: StationExpansionTier; def?: StationExpansionDef } {
+  const check = canExpandStation(state);
+  if (!check.canExpand || !check.next) {
+    return { ok: false };
+  }
+  state.cash = Math.max(0, state.cash - check.next.cost);
+  state.stationExpansion = check.next.tier;
+  adjustStarRating(state, 0.25);
+  adjustMarketShare(state, 3.5);
+  return {
+    ok: true,
+    newTier: check.next.tier,
+    def: check.next,
+  };
 }
 
 export function getMaxFuelCapacity(state: RuntimeGameState): number {
@@ -134,6 +199,7 @@ export function getStaffEfficiencyMultiplier(state: RuntimeGameState): number {
 
 export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const branchMult = getBranchMultiplier(state);
+  const expansionMult = getStationExpansionDef(state.stationExpansion).profitMult;
   const managerMult = 1 + state.staff.manager * 0.14;
   const cashierMult = 1 + state.staff.cashier * 0.06;
   const eventMult = state.activeEvent?.id === 'golden_hour' ? 2.0 : 1.0;
@@ -145,6 +211,7 @@ export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const staffProfitMult = Math.max(0.75, 1 + (staffEff - 1) * 0.5);
   return (
     branchMult *
+    expansionMult *
     managerMult *
     cashierMult *
     eventMult *
@@ -435,6 +502,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const eventMult =
     state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
   const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
+  const expansionTrafficMult = getExpansionTrafficMultiplier(state);
   const starMult = getStarRatingModifiers(state).spawnRateMult;
   const shareMult = getMarketShareModifiers(state).spawnMult;
   const adTier = AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
@@ -443,12 +511,13 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const loyaltyTrafficMult = getLoyaltyModifiers(state).trafficMult;
   const baseSec = 4.2;
   return Math.max(
-    0.85,
+    0.55,
     baseSec /
       (policy.spawnRateMult *
         ledMult *
         eventMult *
         pumpsFactor *
+        expansionTrafficMult *
         starMult *
         shareMult *
         adTrafficMult *
@@ -534,7 +603,8 @@ export function buyStationUpgrade(
   const def = STATION_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.upgrades[id];
-  if (current >= def.maxLevel) return { ok: false, cost: 0, level: current };
+  const effectiveMax = id === 'pumps' ? Math.min(def.maxLevel, getMaxPumpsAllowed(state)) : def.maxLevel;
+  if (current >= effectiveMax) return { ok: false, cost: 0, level: current };
   const cost = getUpgradeCost(def, current);
   if (state.cash < cost) return { ok: false, cost, level: current };
 
@@ -1674,9 +1744,12 @@ export function buildStatsExportJson(state: RuntimeGameState): string {
   const loyaltyDef =
     LOYALTY_TIERS[Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)))];
   const shiftDef = SHIFT_MODES[state.staffOps.shiftMode] ?? SHIFT_MODES.standard;
+  const expansionDef = getStationExpansionDef(state.stationExpansion);
   const payload = {
     exportedAt: new Date().toISOString(),
     stationName: state.stationName,
+    stationExpansion: expansionDef.tier,
+    stationExpansionName: expansionDef.name,
     cash: Math.round(state.cash),
     totalEarned: Math.round(state.stats.totalEarned),
     starRating: state.starRating,
@@ -1707,9 +1780,11 @@ export function buildStatsExportJson(state: RuntimeGameState): string {
 export function buildStatsExportCsv(state: RuntimeGameState): string {
   const loyaltyDef =
     LOYALTY_TIERS[Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)))];
+  const expansionDef = getStationExpansionDef(state.stationExpansion);
   const rows: Array<[string, string | number]> = [
     ['Metrik', 'Değer'],
     ['İstasyon Adı', state.stationName],
+    ['İstasyon Seviyesi', `${expansionDef.shortLabel} — ${expansionDef.name}`],
     ['Nakit (₺)', Math.round(state.cash)],
     ['Toplam Ciro (₺)', Math.round(state.stats.totalEarned)],
     ['Yıldız Puanı', state.starRating.toFixed(2)],
@@ -1734,8 +1809,10 @@ export function buildStatsExportCsv(state: RuntimeGameState): string {
 export function buildStatsSummaryText(state: RuntimeGameState): string {
   const loyaltyDef =
     LOYALTY_TIERS[Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)))];
+  const expansionDef = getStationExpansionDef(state.stationExpansion);
   return [
     `Petrol Ofisi Tycoon — ${state.stationName}`,
+    `İstasyon Seviyesi: ${expansionDef.shortLabel} (${expansionDef.name})`,
     `Nakit: ${formatTL(state.cash)} | Toplam Ciro: ${formatTL(state.stats.totalEarned)}`,
     `Hizmet Verilen Araç: ${state.stats.carsServed} (Özel: ${state.stats.specialServed}, Acil: ${state.stats.emergencyServed})`,
     `Pazar Payı: %${state.competitor.marketShare.toFixed(1)} | Yıldız Puanı: ${state.starRating.toFixed(2)}/5,00`,
