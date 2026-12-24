@@ -25,6 +25,13 @@ import type { FuelType } from './core/types';
 import { createStationGame } from './game/createGame';
 import { UIManager } from './ui/uiManager';
 
+function computeNightFactor(hours: number): number {
+  if (hours >= 20.5 || hours < 5.2) return 1.0;
+  if (hours >= 17.5 && hours < 20.5) return (hours - 17.5) / 3.0;
+  if (hours >= 5.2 && hours < 7.8) return 1.0 - (hours - 5.2) / 2.6;
+  return 0;
+}
+
 function bootstrap(): void {
   const loaded = loadGameSafe();
   const state = createRuntimeState(loaded.data, loaded.found);
@@ -40,7 +47,12 @@ function bootstrap(): void {
     }
   }
 
-  soundEngine.configure(state.settings.soundEnabled, state.settings.soundVolume);
+  soundEngine.configure(
+    state.settings.soundEnabled,
+    state.settings.soundVolume,
+    state.settings.ambientVolume,
+    state.settings.hapticsEnabled
+  );
 
   const performSave = () => {
     saveGameAtomic(extractSaveData(state));
@@ -116,10 +128,22 @@ function bootstrap(): void {
       clearSavedGame();
       const fresh = createInitialSaveData('Yıldız Petrol');
       Object.assign(state, createRuntimeState(fresh, false));
-      soundEngine.configure(state.settings.soundEnabled, state.settings.soundVolume);
+      soundEngine.configure(
+        state.settings.soundEnabled,
+        state.settings.soundVolume,
+        state.settings.ambientVolume,
+        state.settings.hapticsEnabled
+      );
       bus.emit('game:reset');
       bus.emit('toast', { text: 'Kayıt sıfırlandı. Yeni bir başlangıç hazır!', tone: 'info' });
     },
+  });
+
+  bus.on('overdrive:started', () => {
+    bus.emit('toast', {
+      text: 'Altın Akış aktif! 10 sn boyunca 2x dolum ve +%35 gelir!',
+      tone: 'gold',
+    });
   });
 
   if (loaded.recoveredFromBackup) {
@@ -147,6 +171,8 @@ function bootstrap(): void {
     if (document.hidden) return;
 
     const events = stepEconomy(state, dt);
+    const nightFactor = computeNightFactor(state.dayTimeHours);
+    soundEngine.updateAmbience(nightFactor, state.activeWeather === 'rain', state.started);
 
     if (events.marketChanged.length > 0) {
       const cheapFuels = events.marketChanged.filter((ft) => state.marketTiers[ft] === 'cheap');

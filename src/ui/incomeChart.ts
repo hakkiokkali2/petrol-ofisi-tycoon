@@ -66,10 +66,11 @@ export function renderIncomeChartSvg(history: number[]): string {
 export function renderFuelMarketChartSvg(marketHistory: Record<FuelType, number[]>): string {
   const width = 360;
   const height = 104;
-  const padX = 8;
+  const padLeft = 54;
+  const padRight = 10;
   const padTop = 10;
   const padBottom = 10;
-  const innerW = width - padX * 2;
+  const innerW = width - padLeft - padRight;
   const innerH = height - padTop - padBottom;
 
   const minY = 0.55;
@@ -100,7 +101,7 @@ export function renderFuelMarketChartSvg(marketHistory: Record<FuelType, number[
           : [1.0, 1.0];
 
     const pts = data.map((val, i) => {
-      const x = padX + (i / Math.max(1, data.length - 1)) * innerW;
+      const x = padLeft + (i / Math.max(1, data.length - 1)) * innerW;
       const y = toY(val);
       return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
     });
@@ -146,9 +147,9 @@ export function renderFuelMarketChartSvg(marketHistory: Record<FuelType, number[
       </div>
       <div class="market-chart-plot">
         <svg class="market-chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Benzin, Dizel ve LPG yakıt borsası trend grafiği">
-          <line x1="${padX}" y1="${expensiveY}" x2="${width - padX}" y2="${expensiveY}" stroke="rgba(239,68,68,0.2)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
-          <line x1="${padX}" y1="${refY}" x2="${width - padX}" y2="${refY}" stroke="rgba(245,184,65,0.55)" stroke-dasharray="4 4" stroke-width="1.2" vector-effect="non-scaling-stroke" />
-          <line x1="${padX}" y1="${cheapY}" x2="${width - padX}" y2="${cheapY}" stroke="rgba(34,197,94,0.22)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+          <line x1="${padLeft}" y1="${expensiveY}" x2="${width - padRight}" y2="${expensiveY}" stroke="rgba(239,68,68,0.2)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+          <line x1="${padLeft}" y1="${refY}" x2="${width - padRight}" y2="${refY}" stroke="rgba(245,184,65,0.55)" stroke-dasharray="4 4" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+          <line x1="${padLeft}" y1="${cheapY}" x2="${width - padRight}" y2="${cheapY}" stroke="rgba(34,197,94,0.22)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
           ${pathsHtml}
         </svg>
         ${dotsHtml}

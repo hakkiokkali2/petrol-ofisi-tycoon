@@ -1026,6 +1026,200 @@ export function generateStationTextures(scene: Phaser.Scene): void {
     ctx.globalAlpha = 1;
   });
 
+  // 11b. Mediterranean Cypress Cluster (Ankara / Steppe)
+  makeCanvasTexture(scene, 'tree_cypress', 54, 54, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const crowns: [number, number, number][] = [
+      [cx - 8, cy + 6, 10.5],
+      [cx + 8, cy + 5, 10],
+      [cx, cy - 5, 13.5],
+    ];
+
+    // Soft cast shadow cluster
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.44)';
+    for (const [x, y, r] of crowns) {
+      ctx.beginPath();
+      ctx.ellipse(x + 4, y + 5, r * 1.04, r * 0.96, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tight dark-olive foliage spires with crisp tufted edge
+    for (const [x, y, r] of crowns) {
+      ctx.fillStyle = '#1f331c';
+      ctx.beginPath();
+      const lobes = 10;
+      for (let i = 0; i < lobes * 2; i++) {
+        const ang = (i * Math.PI) / lobes;
+        const rad = i % 2 === 0 ? r * 1.02 : r * 0.84;
+        const px = x + Math.cos(ang) * rad;
+        const py = y + Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner deep-olive body
+      ctx.fillStyle = '#334d23';
+      ctx.beginPath();
+      ctx.arc(x - 1, y - 1, r * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Warm Anatolian rim highlight on NW crown face
+      ctx.fillStyle = 'rgba(180, 198, 86, 0.42)';
+      ctx.beginPath();
+      ctx.arc(x - r * 0.28, y - r * 0.28, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tight apical point dot
+      ctx.fillStyle = 'rgba(234, 214, 132, 0.36)';
+      ctx.beginPath();
+      ctx.arc(x - r * 0.14, y - r * 0.16, Math.max(1.8, r * 0.18), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // 11c. Coastal Palm Tree (Izmir / Antalya)
+  makeCanvasTexture(scene, 'tree_palm', 54, 54, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const frondCount = 7;
+
+    // Soft offset radiating shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.34)';
+    for (let i = 0; i < frondCount; i++) {
+      const a = (i * Math.PI * 2) / frondCount + 0.18;
+      ctx.save();
+      ctx.translate(cx + 3, cy + 4);
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(10, -5, 21, -0.5);
+      ctx.quadraticCurveTo(10, 5, 0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Radiating emerald/sage arched fronds
+    for (let i = 0; i < frondCount; i++) {
+      const a = (i * Math.PI * 2) / frondCount + 0.18;
+      const isHighlight = i % 2 === 0;
+      const baseColor = isHighlight ? '#15803d' : '#0f766e';
+      const tipColor = isHighlight ? '#34d399' : '#2dd4bf';
+      const len = isHighlight ? 22 : 19.5;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+
+      const frondGrad = ctx.createLinearGradient(0, 0, len, 0);
+      frondGrad.addColorStop(0, '#064e3b');
+      frondGrad.addColorStop(0.55, baseColor);
+      frondGrad.addColorStop(1, tipColor);
+      ctx.fillStyle = frondGrad;
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(len * 0.42, -5.8, len, -0.4);
+      ctx.quadraticCurveTo(len * 0.42, 5.8, 0, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle sunlit spine vein
+      ctx.strokeStyle = 'rgba(167, 243, 208, 0.55)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(2, 0);
+      ctx.quadraticCurveTo(len * 0.5, -0.8, len - 2, -0.3);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Warm bark crown & small sunlit coconuts
+    ctx.fillStyle = '#451a03';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#92400e';
+    ctx.beginPath();
+    ctx.arc(cx - 1.2, cy - 1.2, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(254, 243, 199, 0.45)';
+    ctx.beginPath();
+    ctx.arc(cx - 1.5, cy - 1.5, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 11d. Geometric Hexagonal Modern Planter (Avrupa Hub)
+  makeCanvasTexture(scene, 'planter_modern', 54, 54, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const drawHex = (ox: number, oy: number, r: number) => {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 - Math.PI / 6;
+        const px = ox + Math.cos(a) * r;
+        const py = oy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    };
+
+    // Cast shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.46)';
+    drawHex(cx + 3, cy + 4, 21.5);
+    ctx.fill();
+
+    // Brushed steel/glass outer hexagon bezel
+    const metalGrad = ctx.createLinearGradient(cx - 20, cy - 20, cx + 20, cy + 20);
+    metalGrad.addColorStop(0, '#64748b');
+    metalGrad.addColorStop(0.5, '#334155');
+    metalGrad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = metalGrad;
+    drawHex(cx, cy, 21);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Dark glass recess
+    ctx.fillStyle = '#0f172a';
+    drawHex(cx, cy, 17);
+    ctx.fill();
+
+    // Subtle cyan LED corner accents
+    ctx.fillStyle = '#22d3ee';
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 6;
+      const lx = cx + Math.cos(a) * 18.8;
+      const ly = cy + Math.sin(a) * 18.8;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Manicured cool-green geometric shrub inside planter
+    ctx.fillStyle = '#065f46';
+    drawHex(cx, cy, 14.5);
+    ctx.fill();
+    ctx.fillStyle = '#059669';
+    drawHex(cx - 1.2, cy - 1.2, 11);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(110, 231, 183, 0.44)';
+    drawHex(cx - 2.6, cy - 2.6, 6.4);
+    ctx.fill();
+
+    // Inner thin glass rim highlight
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 1;
+    drawHex(cx, cy, 14.5);
+    ctx.stroke();
+  });
+
   // 12. Particle textures (spark, smoke, foam, glow)
   makeCanvasTexture(scene, 'p_spark', 20, 20, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);

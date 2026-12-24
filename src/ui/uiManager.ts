@@ -93,6 +93,7 @@ export class UIManager {
   private lastWeatherIconName = '';
   private lastEventIconName = '';
   private lastDecisionIconName = '';
+  private lastComboIconName = '';
 
   constructor(
     private state: RuntimeGameState,
@@ -235,8 +236,13 @@ export class UIManager {
         </div>
 
         <div class="combo-pill" data-bind="combo-pill" hidden>
-          ${iconSvg('bolt', 14)}
-          <span data-bind="combo-text"></span>
+          <div class="combo-pill-head">
+            <span class="combo-icon" data-bind="combo-icon"></span>
+            <span class="combo-text" data-bind="combo-text"></span>
+          </div>
+          <div class="combo-bar" aria-hidden="true">
+            <div class="combo-bar-fill" data-bind="combo-bar-fill" style="width:0%"></div>
+          </div>
         </div>
       </div>
     `;
@@ -367,16 +373,24 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
       if (action === 'call-tanker') {
+        soundEngine.triggerHaptic(10);
         this.callbacks.onDispatchTanker(getUrgentTankTarget(this.state), false);
       } else if (action === 'toggle-sound') {
         this.state.settings.soundEnabled = !this.state.settings.soundEnabled;
-        soundEngine.configure(this.state.settings.soundEnabled, this.state.settings.soundVolume);
+        soundEngine.configure(
+          this.state.settings.soundEnabled,
+          this.state.settings.soundVolume,
+          this.state.settings.ambientVolume,
+          this.state.settings.hapticsEnabled
+        );
         if (this.state.settings.soundEnabled) soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderTopHud();
         if (this.state.activeTab === 'settings') this.renderActiveTab(true);
       } else if (action === 'open-menu') {
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.state.started = false;
         this.renderStartOverlay();
       }
@@ -391,6 +405,7 @@ export class UIManager {
         const res = claimActiveMission(this.state);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
           this.showToast(`Görev tamamlandı! +${formatTL(res.reward)}`, 'gold');
           this.bus.emit('state:changed');
         }
@@ -407,6 +422,7 @@ export class UIManager {
       const res = resolveDecision(this.state, optId);
       if (res.ok) {
         soundEngine.playUpgradeBuy();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('toast', { text: res.toast, tone: res.triggeredEvent ? 'gold' : 'success' });
         if (res.spawnBuses) {
           this.bus.emit('decision:spawnBuses', res.spawnBuses);
@@ -430,6 +446,7 @@ export class UIManager {
       const tab = btn.dataset.tab as TabId;
       if (tab && tab !== this.state.activeTab) {
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.state.activeTab = tab;
         this.tabContentEl.scrollTop = 0;
         this.renderTabBar();
@@ -449,21 +466,25 @@ export class UIManager {
         if (policy && policy !== this.state.pricingPolicy) {
           setPricingPolicy(this.state, policy);
           soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
           this.bus.emit('policy:changed', policy);
           this.bus.emit('state:changed');
         }
       } else if (action === 'call-tanker') {
+        soundEngine.triggerHaptic(10);
         this.callbacks.onDispatchTanker(getUrgentTankTarget(this.state), false);
       } else if (action === 'call-tanker-fuel') {
         const raw = btn.dataset.fuel;
         const target: FuelType | 'all' =
           raw === 'benzin' || raw === 'dizel' || raw === 'lpg' ? raw : 'all';
+        soundEngine.triggerHaptic(10);
         this.callbacks.onDispatchTanker(target, false);
       } else if (action === 'accept-contract') {
         const id = btn.dataset.id ?? '';
         const res = acceptContract(this.state, id);
         if (res.ok && res.contract) {
           soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
           this.bus.emit('toast', { text: `Kontrat kabul edildi: ${res.contract.title}`, tone: 'success' });
           this.bus.emit('state:changed');
         } else {
@@ -475,6 +496,7 @@ export class UIManager {
         const res = buyStationUpgrade(this.state, id);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
           this.bus.emit('upgrade:bought', { category: 'station', id, level: res.level });
           this.bus.emit('state:changed');
         } else {
@@ -485,6 +507,7 @@ export class UIManager {
         const res = buyStaffUpgrade(this.state, id);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
           this.bus.emit('upgrade:bought', { category: 'staff', id, level: res.level });
           this.bus.emit('state:changed');
         } else {
@@ -495,6 +518,7 @@ export class UIManager {
         const res = buyFacilityUpgrade(this.state, id);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
           this.bus.emit('upgrade:bought', { category: 'facility', id, level: res.level });
           this.bus.emit('state:changed');
         } else {
@@ -505,6 +529,7 @@ export class UIManager {
         const res = claimAchievement(this.state, id);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
           this.showToast(`Başarım ödülü: ${res.title} (+${formatTL(res.reward)})`, 'gold');
           this.bus.emit('state:changed');
         }
@@ -512,6 +537,7 @@ export class UIManager {
         const check = canExpandToNextBranch(this.state);
         if (!check.canExpand || !check.nextBranch) return;
         const next = check.nextBranch;
+        soundEngine.triggerHaptic(10);
         this.openConfirmDialog(
           `${next.city} Şubesini Aç`,
           `Yeni şubeye geçildiğinde kalıcı ${next.multiplier.toFixed(1)}x gelir çarpanı kazanırsın. Mevcut şube yükseltmeleri sıfırlanır; başarımlar, toplam istatistikler ve ayarlar korunur.`,
@@ -521,6 +547,7 @@ export class UIManager {
             const exp = expandToNextBranch(this.state);
             if (exp.ok) {
               soundEngine.playEventStart();
+              soundEngine.triggerHaptic(10);
               this.showToast(`${next.city} Şubesi açıldı! Kalıcı ${next.multiplier.toFixed(1)}x gelir!`, 'gold');
               this.bus.emit('game:branchExpanded', exp.newBranchIndex);
               this.callbacks.onManualSave();
@@ -530,33 +557,48 @@ export class UIManager {
       } else if (action === 'set-quality') {
         this.state.settings.quality = btn.dataset.val as QualityPreset;
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
       } else if (action === 'set-timelock') {
         this.state.settings.timeLock = btn.dataset.val as TimeLockMode;
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
       } else if (action === 'set-weather') {
         this.state.settings.weatherMode = btn.dataset.val as WeatherMode;
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
       } else if (action === 'set-speed') {
         this.state.settings.gameSpeed = Number(btn.dataset.val) === 1.5 ? (1.5 as GameSpeed) : (1 as GameSpeed);
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
       } else if (action === 'toggle-sound-setting') {
-        this.state.settings.soundEnabled = !this.state.settings.soundEnabled;
-        soundEngine.configure(this.state.settings.soundEnabled, this.state.settings.soundVolume);
-        if (this.state.settings.soundEnabled) soundEngine.playUiClick();
+        const s = this.state.settings;
+        s.soundEnabled = !s.soundEnabled;
+        soundEngine.configure(s.soundEnabled, s.soundVolume, s.ambientVolume, s.hapticsEnabled);
+        if (s.soundEnabled) soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderTopHud();
+        this.renderActiveTab(true);
+      } else if (action === 'toggle-haptics-setting') {
+        const s = this.state.settings;
+        s.hapticsEnabled = !s.hapticsEnabled;
+        soundEngine.configure(s.soundEnabled, s.soundVolume, s.ambientVolume, s.hapticsEnabled);
+        soundEngine.playUiClick();
+        if (s.hapticsEnabled) soundEngine.triggerHaptic(10);
+        this.bus.emit('settings:changed');
         this.renderActiveTab(true);
       } else if (action === 'toggle-motion-setting') {
         this.state.settings.reduceMotion = !this.state.settings.reduceMotion;
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
       } else if (action === 'save-station-name') {
@@ -565,6 +607,7 @@ export class UIManager {
         if (nextName.length >= 2) {
           this.state.stationName = nextName;
           soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
           this.bus.emit('station:nameChanged', nextName);
           this.showToast(`İstasyon tabelası "${nextName}" olarak güncellendi.`, 'success');
           this.callbacks.onManualSave();
@@ -575,9 +618,11 @@ export class UIManager {
         }
       } else if (action === 'manual-save') {
         soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
         this.callbacks.onManualSave();
         this.showToast('Oyun ilerlemesi güvenle kaydedildi.', 'success');
       } else if (action === 'reset-save') {
+        soundEngine.triggerHaptic(10);
         this.openConfirmDialog(
           'Kaydı Sıfırla',
           'Tüm şubeler, yükseltmeler, başarımlar ve istatistikler kalıcı olarak silinecek ve oyun baştan başlayacak. Emin misin?',
@@ -590,19 +635,39 @@ export class UIManager {
       }
     });
 
-    // Live range slider for audio volume
+    // Live range sliders for SFX and ambience volume
     this.tabContentEl.addEventListener('input', (e) => {
       const target = e.target as HTMLInputElement;
-      if (target.id === 'settings-volume-slider') {
-        const vol = Number(target.value) / 100;
-        this.state.settings.soundVolume = Math.max(0, Math.min(1, vol));
-        if (vol > 0 && !this.state.settings.soundEnabled) {
-          this.state.settings.soundEnabled = true;
+      if (target.id === 'settings-volume-slider' || target.id === 'settings-ambient-slider') {
+        const pct = Math.max(0, Math.min(100, Math.round(Number(target.value))));
+        const vol = pct / 100;
+        target.style.setProperty('--attr-min', target.min || '0');
+        target.style.setProperty('--attr-max', target.max || '100');
+        target.style.setProperty('--control-value', String(pct));
+        target.setAttribute('aria-valuetext', `%${pct}`);
+
+        const s = this.state.settings;
+        if (target.id === 'settings-volume-slider') {
+          s.soundVolume = vol;
+          if (vol > 0 && !s.soundEnabled) s.soundEnabled = true;
+          const label = this.tabContentEl.querySelector('#settings-volume-val');
+          if (label) label.textContent = `%${pct}`;
+        } else {
+          s.ambientVolume = vol;
+          if (vol > 0 && !s.soundEnabled) s.soundEnabled = true;
+          const label = this.tabContentEl.querySelector('#settings-ambient-val');
+          if (label) label.textContent = `%${pct}`;
         }
-        soundEngine.configure(this.state.settings.soundEnabled, this.state.settings.soundVolume);
-        const label = this.tabContentEl.querySelector('#settings-volume-val');
-        if (label) label.textContent = `%${Math.round(vol * 100)}`;
+
+        soundEngine.configure(s.soundEnabled, s.soundVolume, s.ambientVolume, s.hapticsEnabled);
         this.renderTopHud();
+      }
+    });
+
+    this.tabContentEl.addEventListener('change', (e) => {
+      const target = e.target as HTMLInputElement;
+      if (target.id === 'settings-volume-slider' || target.id === 'settings-ambient-slider') {
+        this.bus.emit('settings:changed');
       }
     });
 
@@ -927,15 +992,45 @@ export class UIManager {
       }
     }
 
-    // Turbo Combo pill
+    // Persistent Turbo Combo / Overdrive ("Altın Akış") pill
     const comboPill = q('combo-pill');
     if (comboPill) {
-      if (this.state.comboCount >= 2) {
+      const overdriveSec = this.state.overdriveTimerSec;
+      const comboCount = this.state.comboCount;
+      if (overdriveSec > 0) {
         comboPill.hidden = false;
+        comboPill.className = 'combo-pill is-overdrive';
+        if (this.lastComboIconName !== 'flame') {
+          this.lastComboIconName = 'flame';
+          const ic = q('combo-icon');
+          if (ic) ic.innerHTML = iconSvg('flame', 14);
+        }
         const ct = q('combo-text');
-        if (ct) ct.textContent = `TURBO KOMBO x${this.state.comboCount}`;
+        if (ct) ct.textContent = `ALTIN AKIŞ • ${Math.ceil(overdriveSec)}sn`;
+        const barFill = q('combo-bar-fill');
+        if (barFill) {
+          const pct = Math.max(0, Math.min(100, (overdriveSec / 10) * 100));
+          barFill.style.width = `${pct.toFixed(1)}%`;
+        }
+      } else if (comboCount >= 2) {
+        comboPill.hidden = false;
+        comboPill.className = comboCount >= 5 ? 'combo-pill is-charged' : 'combo-pill';
+        if (this.lastComboIconName !== 'bolt') {
+          this.lastComboIconName = 'bolt';
+          const ic = q('combo-icon');
+          if (ic) ic.innerHTML = iconSvg('bolt', 14);
+        }
+        const ct = q('combo-text');
+        if (ct) ct.textContent = `TURBO x${comboCount}`;
+        const barFill = q('combo-bar-fill');
+        if (barFill) {
+          const charge = Number.isFinite(this.state.overdriveCharge) ? this.state.overdriveCharge : 0;
+          const pct = Math.max(0, Math.min(100, charge));
+          barFill.style.width = `${pct.toFixed(1)}%`;
+        }
       } else {
         comboPill.hidden = true;
+        comboPill.className = 'combo-pill';
       }
     }
   }
@@ -1077,7 +1172,7 @@ export class UIManager {
       const starTenths = Math.round(s.starRating * 10);
       return `stat|${s.stats.carsServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
     }
-    return `set|${s.settings.soundEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.stationName}`;
+    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.stationName}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -1569,6 +1664,7 @@ export class UIManager {
   private buildSettingsTab(): string {
     const st = this.state.settings;
     const volPct = Math.round(st.soundVolume * 100);
+    const ambPct = Math.round(st.ambientVolume * 100);
 
     const seg = <T extends string | number>(
       action: string,
@@ -1595,14 +1691,14 @@ export class UIManager {
             <h3>Ses Efektleri</h3>
             <p>Yumuşak sentezlenmiş kasa, dolum ve tanker sesleri</p>
           </div>
-          <button type="button" class="toggle-btn ${st.soundEnabled ? 'is-on' : ''}" data-action="toggle-sound-setting">
+          <button type="button" class="toggle-btn ${st.soundEnabled ? 'is-on' : ''}" data-action="toggle-sound-setting" aria-pressed="${st.soundEnabled ? 'true' : 'false'}">
             ${st.soundEnabled ? 'Açık' : 'Kapalı'}
           </button>
         </div>
 
         <div class="setting-row">
           <div class="setting-info">
-            <h3>Ses Seviyesi</h3>
+            <h3>Efekt Sesi (SFX)</h3>
             <p id="settings-volume-val">%${volPct}</p>
           </div>
           <input
@@ -1612,8 +1708,38 @@ export class UIManager {
             min="0"
             max="100"
             value="${volPct}"
-            aria-label="Ses seviyesi"
+            style="--attr-min:0;--attr-max:100;--control-value:${volPct}"
+            aria-label="Efekt sesi (SFX)"
+            aria-valuetext="%${volPct}"
           />
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>Ortam Ambiyansı</h3>
+            <p id="settings-ambient-val">%${ambPct}</p>
+          </div>
+          <input
+            id="settings-ambient-slider"
+            class="volume-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="${ambPct}"
+            style="--attr-min:0;--attr-max:100;--control-value:${ambPct}"
+            aria-label="Ortam ambiyansı seviyesi"
+            aria-valuetext="%${ambPct}"
+          />
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('vibrate', 17)}<span>Dokunsal Titreşim</span></h3>
+            <p>Desteklenen cihazlarda dokunma ve etkileşim geri bildirimi</p>
+          </div>
+          <button type="button" class="toggle-btn ${st.hapticsEnabled ? 'is-on' : ''}" data-action="toggle-haptics-setting" aria-pressed="${st.hapticsEnabled ? 'true' : 'false'}">
+            ${st.hapticsEnabled ? 'Açık' : 'Kapalı'}
+          </button>
         </div>
 
         <div class="setting-row setting-col">

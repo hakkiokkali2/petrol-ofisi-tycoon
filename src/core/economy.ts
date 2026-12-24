@@ -147,9 +147,12 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
   const qualityMult = 1 + state.upgrades.fuelQuality * 0.15;
   const branchMult = getBranchMultiplier(state);
   const comboMult = 1 + Math.min(combo, 5) * 0.25;
+  const overdriveMult = state.overdriveTimerSec > 0 ? 1.35 : 1.0;
   return Math.max(
     2,
-    Math.round(3.5 * spec.tipBonus * policy.tipMult * qualityMult * branchMult * comboMult * vipConvoyMult)
+    Math.round(
+      3.5 * spec.tipBonus * policy.tipMult * qualityMult * branchMult * comboMult * vipConvoyMult * overdriveMult
+    )
   );
 }
 
@@ -316,7 +319,8 @@ export function getTankerRefillQuote(state: RuntimeGameState, target: FuelType |
 export function getBaseFillRatePerSec(state: RuntimeGameState, hasAttendant: boolean): number {
   const turboMult = 1 + state.upgrades.turboNozzle * 0.18;
   const attendantMult = hasAttendant ? 1.55 : 1.0;
-  return 0.19 * turboMult * attendantMult;
+  const overdriveMult = state.overdriveTimerSec > 0 ? 2.0 : 1.0;
+  return 0.19 * turboMult * attendantMult * overdriveMult;
 }
 
 export function getTapFillBoost(state: RuntimeGameState): number {
@@ -446,13 +450,38 @@ export function setPricingPolicy(state: RuntimeGameState, policy: PricingPolicy)
   state.pricingPolicy = policy;
 }
 
-export function registerComboTap(state: RuntimeGameState): number {
+export interface ComboTapResult {
+  combo: number;
+  triggeredOverdrive: boolean;
+  charge: number;
+}
+
+export function registerComboTapWithOverdrive(state: RuntimeGameState): ComboTapResult {
   state.comboCount = Math.min(5, state.comboCount + 1);
   state.comboTimerSec = 2.8;
   if (state.comboCount > state.stats.maxCombo) {
     state.stats.maxCombo = state.comboCount;
   }
-  return state.comboCount;
+
+  let triggeredOverdrive = false;
+  if (state.overdriveTimerSec <= 0 && state.comboCount >= 5) {
+    state.overdriveCharge = Math.min(100, Math.max(0, state.overdriveCharge + 25));
+    if (state.overdriveCharge >= 100) {
+      state.overdriveCharge = 0;
+      state.overdriveTimerSec = 10;
+      triggeredOverdrive = true;
+    }
+  }
+
+  return {
+    combo: state.comboCount,
+    triggeredOverdrive,
+    charge: state.overdriveCharge,
+  };
+}
+
+export function registerComboTap(state: RuntimeGameState): number {
+  return registerComboTapWithOverdrive(state).combo;
 }
 
 export function getActiveMission(state: RuntimeGameState) {
@@ -959,13 +988,16 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     addCash(state, passiveRate * simDt);
   }
 
-  // Combo decay
+  // Combo & overdrive charge decay
   if (state.comboTimerSec > 0) {
     state.comboTimerSec -= dtSec;
     if (state.comboTimerSec <= 0) {
       state.comboTimerSec = 0;
       state.comboCount = 0;
     }
+  }
+  if (state.comboTimerSec <= 0 && state.overdriveTimerSec <= 0 && state.overdriveCharge > 0) {
+    state.overdriveCharge = Math.max(0, state.overdriveCharge - 10 * Math.max(0, dtSec));
   }
 
   // 3-fuel market oscillation & sparkline history

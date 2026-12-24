@@ -18,11 +18,15 @@ import {
   canExpandToNextBranch,
   expandToNextBranch,
   getAvailableContracts,
+  getBaseFillRatePerSec,
+  getGlobalProfitMultiplier,
   getSpillCleanBonus,
   getStarRatingModifiers,
   getTankerRefillQuote,
+  getTapTipAmount,
   maybeSpawnDecision,
   recordContractProgress,
+  registerComboTapWithOverdrive,
   resolveDecision,
   stepEconomy,
 } from '../src/core/economy.ts';
@@ -51,6 +55,7 @@ import {
   pointInRect,
   samplePathAtDistance,
 } from '../src/game/layout.ts';
+import { BIOMES, getBiomeByIndex } from '../src/game/biomes.ts';
 
 function makeMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -608,3 +613,169 @@ test('stepEconomy oscillates 3-fuel marketHistory (capped at 16) and handles dec
   assert.equal(state.activeContract, null);
 });
 
+test('registerComboTapWithOverdrive ramps combo 1..5, charges +25/tap at combo 5, and triggers 10s overdrive at 100', () => {
+  const state = createRuntimeState(createInitialSaveData('Overdrive Test'), false);
+  state.started = true;
+
+  // Taps 1..4 ramp combo without charging overdrive
+  for (let expectedCombo = 1; expectedCombo <= 4; expectedCombo++) {
+    const r = registerComboTapWithOverdrive(state);
+    assert.equal(r.combo, expectedCombo);
+    assert.equal(r.charge, 0);
+    assert.equal(r.triggeredOverdrive, false);
+    assert.equal(state.overdriveCharge, 0);
+    assert.equal(state.overdriveTimerSec, 0);
+    assert.equal(state.comboTimerSec, 2.8);
+  }
+
+  // Tap 5 reaches combo 5 AND adds first +25 charge
+  const t5 = registerComboTapWithOverdrive(state);
+  assert.equal(t5.combo, 5);
+  assert.equal(t5.charge, 25);
+  assert.equal(t5.triggeredOverdrive, false);
+  assert.equal(state.stats.maxCombo, 5);
+
+  const t6 = registerComboTapWithOverdrive(state);
+  assert.equal(t6.combo, 5);
+  assert.equal(t6.charge, 50);
+  assert.equal(t6.triggeredOverdrive, false);
+
+  const t7 = registerComboTapWithOverdrive(state);
+  assert.equal(t7.combo, 5);
+  assert.equal(t7.charge, 75);
+  assert.equal(t7.triggeredOverdrive, false);
+
+  // Tap 8 hits 100 charge -> resets charge to 0, activates 10s overdrive
+  const t8 = registerComboTapWithOverdrive(state);
+  assert.equal(t8.combo, 5);
+  assert.equal(t8.charge, 0);
+  assert.equal(t8.triggeredOverdrive, true);
+  assert.equal(state.overdriveCharge, 0);
+  assert.equal(state.overdriveTimerSec, 10);
+
+  // While overdrive is active, extra taps do not accumulate charge or re-trigger
+  const t9 = registerComboTapWithOverdrive(state);
+  assert.equal(t9.combo, 5);
+  assert.equal(t9.charge, 0);
+  assert.equal(t9.triggeredOverdrive, false);
+  assert.equal(state.overdriveTimerSec, 10);
+});
+
+test('Overdrive multiplies fill rate (2.0x), tap tip (1.35x), and global profit (1.35x)', () => {
+  const state = createRuntimeState(createInitialSaveData('Çarpan Test'), false);
+  state.started = true;
+  state.upgrades.turboNozzle = 2;
+  state.staff.manager = 1;
+  state.staff.cashier = 2;
+  state.branchIndex = 1;
+  state.starRating = 4.0;
+  state.activeEvent = { id: 'vip_convoy', remainingSec: 15, durationSec: 15 };
+
+  // Baseline (overdrive inactive)
+  state.overdriveTimerSec = 0;
+  const fillBaseNoAtt = getBaseFillRatePerSec(state, false);
+  const fillBaseAtt = getBaseFillRatePerSec(state, true);
+  const profitBase = getGlobalProfitMultiplier(state);
+  const tipBase = getTapTipAmount(state, 'vip', 5);
+
+  // Activate overdrive
+  state.overdriveTimerSec = 8.5;
+  const fillOdNoAtt = getBaseFillRatePerSec(state, false);
+  const fillOdAtt = getBaseFillRatePerSec(state, true);
+  const profitOd = getGlobalProfitMultiplier(state);
+  const tipOd = getTapTipAmount(state, 'vip', 5);
+
+  assert.equal(fillOdNoAtt, fillBaseNoAtt * 2.0);
+  assert.equal(fillOdAtt, fillBaseAtt * 2.0);
+  assert.ok(Math.abs(profitOd / profitBase - 1.35) < 1e-12, `expected 1.35x profit, got ${profitOd / profitBase}`);
+
+  // getTapTipAmount rounds to integer; verify exact formula with 1.35x and ratio within rounding tolerance
+  const rawBaseTip = 3.5 * 2.6 * 1.0 * 1.0 * 1.6 * (1 + 5 * 0.25) * 3.0;
+  assert.equal(tipBase, Math.round(rawBaseTip));
+  assert.equal(tipOd, Math.round(rawBaseTip * 1.35));
+  assert.ok(Math.abs(tipOd / tipBase - 1.35) < 0.02, `expected ~1.35x tip, got ${tipOd / tipBase}`);
+});
+
+test('stepEconomy decays overdriveTimerSec and decays overdriveCharge at 10/sec only when combo & overdrive expire', () => {
+  const state = createRuntimeState(createInitialSaveData('Decay Test'), false);
+  state.started = true;
+  state.settings.gameSpeed = 1;
+  state.marketTimerSec = 999;
+  state.nextEventCooldownSec = 999;
+  state.nextDecisionCooldownSec = 999;
+
+  // 1) Overdrive timer decays cleanly with simDt
+  state.overdriveTimerSec = 1.0;
+  state.overdriveCharge = 60;
+  state.comboTimerSec = 0;
+  stepEconomy(state, 0.25);
+  assert.ok(Math.abs(state.overdriveTimerSec - 0.75) < 1e-9);
+  // While overdriveTimerSec > 0, charge must NOT decay
+  assert.equal(state.overdriveCharge, 60);
+
+  // Decay remaining overdriveTimerSec (capped per tick at 0.25s)
+  stepEconomy(state, 0.25); // 0.50s left
+  stepEconomy(state, 0.25); // 0.25s left
+  assert.ok(Math.abs(state.overdriveTimerSec - 0.25) < 1e-9);
+  assert.equal(state.overdriveCharge, 60);
+
+  // Expiry tick brings overdriveTimerSec to 0 and immediately applies same-tick charge decay (-2.5)
+  stepEconomy(state, 0.25);
+  assert.equal(state.overdriveTimerSec, 0);
+  assert.ok(Math.abs(state.overdriveCharge - 57.5) < 1e-9);
+
+  // Reset charge to 60 for combo guard & 10/sec decay checks
+  state.overdriveCharge = 60;
+
+  // 2) While comboTimerSec > 0, overdriveCharge must NOT decay
+  state.comboCount = 5;
+  state.comboTimerSec = 1.0;
+  stepEconomy(state, 0.2);
+  assert.ok(Math.abs(state.comboTimerSec - 0.8) < 1e-9);
+  assert.equal(state.overdriveCharge, 60);
+
+  // 3) Once comboTimerSec <= 0 && overdriveTimerSec <= 0, charge decays at 10/sec
+  state.comboTimerSec = 0;
+  state.comboCount = 0;
+  state.overdriveTimerSec = 0;
+  stepEconomy(state, 0.2);
+  assert.ok(Math.abs(state.overdriveCharge - 58) < 1e-9);
+  stepEconomy(state, 0.5);
+  assert.ok(Math.abs(state.overdriveCharge - 53) < 1e-9);
+
+  // Clamps cleanly at 0
+  state.overdriveCharge = 3;
+  stepEconomy(state, 0.5);
+  assert.equal(state.overdriveCharge, 0);
+});
+
+test('BIOMES contains all 5 unique regions with valid treeKey values and getBiomeByIndex clamps safely', () => {
+  const validTreeKeys = new Set(['tree_round', 'tree_cypress', 'tree_palm', 'planter_modern']);
+  assert.equal(BIOMES.length, 5);
+
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (let i = 0; i < 5; i++) {
+    const b = BIOMES[i];
+    assert.equal(b.index, i, `Biome ${i} index mismatch`);
+    assert.ok(b.id.trim().length > 0, `Biome ${i} missing id`);
+    assert.ok(b.name.trim().length > 0, `Biome ${i} missing name`);
+    assert.equal(ids.has(b.id), false, `Duplicate biome id: ${b.id}`);
+    assert.equal(names.has(b.name), false, `Duplicate biome name: ${b.name}`);
+    ids.add(b.id);
+    names.add(b.name);
+    assert.ok(validTreeKeys.has(b.treeKey), `Invalid treeKey for ${b.id}: ${b.treeKey}`);
+    assert.equal(getBiomeByIndex(i).id, b.id);
+  }
+
+  // Antalya coastal biome check
+  assert.equal(getBiomeByIndex(3).id, 'antalya');
+  assert.equal(getBiomeByIndex(3).treeKey, 'tree_palm');
+
+  // Out-of-range & fractional index clamping
+  assert.equal(getBiomeByIndex(-5).id, BIOMES[0].id);
+  assert.equal(getBiomeByIndex(-1).id, BIOMES[0].id);
+  assert.equal(getBiomeByIndex(5).id, BIOMES[4].id);
+  assert.equal(getBiomeByIndex(99).id, BIOMES[4].id);
+  assert.equal(getBiomeByIndex(2.9).id, BIOMES[2].id);
+});
