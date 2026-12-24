@@ -385,7 +385,11 @@ export class StationScene extends Phaser.Scene {
   private tankerEntryPath!: SampledPath;
   private tankerExitPath!: SampledPath;
 
+  private outerGrassBackdrop?: Phaser.GameObjects.Rectangle;
   private groundImage!: Phaser.GameObjects.Image;
+  private streetLampGfx?: Phaser.GameObjects.Graphics;
+  private streetLampGlows: Phaser.GameObjects.Image[] = [];
+  private streetLampBulbs: Phaser.GameObjects.Arc[] = [];
   private perimeterTrees: Phaser.GameObjects.Image[] = [];
   private perimeterTreeMeta: { baseScale: number; extra: boolean }[] = [];
   private tankPadSprite!: Phaser.GameObjects.Image;
@@ -492,6 +496,8 @@ export class StationScene extends Phaser.Scene {
     this.rainDrops = [];
     this.perimeterTrees = [];
     this.perimeterTreeMeta = [];
+    this.streetLampGlows = [];
+    this.streetLampBulbs = [];
     this.staticShortcutZones = [];
     this.renderedBiomeIndex = -1;
     this.renderedExpansionTier = 0;
@@ -794,7 +800,15 @@ export class StationScene extends Phaser.Scene {
   }
 
   private destroyLayoutWorldObjects(): void {
+    this.outerGrassBackdrop?.destroy();
+    this.outerGrassBackdrop = undefined;
     this.groundImage?.destroy();
+    this.streetLampGfx?.destroy();
+    this.streetLampGfx = undefined;
+    for (const g of this.streetLampGlows) g.destroy();
+    this.streetLampGlows = [];
+    for (const b of this.streetLampBulbs) b.destroy();
+    this.streetLampBulbs = [];
     for (const t of this.perimeterTrees) t.destroy();
     this.perimeterTrees = [];
     this.perimeterTreeMeta = [];
@@ -885,7 +899,7 @@ export class StationScene extends Phaser.Scene {
     if (this.ambientOverlay) {
       this.ambientOverlay
         .setPosition(this.layout.worldW / 2, this.layout.worldH / 2)
-        .setSize(this.layout.worldW + 760, this.layout.worldH + 480);
+        .setSize(this.layout.worldW + 1000, this.layout.worldH + 1200);
     }
   }
 
@@ -979,7 +993,7 @@ export class StationScene extends Phaser.Scene {
     if (!cam || !this.layout || !Number.isFinite(viewW) || !Number.isFinite(viewH) || viewW <= 0 || viewH <= 0) {
       return;
     }
-    const baseZoom = Math.min(viewW / this.layout.worldW, viewH / this.layout.worldH);
+    const baseZoom = Math.min((viewW * 0.99) / this.layout.worldW, (viewH * 0.98) / this.layout.worldH);
     if (!Number.isFinite(baseZoom) || baseZoom <= 0) return;
     this.baseCameraZoom = baseZoom;
     this.clampCameraOffsets();
@@ -1016,8 +1030,8 @@ export class StationScene extends Phaser.Scene {
     const key = `world_ground_b${biome.index}_t${L.tier}`;
     if (this.textures.exists(key)) return key;
 
-    const PAD_X = 360;
-    const PAD_Y = 220;
+    const PAD_X = 400;
+    const PAD_Y = 280;
     const texW = L.worldW + PAD_X * 2;
     const texH = L.worldH + PAD_Y * 2;
 
@@ -1039,12 +1053,56 @@ export class StationScene extends Phaser.Scene {
       ctx.closePath();
     };
 
-    // Biome landscaping base with subtle mowed stripes
+    const hash01 = (seed: number): number => {
+      const s = Math.sin(seed * 12.9898 + biome.index * 78.233) * 43758.5453;
+      return s - Math.floor(s);
+    };
+
+    // Calm, natural meadow/turf grass ground (zero vertical stripes, subtle organic tone variation)
     ctx.fillStyle = biome.grassBase;
     ctx.fillRect(0, 0, texW, texH);
-    ctx.fillStyle = biome.grassStripe;
-    for (let x = 0; x < texW; x += 64) {
-      ctx.fillRect(x, 0, 32, texH);
+
+    // Subtle organic meadow tone patches (kept inset from texture edges so outer backdrop blends seamlessly)
+    const isSteppe = biome.id === 'ankara';
+    const patchCount = Math.round((texW * texH) / 14500);
+    for (let i = 0; i < patchCount; i++) {
+      const px = 48 + hash01(i * 3.17 + 1.1) * (texW - 96);
+      const py = 48 + hash01(i * 5.23 + 2.7) * (texH - 96);
+      const rx = 28 + hash01(i * 7.41 + 4.3) * 58;
+      const ry = 18 + hash01(i * 9.13 + 6.9) * 36;
+      const rot = (hash01(i * 11.7 + 0.5) - 0.5) * 1.1;
+      const warm = hash01(i * 13.3 + 8.1) > 0.5;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(rot);
+      ctx.fillStyle = warm
+        ? isSteppe
+          ? 'rgba(254, 240, 138, 0.055)'
+          : 'rgba(190, 242, 100, 0.045)'
+        : isSteppe
+          ? 'rgba(92, 74, 46, 0.05)'
+          : 'rgba(22, 54, 24, 0.055)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Fine natural turf speckles (subtle organic grain)
+    const speckCount = Math.round((texW * texH) / 1650);
+    for (let i = 0; i < speckCount; i++) {
+      const sx = 32 + hash01(i * 2.71 + 91.3) * (texW - 64);
+      const sy = 32 + hash01(i * 4.19 + 47.7) * (texH - 64);
+      const r = 1.1 + hash01(i * 6.31 + 13.5) * 1.5;
+      const lighter = hash01(i * 8.11 + 29.1) > 0.52;
+      ctx.fillStyle = lighter
+        ? isSteppe
+          ? 'rgba(254, 249, 195, 0.075)'
+          : 'rgba(220, 252, 231, 0.06)'
+        : isSteppe
+          ? 'rgba(71, 56, 34, 0.07)'
+          : 'rgba(20, 48, 22, 0.075)';
+      ctx.fillRect(sx, sy, r, r);
     }
 
     const fb = L.forecourtBounds;
@@ -1069,29 +1127,64 @@ export class StationScene extends Phaser.Scene {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
     ctx.fillRect(ox + fb.x + 2, oy + apronTop, fb.w - 4, apronH);
 
-    // Realistic painted service apron boxes for every active tier slot
-    const drawApronBox = (cx: number, cy: number, bw: number, bh: number, stroke: string) => {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-      rrect(ox + cx - bw / 2, oy + cy - bh / 2, bw, bh, 6);
+    // Clean matte white/light-gray service bay markings centered on L.facilityServiceSlots (well below sidewalk)
+    const drawApronBox = (cx: number, cy: number, bw: number, bh: number) => {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.10)';
+      rrect(ox + cx - bw / 2, oy + cy - bh / 2, bw, bh, 5);
       ctx.fill();
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.68)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 3]);
       ctx.stroke();
+      ctx.restore();
     };
     for (const slot of L.facilityServiceSlots.carWash) {
-      drawApronBox(slot.x, slot.y, 40, 34, 'rgba(56, 189, 248, 0.75)');
+      drawApronBox(slot.x, slot.y, 40, 24);
     }
     for (const slot of L.facilityServiceSlots.tireService) {
-      drawApronBox(slot.x, slot.y, 40, 34, 'rgba(250, 204, 21, 0.76)');
+      drawApronBox(slot.x, slot.y, 40, 24);
     }
     for (const slot of L.facilityServiceSlots.evSlots) {
-      drawApronBox(slot.x, slot.y, 36, 34, 'rgba(22, 163, 74, 0.82)');
+      drawApronBox(slot.x, slot.y, 38, 24);
     }
 
     // Upper facility plaza paving (spacious sunlit promenade behind sidewalk)
     ctx.fillStyle = biome.plazaBg;
     rrect(ox + fb.x, oy + plotTop + 2, fb.w, plazaBottom - plotTop - 2, 12);
     ctx.fill();
+
+    // Rear perimeter concrete curb + dark-gray metal fence separating station from outer meadow & trees
+    const fenceX = fb.x;
+    const fenceW = fb.w;
+    const fenceY = plotTop;
+    // Concrete curb foundation
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.fillRect(ox + fenceX, oy + fenceY + 2, fenceW, 3);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(ox + fenceX, oy + fenceY - 2, fenceW, 4);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(ox + fenceX, oy + fenceY - 2, fenceW, 1.2);
+    // Vertical steel mesh pickets between posts
+    ctx.fillStyle = 'rgba(71, 85, 105, 0.72)';
+    for (let fx = fenceX + 4; fx < fenceX + fenceW - 2; fx += 7) {
+      ctx.fillRect(ox + fx, oy + fenceY - 5, 1, 4);
+    }
+    // Continuous dark-gray metal top rail
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(ox + fenceX, oy + fenceY - 5.2, fenceW, 2.2);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(ox + fenceX, oy + fenceY - 5.4, fenceW, 0.9);
+    // Evenly spaced dark-gray fence posts
+    for (let fx = fenceX; fx <= fenceX + fenceW; fx += 28) {
+      const px = Math.min(fx, fenceX + fenceW - 3);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.fillRect(ox + px + 1, oy + fenceY - 1, 3.5, 3);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(ox + px - 0.5, oy + fenceY - 6.5, 4, 5.5);
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(ox + px, oy + fenceY - 6.5, 3, 1.4);
+    }
 
     // Green landscaped planter beds between adjacent facility plots (highlights spaciousness!)
     for (let i = 0; i < L.facilityPlots.length - 1; i++) {
@@ -1337,15 +1430,321 @@ export class StationScene extends Phaser.Scene {
       ctx.fillRect(x, oy + L.highwayWestY - 1, 20, 2);
     }
 
+    // Opposite-side highway shoulder + continuous galvanized steel guardrail (otokorkuluk) at y = L.highwayBottomY + 5
+    const guardY = L.highwayBottomY + 5;
+    ctx.fillStyle = 'rgba(71, 85, 105, 0.36)';
+    ctx.fillRect(0, oy + L.highwayBottomY, texW, 11);
+    // Guardrail ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(0, oy + guardY + 2, texW, 3);
+    // Evenly spaced steel guardrail posts
+    for (let gx = 12; gx < texW; gx += 32) {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(gx - 1.5, oy + guardY - 2, 3.2, 5.5);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(gx - 1, oy + guardY - 2, 2.2, 1.5);
+    }
+    // Continuous corrugated steel W-beam rail
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, oy + guardY + 1.2, texW, 1.4);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, oy + guardY - 1.2, texW, 2.5);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, oy + guardY - 1.4, texW, 0.9);
+    // Subtle red/white highway reflector studs along rail
+    for (let gx = 28; gx < texW; gx += 64) {
+      ctx.fillStyle = (Math.floor(gx / 64) % 2 === 0) ? '#ef4444' : '#f8fafc';
+      ctx.fillRect(gx, oy + guardY - 0.7, 3, 1.4);
+    }
+
+    // Curated static outer landscaping (trees & bush clusters, 100% static — zero wind sway)
+    const foliage = isSteppe
+      ? {
+          shadow: 'rgba(15, 23, 42, 0.20)',
+          dark: '#354f2b',
+          mid: '#4a6b39',
+          light: '#64874b',
+          bushDark: '#3f5932',
+          bushMid: '#567542',
+          bushLight: '#749458',
+        }
+      : {
+          shadow: 'rgba(15, 23, 42, 0.22)',
+          dark: '#254b27',
+          mid: '#356934',
+          light: '#4e8b48',
+          bushDark: '#2a542b',
+          bushMid: '#3d753b',
+          bushLight: '#569450',
+        };
+
+    const drawStaticOuterTree = (tx: number, ty: number, radius: number, seed: number) => {
+      const cx = ox + tx;
+      const cy = oy + ty;
+      // Soft ground shadow
+      ctx.fillStyle = foliage.shadow;
+      ctx.beginPath();
+      ctx.ellipse(cx + 4.5, cy + 5.5, radius * 1.04, radius * 0.86, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Deep outer canopy base
+      ctx.fillStyle = foliage.dark;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+      // Multi-layered mid-tone foliage clusters
+      ctx.fillStyle = foliage.mid;
+      const lobeCount = 4;
+      for (let l = 0; l < lobeCount; l++) {
+        const ang = (l / lobeCount) * Math.PI * 2 + hash01(seed + l * 1.7) * 0.9;
+        const dist = radius * (0.26 + hash01(seed + l * 3.1) * 0.16);
+        const lr = radius * (0.56 + hash01(seed + l * 4.3) * 0.14);
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist, lr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Sunlit top-left canopy highlight clusters
+      ctx.fillStyle = foliage.light;
+      ctx.beginPath();
+      ctx.arc(cx - radius * 0.26, cy - radius * 0.26, radius * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx + radius * 0.12, cy - radius * 0.32, radius * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      // Subtle crown highlight
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.beginPath();
+      ctx.arc(cx - radius * 0.3, cy - radius * 0.3, radius * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const drawStaticBushCluster = (bx: number, by: number, scale: number, seed: number) => {
+      const cx = ox + bx;
+      const cy = oy + by;
+      const puffs: [number, number, number][] = [
+        [-6 * scale, 1.5 * scale, 6.5 * scale],
+        [6 * scale, 2 * scale, 6 * scale],
+        [0, -2.5 * scale, 7.5 * scale],
+      ];
+      ctx.fillStyle = foliage.shadow;
+      ctx.beginPath();
+      ctx.ellipse(cx + 2.5, cy + 3.5, 13 * scale, 7.5 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (let p = 0; p < puffs.length; p++) {
+        const [dx, dy, r] = puffs[p];
+        const jx = (hash01(seed + p * 2.1) - 0.5) * 2.4;
+        const jy = (hash01(seed + p * 3.7) - 0.5) * 2.0;
+        ctx.fillStyle = foliage.bushDark;
+        ctx.beginPath();
+        ctx.arc(cx + dx + jx, cy + dy + jy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = foliage.bushMid;
+        ctx.beginPath();
+        ctx.arc(cx + dx + jx - 0.8, cy + dy + jy - 0.8, r * 0.82, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = foliage.bushLight;
+        ctx.beginPath();
+        ctx.arc(cx + dx + jx - r * 0.24, cy + dy + jy - r * 0.24, r * 0.44, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    // Upper outer landscaping (above rear perimeter fence: y < plotTop - 26, up to y = -240)
+    const upperStartX = -260;
+    const upperEndX = L.worldW + 260;
+    let seedIdx = 1;
+    // Near-fence band (shrubs + well-spaced medium trees clear of facility badges)
+    for (let x = upperStartX; x <= upperEndX; x += 78) {
+      const jitterX = (hash01(seedIdx * 4.7) - 0.5) * 26;
+      const px = x + jitterX;
+      if (hash01(seedIdx * 2.3) > 0.36) {
+        const ty = plotTop - 44 - hash01(seedIdx * 6.1) * 24;
+        const tr = 13.5 + hash01(seedIdx * 8.9) * 5;
+        drawStaticOuterTree(px, ty, tr, seedIdx * 11);
+      } else {
+        const by = plotTop - 28 - hash01(seedIdx * 5.3) * 14;
+        drawStaticBushCluster(px, by, 0.85 + hash01(seedIdx * 7.7) * 0.35, seedIdx * 13);
+      }
+      seedIdx++;
+    }
+    // Mid upper meadow band (y = -88..-152)
+    for (let x = upperStartX + 24; x <= upperEndX; x += 92) {
+      const jitterX = (hash01(seedIdx * 3.9) - 0.5) * 34;
+      const px = x + jitterX;
+      const roll = hash01(seedIdx * 5.7);
+      if (roll > 0.22) {
+        const ty = -88 - hash01(seedIdx * 7.1) * 60;
+        const tr = 16.5 + hash01(seedIdx * 9.3) * 6.5;
+        drawStaticOuterTree(px, ty, tr, seedIdx * 17);
+        if (roll > 0.68) {
+          drawStaticBushCluster(px + 20, ty + 14, 0.9, seedIdx * 19);
+        }
+      } else {
+        const by = -96 - hash01(seedIdx * 6.7) * 44;
+        drawStaticBushCluster(px, by, 1.05 + hash01(seedIdx * 8.3) * 0.3, seedIdx * 23);
+      }
+      seedIdx++;
+    }
+    // Far upper woodland band (y = -178..-238)
+    for (let x = upperStartX + 10; x <= upperEndX; x += 86) {
+      const jitterX = (hash01(seedIdx * 5.1) - 0.5) * 30;
+      const px = x + jitterX;
+      const ty = -178 - hash01(seedIdx * 8.1) * 58;
+      if (hash01(seedIdx * 3.3) > 0.25) {
+        const tr = 16 + hash01(seedIdx * 10.1) * 7;
+        drawStaticOuterTree(px, ty, tr, seedIdx * 29);
+      } else {
+        drawStaticBushCluster(px, ty + 6, 1.0, seedIdx * 31);
+      }
+      seedIdx++;
+    }
+
+    // Lower outer landscaping (below highway street lamps: y > L.highwayBottomY + 38, down to y = L.worldH + 240)
+    const lowerMinY = L.highwayBottomY + 46;
+    const lowerMaxY = L.worldH + 236;
+    // Near-highway green verge (shrubs & medium trees clear of street lamps)
+    for (let x = upperStartX; x <= upperEndX; x += 80) {
+      const jitterX = (hash01(seedIdx * 4.3) - 0.5) * 26;
+      const px = x + jitterX;
+      if (hash01(seedIdx * 2.9) > 0.4) {
+        const ty = lowerMinY + 6 + hash01(seedIdx * 6.5) * 24;
+        const tr = 13.5 + hash01(seedIdx * 8.7) * 5;
+        drawStaticOuterTree(px, ty, tr, seedIdx * 37);
+      } else {
+        const by = L.highwayBottomY + 42 + hash01(seedIdx * 5.9) * 14;
+        drawStaticBushCluster(px, by, 0.85 + hash01(seedIdx * 7.3) * 0.35, seedIdx * 41);
+      }
+      seedIdx++;
+    }
+    // Mid lower meadow band
+    for (let x = upperStartX + 28; x <= upperEndX; x += 94) {
+      const jitterX = (hash01(seedIdx * 3.7) - 0.5) * 34;
+      const px = x + jitterX;
+      const roll = hash01(seedIdx * 5.5);
+      const ty = lowerMinY + 68 + hash01(seedIdx * 7.5) * 58;
+      if (ty <= lowerMaxY) {
+        if (roll > 0.24) {
+          const tr = 16.5 + hash01(seedIdx * 9.7) * 6.5;
+          drawStaticOuterTree(px, ty, tr, seedIdx * 43);
+          if (roll > 0.66) {
+            drawStaticBushCluster(px - 20, ty - 12, 0.9, seedIdx * 47);
+          }
+        } else {
+          drawStaticBushCluster(px, ty, 1.05 + hash01(seedIdx * 8.5) * 0.3, seedIdx * 53);
+        }
+      }
+      seedIdx++;
+    }
+    // Far lower meadow band (down to L.worldH + 236)
+    for (let x = upperStartX + 12; x <= upperEndX; x += 88) {
+      const jitterX = (hash01(seedIdx * 4.9) - 0.5) * 30;
+      const px = x + jitterX;
+      const ty = Math.min(lowerMaxY, lowerMinY + 148 + hash01(seedIdx * 8.3) * 52);
+      if (hash01(seedIdx * 3.1) > 0.25) {
+        const tr = 16 + hash01(seedIdx * 10.3) * 7;
+        drawStaticOuterTree(px, ty, tr, seedIdx * 59);
+      } else {
+        drawStaticBushCluster(px, ty - 6, 1.0, seedIdx * 61);
+      }
+      seedIdx++;
+    }
+
+    // Left & right outer margins beside the station (above highway) for wide viewports
+    for (let y = plotTop + 34; y < L.highwayTopY - 46; y += 84) {
+      const lx = fb.x - 56 - hash01(seedIdx * 4.1) * 140;
+      const rx = fb.x + fb.w + 56 + hash01(seedIdx * 6.3) * 140;
+      drawStaticOuterTree(lx, y + (hash01(seedIdx * 2.5) - 0.5) * 20, 15 + hash01(seedIdx * 7.9) * 5.5, seedIdx * 67);
+      drawStaticOuterTree(rx, y + (hash01(seedIdx * 3.5) - 0.5) * 20, 15 + hash01(seedIdx * 9.1) * 5.5, seedIdx * 71);
+      seedIdx++;
+    }
+
     cTex.refresh();
     return key;
+  }
+
+  private createHighwayStreetLamps(): void {
+    const L = this.layout;
+    const lampY = L.highwayBottomY + 14;
+    const armTipY = L.highwayBottomY + 1;
+    const spacing = 180;
+    const halfSpan = Math.ceil((L.worldW / 2 + 240) / spacing) * spacing;
+    const startX = Math.round(L.worldW / 2 - halfSpan);
+    const endX = Math.round(L.worldW / 2 + halfSpan);
+
+    const g = this.add.graphics().setDepth(17);
+    this.streetLampGfx = g;
+
+    for (let lx = startX; lx <= endX; lx += spacing) {
+      // Subtle daytime shadow cast onto verge
+      g.fillStyle(0x0f172a, 0.2);
+      g.fillEllipse(lx + 5, lampY + 3, 12, 6);
+      g.lineStyle(2.4, 0x0f172a, 0.16);
+      g.beginPath();
+      g.moveTo(lx + 3, lampY + 2);
+      g.lineTo(lx + 7, armTipY + 4);
+      g.strokePath();
+
+      // Concrete base plinth
+      g.fillStyle(0x64748b, 1);
+      g.fillRoundedRect(lx - 4, lampY - 4, 8, 8, 2);
+      g.fillStyle(0x94a3b8, 1);
+      g.fillRoundedRect(lx - 3, lampY - 3, 6, 6, 1.5);
+
+      // Curved/cantilever metallic arm reaching slightly over lower highway shoulder
+      g.lineStyle(3.4, 0x334155, 0.95);
+      g.beginPath();
+      g.moveTo(lx, lampY);
+      g.lineTo(lx, armTipY + 2);
+      g.strokePath();
+      g.lineStyle(1.8, 0xcbd5e1, 0.95);
+      g.beginPath();
+      g.moveTo(lx - 0.3, lampY - 1);
+      g.lineTo(lx - 0.3, armTipY + 2);
+      g.strokePath();
+
+      // Metallic pole top cap
+      g.fillStyle(0x475569, 1);
+      g.fillCircle(lx, lampY, 3.1);
+      g.fillStyle(0xe2e8f0, 0.95);
+      g.fillCircle(lx - 0.6, lampY - 0.6, 1.3);
+
+      // Luminaire head housing & lens
+      g.fillStyle(0x334155, 1);
+      g.fillRoundedRect(lx - 5.5, armTipY - 2.5, 11, 5, 2);
+      g.fillStyle(0xe2e8f0, 0.9);
+      g.fillRoundedRect(lx - 3.5, armTipY - 1.3, 7, 2.6, 1);
+
+      // Nighttime calm warm amber/yellow downward light pool illuminating highway (zero neon)
+      const glow = this.add
+        .image(lx, L.highwayWestY + 2, 'p_glow')
+        .setScale(1.55, 0.88)
+        .setTint(0xffe09a)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setDepth(28.35);
+      this.streetLampGlows.push(glow);
+
+      // Subtle warm amber luminaire head lens glow at night
+      const bulb = this.add
+        .circle(lx, armTipY, 3.2, 0xffe09a, 0)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(28.45);
+      this.streetLampBulbs.push(bulb);
+    }
   }
 
   private drawWorldBase(): void {
     const L = this.layout;
     const initialBiome = getBiomeByIndex(this.state.branchIndex);
+    const grassHex = Phaser.Display.Color.HexStringToColor(initialBiome.grassBase).color;
+    this.outerGrassBackdrop = this.add
+      .rectangle(L.worldW / 2, L.worldH / 2, L.worldW + 800, L.worldH + 1000, grassHex, 1)
+      .setDepth(-5);
+
     const groundKey = this.bakeBiomeGroundTexture(initialBiome);
     this.groundImage = this.add.image(L.worldW / 2, L.worldH / 2, groundKey).setDepth(0);
+
+    // Opposite-side highway street lamps (poles, arms, luminaires & warm night pools)
+    this.createHighwayStreetLamps();
 
     // Curated landscaping trees from layout (placed in spacious plot gaps, corners & frontage)
     for (let i = 0; i < L.landscapingTrees.length; i++) {
@@ -1412,6 +1811,8 @@ export class StationScene extends Phaser.Scene {
     if (this.groundImage) {
       this.groundImage.setTexture(groundKey);
     }
+    const grassHex = Phaser.Display.Color.HexStringToColor(biome.grassBase).color;
+    this.outerGrassBackdrop?.setFillStyle(grassHex, 1);
     this.cameras.main?.setBackgroundColor(biome.grassBase);
 
     const treeScaleFactor = biome.treeCountScale > 1.0 ? Math.min(1.06, biome.treeCountScale) : 1.0;
@@ -2000,7 +2401,7 @@ export class StationScene extends Phaser.Scene {
     const w = this.layout?.worldW ?? 880;
     const h = this.layout?.worldH ?? 680;
     this.ambientOverlay = this.add
-      .rectangle(w / 2, h / 2, w + 760, h + 480, 0x050b1d, 0)
+      .rectangle(w / 2, h / 2, w + 1000, h + 1200, 0x050b1d, 0)
       .setVisible(false)
       .setDepth(28);
 
@@ -5369,6 +5770,13 @@ export class StationScene extends Phaser.Scene {
     for (const vis of this.facilities.values()) {
       vis.glow.setAlpha(vis.unlocked ? lampStrength * 0.24 : 0);
       vis.nightOverlay.setAlpha(vis.unlocked ? lampStrength * 0.86 : 0);
+    }
+
+    for (const glow of this.streetLampGlows) {
+      glow.setAlpha(lampStrength * 0.16);
+    }
+    for (const bulb of this.streetLampBulbs) {
+      bulb.setAlpha(lampStrength * 0.78);
     }
   }
 

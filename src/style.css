@@ -1277,19 +1277,20 @@ textarea:focus-visible {
   color: rgba(255, 255, 255, 0.9);
 }
 
-/* LEFT FLOATING ICON DOCK (ANCHORED ON LEFT EDGE OF GAME STAGE) */
+/* UPPER-LEFT FLOATING ICON DOCK (RIGHT BELOW CLOCK/BORSA PILL) */
 .left-dock {
   position: absolute;
+  top: 54px;
   left: max(10px, env(safe-area-inset-left, 0px));
-  top: 50%;
-  transform: translateY(-50%);
+  transform: none;
   z-index: 40;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
-  padding: 6px;
-  border-radius: 16px;
+  padding: 5px 6px;
+  max-width: calc(100% - 20px);
+  border-radius: 14px;
   background: var(--bg-surface-alpha);
   border: 1px solid var(--border-glass);
   box-shadow: var(--shadow-md);
@@ -1302,12 +1303,12 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  min-block-size: 44px;
-  min-inline-size: 44px;
+  width: 42px;
+  height: 42px;
+  min-block-size: 42px;
+  min-inline-size: 42px;
   padding: 0;
-  border-radius: 11px;
+  border-radius: 10px;
   color: var(--text-secondary);
   border: 1px solid transparent;
 }
@@ -4084,8 +4085,9 @@ body.reduce-motion .share-split-you {
   }
 
   .left-dock {
+    top: 64px;
     left: max(8px, env(safe-area-inset-left, 0px));
-    padding: 5px;
+    padding: 5px 6px;
     gap: 5px;
     border-radius: 14px;
   }
@@ -4100,6 +4102,21 @@ body.reduce-motion .share-split-you {
 
   .decision-card {
     width: min(calc(100% - 24px), 420px);
+  }
+}
+
+@media (max-width: 420px) {
+  .left-dock {
+    padding: 4px 5px;
+    gap: 4px;
+  }
+
+  .left-dock .tab-btn {
+    width: 40px;
+    height: 40px;
+    min-block-size: 40px;
+    min-inline-size: 40px;
+    border-radius: 9px;
   }
 }
 
