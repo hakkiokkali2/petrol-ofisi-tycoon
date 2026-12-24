@@ -14,11 +14,14 @@ import {
   LOYALTY_TIERS,
   MISSIONS,
   STAFF_EXPANSION_CAPS,
+  STAFF_TRAINING_BASE_COST,
   STAFF_UPGRADES,
   STATION_EXPANSIONS,
+  STATION_UPGRADES,
   VEHICLE_SPECS,
   createInitialSaveData,
   createRuntimeState,
+  getParkingCapacity,
   isPriorityVehicle,
   isSpecialCustomer,
 } from '../src/core/config.ts';
@@ -58,6 +61,8 @@ import {
   getMaxPumpsAllowed,
   getMaxStaffAllowed,
   getPassiveIncomePerSec,
+  getParkingFee,
+  getParkingMarketBonus,
   getPedestrianShopPayout,
   getRepairBonus,
   getRequiredExpansionTierForStaff,
@@ -73,6 +78,7 @@ import {
   getTireServicePayout,
   getTotalActiveFuelingLanes,
   getUpgradeCost,
+  getValetTurnoverMultiplier,
   handleSpecialCustomerServed,
   isDualSideFuelingUnlocked,
   isHeavyTruckBayUnlocked,
@@ -297,12 +303,51 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     ].sort((a, b) => a.x - b.x);
     checkSlotSpacing('allApron', allApronSlots);
 
-    // Parking pockets present on Tiers 3 & 4, empty on Tiers 1 & 2
-    if (tier <= 2) {
-      assert.equal(layout.parkingPockets.length, 0);
-    } else {
-      assert.ok(layout.parkingPockets.length >= 2, `Tier ${tier} should include visitor parking pockets`);
+    // Right-side parking pockets, parkingAreaRect, and 6 well-spaced parkingSlots on ALL 4 tiers
+    assert.ok(layout.parkingPockets.length >= 2, `Tier ${tier} should include right-side parking pockets`);
+    assert.equal(layout.parkingSlots.length, 6, `Tier ${tier} must provide 6 parkingSlots`);
+    assert.ok(
+      layout.parkingAreaRect.x > layout.exitX + 20,
+      `Tier ${tier} parkingAreaRect must sit cleanly right of exitX`
+    );
+    assert.ok(
+      layout.parkingAreaRect.y + layout.parkingAreaRect.h < layout.highwayTopY - 20,
+      `Tier ${tier} parkingAreaRect must stay above highwayTopY`
+    );
+    for (let i = 0; i < layout.parkingSlots.length; i++) {
+      const slot = layout.parkingSlots[i];
+      assert.equal(
+        pointInRect(slot.x, slot.y, layout.parkingAreaRect, 0),
+        true,
+        `Tier ${tier} parkingSlot ${i} must lie inside parkingAreaRect`
+      );
+      if (i > 0) {
+        const prev = layout.parkingSlots[i - 1];
+        assert.ok(
+          Math.hypot(slot.x - prev.x, slot.y - prev.y) >= 44,
+          `Tier ${tier} parkingSlots ${i - 1} & ${i} too close`
+        );
+      }
     }
+
+    // Bottom-left totemPos and bottom-right ledSignPos
+    assert.ok(
+      layout.totemPos.x < layout.entryX && layout.totemPos.x >= 68,
+      `Tier ${tier} totemPos must sit in bottom-left corner with room for ~136px width`
+    );
+    assert.ok(
+      layout.totemPos.y + 47 < layout.highwayTopY && layout.totemPos.y - 47 > layout.tankHatchYs.lpg,
+      `Tier ${tier} totemPos must sit above highwayTopY and clear of tankHatchYs`
+    );
+    assert.ok(
+      layout.ledSignPos.x > layout.exitX + 55 && layout.ledSignPos.x + 44 < layout.worldW,
+      `Tier ${tier} ledSignPos must sit in bottom-right corner clear of exitX`
+    );
+    assert.ok(
+      layout.ledSignPos.y + 22 < layout.highwayTopY &&
+        layout.ledSignPos.y - 22 > layout.parkingAreaRect.y + layout.parkingAreaRect.h,
+      `Tier ${tier} ledSignPos must sit above highwayTopY and below parkingAreaRect`
+    );
 
     // Build ALL vehicle (both top & bottom lanes), queue dispatch, TIR bay, tanker, and facility service paths
     const paths = [
@@ -2009,8 +2054,9 @@ test('v5.0 4 new staff roles, expansion-scaled staff caps, and staff economy hoo
     'security',
     'detailer',
     'barista',
+    'valet',
   ];
-  assert.equal(STAFF_UPGRADES.length, 8);
+  assert.equal(STAFF_UPGRADES.length, 9);
   for (const id of allRoles) {
     assert.ok(STAFF_UPGRADES.some((u) => u.id === id), `Missing STAFF_UPGRADES entry for ${id}`);
     assert.equal(STAFF_EXPANSION_CAPS[id].length, 4);
@@ -2370,9 +2416,12 @@ test('Legacy v4/v5 storage (primary & backup), POT4:/POT5: migration to v6, and 
     security: 4,
     detailer: 5,
     barista: 6,
+    valet: 3,
   };
+  stateV6.upgrades.parkingLot = 4;
   stateV6.staffOps.training.security = 3;
   stateV6.staffOps.training.barista = 2;
+  stateV6.staffOps.training.valet = 2;
   stateV6.investments = {
     dualSideFueling: 1,
     heavyTruckBay: 1,
@@ -2391,9 +2440,11 @@ test('Legacy v4/v5 storage (primary & backup), POT4:/POT5: migration to v6, and 
   if (importedV6.ok) {
     assert.equal(importedV6.migratedFromLegacy, false);
     assert.equal(importedV6.data.version, 6);
+    assert.equal(importedV6.data.upgrades.parkingLot, 4);
     assert.deepEqual(importedV6.data.staff, stateV6.staff);
     assert.equal(importedV6.data.staffOps.training.security, 3);
     assert.equal(importedV6.data.staffOps.training.barista, 2);
+    assert.equal(importedV6.data.staffOps.training.valet, 2);
     assert.deepEqual(importedV6.data.investments, stateV6.investments);
     assert.deepEqual(importedV6.data.fuels, { benzin: 1850, dizel: 1620, lpg: 1400 });
   }
@@ -2466,3 +2517,107 @@ test('v6.0 dualSideFueling (₺750.000) & heavyTruckBay (₺1.500.000, Tier 3+):
   assert.equal(getHeavyTruckRevenue(state, 0), 0);
   assert.ok(getHeavyTruckRevenue(state, 260) > getHeavyTruckRevenue(state, 180));
 });
+
+test('v8.0 Otopark (parkingLot) + Vale (valet): capacity, fees, Market/Cafe bonus, ledSign copy, and backward-compatible save defaults', () => {
+  // Definitions & copy
+  const parkingDef = STATION_UPGRADES.find((u) => u.id === 'parkingLot');
+  assert.ok(parkingDef, 'STATION_UPGRADES must contain parkingLot');
+  assert.equal(parkingDef.name, 'Otopark');
+  assert.equal(parkingDef.maxLevel, 5);
+  assert.equal(parkingDef.baseCost, 18_000);
+
+  const valetDef = STAFF_UPGRADES.find((u) => u.id === 'valet');
+  assert.ok(valetDef, 'STAFF_UPGRADES must contain valet');
+  assert.equal(valetDef.name, 'Vale');
+  assert.deepEqual([...STAFF_EXPANSION_CAPS.valet], [1, 2, 3, 4]);
+  assert.ok(STAFF_TRAINING_BASE_COST.valet > 0);
+
+  const ledSignDef = STAFF_UPGRADES.find((u) => u.id === 'ledSign');
+  assert.ok(ledSignDef?.name.includes('Konforlu Petrol Ofisi'));
+
+  // Capacity curve: 0 -> 0, 1..5 -> 2..6
+  assert.equal(getParkingCapacity(0), 0);
+  assert.equal(getParkingCapacity(1), 2);
+  assert.equal(getParkingCapacity(2), 3);
+  assert.equal(getParkingCapacity(3), 4);
+  assert.equal(getParkingCapacity(4), 5);
+  assert.equal(getParkingCapacity(5), 6);
+  assert.equal(getParkingCapacity(9), 6);
+
+  const state = createRuntimeState(createInitialSaveData('Otopark Test'), false);
+  state.facilities.market = 2;
+  state.facilities.highwayCafe = 2;
+
+  // Before building parkingLot: fee = 0, market bonus = 1.0
+  assert.equal(getParkingFee(state), 0);
+  assert.equal(getParkingMarketBonus(state), 1.0);
+  const basePassive = getPassiveIncomePerSec(state);
+  const baseMarketPed = getPedestrianShopPayout(state, 'market');
+  const baseCafePed = getPedestrianShopPayout(state, 'highwayCafe');
+
+  // Buy parkingLot level 1
+  state.cash = 1_000_000;
+  const buyLot = buyStationUpgrade(state, 'parkingLot');
+  assert.equal(buyLot.ok, true);
+  assert.equal(state.upgrades.parkingLot, 1);
+
+  const feeLvl1 = getParkingFee(state);
+  assert.ok(feeLvl1 > 0);
+  assert.equal(getParkingMarketBonus(state), 1.1);
+  assert.equal(getParkingMarketBonus(state, 5), 1.15);
+  assert.ok(getPassiveIncomePerSec(state) > basePassive);
+  assert.ok(getPedestrianShopPayout(state, 'market', 2) > baseMarketPed);
+  assert.ok(getPedestrianShopPayout(state, 'highwayCafe', 2) > baseCafePed);
+
+  // Upgrade to max level 5 & test cap at +25%
+  for (let i = 0; i < 4; i++) {
+    assert.equal(buyStationUpgrade(state, 'parkingLot').ok, true);
+  }
+  assert.equal(state.upgrades.parkingLot, 5);
+  assert.equal(buyStationUpgrade(state, 'parkingLot').ok, false);
+  assert.equal(getParkingMarketBonus(state, 6), 1.25);
+  const feeLvl5 = getParkingFee(state);
+  assert.ok(feeLvl5 > feeLvl1);
+
+  // Hire & train valet (Tier 1 cap = 1)
+  assert.equal(getMaxStaffAllowed(state, 'valet'), 1);
+  const baseTurnover = getValetTurnoverMultiplier(state);
+  assert.equal(buyStaffUpgrade(state, 'valet').ok, true);
+  assert.equal(buyStaffUpgrade(state, 'valet').ok, false); // capped at tier 1
+  const feeWithValet = getParkingFee(state);
+  assert.ok(feeWithValet > feeLvl5);
+  assert.ok(getValetTurnoverMultiplier(state) > baseTurnover);
+
+  assert.equal(trainStaffRole(state, 'valet').ok, true);
+  assert.ok(getParkingFee(state) > feeWithValet);
+
+  // Expansion raises valet cap and scales parking fee
+  state.stationExpansion = 4;
+  assert.equal(getMaxStaffAllowed(state, 'valet'), 4);
+  assert.ok(getParkingFee(state) > feeWithValet);
+
+  // Backward compatibility: pre-v8 save missing parkingLot & valet normalizes safely to 0
+  const preV8Save = extractSaveData(createRuntimeState(createInitialSaveData('Eski Kayıt'), false));
+  const rawLegacy = JSON.parse(JSON.stringify(preV8Save)) as Record<string, unknown>;
+  delete (rawLegacy.upgrades as Record<string, unknown>).parkingLot;
+  delete (rawLegacy.staff as Record<string, unknown>).valet;
+  delete ((rawLegacy.staffOps as Record<string, unknown>).training as Record<string, unknown>).valet;
+  const serializedPayload = JSON.stringify(rawLegacy);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < serializedPayload.length; i++) {
+    hash ^= serializedPayload.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const envelopeJson = JSON.stringify({
+    checksum: (hash >>> 0).toString(16).padStart(8, '0'),
+    payload: rawLegacy,
+  });
+  const imported = importSaveCode(envelopeJson);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.data.upgrades.parkingLot, 0);
+    assert.equal(imported.data.staff.valet, 0);
+    assert.equal(imported.data.staffOps.training.valet, 0);
+  }
+});
+

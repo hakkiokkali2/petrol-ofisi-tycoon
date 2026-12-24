@@ -607,6 +607,7 @@ export const STAFF_ID_LIST: readonly StaffId[] = [
   'security',
   'detailer',
   'barista',
+  'valet',
 ];
 
 export const STAFF_TRAINING_BASE_COST: Record<StaffId, number> = {
@@ -618,6 +619,7 @@ export const STAFF_TRAINING_BASE_COST: Record<StaffId, number> = {
   security: 760,
   detailer: 840,
   barista: 720,
+  valet: 700,
 };
 
 export const STAFF_EXPANSION_CAPS: Record<StaffId, readonly [number, number, number, number]> = {
@@ -629,7 +631,14 @@ export const STAFF_EXPANSION_CAPS: Record<StaffId, readonly [number, number, num
   barista: [2, 3, 4, 6],
   manager: [2, 3, 4, 5],
   ledSign: [2, 3, 4, 5],
+  valet: [1, 2, 3, 4],
 };
+
+export function getParkingCapacity(level: number): number {
+  const safe = Number.isFinite(level) ? Math.floor(level) : 0;
+  if (safe <= 0) return 0;
+  return Math.min(6, safe + 1);
+}
 
 export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
   {
@@ -692,6 +701,19 @@ export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
     maxLevel: 3,
     effectText: (lvl) => (lvl === 0 ? 'Manuel Çağrı' : `Oto Sevk • -%${lvl * 7} Maliyet`),
   },
+  {
+    id: 'parkingLot',
+    name: 'Otopark',
+    description: 'Sağ alana ücretli otopark kurar; kapasite, park ücreti ve market/kafe satış bonusu artar.',
+    icon: 'parking',
+    baseCost: 18_000,
+    costMultiplier: 2.35,
+    maxLevel: 5,
+    effectText: (lvl) =>
+      lvl === 0
+        ? 'Kurulu Değil'
+        : `${getParkingCapacity(lvl)} Araç Kapasite • +%${Math.round(10 + (Math.min(5, lvl) - 1) * 2.5)} Market/Kafe`,
+  },
 ];
 
 export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
@@ -717,8 +739,8 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
   },
   {
     id: 'ledSign',
-    name: 'LED Işıklı Tabela',
-    description: 'Otoyoldan geçen araçların dikkatini çeker; müşteri akışı ve VIP oranını artırır.',
+    name: 'Konforlu Petrol Ofisi Tabelası',
+    description: 'Sağ alt girişteki ışıklı karşılama tabelasını güçlendirir; müşteri akışı ve VIP oranını artırır.',
     icon: 'sign',
     baseCost: 420,
     costMultiplier: 2.0,
@@ -774,6 +796,17 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
     costMultiplier: 2.0,
     maxLevel: 6,
     effectText: (lvl) => (lvl === 0 ? 'Yok' : `+%${lvl * 18} Market/Kafe • +₺${lvl * 14}/sn`),
+  },
+  {
+    id: 'valet',
+    name: 'Vale',
+    description: 'Otopark giriş-çıkış hızını ve araç başı park bahşişini artırır.',
+    icon: 'valet',
+    baseCost: 920,
+    costMultiplier: 2.2,
+    maxLevel: 4,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Yok' : `+%${lvl * 20} Park Hızı • +%${lvl * 22} Park Bahşişi`,
   },
 ];
 
@@ -1523,6 +1556,7 @@ export function createInitialStaffOpsState(): StaffOpsState {
       security: 0,
       detailer: 0,
       barista: 0,
+      valet: 0,
     },
   };
 }
@@ -1577,6 +1611,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       tankCapacity: 0,
       solarRoof: 0,
       autoTanker: 0,
+      parkingLot: 0,
     },
     staff: {
       attendant: 0,
@@ -1587,6 +1622,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       security: 0,
       detailer: 0,
       barista: 0,
+      valet: 0,
     },
     facilities: {
       market: 0,
@@ -1673,6 +1709,10 @@ export function createRuntimeState(
         },
       }
     : defaults.staffOps;
+  const upgrades: Record<StationUpgradeId, number> = {
+    ...defaults.upgrades,
+    ...(save.upgrades ?? {}),
+  };
   const staff: Record<StaffId, number> = {
     ...defaults.staff,
     ...(save.staff ?? {}),
@@ -1689,6 +1729,7 @@ export function createRuntimeState(
     competitor,
     loyalty,
     staffOps,
+    upgrades,
     staff,
     investments,
     stats: {

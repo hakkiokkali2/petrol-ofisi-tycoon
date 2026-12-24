@@ -38,7 +38,7 @@ export type DynamicEventId =
   | 'vip_convoy'
   | 'tanker_discount';
 
-export type StationUpgradeId =
+export type LegacyStationUpgradeId =
   | 'pumps'
   | 'turboNozzle'
   | 'fuelQuality'
@@ -46,14 +46,18 @@ export type StationUpgradeId =
   | 'solarRoof'
   | 'autoTanker';
 
+export type StationUpgradeId = LegacyStationUpgradeId | 'parkingLot';
+
 export type LegacyStaffId = 'attendant' | 'cashier' | 'ledSign' | 'manager';
 
-export type StaffId =
+export type LegacyStaffIdV5 =
   | LegacyStaffId
   | 'technician'
   | 'security'
   | 'detailer'
   | 'barista';
+
+export type StaffId = LegacyStaffIdV5 | 'valet';
 
 export type LegacyInvestmentIdV5 =
   | 'smartAutomation'
@@ -163,6 +167,13 @@ export interface StaffOpsStateV3 {
   fatigue: number; // 0..100
   restingSec: number; // 0..15
   training: Record<LegacyStaffId, number>; // 0..3
+}
+
+export interface StaffOpsStateV5 {
+  shiftMode: ShiftMode;
+  fatigue: number; // 0..100
+  restingSec: number; // 0..15
+  training: Record<LegacyStaffIdV5, number>; // 0..3
 }
 
 export interface StaffOpsState {
@@ -283,7 +294,7 @@ export interface SaveDataV1 {
   dayTimeHours: number; // 0..24
   activeWeather: ActiveWeather;
   weatherTimerSec: number;
-  upgrades: Record<StationUpgradeId, number>;
+  upgrades: Record<LegacyStationUpgradeId, number>;
   staff: Record<LegacyStaffId, number>;
   facilities: Record<FacilityId, number>;
   missionIndex: number;
@@ -309,7 +320,7 @@ export interface SaveDataV2 {
   starRating: number; // 1.0..5.0
   activeContract: FleetContractState | null;
   contractBuffSec: number;
-  upgrades: Record<StationUpgradeId, number>;
+  upgrades: Record<LegacyStationUpgradeId, number>;
   staff: Record<LegacyStaffId, number>;
   facilities: Record<FacilityId, number>;
   missionIndex: number;
@@ -353,13 +364,17 @@ export interface SaveDataV4 extends Omit<SaveDataV3, 'version'> {
 
 export interface SaveDataV5 extends Omit<SaveDataV4, 'version' | 'staff' | 'staffOps'> {
   version: 5;
-  staff: Record<StaffId, number>;
-  staffOps: StaffOpsState;
+  staff: Record<LegacyStaffIdV5, number>;
+  staffOps: StaffOpsStateV5;
   investments: Record<LegacyInvestmentIdV5, number>;
 }
 
-export interface SaveDataV6 extends Omit<SaveDataV5, 'version' | 'investments'> {
+export interface SaveDataV6
+  extends Omit<SaveDataV5, 'version' | 'upgrades' | 'staff' | 'staffOps' | 'investments'> {
   version: 6;
+  upgrades: Record<StationUpgradeId, number>;
+  staff: Record<StaffId, number>;
+  staffOps: StaffOpsState;
   investments: Record<InvestmentId, number>;
 }
 

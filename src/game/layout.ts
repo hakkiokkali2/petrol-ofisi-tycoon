@@ -82,6 +82,8 @@ export interface StationLayout {
   facilityServiceSlots: FacilityServiceSlotMap;
   landscapingTrees: Vec2[];
   parkingPockets: RectBox[];
+  parkingAreaRect: RectBox;
+  parkingSlots: Vec2[];
 }
 
 interface TierGeometrySpec {
@@ -123,6 +125,8 @@ interface TierGeometrySpec {
   tireOffsets: number[];
   evOffsets: number[];
   parkingPockets: RectBox[];
+  parkingAreaRect: RectBox;
+  parkingSlots: Vec2[];
   extraTrees: Vec2[];
 }
 
@@ -154,8 +158,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     laneOffsetY: 26,
     tirBay: null,
     queueX: 134,
-    queueStartY: 300,
-    queueSpacingY: 58,
+    queueStartY: 248,
+    queueSpacingY: 56,
     queueCount: 5,
     lowerRoadY: 596,
     highwayTopY: 604,
@@ -168,18 +172,30 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankerLaneX: 78,
     entryX: 166,
     exitX: 706,
-    totemPos: { x: 220, y: 598 },
-    ledSignPos: { x: 780, y: 598 },
+    totemPos: { x: 84, y: 552 },
+    ledSignPos: { x: 786, y: 576 },
     carWashOffsets: [0],
     tireOffsets: [0],
     evOffsets: [-26, 26],
-    parkingPockets: [],
+    parkingAreaRect: { x: 748, y: 230, w: 88, h: 306 },
+    parkingPockets: [
+      { x: 748, y: 230, w: 88, h: 144 },
+      { x: 748, y: 392, w: 88, h: 144 },
+    ],
+    parkingSlots: [
+      { x: 792, y: 254 },
+      { x: 792, y: 302 },
+      { x: 792, y: 350 },
+      { x: 792, y: 416 },
+      { x: 792, y: 464 },
+      { x: 792, y: 512 },
+    ],
     extraTrees: [
       { x: 340, y: 596 },
       { x: 430, y: 596 },
       { x: 520, y: 596 },
-      { x: 790, y: 360 },
-      { x: 790, y: 490 },
+      { x: 792, y: 214 },
+      { x: 792, y: 383 },
     ],
   },
   2: {
@@ -201,8 +217,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     laneOffsetY: 26,
     tirBay: null,
     queueX: 148,
-    queueStartY: 360,
-    queueSpacingY: 60,
+    queueStartY: 310,
+    queueSpacingY: 58,
     queueCount: 5,
     lowerRoadY: 690,
     highwayTopY: 698,
@@ -215,18 +231,30 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankerLaneX: 82,
     entryX: 184,
     exitX: 800,
-    totemPos: { x: 240, y: 692 },
-    ledSignPos: { x: 890, y: 692 },
+    totemPos: { x: 92, y: 644 },
+    ledSignPos: { x: 892, y: 668 },
     carWashOffsets: [0],
     tireOffsets: [0],
     evOffsets: [-48, 0, 48],
-    parkingPockets: [],
+    parkingAreaRect: { x: 846, y: 244, w: 100, h: 368 },
+    parkingPockets: [
+      { x: 846, y: 244, w: 100, h: 168 },
+      { x: 846, y: 444, w: 100, h: 168 },
+    ],
+    parkingSlots: [
+      { x: 896, y: 272 },
+      { x: 896, y: 328 },
+      { x: 896, y: 384 },
+      { x: 896, y: 472 },
+      { x: 896, y: 528 },
+      { x: 896, y: 584 },
+    ],
     extraTrees: [
       { x: 360, y: 690 },
       { x: 490, y: 690 },
       { x: 620, y: 690 },
-      { x: 900, y: 360 },
-      { x: 900, y: 520 },
+      { x: 896, y: 222 },
+      { x: 896, y: 428 },
     ],
   },
   3: {
@@ -254,8 +282,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
       bounds: { x: 466, y: 780, w: 148, h: 28 },
     },
     queueX: 158,
-    queueStartY: 460,
-    queueSpacingY: 62,
+    queueStartY: 420,
+    queueSpacingY: 60,
     queueCount: 5,
     lowerRoadY: 832,
     highwayTopY: 842,
@@ -268,19 +296,28 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankerLaneX: 86,
     entryX: 196,
     exitX: 890,
-    totemPos: { x: 256, y: 838 },
-    ledSignPos: { x: 1000, y: 838 },
+    totemPos: { x: 98, y: 786 },
+    ledSignPos: { x: 996, y: 810 },
     carWashOffsets: [-26, 26],
     tireOffsets: [-26, 26],
     evOffsets: [-48, 0, 48],
+    parkingAreaRect: { x: 948, y: 274, w: 108, h: 460 },
     parkingPockets: [
-      { x: 960, y: 290, w: 96, h: 180 },
-      { x: 960, y: 520, w: 96, h: 180 },
+      { x: 948, y: 274, w: 108, h: 204 },
+      { x: 948, y: 530, w: 108, h: 204 },
+    ],
+    parkingSlots: [
+      { x: 1002, y: 308 },
+      { x: 1002, y: 376 },
+      { x: 1002, y: 444 },
+      { x: 1002, y: 564 },
+      { x: 1002, y: 632 },
+      { x: 1002, y: 700 },
     ],
     extraTrees: [
-      { x: 1008, y: 256 },
-      { x: 1008, y: 495 },
-      { x: 1008, y: 734 },
+      { x: 1002, y: 244 },
+      { x: 1002, y: 504 },
+      { x: 1002, y: 760 },
       { x: 350, y: 838 },
       { x: 750, y: 838 },
     ],
@@ -310,8 +347,8 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
       bounds: { x: 502, y: 796, w: 156, h: 28 },
     },
     queueX: 168,
-    queueStartY: 480,
-    queueSpacingY: 64,
+    queueStartY: 440,
+    queueSpacingY: 62,
     queueCount: 5,
     lowerRoadY: 856,
     highwayTopY: 870,
@@ -324,19 +361,28 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     tankerLaneX: 92,
     entryX: 208,
     exitX: 960,
-    totemPos: { x: 270, y: 856 },
-    ledSignPos: { x: 1090, y: 856 },
+    totemPos: { x: 104, y: 814 },
+    ledSignPos: { x: 1084, y: 838 },
     carWashOffsets: [-28, 28],
     tireOffsets: [-28, 28],
     evOffsets: [-72, -24, 24, 72],
+    parkingAreaRect: { x: 1024, y: 280, w: 116, h: 484 },
     parkingPockets: [
-      { x: 1030, y: 290, w: 104, h: 190 },
-      { x: 1030, y: 530, w: 104, h: 190 },
+      { x: 1024, y: 280, w: 116, h: 216 },
+      { x: 1024, y: 548, w: 116, h: 216 },
+    ],
+    parkingSlots: [
+      { x: 1082, y: 316 },
+      { x: 1082, y: 388 },
+      { x: 1082, y: 460 },
+      { x: 1082, y: 584 },
+      { x: 1082, y: 656 },
+      { x: 1082, y: 728 },
     ],
     extraTrees: [
-      { x: 1082, y: 256 },
-      { x: 1082, y: 505 },
-      { x: 1082, y: 754 },
+      { x: 1082, y: 248 },
+      { x: 1082, y: 522 },
+      { x: 1082, y: 786 },
       { x: 380, y: 858 },
       { x: 820, y: 858 },
     ],
@@ -432,8 +478,16 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     }
   }
 
+  const pr = spec.parkingAreaRect;
   for (const t of spec.extraTrees) {
-    landscapingTrees.push({ x: t.x, y: t.y });
+    const hitsParking =
+      t.x >= pr.x - 16 &&
+      t.x <= pr.x + pr.w + 16 &&
+      t.y >= pr.y - 32 &&
+      t.y <= pr.y + pr.h + 16;
+    if (!hitsParking) {
+      landscapingTrees.push({ x: t.x, y: t.y });
+    }
   }
 
   return {
@@ -476,6 +530,8 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     facilityServiceSlots,
     landscapingTrees,
     parkingPockets: spec.parkingPockets.map((r) => ({ ...r })),
+    parkingAreaRect: { ...spec.parkingAreaRect },
+    parkingSlots: spec.parkingSlots.map((p) => ({ ...p })),
   };
 }
 
@@ -521,6 +577,8 @@ export const TANK_HATCH_YS: Record<FuelType, number> = DEFAULT_LAYOUT.tankHatchY
 export const CANOPY_RECT: RectBox = DEFAULT_LAYOUT.canopyRect;
 export const TOTEM_POS: Vec2 = DEFAULT_LAYOUT.totemPos;
 export const LED_SIGN_POS: Vec2 = DEFAULT_LAYOUT.ledSignPos;
+export const PARKING_AREA_RECT: RectBox = DEFAULT_LAYOUT.parkingAreaRect;
+export const PARKING_SLOTS: Vec2[] = DEFAULT_LAYOUT.parkingSlots;
 
 export const PUMP_BAYS: PumpBayLayout[] = DEFAULT_LAYOUT.pumpBays;
 export const FACILITY_PLOTS: FacilityPlot[] = DEFAULT_LAYOUT.facilityPlots;
@@ -796,6 +854,34 @@ export function getEvEntryPathForLayout(layout: StationLayout, slotIndex = 0): S
 export function getEvExitPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {
   const slots = layout.facilityServiceSlots.evSlots;
   return buildFacilityExitPathForLayout(layout, slots[clampIndex(slotIndex, slots.length)]);
+}
+
+export function getParkingEntryPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {
+  const slot = layout.parkingSlots[clampIndex(slotIndex, layout.parkingSlots.length)];
+  return buildSmoothPath(
+    [
+      { x: -70, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.upperExitY },
+      { x: layout.exitX, y: slot.y },
+      { x: slot.x, y: slot.y },
+    ],
+    18
+  );
+}
+
+export function getParkingExitPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {
+  const slot = layout.parkingSlots[clampIndex(slotIndex, layout.parkingSlots.length)];
+  return buildSmoothPath(
+    [
+      { x: slot.x, y: slot.y },
+      { x: layout.exitX, y: slot.y },
+      { x: layout.exitX, y: layout.highwayEastY },
+      { x: layout.worldW + 90, y: layout.highwayEastY },
+    ],
+    18
+  );
 }
 
 // Overloaded path helpers supporting both (layout, ...) and Tier-1 legacy signatures

@@ -40,6 +40,8 @@ import {
   getMaxFuelCapacity,
   getMaxPumpsAllowed,
   getMaxStaffAllowed,
+  getParkingCapacity,
+  getParkingMarketBonus,
   getPassiveIncomePerSec,
   getRequiredExpansionTierForStaff,
   getStaffEfficiencyMultiplier,
@@ -612,6 +614,7 @@ export class UIManager {
           selector.includes('expansion-section') ||
           selector.includes('investments-section') ||
           selector.includes('station-') ||
+          selector.includes('upgrade-') ||
           selector.includes('investment-')
         ) {
           this.stationSubTab = 'growth';
@@ -627,7 +630,11 @@ export class UIManager {
       this.renderStationLiveTimers();
 
       requestAnimationFrame(() => {
-        const target = this.tabContentEl.querySelector<HTMLElement>(selector);
+        const target =
+          this.tabContentEl.querySelector<HTMLElement>(selector) ??
+          (selector.includes('parkingLot')
+            ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="upgrade-parkingLot"]')
+            : null);
         if (!target) return;
         if (this.focusPulseTimer !== null) {
           window.clearTimeout(this.focusPulseTimer);
@@ -1979,7 +1986,16 @@ export class UIManager {
         const lvl = s.facilities[u.id];
         return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
-      return `fc|${afford}|${Object.values(s.facilities).join(',')}`;
+      const parkingDef = STATION_UPGRADES.find((u) => u.id === 'parkingLot');
+      const parkingLvl = s.upgrades.parkingLot ?? 0;
+      const parkingAff = !parkingDef
+        ? 'X'
+        : parkingLvl >= parkingDef.maxLevel
+          ? 'M'
+          : s.cash >= getUpgradeCost(parkingDef, parkingLvl)
+            ? '1'
+            : '0';
+      return `fc|${afford}|pk:${parkingLvl}:${parkingAff}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(s.starRating * 10);
@@ -2406,6 +2422,9 @@ export class UIManager {
     const dualSideUnlocked = isDualSideFuelingUnlocked(this.state);
     const heavyTruckUnlocked = isHeavyTruckBayUnlocked(this.state);
     const stationCardsHtml = STATION_UPGRADES.map((def) => {
+      if (def.id === 'parkingLot') {
+        return this.buildParkingLotCard('station');
+      }
       const lvl = this.state.upgrades[def.id];
       const effectiveMax = def.id === 'pumps' ? Math.min(def.maxLevel, maxPumpsAllowed) : def.maxLevel;
       const maxed = lvl >= def.maxLevel;
@@ -2853,11 +2872,91 @@ export class UIManager {
 
       <div class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">Personel Ekibi (8 Rol)</h2>
+          <h2 class="section-title">Personel Ekibi (${STAFF_UPGRADES.length} Rol)</h2>
           <span class="section-hint">Saha büyüdükçe kadro limiti artar</span>
         </div>
         <div class="cards-grid staff-cards-grid">${cardsHtml}</div>
       </div>
+    `;
+  }
+
+  private formatPercentTr(pct: number): string {
+    const rounded = Math.round(pct * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',');
+  }
+
+  private buildParkingLotCard(variant: 'station' | 'facility'): string {
+    const def = STATION_UPGRADES.find((u) => u.id === 'parkingLot');
+    if (!def) return '';
+    const lvl = Math.max(0, Math.min(def.maxLevel, Math.floor(this.state.upgrades.parkingLot ?? 0)));
+    const maxed = lvl >= def.maxLevel;
+    const cost = getUpgradeCost(def, lvl);
+    const canBuy = !maxed && this.state.cash >= cost;
+    const isNew = lvl === 0;
+
+    const curCap = getParkingCapacity(lvl);
+    const nextCap = maxed ? curCap : getParkingCapacity(lvl + 1);
+    const baseBonusPct = (getParkingMarketBonus(this.state, 0) - 1) * 100;
+    const maxOccBonusPct = (getParkingMarketBonus(this.state, curCap) - 1) * 100;
+
+    const capacityChip = isNew
+      ? `Kapasite: 0 → ${nextCap} Araç`
+      : maxed
+        ? `Kapasite: ${curCap} Araç (Maks)`
+        : `Kapasite: ${curCap} → ${nextCap} Araç`;
+
+    const bonusChip = isNew
+      ? 'Market/Kafe: +%10–%25'
+      : `Market/Kafe: +%${this.formatPercentTr(baseBonusPct)} (dolu +%${this.formatPercentTr(maxOccBonusPct)})`;
+
+    const iconClass = variant === 'facility' ? 'card-icon card-icon-cyan' : 'card-icon';
+    const levelLabel = variant === 'facility' && isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`;
+
+    const btnHtml =
+      variant === 'facility'
+        ? `
+          <button
+            type="button"
+            class="buy-btn buy-btn-stacked ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-station"
+            data-id="parkingLot"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${
+              maxed
+                ? `${iconSvg('check', 16)} <span>MAKS</span>`
+                : `<span class="buy-btn-label">${isNew ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+            }
+          </button>
+        `
+        : `
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-station"
+            data-id="parkingLot"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${maxed ? `${iconSvg('check', 15)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+          </button>
+        `;
+
+    return `
+      <article class="upgrade-card parking-upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="upgrade-parkingLot">
+        <div class="${iconClass}">${iconSvg(def.icon, variant === 'facility' ? 22 : 20)}</div>
+        <div class="card-info">
+          <div class="card-head">
+            <h3>${def.name}</h3>
+            <span class="level-tag">${levelLabel}</span>
+          </div>
+          <p class="card-desc">${def.description}</p>
+          <div class="parking-live-stats">
+            <span class="parking-stat-pill">${capacityChip}</span>
+            <span class="parking-stat-pill is-bonus">${bonusChip}</span>
+          </div>
+        </div>
+        ${btnHtml}
+      </article>
     `;
   }
 
@@ -2896,13 +2995,15 @@ export class UIManager {
       `;
     }).join('');
 
+    const parkingCardHtml = this.buildParkingLotCard('facility');
+
     return `
       <div class="panel-section">
         <div class="section-row">
           <h2 class="section-title">Yan Tesisler & Kompleks</h2>
           <span class="section-hint">Açılan her tesis sahnede anında inşa edilir</span>
         </div>
-        <div class="cards-grid">${cardsHtml}</div>
+        <div class="cards-grid">${cardsHtml}${parkingCardHtml}</div>
       </div>
     `;
   }

@@ -2487,6 +2487,7 @@ textarea:focus-visible {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .train-tag {
@@ -2564,7 +2565,7 @@ textarea:focus-visible {
 .staff-hire-btn {
   width: auto;
   min-inline-size: 72px;
-  min-block-size: 36px;
+  min-block-size: 38px;
   padding: 5px 10px;
   font-size: 0.73rem;
 }
@@ -2576,7 +2577,7 @@ textarea:focus-visible {
   justify-content: center;
   gap: 4px;
   width: auto;
-  min-block-size: 36px;
+  min-block-size: 38px;
   padding: 5px 9px;
   border-radius: 9px;
   background: var(--bg-subtle);
@@ -2672,6 +2673,8 @@ textarea:focus-visible {
 
 .card-head h3 {
   margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
   font-size: 0.81rem;
   font-weight: 800;
   line-height: 1.2;
@@ -2700,6 +2703,33 @@ textarea:focus-visible {
 .card-effect {
   font-size: 0.71rem;
   font-weight: 700;
+  color: var(--emerald-text);
+}
+
+.parking-live-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.parking-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.parking-stat-pill.is-bonus {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
   color: var(--emerald-text);
 }
 

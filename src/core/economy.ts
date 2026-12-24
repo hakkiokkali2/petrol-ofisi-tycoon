@@ -24,6 +24,7 @@ import {
   STATION_UPGRADES,
   VEHICLE_SPECS,
   createInitialSaveData,
+  getParkingCapacity,
   isPriorityVehicle,
   isSpecialCustomer,
 } from './config';
@@ -50,7 +51,7 @@ import type {
   VehicleKind,
 } from './types';
 
-export { isPriorityVehicle, isSpecialCustomer };
+export { getParkingCapacity, isPriorityVehicle, isSpecialCustomer };
 
 export function getUpgradeCost<T extends string>(def: UpgradeDef<T>, currentLevel: number): number {
   const effectiveIdx = def.id === 'pumps' ? Math.max(0, currentLevel - 1) : currentLevel;
@@ -291,13 +292,45 @@ export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   );
 }
 
+export function getParkingMarketBonus(state: RuntimeGameState, occupiedCount?: number): number {
+  const level = Math.max(0, Math.min(5, Math.floor(state.upgrades.parkingLot ?? 0)));
+  if (level <= 0) return 1.0;
+  const levelBonus = 0.1 + (level - 1) * 0.025; // +10% .. +20%
+  const occ =
+    typeof occupiedCount === 'number' && Number.isFinite(occupiedCount)
+      ? Math.max(0, Math.floor(occupiedCount))
+      : 0;
+  const occBonus = Math.min(0.05, occ * 0.01); // up to +5% when occupied -> max +25%
+  const totalBonus = Math.min(0.25, levelBonus + occBonus);
+  return Math.round((1 + totalBonus) * 1000) / 1000;
+}
+
+export function getValetTurnoverMultiplier(state: RuntimeGameState): number {
+  const valetCount = Math.max(0, Math.floor(state.staff.valet ?? 0));
+  const valetTraining = Math.max(0, Math.floor(state.staffOps.training.valet ?? 0));
+  const raw = (1 + valetCount * 0.2 + valetTraining * 0.1) * getStaffEfficiencyMultiplier(state);
+  return Math.round(Math.max(0.75, Math.min(2.6, raw)) * 1000) / 1000;
+}
+
+export function getParkingFee(state: RuntimeGameState): number {
+  const level = Math.max(0, Math.min(5, Math.floor(state.upgrades.parkingLot ?? 0)));
+  if (level <= 0) return 0;
+  const baseFee = 45 + level * 35; // Sv.1: 80 .. Sv.5: 220 before multipliers
+  const valetCount = Math.max(0, Math.floor(state.staff.valet ?? 0));
+  const valetTraining = Math.max(0, Math.floor(state.staffOps.training.valet ?? 0));
+  const valetBonusMult = 1 + valetCount * 0.22 + valetTraining * 0.12;
+  const raw = baseFee * valetBonusMult * getGlobalProfitMultiplier(state);
+  return Math.max(25, Math.round(raw));
+}
+
 export function getPassiveIncomePerSec(state: RuntimeGameState): number {
+  const parkingMarketMult = getParkingMarketBonus(state);
   const facilityBase =
-    state.facilities.market * 11 +
+    state.facilities.market * 11 * parkingMarketMult +
     state.facilities.carWash * 22 +
     state.facilities.tireService * 38 +
     state.facilities.evCharger * 64 +
-    state.facilities.highwayCafe * 105;
+    state.facilities.highwayCafe * 105 * parkingMarketMult;
 
   const staffEff = getStaffEfficiencyMultiplier(state);
   const cashierTrainingMult = 1 + state.staffOps.training.cashier * 0.12;
@@ -384,12 +417,14 @@ export function getTireServicePayout(state: RuntimeGameState): number {
 
 export function getPedestrianShopPayout(
   state: RuntimeGameState,
-  facility: 'market' | 'highwayCafe'
+  facility: 'market' | 'highwayCafe',
+  occupiedParkingCount?: number
 ): number {
   const level = Math.max(1, state.facilities[facility]);
   const base = facility === 'market' ? 24 + level * 14 : 68 + level * 36;
   const baristaMult = 1 + state.staff.barista * 0.18;
-  return Math.max(10, Math.round(base * baristaMult * getGlobalProfitMultiplier(state)));
+  const parkingMult = getParkingMarketBonus(state, occupiedParkingCount);
+  return Math.max(10, Math.round(base * baristaMult * parkingMult * getGlobalProfitMultiplier(state)));
 }
 
 export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, combo: number): number {
@@ -1495,7 +1530,8 @@ export function getInstantRotationCost(state: RuntimeGameState): number {
     state.staff.technician +
     state.staff.security +
     state.staff.detailer +
-    state.staff.barista;
+    state.staff.barista +
+    (state.staff.valet ?? 0);
   return Math.round((140 + crewSize * 35) * getBranchMultiplier(state));
 }
 
@@ -1839,7 +1875,8 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
       state.staff.technician +
       state.staff.security +
       state.staff.detailer +
-      state.staff.barista;
+      state.staff.barista +
+      (state.staff.valet ?? 0);
     if (activeStaffCount > 0) {
       const shiftDef = SHIFT_MODES[state.staffOps.shiftMode] ?? SHIFT_MODES.standard;
       const totalTraining = STAFF_ID_LIST.reduce(

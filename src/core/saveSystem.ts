@@ -205,6 +205,7 @@ function normalizeStaffOps(raw: unknown): StaffOpsState {
       security: clampInt(tr.security, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       detailer: clampInt(tr.detailer, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       barista: clampInt(tr.barista, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      valet: clampInt(tr.valet, 0, 0, STAFF_TRAINING_MAX_LEVEL),
     },
   };
 }
@@ -385,9 +386,28 @@ export function migrateV4ToV5(d: Record<string, unknown>): Record<string, unknow
 
 export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknown> {
   const inv = asRecord(d.investments);
+  const upg = asRecord(d.upgrades);
+  const stf = asRecord(d.staff);
+  const staffOps = asRecord(d.staffOps);
+  const tr = asRecord(staffOps.training);
   return {
     ...d,
     version: 6,
+    upgrades: {
+      ...upg,
+      parkingLot: clampInt(upg.parkingLot, 0, 0, 5),
+    },
+    staff: {
+      ...stf,
+      valet: clampInt(stf.valet, 0, 0, 4),
+    },
+    staffOps: {
+      ...staffOps,
+      training: {
+        ...tr,
+        valet: clampInt(tr.valet, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      },
+    },
     investments: {
       ...createInitialInvestments(),
       ...inv,
@@ -456,6 +476,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       tankCapacity: tankCapLvl,
       solarRoof: clampInt(state.upgrades.solarRoof, 0, 0, 5),
       autoTanker: clampInt(state.upgrades.autoTanker, 0, 0, 3),
+      parkingLot: clampInt(state.upgrades.parkingLot, 0, 0, 5),
     },
     staff: {
       attendant: clampInt(state.staff.attendant, 0, 0, 8),
@@ -466,6 +487,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       security: clampInt(state.staff.security, 0, 0, 6),
       detailer: clampInt(state.staff.detailer, 0, 0, 6),
       barista: clampInt(state.staff.barista, 0, 0, 6),
+      valet: clampInt(state.staff.valet, 0, 0, 4),
     },
     facilities: {
       market: clampInt(state.facilities.market, 0, 0, 8),
@@ -631,6 +653,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       tankCapacity: tankCapLvl,
       solarRoof: clampInt(upg.solarRoof, 0, 0, 5),
       autoTanker: clampInt(upg.autoTanker, 0, 0, 3),
+      parkingLot: clampInt(upg.parkingLot, 0, 0, 5),
     },
     staff: {
       attendant: clampInt(stf.attendant, 0, 0, 8),
@@ -641,6 +664,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       security: clampInt(stf.security, 0, 0, 6),
       detailer: clampInt(stf.detailer, 0, 0, 6),
       barista: clampInt(stf.barista, 0, 0, 6),
+      valet: clampInt(stf.valet, 0, 0, 4),
     },
     facilities: {
       market: clampInt(fac.market, 0, 0, 8),
@@ -738,7 +762,10 @@ export function saveGameAtomic(
       'stationExpansion' in data &&
       'competitor' in data &&
       'loyalty' in data &&
-      'staffOps' in data
+      'staffOps' in data &&
+      'parkingLot' in data.upgrades &&
+      'valet' in data.staff &&
+      'valet' in data.staffOps.training
     ) {
       payloadData = data;
     } else {

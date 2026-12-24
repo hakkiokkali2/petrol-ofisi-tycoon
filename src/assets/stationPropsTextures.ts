@@ -8,8 +8,10 @@ export const PUMP_HORIZ_TEX_W = 240;
 export const PUMP_HORIZ_TEX_H = 68;
 export const TIR_BAY_TEX_W = 280;
 export const TIR_BAY_TEX_H = 72;
-export const TOTEM_TEX_W = 200;
-export const TOTEM_TEX_H = 144;
+export const TOTEM_TEX_W = 220;
+export const TOTEM_TEX_H = 160;
+export const COMFORT_SIGN_TEX_W = 220;
+export const COMFORT_SIGN_TEX_H = 104;
 export const CANOPY_SIGN_TEX_W = 460;
 export const CANOPY_SIGN_TEX_H = 56;
 
@@ -1462,68 +1464,70 @@ function drawPumpLockedDay(ctx: CanvasRenderingContext2D, w: number, h: number):
 }
 
 // ============================================================================
-// (c) HIGHWAY PETROL PRICE TOTEM PYLON (200 x 144)
+// (c) HIGHWAY PETROL MONUMENT TOTEM PYLON (220 x 160) — Dual-Panel
 // ============================================================================
 function drawTotemDay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const frameX = 12;
-  const frameY = 8;
-  const frameW = w - 24; // 176
-  const frameH = h - 20; // 124 (y = 8..132)
+  const frameX = 10;
+  const frameY = 6;
+  const frameW = w - 20; // 200
+  const frameH = h - 22; // 138 (y = 6..144)
 
-  // 1. Directional ground shadow beneath plinth and pylon housing
-  drawMultiLayerShadow(ctx, frameX, frameY, frameW, frameH + 4, 10, 5, 6, 1.05);
+  // 1. Directional ground shadow beneath plinth and monument housing
+  drawMultiLayerShadow(ctx, frameX, frameY, frameW, frameH + 6, 8, 5, 6, 1.05);
 
-  // 2. Heavy architectural steel & concrete base mounting plinth
-  const plinthX = 30;
-  const plinthW = w - 60; // 140
-  const plinthY = frameY + frameH - 4; // 128
-  const plinthH = 10;
+  // 2. Heavy brushed-steel & concrete base mounting pedestal
+  const plinthX = 28;
+  const plinthW = w - 56; // 164
+  const plinthY = frameY + frameH - 3; // 141
+  const plinthH = 13;
   const plinthGrad = ctx.createLinearGradient(plinthX, plinthY, plinthX, plinthY + plinthH);
-  plinthGrad.addColorStop(0, '#64748b');
-  plinthGrad.addColorStop(0.5, '#475569');
-  plinthGrad.addColorStop(1, '#1e293b');
+  plinthGrad.addColorStop(0, '#94a3b8');
+  plinthGrad.addColorStop(0.35, '#64748b');
+  plinthGrad.addColorStop(1, '#334155');
   ctx.fillStyle = plinthGrad;
   rrect(ctx, plinthX, plinthY, plinthW, plinthH, 3);
   ctx.fill();
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.1;
   ctx.stroke();
 
+  // Top edge highlight on pedestal
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.35)';
+  ctx.fillRect(plinthX + 4, plinthY + 1, plinthW - 8, 1.2);
+
   // Baseplate anchor bolts
-  for (const bx of [plinthX + 10, plinthX + 26, plinthX + plinthW - 26, plinthX + plinthW - 10]) {
-    drawHexBolt(ctx, bx, plinthY + 5.5, 1.5);
+  for (const bx of [plinthX + 12, plinthX + 28, plinthX + plinthW - 28, plinthX + plinthW - 12]) {
+    drawHexBolt(ctx, bx, plinthY + 7, 1.5);
   }
 
-  // 3. Outer brushed aluminum & charcoal slate architectural pylon casing
+  // 3. Outer brushed-steel architectural monument casing
   const casingGrad = ctx.createLinearGradient(frameX, frameY, frameX + frameW, frameY + frameH);
-  casingGrad.addColorStop(0, '#475569');
-  casingGrad.addColorStop(0.45, '#334155');
+  casingGrad.addColorStop(0, '#64748b');
+  casingGrad.addColorStop(0.5, '#334155');
   casingGrad.addColorStop(1, '#1e293b');
   ctx.fillStyle = casingGrad;
-  rrect(ctx, frameX, frameY, frameW, frameH, 9);
+  rrect(ctx, frameX, frameY, frameW, frameH, 7);
   ctx.fill();
 
-  // Brushed stainless steel vertical side trim columns (left & right architectural extrusions)
-  const drawSideTrim = (sx: number, sw: number, isLeft: boolean) => {
+  // Brushed stainless steel vertical side trim pillars
+  const drawSidePillar = (sx: number, sw: number, isLeft: boolean) => {
     const sg = ctx.createLinearGradient(sx, 0, sx + sw, 0);
     if (isLeft) {
       sg.addColorStop(0, '#f1f5f9');
-      sg.addColorStop(0.45, '#cbd5e1');
+      sg.addColorStop(0.48, '#cbd5e1');
       sg.addColorStop(1, '#64748b');
     } else {
       sg.addColorStop(0, '#64748b');
-      sg.addColorStop(0.55, '#cbd5e1');
+      sg.addColorStop(0.52, '#cbd5e1');
       sg.addColorStop(1, '#94a3b8');
     }
     ctx.fillStyle = sg;
-    rrect(ctx, sx, frameY + 2, sw, frameH - 4, 4);
+    rrect(ctx, sx, frameY + 2, sw, frameH - 4, 3);
     ctx.fill();
 
-    // Subtle panel seam grooves & rivets along side trim
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.35)';
-    for (const ry of [frameY + 24, frameY + frameH - 22]) {
-      ctx.fillRect(sx + 1, ry, sw - 2, 1);
-    }
+    // Subtle panel seam lines & flush rivets
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.32)';
+    ctx.fillRect(sx + 1, frameY + 53, sw - 2, 1.2);
     ctx.fillStyle = '#475569';
     for (const ry of [frameY + 10, frameY + frameH - 10]) {
       ctx.beginPath();
@@ -1532,117 +1536,142 @@ function drawTotemDay(ctx: CanvasRenderingContext2D, w: number, h: number): void
     }
   };
 
-  drawSideTrim(frameX + 2, 9, true);
-  drawSideTrim(frameX + frameW - 11, 9, false);
+  drawSidePillar(frameX + 2, 8, true);
+  drawSidePillar(frameX + frameW - 10, 8, false);
 
-  // Outer pylon frame border & top specular catchlight
+  // Outer monument border & top metallic bevel catchlight
   ctx.strokeStyle = '#0f172a';
   ctx.lineWidth = 1.4;
-  rrect(ctx, frameX, frameY, frameW, frameH, 9);
+  rrect(ctx, frameX, frameY, frameW, frameH, 7);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
   ctx.lineWidth = 1.1;
   ctx.beginPath();
-  ctx.moveTo(frameX + 12, frameY + 1.5);
-  ctx.lineTo(frameX + frameW - 12, frameY + 1.5);
+  ctx.moveTo(frameX + 10, frameY + 1.4);
+  ctx.lineTo(frameX + frameW - 10, frameY + 1.4);
   ctx.stroke();
 
-  const innerX = frameX + 13; // 25
-  const innerW = frameW - 26; // 150
+  const innerX = frameX + 12; // 22
+  const innerW = frameW - 24; // 176
 
-  // 4. Crimson top brand header bar (y = 11..24, above policy text at y = 36)
-  const headY = frameY + 3; // 11
-  const headH = 13;
+  // 4. TOP HEADER PANEL (~38% height: y = 10..58, h = 48)
+  // Deep crimson modern petrol brand header with clean minimal white fuel-drop emblem on left
+  const headY = frameY + 4; // 10
+  const headH = 48;
   const headGrad = ctx.createLinearGradient(0, headY, 0, headY + headH);
-  headGrad.addColorStop(0, '#ef4444');
-  headGrad.addColorStop(0.5, '#dc2626');
+  headGrad.addColorStop(0, '#dc2626');
+  headGrad.addColorStop(0.55, '#b91c1c');
   headGrad.addColorStop(1, '#991b1b');
   ctx.fillStyle = headGrad;
   rrect(ctx, innerX, headY, innerW, headH, 4);
   ctx.fill();
 
-  // Metallic top sheen & crisp silver accent pinstripe beneath crimson header
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
-  ctx.fillRect(innerX + 4, headY + 1.2, innerW - 8, 1.6);
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(innerX + 2, headY + headH - 2, innerW - 4, 1.4);
+  ctx.save();
+  rrect(ctx, innerX, headY, innerW, headH, 4);
+  ctx.clip();
 
-  // Subtle decorative architectural side bars on crimson header
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-  rrect(ctx, innerX + 7, headY + 4.5, 16, 3.2, 1.5);
-  ctx.fill();
-  rrect(ctx, innerX + innerW - 23, headY + 4.5, 16, 3.2, 1.5);
-  ctx.fill();
+  // Subtle top bevel sheen & soft diagonal architectural glass reflection
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.fillRect(innerX + 2, headY + 1, innerW - 4, 1.6);
+  drawGlassReflection(ctx, innerX, headY, innerW, headH, 0.065);
 
-  // 5. Matte charcoal policy badge recess (y = 26..47, centered on y = 36 for totemPolicyText)
-  const polY = 26;
-  const polH = 21;
-  ctx.fillStyle = '#151f30';
-  rrect(ctx, innerX, polY, innerW, polH, 3);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
-  ctx.lineWidth = 0.9;
+  // Clean minimal white fuel-drop emblem on far left (x = 37, cy = 34), leaving room for station name text
+  const embX = innerX + 16;
+  const embY = headY + headH / 2;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(embX, embY, 11.5, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Brushed aluminum horizontal divider bar separating policy header & price display glass
-  ctx.fillStyle = '#64748b';
-  ctx.fillRect(innerX, 48.5, innerW, 1.8);
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
-  ctx.fillRect(innerX, 48.5, innerW, 0.7);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(embX, embY - 7.8);
+  ctx.bezierCurveTo(embX + 5.6, embY - 0.8, embX + 6.4, embY + 3.2, embX + 5.6, embY + 5.2);
+  ctx.bezierCurveTo(embX + 4.4, embY + 7.8, embX - 4.4, embY + 7.8, embX - 5.6, embY + 5.2);
+  ctx.bezierCurveTo(embX - 6.4, embY + 3.2, embX - 5.6, embY - 0.8, embX, embY - 7.8);
+  ctx.closePath();
+  ctx.fill();
 
-  // 6. Recessed dark glass digital price display window (y = 52..124)
-  // Carefully spaced to frame live totemFuelTexts at y = 64 (Benzin), y = 88 (Dizel), y = 112 (LPG)
+  // Subtle crimson inner cutout glint inside drop
+  ctx.fillStyle = '#b91c1c';
+  ctx.beginPath();
+  ctx.ellipse(embX - 1.7, embY + 2.6, 1.3, 2.5, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Crisp inner border around crimson header
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.lineWidth = 0.9;
+  rrect(ctx, innerX, headY, innerW, headH, 4);
+  ctx.stroke();
+
+  // Brushed aluminum horizontal divider bar separating Header & Price Board
+  const divY = headY + headH + 1.5; // 59.5
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(innerX, divY, innerW, 2.4);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.55)';
+  ctx.fillRect(innerX, divY, innerW, 0.9);
+
+  // 5. BOTTOM PRICE BOARD (~62% height: y = 63..139, h = 76)
+  // Deep matte charcoal/navy recessed digital price display with 3 clean horizontal rows
   const winX = innerX;
-  const winY = 52;
+  const winY = divY + 3.5; // 63
   const winW = innerW;
-  const winH = 72;
+  const winH = frameY + frameH - 5 - winY; // 76 (y = 63..139)
 
-  const glassGrad = ctx.createLinearGradient(winX, winY, winX, winY + winH);
-  glassGrad.addColorStop(0, '#090f1c');
-  glassGrad.addColorStop(0.5, '#0f172a');
-  glassGrad.addColorStop(1, '#0b1220');
-  ctx.fillStyle = glassGrad;
+  const boardGrad = ctx.createLinearGradient(winX, winY, winX, winY + winH);
+  boardGrad.addColorStop(0, '#090f1c');
+  boardGrad.addColorStop(0.5, '#0f172a');
+  boardGrad.addColorStop(1, '#0b1220');
+  ctx.fillStyle = boardGrad;
   rrect(ctx, winX, winY, winW, winH, 4);
   ctx.fill();
 
-  // Recessed inner shadow along top & left bezel edge
   ctx.save();
   rrect(ctx, winX, winY, winW, winH, 4);
   ctx.clip();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-  ctx.fillRect(winX, winY, winW, 3);
-  ctx.fillRect(winX, winY, 3, winH);
 
-  // 3 clean horizontal display row slots + subtle matte fuel grade tabs on far left
-  const rowDivYs = [76, 100];
-  for (const dy of rowDivYs) {
-    ctx.fillStyle = 'rgba(71, 85, 105, 0.55)';
-    ctx.fillRect(winX + 5, dy, winW - 10, 1.2);
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.12)';
-    ctx.fillRect(winX + 5, dy + 1.2, winW - 10, 0.7);
+  // Recessed top & left bezel shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.fillRect(winX, winY, winW, 2.8);
+  ctx.fillRect(winX, winY, 2.8, winH);
+
+  // 3 equal horizontal rows (row height ~25.3px)
+  const rowH = winH / 3;
+  for (let i = 1; i <= 2; i++) {
+    const ry = Math.round(winY + rowH * i);
+    ctx.fillStyle = 'rgba(71, 85, 105, 0.5)';
+    ctx.fillRect(winX + 6, ry, winW - 12, 1.1);
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.08)';
+    ctx.fillRect(winX + 6, ry + 1.1, winW - 12, 0.7);
   }
 
-  // Subtle matte color-coded fuel grade markers flush at left & right edges (clear of centered text)
-  const gradeTabs: readonly { y: number; color: string }[] = [
-    { y: 64, color: '#16a34a' }, // Benzin
-    { y: 88, color: '#d97706' }, // Dizel
-    { y: 112, color: '#0284c7' }, // LPG
+  // Subtle left-edge color dots (green Benzin, amber Dizel, blue LPG)
+  const gradeDots: readonly { rowIdx: number; color: string }[] = [
+    { rowIdx: 0, color: '#22c55e' }, // Benzin
+    { rowIdx: 1, color: '#f59e0b' }, // Dizel
+    { rowIdx: 2, color: '#38bdf8' }, // LPG
   ];
-  for (const tab of gradeTabs) {
-    ctx.fillStyle = tab.color;
-    rrect(ctx, winX + 4.5, tab.y - 6, 3.6, 12, 1.5);
+  for (const dot of gradeDots) {
+    const dy = winY + rowH * (dot.rowIdx + 0.5);
+    ctx.fillStyle = dot.color;
+    ctx.beginPath();
+    ctx.arc(winX + 11, dy, 3.6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
-    rrect(ctx, winX + winW - 8, tab.y - 4.5, 3, 9, 1.2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.beginPath();
+    ctx.arc(winX + 10, dy - 1, 1.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Low-opacity realistic anti-glare glass reflection (keeps live Phaser digits 100% legible)
-  drawGlassReflection(ctx, winX, winY, winW, winH, 0.085);
+  // Subtle low-opacity anti-glare glass reflection
+  drawGlassReflection(ctx, winX, winY, winW, winH, 0.065);
   ctx.restore();
 
-  // Crisp metallic glass retaining frame
+  // Crisp metallic retaining bezel around price board
   ctx.strokeStyle = '#475569';
   ctx.lineWidth = 1.2;
   rrect(ctx, winX, winY, winW, winH, 4);
@@ -1650,51 +1679,249 @@ function drawTotemDay(ctx: CanvasRenderingContext2D, w: number, h: number): void
 }
 
 function drawTotemNight(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  // 1. Warm practical backlit header illumination (NO neon!)
+  const innerX = 22;
+  const innerW = w - 44; // 176
+
+  // 1. Soft backlit crimson header panel wash (practical acrylic lightbox, NO neon)
   drawRadialLightPool(
     ctx,
     w / 2,
-    18,
-    84,
-    24,
-    'rgba(255, 236, 204, 0.44)',
-    'rgba(251, 191, 36, 0.12)'
+    34,
+    90,
+    30,
+    'rgba(255, 238, 210, 0.34)',
+    'rgba(251, 191, 36, 0.09)'
   );
-
-  // Subtle illuminated crimson header bar face wash
-  ctx.fillStyle = 'rgba(255, 240, 214, 0.24)';
-  rrect(ctx, 25, 11, 150, 13, 4);
+  ctx.fillStyle = 'rgba(255, 242, 220, 0.2)';
+  rrect(ctx, innerX + 1, 11, innerW - 2, 46, 3.5);
   ctx.fill();
 
-  // 2. Soft backlit glass edge glow around digital price display window
+  // 2. Subtle recessed LED price board frame & gentle interior ambient illumination
   ctx.save();
-  ctx.strokeStyle = 'rgba(254, 243, 199, 0.36)';
-  ctx.lineWidth = 2.6;
-  rrect(ctx, 25, 52, 150, 72, 4);
+  ctx.strokeStyle = 'rgba(254, 243, 199, 0.3)';
+  ctx.lineWidth = 2.2;
+  rrect(ctx, innerX, 63, innerW, 76, 4);
   ctx.stroke();
 
-  // Gentle warm ambient interior display wash
   drawRadialLightPool(
     ctx,
     w / 2,
-    88,
-    78,
+    101,
+    84,
     46,
-    'rgba(254, 244, 214, 0.18)',
-    'rgba(253, 224, 150, 0.05)'
+    'rgba(254, 244, 214, 0.16)',
+    'rgba(253, 224, 150, 0.04)'
   );
 
-  // Subtle practical warm ground spill at mounting plinth base
+  // 3. Soft warm ground spill at pedestal plinth base
   drawRadialLightPool(
     ctx,
     w / 2,
     h - 10,
-    66,
+    72,
     14,
-    'rgba(254, 235, 185, 0.22)',
-    'rgba(245, 158, 11, 0.05)'
+    'rgba(254, 235, 185, 0.2)',
+    'rgba(245, 158, 11, 0.04)'
   );
   ctx.restore();
+}
+
+// ============================================================================
+// (c2) BOTTOM-RIGHT ARCHITECTURAL WELCOME SIGNBOARD (220 x 104)
+// ============================================================================
+function drawComfortSignDay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const boardX = 12;
+  const boardY = 12;
+  const boardW = w - 24; // 196
+  const boardH = 66; // y = 12..78
+
+  // 1. Two sturdy steel ground support posts with baseplates & subtle ground shadows
+  const postXs = [44, w - 44];
+  for (const px of postXs) {
+    // Ground baseplate shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    rrect(ctx, px - 10 + 2.5, h - 13 + 2.5, 20, 9, 2);
+    ctx.fill();
+
+    // Post cast shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.fillRect(px - 2, boardY + boardH - 2, 9, h - (boardY + boardH) - 6);
+
+    // Steel baseplate
+    const bpGrad = ctx.createLinearGradient(px - 10, h - 13, px + 10, h - 5);
+    bpGrad.addColorStop(0, '#94a3b8');
+    bpGrad.addColorStop(1, '#475569');
+    ctx.fillStyle = bpGrad;
+    rrect(ctx, px - 10, h - 13, 20, 8, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Baseplate anchor bolts
+    drawHexBolt(ctx, px - 6.5, h - 9, 1.2);
+    drawHexBolt(ctx, px + 6.5, h - 9, 1.2);
+
+    // Cylindrical brushed steel post shaft
+    const postGrad = ctx.createLinearGradient(px - 4.5, 0, px + 4.5, 0);
+    postGrad.addColorStop(0, '#64748b');
+    postGrad.addColorStop(0.35, '#e2e8f0');
+    postGrad.addColorStop(0.7, '#94a3b8');
+    postGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = postGrad;
+    ctx.fillRect(px - 4.5, boardY + boardH - 3, 9, h - (boardY + boardH) - 8);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(px - 4.5, boardY + boardH - 3, 9, h - (boardY + boardH) - 8);
+  }
+
+  // 2. Multi-layer directional drop shadow behind signboard body
+  drawMultiLayerShadow(ctx, boardX, boardY, boardW, boardH, 6, 4.5, 6, 1.0);
+
+  // 3. Clean brushed-aluminum outer architectural frame
+  const frameGrad = ctx.createLinearGradient(boardX, boardY, boardX, boardY + boardH);
+  frameGrad.addColorStop(0, '#f8fafc');
+  frameGrad.addColorStop(0.28, '#cbd5e1');
+  frameGrad.addColorStop(0.75, '#94a3b8');
+  frameGrad.addColorStop(1, '#475569');
+  ctx.fillStyle = frameGrad;
+  rrect(ctx, boardX, boardY, boardW, boardH, 6);
+  ctx.fill();
+
+  // Top metallic specular edge
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+  ctx.fillRect(boardX + 8, boardY + 1, boardW - 16, 1.5);
+
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.3;
+  rrect(ctx, boardX, boardY, boardW, boardH, 6);
+  ctx.stroke();
+
+  // 4. Recessed dark slate/navy matte signboard face
+  const faceX = boardX + 5;
+  const faceY = boardY + 5;
+  const faceW = boardW - 10; // 186
+  const faceH = boardH - 10; // 56
+
+  const faceGrad = ctx.createLinearGradient(faceX, faceY, faceX, faceY + faceH);
+  faceGrad.addColorStop(0, '#1e293b');
+  faceGrad.addColorStop(0.55, '#162032');
+  faceGrad.addColorStop(1, '#0f172a');
+  ctx.fillStyle = faceGrad;
+  rrect(ctx, faceX, faceY, faceW, faceH, 3.5);
+  ctx.fill();
+
+  ctx.save();
+  rrect(ctx, faceX, faceY, faceW, faceH, 3.5);
+  ctx.clip();
+
+  // Subtle crimson top accent strip along upper edge of signboard face
+  const stripH = 7;
+  const stripGrad = ctx.createLinearGradient(0, faceY, 0, faceY + stripH);
+  stripGrad.addColorStop(0, '#dc2626');
+  stripGrad.addColorStop(1, '#991b1b');
+  ctx.fillStyle = stripGrad;
+  ctx.fillRect(faceX, faceY, faceW, stripH);
+
+  // Thin brushed-silver pinstripe under crimson accent
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.65)';
+  ctx.fillRect(faceX, faceY + stripH, faceW, 1.1);
+
+  // Subtle recessed inner frame line (leaves center wide open for "KONFORLU PETROL OFİSİ")
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = 0.9;
+  rrect(ctx, faceX + 3.5, faceY + stripH + 4, faceW - 7, faceH - stripH - 7.5, 2.5);
+  ctx.stroke();
+
+  // Very subtle architectural glass sheen
+  drawGlassReflection(ctx, faceX, faceY, faceW, faceH, 0.055);
+  ctx.restore();
+
+  // Inner metallic bezel outline
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1;
+  rrect(ctx, faceX, faceY, faceW, faceH, 3.5);
+  ctx.stroke();
+
+  // 5. Overhead brushed-steel linear downlight hood bar centered along top edge
+  const hoodW = 128;
+  const hoodX = w / 2 - hoodW / 2;
+  const hoodY = 7.5;
+  const hoodH = 4.5;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
+  rrect(ctx, hoodX + 1.5, hoodY + 1.5, hoodW, hoodH, 1.8);
+  ctx.fill();
+  const hoodGrad = ctx.createLinearGradient(0, hoodY, 0, hoodY + hoodH);
+  hoodGrad.addColorStop(0, '#e2e8f0');
+  hoodGrad.addColorStop(0.55, '#94a3b8');
+  hoodGrad.addColorStop(1, '#475569');
+  ctx.fillStyle = hoodGrad;
+  rrect(ctx, hoodX, hoodY, hoodW, hoodH, 1.8);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  // 4 corner flush mounting rivets on outer aluminum frame
+  for (const [rx, ry] of [
+    [boardX + 3, boardY + 3],
+    [boardX + boardW - 3, boardY + 3],
+    [boardX + 3, boardY + boardH - 3],
+    [boardX + boardW - 3, boardY + boardH - 3],
+  ]) {
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(rx, ry, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawComfortSignNight(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const boardX = 12;
+  const boardY = 12;
+  const boardW = w - 24; // 196
+  const boardH = 66;
+
+  // 1. Gentle warm architectural top-bar downlight from overhead linear hood (NO neon)
+  const hoodW = 124;
+  const hoodX = w / 2 - hoodW / 2;
+  ctx.fillStyle = 'rgba(255, 248, 224, 0.72)';
+  rrect(ctx, hoodX + 2, 11.2, hoodW - 4, 2.2, 1);
+  ctx.fill();
+
+  // Soft downward grazing warm light wash across the dark slate signboard face
+  const washGrad = ctx.createLinearGradient(0, boardY + 4, 0, boardY + boardH - 4);
+  washGrad.addColorStop(0, 'rgba(255, 244, 214, 0.34)');
+  washGrad.addColorStop(0.35, 'rgba(254, 236, 192, 0.16)');
+  washGrad.addColorStop(0.8, 'rgba(253, 224, 150, 0.05)');
+  washGrad.addColorStop(1, 'rgba(253, 224, 150, 0)');
+  ctx.fillStyle = washGrad;
+  rrect(ctx, boardX + 5, boardY + 5, boardW - 10, boardH - 10, 3.5);
+  ctx.fill();
+
+  // Soft warm radial pool centered under the linear hood
+  drawRadialLightPool(
+    ctx,
+    w / 2,
+    boardY + 14,
+    88,
+    24,
+    'rgba(255, 246, 220, 0.24)',
+    'rgba(253, 224, 150, 0.06)'
+  );
+
+  // Subtle warm ground spill around the two steel post bases
+  for (const px of [44, w - 44]) {
+    drawRadialLightPool(
+      ctx,
+      px,
+      h - 10,
+      26,
+      9,
+      'rgba(254, 235, 185, 0.16)',
+      'rgba(245, 158, 11, 0.03)'
+    );
+  }
 }
 
 // ============================================================================
@@ -1877,72 +2104,231 @@ function drawCanopyPlaqueNight(ctx: CanvasRenderingContext2D, w: number, h: numb
 }
 
 // ============================================================================
-// (e) HORIZONTAL DUAL-SIDE FUEL DISPENSER ISLAND (240 x 68)
+// (e) HORIZONTAL DUAL-SIDE FUEL DISPENSER ISLAND (240 x 68) — Realistic Rect
 // ============================================================================
-function drawCrashHoopHoriz(
+function drawRectPumpIslandBase(
   ctx: CanvasRenderingContext2D,
-  xBase: number,
-  cy: number,
-  height: number,
-  depth: number,
-  direction: 'west' | 'east'
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  seed: number
 ): void {
-  ctx.save();
-  const halfH = height / 2;
-  const dir = direction === 'west' ? -1 : 1;
-  const tipX = xBase + dir * depth;
+  const rad = 4.5;
 
-  // Steel mounting floor flanges
-  for (const fy of [cy - halfH, cy + halfH]) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
+  // 1. Subtle directional drop shadow onto forecourt asphalt
+  drawMultiLayerShadow(ctx, x, y, w, h, rad, 4, 5, 0.95);
+
+  // 2. Clean light-gray beveled concrete curb base
+  const curbGrad = ctx.createLinearGradient(x, y, x, y + h);
+  curbGrad.addColorStop(0, '#e2e8f0');
+  curbGrad.addColorStop(0.5, '#cbd5e1');
+  curbGrad.addColorStop(1, '#94a3b8');
+  ctx.fillStyle = curbGrad;
+  rrect(ctx, x, y, w, h, rad);
+  ctx.fill();
+
+  // Inner brushed concrete slab deck
+  const inX = x + 4;
+  const inY = y + 4;
+  const inW = w - 8;
+  const inH = h - 8;
+  const inR = 2.5;
+
+  const deckGrad = ctx.createLinearGradient(inX, inY, inX, inY + inH);
+  deckGrad.addColorStop(0, '#d8e0e8');
+  deckGrad.addColorStop(0.55, '#c6cfd9');
+  deckGrad.addColorStop(1, '#b1bcc9');
+  ctx.fillStyle = deckGrad;
+  rrect(ctx, inX, inY, inW, inH, inR);
+  ctx.fill();
+
+  ctx.save();
+  rrect(ctx, inX, inY, inW, inH, inR);
+  ctx.clip();
+  drawConcreteAggregate(ctx, inX, inY, inW, inH, seed, 240, [
+    'rgba(71, 85, 105, 0.14)',
+    'rgba(100, 116, 139, 0.15)',
+    'rgba(248, 250, 252, 0.22)',
+  ]);
+
+  // Subtle saw-cut concrete expansion joints
+  for (const jx of [x + 52, x + w / 2, x + w - 52]) {
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.26)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(xBase + 1.5, fy + 2, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#475569';
+    ctx.moveTo(jx, inY);
+    ctx.lineTo(jx, inY + inH);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 0.7;
     ctx.beginPath();
-    ctx.arc(xBase, fy, 3.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#cbd5e1';
-    ctx.beginPath();
-    ctx.arc(xBase - 0.7, fy - 0.7, 1.3, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(jx + 1, inY);
+    ctx.lineTo(jx + 1, inY + inH);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Crisp sunlit top-left bevel highlight & clean slate curb outline
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 1;
+  rrect(ctx, inX, inY, inW, inH, inR);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.3;
+  rrect(ctx, x, y, w, h, rad);
+  ctx.stroke();
+}
+
+function drawRectangularDispenserCabinet(
+  ctx: CanvasRenderingContext2D,
+  cabX: number,
+  cabY: number,
+  cabW: number,
+  cabH: number
+): void {
+  // 1. Cast canopy & cabinet shadow onto concrete deck
+  drawMultiLayerShadow(ctx, cabX, cabY, cabW, cabH, 2.5, 3, 4, 1.1);
+
+  // 2. Dark black rubber fuel hoses looping neatly on top & bottom sides + metallic nozzle holsters
+  const hoseOffsets = [cabW * 0.26, cabW * 0.5, cabW * 0.74];
+  const nozzleColors: readonly { color: string; dark: string }[] = [
+    { color: '#16a34a', dark: '#14532d' }, // Benzin (Green)
+    { color: '#d97706', dark: '#78350f' }, // Dizel (Amber)
+    { color: '#0284c7', dark: '#0c4a6e' }, // LPG (Blue)
+  ];
+
+  for (const side of [-1, 1] as const) {
+    const edgeY = side === -1 ? cabY : cabY + cabH;
+    for (let i = 0; i < 3; i++) {
+      const nx = cabX + hoseOffsets[i];
+      const nc = nozzleColors[i];
+
+      ctx.save();
+      // Subtle hose shadow on concrete
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(nx - 4.5, edgeY + side * 0.8);
+      ctx.bezierCurveTo(
+        nx - 4,
+        edgeY + side * 6.8,
+        nx + 4.5,
+        edgeY + side * 7.2,
+        nx + 4.8,
+        edgeY + side * 1.2
+      );
+      ctx.stroke();
+
+      // Matte black rubber fuel hose loop
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.moveTo(nx - 4.8, edgeY + side * 0.5);
+      ctx.bezierCurveTo(
+        nx - 4.2,
+        edgeY + side * 6.1,
+        nx + 4.2,
+        edgeY + side * 6.4,
+        nx + 4.4,
+        edgeY + side * 0.8
+      );
+      ctx.stroke();
+
+      // Metallic nozzle holster boot
+      const hy = side === -1 ? edgeY - 4.2 : edgeY - 0.6;
+      ctx.fillStyle = '#334155';
+      rrect(ctx, nx - 3.8, hy, 7.6, 4.8, 1.2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+
+      // Color-coded grip handle
+      const gGrad = ctx.createLinearGradient(nx - 3, hy, nx + 3, hy + 4);
+      gGrad.addColorStop(0, nc.color);
+      gGrad.addColorStop(1, nc.dark);
+      ctx.fillStyle = gGrad;
+      rrect(ctx, nx - 2.8, hy + 0.8, 5.6, 3.2, 0.9);
+      ctx.fill();
+
+      // Brushed stainless spout tip
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(nx - 4.4, hy + 1.5, 1.6, 1.7);
+      ctx.restore();
+    }
   }
 
-  // Cast shadow of stainless tubular U-hoop onto concrete nose
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.32)';
-  ctx.lineWidth = 4.6;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(xBase + 2.2, cy - halfH + 2.6);
-  ctx.quadraticCurveTo(tipX + 2.2, cy - halfH + 2.6, tipX + 2.2, cy + 2.6);
-  ctx.quadraticCurveTo(tipX + 2.2, cy + halfH + 2.6, xBase + 2.2, cy + halfH + 2.6);
+  // 3. Crisp rectangular brushed-steel & dark-slate dispenser cabinet body
+  const bodyGrad = ctx.createLinearGradient(cabX, cabY, cabX, cabY + cabH);
+  bodyGrad.addColorStop(0, '#f1f5f9');
+  bodyGrad.addColorStop(0.22, '#cbd5e1');
+  bodyGrad.addColorStop(0.78, '#94a3b8');
+  bodyGrad.addColorStop(1, '#475569');
+  ctx.fillStyle = bodyGrad;
+  rrect(ctx, cabX, cabY, cabW, cabH, 2.5);
+  ctx.fill();
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.3;
   ctx.stroke();
 
-  // Outer dark metallic contour
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 4.4;
-  ctx.beginPath();
-  ctx.moveTo(xBase, cy - halfH);
-  ctx.quadraticCurveTo(tipX, cy - halfH, tipX, cy);
-  ctx.quadraticCurveTo(tipX, cy + halfH, xBase, cy + halfH);
-  ctx.stroke();
+  // Dark-slate vertical column frame trim on left & right sides
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(cabX + 1.5, cabY + 1.5, 5.5, cabH - 3);
+  ctx.fillRect(cabX + cabW - 7, cabY + 1.5, 5.5, cabH - 3);
 
-  // Brushed stainless steel core
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 2.7;
-  ctx.stroke();
+  // Crisp crimson brand accent strips inside side columns
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(cabX + 2.5, cabY + 3, 2.6, cabH - 6);
+  ctx.fillRect(cabX + cabW - 5.1, cabY + 3, 2.6, cabH - 6);
 
-  // Top-left specular chrome highlight
-  ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(xBase - 0.4, cy - halfH - 0.4);
-  ctx.quadraticCurveTo(tipX - 0.4, cy - halfH - 0.4, tipX - 0.4, cy - 0.4);
-  ctx.quadraticCurveTo(tipX - 0.4, cy + halfH - 0.4, xBase - 0.4, cy + halfH - 0.4);
-  ctx.stroke();
+  // Center recessed dark-slate top hood & dual-side meter bridge
+  const midX = cabX + 8.5;
+  const midW = cabW - 17;
+  const midY = cabY + 2.5;
+  const midH = cabH - 5;
 
-  ctx.restore();
+  const hoodGrad = ctx.createLinearGradient(midX, midY, midX, midY + midH);
+  hoodGrad.addColorStop(0, '#334155');
+  hoodGrad.addColorStop(0.5, '#1e293b');
+  hoodGrad.addColorStop(1, '#0f172a');
+  ctx.fillStyle = hoodGrad;
+  rrect(ctx, midX, midY, midW, midH, 1.8);
+  ctx.fill();
+
+  // Top canopy shadow crease across the top plate
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.fillRect(midX + 1, midY + 1, midW - 2, 1.2);
+
+  // Top & bottom crisp dark-glass price display strips
+  for (const sy of [midY + 2, midY + midH - 8.5]) {
+    ctx.fillStyle = '#020617';
+    rrect(ctx, midX + 2.5, sy, midW - 5, 6.5, 1.2);
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+
+    // Subtle crisp price digits indicator bar
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.75)';
+    ctx.fillRect(midX + 5, sy + 2.3, (midW - 10) * 0.45, 1.8);
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+    ctx.fillRect(midX + 5 + (midW - 10) * 0.58, sy + 2.3, (midW - 10) * 0.36, 1.8);
+  }
+
+  // Center brushed-aluminum divider ridge with crisp Benzin / Dizel / LPG grade stripes
+  const barY = midY + midH / 2 - 2.2;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(midX + 2, barY, midW - 4, 4.4);
+  const segW = (midW - 8) / 3;
+  ctx.fillStyle = '#16a34a'; // Benzin
+  ctx.fillRect(midX + 4, barY + 1, segW - 1.5, 2.4);
+  ctx.fillStyle = '#d97706'; // Dizel
+  ctx.fillRect(midX + 4 + segW, barY + 1, segW - 1.5, 2.4);
+  ctx.fillStyle = '#0284c7'; // LPG
+  ctx.fillRect(midX + 4 + segW * 2, barY + 1, segW - 1.5, 2.4);
 }
 
 function drawPumpIslandHorizBase(
@@ -2038,486 +2424,201 @@ function drawPumpIslandHorizBase(
   ctx.stroke();
 }
 
-function drawPumpHorizActiveDay(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+function drawPumpHorizActiveDay(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
   const islandX = 8;
-  const islandY = 7;
+  const islandY = 8;
   const islandW = 220;
   const islandH = 48;
-  const cy = islandY + islandH / 2; // 31
-  const cx = Math.round(w / 2 - 2); // 118
+  const cy = islandY + islandH / 2; // 32
 
-  // 1. Horizontal concrete island curb with yellow-and-black bumper noses at left & right ends
-  drawPumpIslandHorizBase(ctx, islandX, islandY, islandW, islandH, 5219, '#eab308');
+  // 1. Clean rectangular light-gray concrete pump island with beveled curb & drop shadow
+  drawRectPumpIslandBase(ctx, islandX, islandY, islandW, islandH, 5219);
 
-  // 2. Stainless steel protective crash hoops on left & right ends
-  drawCrashHoopHoriz(ctx, islandX + 34, cy, 24, 14, 'west');
-  drawCrashHoopHoriz(ctx, islandX + islandW - 34, cy, 24, 14, 'east');
+  // 2. Yellow-and-black striped safety bollards (corner guard posts) at left & right ends
+  drawSafetyBollard(ctx, islandX + 11, islandY + 11, 4.4);
+  drawSafetyBollard(ctx, islandX + 11, islandY + islandH - 11, 4.4);
+  drawSafetyBollard(ctx, islandX + islandW - 11, islandY + 11, 4.4);
+  drawSafetyBollard(ctx, islandX + islandW - 11, islandY + islandH - 11, 4.4);
 
-  // 3. Forecourt service accessories on left & right concrete aprons
+  // 3. Realistic forecourt service details at island ends
   ctx.save();
-  // Left apron: compact charcoal waste bin (top) + blue windshield squeegee bucket (bottom)
-  const binX = islandX + 39;
-  const binY = cy - 14.5;
+  // Left end: compact dark charcoal metal trash bin
+  const binX = islandX + 26;
+  const binY = cy - 8.5;
   ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-  rrect(ctx, binX + 1.8, binY + 2.2, 13, 12, 2.5);
+  rrect(ctx, binX + 1.8, binY + 2.2, 16, 17, 2);
   ctx.fill();
-  const binGrad = ctx.createLinearGradient(binX, binY, binX + 13, binY + 12);
+  const binGrad = ctx.createLinearGradient(binX, binY, binX + 16, binY + 17);
   binGrad.addColorStop(0, '#475569');
   binGrad.addColorStop(1, '#1e293b');
   ctx.fillStyle = binGrad;
-  rrect(ctx, binX, binY, 13, 12, 2.5);
+  rrect(ctx, binX, binY, 16, 17, 2);
   ctx.fill();
   ctx.strokeStyle = '#94a3b8';
   ctx.lineWidth = 0.85;
   ctx.stroke();
+  // Dark recessed waste chute opening
   ctx.fillStyle = '#090d16';
-  rrect(ctx, binX + 3, binY + 4, 7, 3.6, 1);
+  rrect(ctx, binX + 3.5, binY + 5.5, 9, 5.5, 1.2);
   ctx.fill();
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.35)';
+  ctx.fillRect(binX + 2, binY + 1.5, 12, 1.2);
 
-  const sqX = islandX + 46;
-  const sqY = cy + 8.5;
+  // Right end: blue windshield squeegee bucket + compact paper towel dispenser
+  const sqX = islandX + islandW - 34;
+  const sqY = cy + 6.5;
   ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
   ctx.beginPath();
-  ctx.arc(sqX + 1.8, sqY + 2.2, 5.8, 0, Math.PI * 2);
+  ctx.arc(sqX + 1.6, sqY + 2, 6.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#1d4ed8';
   ctx.beginPath();
-  ctx.arc(sqX, sqY, 5.6, 0, Math.PI * 2);
+  ctx.arc(sqX, sqY, 6, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#93c5fd';
   ctx.beginPath();
-  ctx.arc(sqX, sqY, 3.9, 0, Math.PI * 2);
+  ctx.arc(sqX, sqY, 4.1, 0, Math.PI * 2);
   ctx.fill();
+  // Angled squeegee handle + red sponge blade
   ctx.strokeStyle = '#0f172a';
   ctx.lineWidth = 1.9;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(sqX - 2.6, sqY + 1.8);
-  ctx.lineTo(sqX + 4.8, sqY - 3.8);
+  ctx.moveTo(sqX - 2.6, sqY + 2);
+  ctx.lineTo(sqX + 5.2, sqY - 4);
   ctx.stroke();
   ctx.strokeStyle = '#dc2626';
-  ctx.lineWidth = 1.3;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.moveTo(sqX + 3, sqY - 2.4);
-  ctx.lineTo(sqX + 5.2, sqY - 4.1);
+  ctx.moveTo(sqX + 3.2, sqY - 2.4);
+  ctx.lineTo(sqX + 5.8, sqY - 4.4);
   ctx.stroke();
 
-  // Right apron: paper towel service box (top) + red cylindrical fire extinguisher (bottom)
-  const boxX = islandX + islandW - 52;
-  const boxY = cy - 14;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
-  rrect(ctx, boxX + 1.8, boxY + 2.2, 13, 11, 2.2);
+  // Small white paper-towel box above squeegee bucket
+  const boxX = islandX + islandW - 41;
+  const boxY = cy - 13.5;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+  rrect(ctx, boxX + 1.5, boxY + 1.8, 13, 10, 1.8);
   ctx.fill();
-  ctx.fillStyle = '#cbd5e1';
-  rrect(ctx, boxX, boxY, 13, 11, 2.2);
+  ctx.fillStyle = '#e2e8f0';
+  rrect(ctx, boxX, boxY, 13, 10, 1.8);
   ctx.fill();
   ctx.strokeStyle = '#64748b';
   ctx.lineWidth = 0.8;
   ctx.stroke();
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(boxX + 2.5, boxY + 2.5, 8, 5.5);
-
-  const fcX = islandX + islandW - 45;
-  const fcY = cy + 8.5;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-  ctx.beginPath();
-  ctx.arc(fcX + 1.8, fcY + 2, 4.9, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#b91c1c';
-  ctx.beginPath();
-  ctx.arc(fcX, fcY, 4.7, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ef4444';
-  ctx.beginPath();
-  ctx.arc(fcX - 1.1, fcY - 1.1, 2.4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#1e293b';
-  ctx.beginPath();
-  ctx.arc(fcX, fcY, 1.4, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillRect(boxX + 2.5, boxY + 2.5, 8, 4.5);
   ctx.restore();
 
-  // 4. Center horizontal brushed-aluminum dual-side fuel dispenser cabinet
-  const cabW = 104;
-  const cabH = 38;
-  const cabX = cx - cabW / 2; // 66
-  const cabY = cy - cabH / 2; // 12
+  // 4. Two realistic rectangular brushed-steel/dark-slate fuel dispenser cabinets side-by-side
+  const cabW = 54;
+  const cabH = 34;
+  const cabY = cy - cabH / 2; // 15
+  drawRectangularDispenserCabinet(ctx, 60, cabY, cabW, cabH);
+  drawRectangularDispenserCabinet(ctx, 122, cabY, cabW, cabH);
+}
 
-  drawMultiLayerShadow(ctx, cabX, cabY, cabW, cabH, 6, 4, 5, 1.15);
+function drawPumpHorizActiveNight(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  const cy = 32;
+  const cabW = 54;
+  const cabH = 34;
+  const cabY = cy - cabH / 2; // 15
+  const cabXs = [60, 122];
 
-  // Coiled black rubber hoses + 3 color-coded nozzle holsters on BOTH top (Side A) & bottom (Side B)
-  const nozzles: readonly { xOff: number; color: string; dark: string }[] = [
-    { xOff: 29, color: '#16a34a', dark: '#14532d' }, // Benzin (Green)
-    { xOff: 52, color: '#d97706', dark: '#78350f' }, // Dizel (Amber)
-    { xOff: 75, color: '#0284c7', dark: '#0c4a6e' }, // LPG (Blue)
-  ];
+  // Realistic subtle warm overhead canopy downlight tint on the two metallic dispenser tops
+  // and tiny crisp illuminated price-screen strips (NO glowing spaceship bar or halo)
+  for (const cabX of cabXs) {
+    // Soft low-alpha overhead canopy specular wash strictly over the metallic cabinet top
+    drawRadialLightPool(
+      ctx,
+      cabX + cabW / 2,
+      cy,
+      30,
+      19,
+      'rgba(255, 246, 222, 0.2)',
+      'rgba(253, 224, 150, 0.04)'
+    );
 
-  for (const side of [-1, 1] as const) {
-    const edgeY = side === -1 ? cabY : cabY + cabH;
-    for (const n of nozzles) {
-      const nx = cabX + n.xOff;
-      ctx.save();
-      // Coiled hose cast shadow
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.32)';
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(nx - 7.5, edgeY + side * 1.6);
-      ctx.bezierCurveTo(
-        nx - 6,
-        edgeY + side * 9.5,
-        nx + 6.5,
-        edgeY + side * 10,
-        nx + 7,
-        edgeY + side * 2
-      );
-      ctx.stroke();
+    // Subtle warm top-bevel reflection along cabinet roof
+    ctx.fillStyle = 'rgba(255, 248, 228, 0.16)';
+    rrect(ctx, cabX + 2, cabY + 2, cabW - 4, cabH - 4, 2);
+    ctx.fill();
 
-      // Matte black rubber fuel hose
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(nx - 8, edgeY + side * 1.2);
-      ctx.bezierCurveTo(
-        nx - 6.5,
-        edgeY + side * 8.6,
-        nx + 6,
-        edgeY + side * 9,
-        nx + 6.5,
-        edgeY + side * 1.6
-      );
-      ctx.stroke();
+    // Tiny crisp illuminated price-screen strips on top & bottom edges of each dispenser
+    const midX = cabX + 8.5;
+    const midW = cabW - 17;
+    const midY = cabY + 2.5;
+    const midH = cabH - 5;
 
-      // Subtle rubber catchlight
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
-      ctx.lineWidth = 0.7;
-      ctx.beginPath();
-      ctx.moveTo(nx - 7.5, edgeY + side * 1.4);
-      ctx.bezierCurveTo(
-        nx - 6,
-        edgeY + side * 7.8,
-        nx + 5.5,
-        edgeY + side * 8.2,
-        nx + 6,
-        edgeY + side * 1.8
-      );
-      ctx.stroke();
-
-      // Color-coded nozzle holster boot & crisp grip handle silhouette
-      const hy = side === -1 ? edgeY - 5.4 : edgeY - 0.8;
-      ctx.fillStyle = '#1e293b';
-      rrect(ctx, nx - 5.8, hy, 11.6, 6.2, 1.8);
+    for (const sy of [midY + 2, midY + midH - 8.5]) {
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.52)';
+      rrect(ctx, midX + 3, sy + 0.8, midW - 6, 4.9, 1);
       ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
-
-      const gripGrad = ctx.createLinearGradient(nx - 4.5, hy, nx + 4.5, hy + 5.5);
-      gripGrad.addColorStop(0, n.color);
-      gripGrad.addColorStop(1, n.dark);
-      ctx.fillStyle = gripGrad;
-      rrect(ctx, nx - 4.5, hy + 0.8, 9, 4.6, 1.4);
-      ctx.fill();
-
-      // Crisp specular highlight stripe on nozzle grip
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-      ctx.fillRect(nx - 3.6, hy + 1.2, 7.2, 1);
-
-      // Metallic stainless nozzle spout tip & trigger guard
-      ctx.fillStyle = '#f1f5f9';
-      ctx.fillRect(nx - 6.6, hy + 1.9, 2.4, 2.2);
-      ctx.fillStyle = '#64748b';
-      ctx.fillRect(nx - 6.6, hy + 3.4, 2.4, 0.7);
-      ctx.restore();
     }
   }
-
-  // Brushed aluminum/stainless steel dispenser main housing with crisp metallic bevels
-  const cabGrad = ctx.createLinearGradient(cabX, cabY, cabX + cabW * 0.4, cabY + cabH);
-  cabGrad.addColorStop(0, '#f8fafc');
-  cabGrad.addColorStop(0.42, '#cbd5e1');
-  cabGrad.addColorStop(1, '#64748b');
-  ctx.fillStyle = cabGrad;
-  rrect(ctx, cabX, cabY, cabW, cabH, 6);
-  ctx.fill();
-  ctx.strokeStyle = '#1e293b';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Crisp sunlit inner top-left metallic highlight bezel
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-  ctx.lineWidth = 1;
-  rrect(ctx, cabX + 1.2, cabY + 1.2, cabW - 2.4, cabH - 2.4, 5);
-  ctx.stroke();
-
-  // Horizontal recessed metallic panel seam channels
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
-  ctx.fillRect(cabX + 5, cabY + 3, cabW - 10, 1.3);
-  ctx.fillRect(cabX + 5, cabY + cabH - 4.3, cabW - 10, 1.3);
-
-  // Signature crimson architectural header stripes + white pinstripe on left & right crowns
-  const drawCrimsonEndCap = (hx: number, hw: number, isLeft: boolean) => {
-    const hGrad = ctx.createLinearGradient(hx, cabY, hx + hw, cabY);
-    hGrad.addColorStop(0, '#ef4444');
-    hGrad.addColorStop(0.48, '#dc2626');
-    hGrad.addColorStop(1, '#991b1b');
-    ctx.fillStyle = hGrad;
-    rrect(ctx, hx, cabY + 2, hw, cabH - 4, 4);
-    ctx.fill();
-
-    // Crisp white architectural pinstripe
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
-    const pinX = isLeft ? hx + hw - 3.2 : hx + 1.6;
-    ctx.fillRect(pinX, cabY + 5, 1.6, cabH - 10);
-
-    // Subtle sunlit top bevel
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-    ctx.fillRect(hx + 2, cabY + 3.2, hw - 4, 1.2);
-  };
-
-  drawCrimsonEndCap(cabX + 2, 16, true);
-  drawCrimsonEndCap(cabX + cabW - 18, 16, false);
-
-  // Center brushed-aluminum & charcoal meter bridge housing top-facing AND bottom-facing LCDs
-  const midX = cabX + 20;
-  const midW = cabW - 40; // 64
-  const midY = cabY + 4.5;
-  const midH = cabH - 9; // 29
-
-  const innerGrad = ctx.createLinearGradient(midX, midY, midX, midY + midH);
-  innerGrad.addColorStop(0, '#334155');
-  innerGrad.addColorStop(0.5, '#1e293b');
-  innerGrad.addColorStop(1, '#0f172a');
-  ctx.fillStyle = innerGrad;
-  rrect(ctx, midX, midY, midW, midH, 3.5);
-  ctx.fill();
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 0.95;
-  ctx.stroke();
-
-  const drawHorizLcd = (wy: number, wh: number) => {
-    const wx = midX + 3;
-    const ww = midW - 6; // 58
-    ctx.fillStyle = '#020617';
-    rrect(ctx, wx, wy, ww, wh, 2);
-    ctx.fill();
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 0.9;
-    ctx.stroke();
-
-    // Crisp high-contrast fuel grade color bands along left of bezel
-    ctx.fillStyle = '#22c55e';
-    ctx.fillRect(wx + 2, wy + 1.8, 2.6, 2.2);
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(wx + 2, wy + 4.5, 2.6, 2.2);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(wx + 2, wy + 7.2, 2.6, 2.2);
-
-    // Crisp warm-white digital price & liter readout
-    ctx.textBaseline = 'middle';
-    ctx.font = '800 6.8px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = '#fef08a';
-    ctx.textAlign = 'left';
-    ctx.fillText('842.5', wx + 7, wy + wh / 2 + 0.3);
-
-    ctx.font = '700 5.6px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = '#e2e8f0';
-    ctx.textAlign = 'right';
-    ctx.fillText('18.4L', wx + ww - 2.4, wy + wh / 2 + 0.3);
-
-    drawGlassReflection(ctx, wx, wy, ww, wh, 0.16);
-  };
-
-  // Top-facing LCD (Side A) & Bottom-facing LCD (Side B)
-  drawHorizLcd(midY + 2, 11);
-  drawHorizLcd(midY + midH - 13, 11);
-
-  // Center brushed steel divider ridge separating Side A & Side B displays
-  const divY = midY + midH / 2;
-  ctx.fillStyle = '#64748b';
-  ctx.fillRect(midX + 2, divY - 1.3, midW - 4, 2.6);
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fillRect(midX + 4, divY - 0.8, midW - 8, 0.9);
 }
 
-function drawPumpHorizActiveNight(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
-  const cx = Math.round(w / 2 - 2); // 118
-  const cy = 31;
-  const cabW = 104;
-  const cabH = 38;
-  const cabX = cx - cabW / 2; // 66
-  const cabY = cy - cabH / 2; // 12
-
-  // 1. Soft warm island edge halo (BlendModes.ADD, zero neon)
-  drawRadialLightPool(
-    ctx,
-    cx,
-    cy,
-    102,
-    29,
-    'rgba(254, 240, 200, 0.28)',
-    'rgba(253, 224, 150, 0.08)'
-  );
-
-  // 2. Warm white dispenser rim downlights along left & right crimson headers
-  for (const rimX of [cabX + 18, cabX + cabW - 18]) {
-    drawRadialLightPool(
-      ctx,
-      rimX,
-      cy,
-      11,
-      20,
-      'rgba(255, 249, 232, 0.44)',
-      'rgba(254, 235, 185, 0.12)'
-    );
-    ctx.fillStyle = 'rgba(255, 251, 238, 0.7)';
-    rrect(ctx, rimX - 1.1, cabY + 5, 2.2, cabH - 10, 1);
-    ctx.fill();
-  }
-
-  // 3. Backlit top & bottom LCD screen glow
-  const midX = cabX + 20;
-  const midW = cabW - 40;
-  const midY = cabY + 4.5;
-  const midH = cabH - 9;
-  const wx = midX + 3;
-  const ww = midW - 6;
-
-  for (const wy of [midY + 2, midY + midH - 13]) {
-    drawRadialLightPool(
-      ctx,
-      wx + ww / 2,
-      wy + 5.5,
-      32,
-      12,
-      'rgba(254, 243, 199, 0.56)',
-      'rgba(253, 224, 130, 0.14)'
-    );
-    ctx.fillStyle = 'rgba(254, 249, 220, 0.42)';
-    rrect(ctx, wx + 1, wy + 1, ww - 2, 9, 1.5);
-    ctx.fill();
-  }
-}
-
-function drawSteelBarricadeVert(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  h = 30
-): void {
-  ctx.save();
-  const y = cy - h / 2;
-  const w = 9;
-
-  // Cast shadow
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
-  rrect(ctx, cx - w / 2 + 2.5, y + 2.8, w, h, 2);
-  ctx.fill();
-
-  // Galvanized steel side leg stanchions protruding slightly W/E
-  ctx.fillStyle = '#475569';
-  ctx.fillRect(cx - 7, y + 4.5, 14, 3);
-  ctx.fillRect(cx - 7, y + h - 7.5, 14, 3);
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fillRect(cx - 6.5, y + 5, 13, 1.2);
-  ctx.fillRect(cx - 6.5, y + h - 7, 13, 1.2);
-
-  // Reflective red & white caution plank
-  ctx.save();
-  rrect(ctx, cx - w / 2, y, w, h, 2);
-  ctx.clip();
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(cx - w / 2, y, w, h);
-  ctx.fillStyle = '#dc2626';
-  for (let sy = y - 8; sy < y + h + 8; sy += 10) {
-    ctx.beginPath();
-    ctx.moveTo(cx - w / 2, sy);
-    ctx.lineTo(cx + w / 2, sy - 5);
-    ctx.lineTo(cx + w / 2, sy);
-    ctx.lineTo(cx - w / 2, sy + 5);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 1;
-  rrect(ctx, cx - w / 2, y, w, h, 2);
-  ctx.stroke();
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.fillRect(cx - w / 2 + 0.8, y + 2, 1.3, h - 4);
-  ctx.restore();
-}
-
-function drawPumpHorizLockedDay(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+function drawPumpHorizLockedDay(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
   const islandX = 8;
-  const islandY = 7;
+  const islandY = 8;
   const islandW = 220;
   const islandH = 48;
-  const rad = islandH / 2 - 1;
-  const cy = islandY + islandH / 2; // 31
-  const cx = Math.round(w / 2 - 2); // 118
+  const cy = islandY + islandH / 2; // 32
+  const cx = islandX + islandW / 2; // 118
 
-  // 1. Clean horizontal concrete slab
-  drawPumpIslandHorizBase(ctx, islandX, islandY, islandW, islandH, 6891, null);
+  // 1. Clean empty rectangular concrete island pad
+  drawRectPumpIslandBase(ctx, islandX, islandY, islandW, islandH, 6891);
 
-  // 2. Yellow-and-black hazard perimeter stripes inside curb
+  // 2. Subtle yellow-and-black hazard outline around inner concrete perimeter
   ctx.save();
-  rrect(ctx, islandX + 7.5, islandY + 7.5, islandW - 15, islandH - 15, rad - 6.5);
+  rrect(ctx, islandX + 7, islandY + 7, islandW - 14, islandH - 14, 2.5);
   ctx.strokeStyle = '#eab308';
-  ctx.lineWidth = 3.6;
+  ctx.lineWidth = 2.6;
   ctx.stroke();
 
   ctx.setLineDash([7, 7]);
   ctx.strokeStyle = '#1e293b';
-  ctx.lineWidth = 3.6;
+  ctx.lineWidth = 2.6;
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
 
-  // 3. Center matte PERON KİLİTLİ stencil box & capped utility stub plate
+  // 3. Center recessed capped utility plate with crisp "KİLİTLİ" stencil
   ctx.save();
-  const boxW = 92;
-  const boxH = 26;
+  const boxW = 86;
+  const boxH = 24;
   const boxX = cx - boxW / 2;
   const boxY = cy - boxH / 2;
 
   ctx.fillStyle = '#94a3b8';
-  rrect(ctx, boxX, boxY, boxW, boxH, 3.5);
+  rrect(ctx, boxX, boxY, boxW, boxH, 2.5);
   ctx.fill();
   ctx.strokeStyle = 'rgba(51, 65, 85, 0.55)';
-  ctx.lineWidth = 1.2;
-  ctx.setLineDash([5, 3]);
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([4, 3]);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.fillStyle = 'rgba(30, 41, 59, 0.08)';
-  rrect(ctx, boxX + 2.5, boxY + 2.5, boxW - 5, boxH - 5, 2.5);
-  ctx.fill();
-
   for (const [bx, by] of [
-    [boxX + 6, boxY + 5.5],
-    [boxX + boxW - 6, boxY + 5.5],
-    [boxX + 6, boxY + boxH - 5.5],
-    [boxX + boxW - 6, boxY + boxH - 5.5],
+    [boxX + 5.5, boxY + 5],
+    [boxX + boxW - 5.5, boxY + 5],
+    [boxX + 5.5, boxY + boxH - 5],
+    [boxX + boxW - 5.5, boxY + boxH - 5],
   ]) {
-    drawHexBolt(ctx, bx, by, 1.45);
+    drawHexBolt(ctx, bx, by, 1.35);
   }
 
-  ctx.font = '800 8.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = '800 9px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
-  ctx.fillText('PERON KİLİTLİ', cx, cy + 0.5);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.fillText('KİLİTLİ', cx, cy + 0.5);
   ctx.restore();
 
-  // 4. Steel construction barricades framing left & right of stencil bay
-  drawSteelBarricadeVert(ctx, cx - 58, cy, 28);
-  drawSteelBarricadeVert(ctx, cx + 58, cy, 28);
-
-  // 5. High-visibility safety cones guarding left & right curved island tips
+  // 4. Construction cones marking the locked island ends
   drawTrafficCone(ctx, islandX + 26, cy);
+  drawTrafficCone(ctx, islandX + 52, cy);
+  drawTrafficCone(ctx, islandX + islandW - 52, cy);
   drawTrafficCone(ctx, islandX + islandW - 26, cy);
 }
 
@@ -2977,9 +3078,25 @@ export function generateStationPropsTextures(scene: Phaser.Scene): void {
   makeTex(scene, 'prop_pump_active_night', PUMP_TEX_W, PUMP_TEX_H, drawPumpActiveNight);
   makeTex(scene, 'prop_pump_locked', PUMP_TEX_W, PUMP_TEX_H, drawPumpLockedDay);
 
-  // (c) Highway Petrol Price Totem Pylon + warm backlit night overlay
+  // (c) Highway Petrol Monument Totem Pylon (Dual-Panel) + warm backlit night overlay
   makeTex(scene, 'prop_totem_day', TOTEM_TEX_W, TOTEM_TEX_H, drawTotemDay);
   makeTex(scene, 'prop_totem_night', TOTEM_TEX_W, TOTEM_TEX_H, drawTotemNight);
+
+  // (c2) Bottom-Right Architectural Welcome Signboard (Day + Warm Top-Bar Downlight Night)
+  makeTex(
+    scene,
+    'prop_comfort_sign_day',
+    COMFORT_SIGN_TEX_W,
+    COMFORT_SIGN_TEX_H,
+    drawComfortSignDay
+  );
+  makeTex(
+    scene,
+    'prop_comfort_sign_night',
+    COMFORT_SIGN_TEX_W,
+    COMFORT_SIGN_TEX_H,
+    drawComfortSignNight
+  );
 
   // (d) Architectural Canopy Fascia Sign Plaques (Standard, Prestige Gold, Backlit Night)
   makeTex(scene, 'prop_canopy_plaque', CANOPY_SIGN_TEX_W, CANOPY_SIGN_TEX_H, (ctx, w, h) =>
