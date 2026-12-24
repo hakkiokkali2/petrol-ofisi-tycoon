@@ -183,6 +183,14 @@ function bootstrap(): void {
     });
   });
 
+  bus.on('station:expanded', (tier) => {
+    performSave();
+    bus.emit('toast', {
+      text: `İstasyon sahası Seviye ${tier} seviyesine büyütüldü! Daha ferah yerleşim ve yüksek trafik aktif.`,
+      tone: 'gold',
+    });
+  });
+
   if (loaded.recoveredFromBackup) {
     ui.showToast('Kayıt yedeğinden başarıyla kurtarıldı.', 'warn');
   } else if (loaded.refusedNewerVersion) {
