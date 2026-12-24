@@ -1,17 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import {
+  ACHIEVEMENTS,
+  AD_BUDGET_TIERS,
+  CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
+  LOYALTY_TIERS,
+  MISSIONS,
+  VEHICLE_SPECS,
   createInitialSaveData,
   createRuntimeState,
+  isPriorityVehicle,
+  isSpecialCustomer,
 } from '../src/core/config.ts';
 import {
   acceptContract,
   addCash,
+  adjustMarketShare,
   adjustStarRating,
+  buildStatsExportCsv,
+  buildStatsExportJson,
+  buildStatsSummaryText,
   buyFacilityUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
@@ -20,18 +34,35 @@ import {
   getAvailableContracts,
   getBaseFillRatePerSec,
   getGlobalProfitMultiplier,
+  getInstantRotationCost,
+  getLoyaltyModifiers,
+  getMarketShareModifiers,
+  getPassiveIncomePerSec,
   getSpillCleanBonus,
+  getStaffEfficiencyMultiplier,
+  getStaffTrainingCost,
   getStarRatingModifiers,
   getTankerRefillQuote,
   getTapTipAmount,
+  handleSpecialCustomerServed,
+  launchCampaign,
   maybeSpawnDecision,
   recordContractProgress,
+  recordLoyaltyVisit,
   registerComboTapWithOverdrive,
   resolveDecision,
+  setAdBudgetLevel,
+  setPricingPolicy,
+  setShiftMode,
   stepEconomy,
+  trainStaffRole,
+  triggerStaffBreak,
+  upgradeLoyaltyTier,
 } from '../src/core/economy.ts';
 import {
+  LEGACY_SAVE_CODE_PREFIX,
   LEGACY_V1_PRIMARY_KEY,
+  LEGACY_V2_PRIMARY_KEY,
   SAVE_CODE_PREFIX,
   SAVE_PRIMARY_KEY,
   exportSaveCode,
@@ -41,7 +72,7 @@ import {
   saveGameAtomic,
   type StorageLike,
 } from '../src/core/saveSystem.ts';
-import type { SaveDataV1 } from '../src/core/types.ts';
+import type { SaveDataV1, SaveDataV2 } from '../src/core/types.ts';
 import {
   FACILITY_PLOTS,
   PUMP_BAYS,
@@ -137,7 +168,7 @@ test('No vehicle, tanker, or facility waypoint path ever intersects buildings or
   }
 });
 
-test('Legacy v1 save envelope migrates cleanly to v2 3-tank format', () => {
+test('Legacy v1 save envelope migrates cleanly through v2 to v3 format', () => {
   const storage = makeMemoryStorage();
   const frozenV1: SaveDataV1 = {
     version: 1,
@@ -204,10 +235,11 @@ test('Legacy v1 save envelope migrates cleanly to v2 3-tank format', () => {
   const loaded = loadGameSafe(storage);
   assert.equal(loaded.found, true);
   assert.equal(loaded.migratedFromV1, true);
+  assert.equal(loaded.migratedFromLegacy, true);
   assert.equal(loaded.recoveredFromBackup, false);
   assert.equal(loaded.refusedNewerVersion, false);
 
-  assert.equal(loaded.data.version, 2);
+  assert.equal(loaded.data.version, 3);
   assert.equal(loaded.data.stationName, 'Anadolu Yıldız');
   assert.equal(loaded.data.cash, 4200);
   assert.equal(loaded.data.upgrades.pumps, 2);
@@ -229,39 +261,56 @@ test('Legacy v1 save envelope migrates cleanly to v2 3-tank format', () => {
   assert.equal(loaded.data.stats.evCharged, 0);
   assert.equal(loaded.data.stats.carsWashed, 0);
   assert.equal(loaded.data.stats.tiresServiced, 0);
+  assert.equal(loaded.data.stats.specialServed, 0);
+  assert.equal(loaded.data.competitor.marketShare, 52);
+  assert.equal(loaded.data.loyalty.tier, 0);
+  assert.equal(loaded.data.staffOps.shiftMode, 'standard');
   assert.equal(loaded.data.settings.ambientVolume, 0.45);
   assert.equal(loaded.data.settings.hapticsEnabled, true);
   assert.equal(loaded.data.settings.orientationMode, 'auto');
+  assert.equal(loaded.data.settings.themeMode, 'light');
+  assert.equal(loaded.data.settings.ftueCompleted, true);
 });
 
-test('Save system v2 atomic round-trip, backup corruption recovery, and newer-version (99) refusal', () => {
-  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v2');
+test('Save system v3 atomic round-trip, backup corruption recovery, and newer-version (99) refusal', () => {
+  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v3');
   const storage = makeMemoryStorage();
   const s1 = createRuntimeState(createInitialSaveData('Anadolu Petrol'), false);
   s1.cash = 1234;
   s1.upgrades.pumps = 2;
   s1.fuels = { benzin: 140, dizel: 200, lpg: 90 };
+  s1.competitor.marketShare = 61.5;
+  s1.loyalty.tier = 2;
+  s1.loyalty.members = 24;
+  s1.staffOps.shiftMode = 'double';
+  s1.staffOps.training.attendant = 2;
+  s1.settings.themeMode = 'dark';
   assert.equal(saveGameAtomic(extractSaveData(s1), storage), true);
 
   const s2 = createRuntimeState(createInitialSaveData('Anadolu Petrol'), true);
   s2.cash = 9876;
   s2.upgrades.pumps = 3;
   s2.fuels = { benzin: 260, dizel: 280, lpg: 210 };
+  s2.competitor.marketShare = 74;
+  s2.settings.fontSize = 'large';
   assert.equal(saveGameAtomic(extractSaveData(s2), storage), true);
 
-  // Normal load returns latest v2 save
+  // Normal load returns latest v3 save
   const loadedOk = loadGameSafe(storage);
   assert.equal(loadedOk.found, true);
   assert.equal(loadedOk.recoveredFromBackup, false);
   assert.equal(loadedOk.migratedFromV1, false);
+  assert.equal(loadedOk.migratedFromLegacy, false);
   assert.equal(loadedOk.refusedNewerVersion, false);
-  assert.equal(loadedOk.data.version, 2);
+  assert.equal(loadedOk.data.version, 3);
   assert.equal(loadedOk.data.cash, 9876);
   assert.equal(loadedOk.data.upgrades.pumps, 3);
   assert.equal(loadedOk.data.fuels.lpg, 210);
+  assert.equal(loadedOk.data.competitor.marketShare, 74);
+  assert.equal(loadedOk.data.settings.fontSize, 'large');
 
   // Corrupt primary save -> falls back to backup (s1) and self-heals primary
-  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":2');
+  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":3');
   const recovered = loadGameSafe(storage);
   assert.equal(recovered.found, true);
   assert.equal(recovered.recoveredFromBackup, true);
@@ -269,6 +318,12 @@ test('Save system v2 atomic round-trip, backup corruption recovery, and newer-ve
   assert.equal(recovered.data.cash, 1234);
   assert.equal(recovered.data.upgrades.pumps, 2);
   assert.equal(recovered.data.fuels.benzin, 140);
+  assert.equal(recovered.data.competitor.marketShare, 61.5);
+  assert.equal(recovered.data.loyalty.tier, 2);
+  assert.equal(recovered.data.loyalty.members, 24);
+  assert.equal(recovered.data.staffOps.shiftMode, 'double');
+  assert.equal(recovered.data.staffOps.training.attendant, 2);
+  assert.equal(recovered.data.settings.themeMode, 'dark');
 
   const healed = loadGameSafe(storage);
   assert.equal(healed.found, true);
@@ -284,7 +339,7 @@ test('Save system v2 atomic round-trip, backup corruption recovery, and newer-ve
   assert.equal(refused.refusedNewerVersion, true);
   assert.equal(refused.found, false);
   assert.equal(refused.recoveredFromBackup, false);
-  assert.equal(refused.data.version, 2);
+  assert.equal(refused.data.version, 3);
 });
 
 test('3-tank getTankerRefillQuote supports single fuel, all, partial low-cash, and emergency free refill', () => {
@@ -802,13 +857,15 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   };
 
   const exported = exportSaveCode(extractSaveData(state));
+  assert.equal(SAVE_CODE_PREFIX, 'POT3:');
   assert.ok(exported.startsWith(SAVE_CODE_PREFIX), `Expected ${SAVE_CODE_PREFIX} prefix`);
 
   const imported = importSaveCode(exported);
   assert.equal(imported.ok, true);
   if (imported.ok) {
     assert.equal(imported.migratedFromV1, false);
-    assert.equal(imported.data.version, 2);
+    assert.equal(imported.migratedFromLegacy, false);
+    assert.equal(imported.data.version, 3);
     assert.equal(imported.data.stationName, 'Yıldız Göktürk');
     assert.equal(imported.data.cash, 15432);
     assert.equal(imported.data.branchIndex, 3);
@@ -977,7 +1034,8 @@ test('importSaveCode migrates legacy v1 envelope from raw JSON and POT2 code wit
     assert.equal(res.ok, true);
     if (res.ok) {
       assert.equal(res.migratedFromV1, true);
-      assert.equal(res.data.version, 2);
+      assert.equal(res.migratedFromLegacy, true);
+      assert.equal(res.data.version, 3);
       assert.equal(res.data.stationName, 'Eski Şube Çağrı');
       assert.equal(res.data.branchIndex, 1);
       assert.equal(res.data.cash, 6100);
@@ -991,7 +1049,422 @@ test('importSaveCode migrates legacy v1 envelope from raw JSON and POT2 code wit
       assert.equal(res.data.settings.orientationMode, 'auto');
       assert.equal(res.data.settings.ambientVolume, 0.45);
       assert.equal(res.data.settings.hapticsEnabled, true);
+      assert.equal(res.data.settings.themeMode, 'light');
       assert.equal(res.data.stats.evCharged, 0);
+      assert.equal(res.data.stats.specialServed, 0);
     }
+  }
+});
+
+test('Legacy v2 storage and POT2: code migrate cleanly to v3 with migratedFromLegacy=true and migratedFromV1=false', () => {
+  const storage = makeMemoryStorage();
+  const frozenV2: SaveDataV2 = {
+    version: 2,
+    savedAt: 1740000000000,
+    stationName: 'Marmara Petrol',
+    branchIndex: 0,
+    cash: 7350,
+    fuels: { benzin: 240, dizel: 180, lpg: 195 },
+    pricingPolicy: 'balanced',
+    marketTiers: { benzin: 'normal', dizel: 'cheap', lpg: 'expensive' },
+    marketHistory: {
+      benzin: [1.0, 1.02],
+      dizel: [0.7, 0.68],
+      lpg: [1.3, 1.36],
+    },
+    marketTimerSec: 20,
+    dayTimeHours: 16.0,
+    activeWeather: 'sunny',
+    weatherTimerSec: 55,
+    starRating: 4.2,
+    activeContract: null,
+    contractBuffSec: 0,
+    upgrades: {
+      pumps: 3,
+      turboNozzle: 2,
+      fuelQuality: 2,
+      tankCapacity: 1,
+      solarRoof: 1,
+      autoTanker: 1,
+    },
+    staff: { attendant: 2, cashier: 1, ledSign: 2, manager: 1 },
+    facilities: { market: 2, carWash: 1, tireService: 0, evCharger: 0, highwayCafe: 0 },
+    missionIndex: 6,
+    claimedAchievements: ['ach_first_car'],
+    stats: {
+      totalEarned: 24000,
+      branchEarned: 24000,
+      carsServed: 62,
+      vipServed: 4,
+      litersSold: 1900,
+      maxCombo: 5,
+      pumpsRepaired: 2,
+      tankersCalled: 5,
+      playTimeSec: 1200,
+      incomeHistory: [40, 45, 52],
+      evCharged: 0,
+      carsWashed: 8,
+      tiresServiced: 0,
+      spillsCleaned: 3,
+      contractsCompleted: 1,
+      decisionsMade: 2,
+    },
+    settings: {
+      soundEnabled: true,
+      soundVolume: 0.7,
+      ambientVolume: 0.35,
+      hapticsEnabled: false,
+      orientationMode: 'portrait',
+      quality: 'balanced',
+      timeLock: 'auto',
+      weatherMode: 'auto',
+      gameSpeed: 1.5,
+      reduceMotion: false,
+    },
+  };
+
+  assert.equal(LEGACY_V2_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v2');
+  const envelopeStr = makeEnvelope(frozenV2 as unknown as Record<string, unknown>);
+  storage.setItem(LEGACY_V2_PRIMARY_KEY, envelopeStr);
+
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.migratedFromLegacy, true);
+  assert.equal(loaded.migratedFromV1, false);
+  assert.equal(loaded.data.version, 3);
+  assert.equal(loaded.data.stationName, 'Marmara Petrol');
+  assert.equal(loaded.data.cash, 7350);
+  assert.equal(loaded.data.starRating, 4.2);
+  assert.equal(loaded.data.competitor.name, 'Rakip Petrol A.Ş.');
+  assert.equal(loaded.data.competitor.marketShare, 52);
+  assert.equal(loaded.data.loyalty.tier, 0);
+  assert.equal(loaded.data.staffOps.shiftMode, 'standard');
+  assert.equal(loaded.data.settings.themeMode, 'light');
+  assert.equal(loaded.data.settings.orientationMode, 'portrait');
+  assert.equal(loaded.data.settings.ftueCompleted, true);
+  assert.equal(loaded.data.stats.specialServed, 0);
+
+  // POT2: code import migrates to V3 cleanly
+  const pot2Code = `${LEGACY_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
+  const imported = importSaveCode(pot2Code);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.migratedFromLegacy, true);
+    assert.equal(imported.migratedFromV1, false);
+    assert.equal(imported.data.version, 3);
+    assert.equal(imported.data.stationName, 'Marmara Petrol');
+    assert.equal(imported.data.competitor.marketShare, 52);
+  }
+});
+
+test('Special customers: specs, priority/special helpers, and handleSpecialCustomerServed rewards', () => {
+  const specials = ['taxi', 'courier', 'influencer', 'ambulance', 'police'] as const;
+  for (const kind of specials) {
+    const spec = VEHICLE_SPECS[kind];
+    assert.ok(spec, `Missing spec for ${kind}`);
+    assert.ok(spec.fuelMax >= spec.fuelMin && spec.fuelMin > 0);
+    assert.equal(isSpecialCustomer(kind), true);
+  }
+  assert.equal(isSpecialCustomer('sedan'), false);
+  assert.equal(isSpecialCustomer('vip'), false);
+  assert.equal(isPriorityVehicle('ambulance'), true);
+  assert.equal(isPriorityVehicle('police'), true);
+  assert.equal(isPriorityVehicle('taxi'), false);
+  assert.equal(isPriorityVehicle('influencer'), false);
+
+  const state = createRuntimeState(createInitialSaveData('Özel Müşteri Test'), false);
+  state.loyalty.tier = 1;
+  state.starRating = 3.5;
+  state.competitor.marketShare = 52;
+
+  // Non-special does nothing
+  const sedanRes = handleSpecialCustomerServed(state, 'sedan', true);
+  assert.equal(sedanRes.isSpecial, false);
+  assert.equal(state.stats.specialServed, 0);
+
+  // Taxi
+  const cashBeforeTaxi = state.cash;
+  const taxiRes = handleSpecialCustomerServed(state, 'taxi', true);
+  assert.equal(taxiRes.isSpecial, true);
+  assert.ok(taxiRes.bonusCash > 0);
+  assert.equal(state.cash, cashBeforeTaxi + taxiRes.bonusCash);
+  assert.equal(state.stats.specialServed, 1);
+  assert.equal(state.loyalty.members, 1);
+
+  // Courier
+  const courierFast = handleSpecialCustomerServed(state, 'courier', true);
+  const courierSlow = handleSpecialCustomerServed(state, 'courier', false);
+  assert.ok(courierFast.bonusCash > courierSlow.bonusCash);
+  assert.equal(state.stats.specialServed, 3);
+
+  // Influencer boosts starRating (+0.22), marketShare (+1.8), influencersServed
+  const starBeforeInf = state.starRating;
+  const shareBeforeInf = state.competitor.marketShare;
+  const infRes = handleSpecialCustomerServed(state, 'influencer', true);
+  assert.equal(infRes.starDelta, 0.22);
+  assert.equal(infRes.marketShareDelta, 1.8);
+  assert.ok(Math.abs(state.starRating - (starBeforeInf + 0.22)) < 0.011);
+  assert.ok(Math.abs(state.competitor.marketShare - (shareBeforeInf + 1.8)) < 0.011);
+  assert.equal(state.stats.influencersServed, 1);
+  assert.equal(state.stats.specialServed, 4);
+
+  // Ambulance fast service (+0.20 star, +1.5 share, emergencyServed)
+  const ambRes = handleSpecialCustomerServed(state, 'ambulance', true);
+  assert.equal(ambRes.starDelta, 0.2);
+  assert.equal(ambRes.marketShareDelta, 1.5);
+  assert.equal(state.stats.emergencyServed, 1);
+
+  // Police fast service (+0.15 star, +1.2 share, emergencyServed)
+  const polRes = handleSpecialCustomerServed(state, 'police', true);
+  assert.equal(polRes.starDelta, 0.15);
+  assert.equal(polRes.marketShareDelta, 1.2);
+  assert.equal(state.stats.emergencyServed, 2);
+  assert.equal(state.stats.specialServed, 6);
+});
+
+test('Competitor system: ad budgets, cash=0 safety, campaigns, price war, and market share drift/modifiers', () => {
+  const state = createRuntimeState(createInitialSaveData('Rekabet Test'), false);
+  state.started = true;
+  state.stats.carsServed = 5;
+  state.marketTimerSec = 999;
+  state.nextEventCooldownSec = 999;
+  state.nextDecisionCooldownSec = 999;
+
+  // Market share clamps 15..92 and affects modifiers cleanly
+  assert.equal(adjustMarketShare(state, 100), 92);
+  const highMods = getMarketShareModifiers(state);
+  assert.equal(adjustMarketShare(state, -200), 15);
+  const lowMods = getMarketShareModifiers(state);
+  assert.ok(highMods.spawnMult > lowMods.spawnMult);
+  assert.ok(highMods.revenueMult > lowMods.revenueMult);
+
+  // Ad budget deducts when affordable and never makes cash negative at 0
+  state.competitor.marketShare = 52;
+  state.cash = 1000;
+  assert.equal(setAdBudgetLevel(state, 3).level, 3);
+  assert.equal(setAdBudgetLevel(state, 99).level, AD_BUDGET_TIERS.length - 1);
+  assert.equal(setAdBudgetLevel(state, 2).level, 2);
+  const cashBeforeAd = state.cash;
+  stepEconomy(state, 0.2, () => 0.9);
+  assert.ok(state.cash < cashBeforeAd);
+
+  state.cash = 0;
+  stepEconomy(state, 0.2, () => 0.9);
+  assert.equal(state.cash, 0);
+
+  // Campaign launch, active guard, insufficient cash guard, and expiry
+  state.cash = 50;
+  assert.equal(launchCampaign(state, 'weekend_discount').ok, false);
+  state.cash = 2000;
+  const launched = launchCampaign(state, 'weekend_discount');
+  assert.equal(launched.ok, true);
+  assert.equal(state.cash, 2000 - CAMPAIGN_DEFS.weekend_discount.cost);
+  assert.equal(launchCampaign(state, 'local_radio').ok, false);
+
+  // Expire campaign
+  state.competitor.activeCampaign!.remainingSec = 0.05;
+  const endCampaignTick = stepEconomy(state, 0.2, () => 0.9);
+  assert.equal(endCampaignTick.campaignEnded, true);
+  assert.equal(state.competitor.activeCampaign, null);
+
+  // Rival price war triggers when rivalTimerSec elapses and pulls market share down
+  state.competitor.marketShare = 60;
+  state.competitor.rivalTimerSec = 0.05;
+  setPricingPolicy(state, 'premium');
+  setAdBudgetLevel(state, 0);
+  const warStart = stepEconomy(state, 0.2, () => 0.1);
+  assert.equal(warStart.priceWarStarted, true);
+  assert.equal(state.competitor.priceWarActive, true);
+  assert.equal(state.competitor.priceWarRemainingSec, 45);
+
+  // Counter campaign halves price war remaining time
+  const counterRes = launchCampaign(state, 'price_war_counter');
+  assert.equal(counterRes.ok, true);
+  assert.ok(state.competitor.priceWarRemainingSec <= 23);
+
+  // Price war ends cleanly
+  state.competitor.priceWarRemainingSec = 0.05;
+  const warEnd = stepEconomy(state, 0.2, () => 0.9);
+  assert.equal(warEnd.priceWarEnded, true);
+  assert.equal(state.competitor.priceWarActive, false);
+});
+
+test('Loyalty card system: tier upgrades, member/point accrual, and modifiers', () => {
+  const state = createRuntimeState(createInitialSaveData('Sadakat Test'), false);
+  const baseTip = getTapTipAmount(state, 'sedan', 2);
+
+  // Tier 0: visit adds nothing
+  const noLoyalty = recordLoyaltyVisit(state, 30, () => 0.0);
+  assert.equal(noLoyalty.pointsAdded, 0);
+  assert.equal(noLoyalty.memberAdded, false);
+
+  // Cannot upgrade with insufficient cash
+  state.cash = 100;
+  assert.equal(upgradeLoyaltyTier(state).ok, false);
+
+  // Upgrade to Tier 1 (Bronz Kart)
+  state.cash = 20000;
+  const up1 = upgradeLoyaltyTier(state);
+  assert.equal(up1.ok, true);
+  assert.equal(up1.tier, 1);
+  assert.equal(up1.label, LOYALTY_TIERS[1].label);
+  assert.ok(state.loyalty.members >= 5);
+
+  const visit = recordLoyaltyVisit(state, 40, () => 0.01);
+  assert.ok(visit.pointsAdded > 0);
+  assert.equal(visit.memberAdded, true);
+  assert.ok(state.loyalty.pointsIssued >= visit.pointsAdded);
+
+  // Upgrade up to max tier 4 (Platin Kulüp), then reject further upgrade
+  assert.equal(upgradeLoyaltyTier(state).tier, 2);
+  assert.equal(upgradeLoyaltyTier(state).tier, 3);
+  assert.equal(upgradeLoyaltyTier(state).tier, 4);
+  assert.equal(upgradeLoyaltyTier(state).ok, false);
+
+  const mods = getLoyaltyModifiers(state);
+  assert.equal(mods.tier, 4);
+  assert.ok(mods.trafficMult > 1.3);
+  assert.ok(mods.tipMult > 1.4);
+  assert.equal(mods.priceWarShield, 0.65);
+
+  // Higher loyalty boosts tap tip
+  assert.ok(getTapTipAmount(state, 'sedan', 2) > baseTip);
+});
+
+test('Staff management: shifts, fatigue buildup, training dampening, breaks, and efficiency integration', () => {
+  const state = createRuntimeState(createInitialSaveData('Personel Test'), false);
+  state.started = true;
+  state.staff.attendant = 1;
+  state.staff.cashier = 2;
+  state.facilities.market = 1;
+  state.cash = 10000;
+  state.marketTimerSec = 999;
+  state.nextEventCooldownSec = 999;
+  state.nextDecisionCooldownSec = 999;
+
+  // Baseline efficiency is 1.0
+  assert.equal(getStaffEfficiencyMultiplier(state), 1.0);
+  const baseFill = getBaseFillRatePerSec(state, true);
+  const baseProfit = getGlobalProfitMultiplier(state);
+  const basePassive = getPassiveIncomePerSec(state);
+
+  // Extended shift increases efficiency and accumulates fatigue faster than double shift
+  assert.equal(setShiftMode(state, 'extended').ok, true);
+  assert.ok(getStaffEfficiencyMultiplier(state) > 1.15);
+  for (let i = 0; i < 40; i++) {
+    stepEconomy(state, 0.25, () => 0.9);
+  }
+  const extendedFatigue = state.staffOps.fatigue;
+  assert.ok(extendedFatigue > 10);
+
+  // High fatigue reduces efficiency, fill rate, profit, and passive income
+  setShiftMode(state, 'standard');
+  state.staffOps.fatigue = 90;
+  assert.ok(getStaffEfficiencyMultiplier(state) < 0.8);
+  assert.ok(getBaseFillRatePerSec(state, true) < baseFill);
+  assert.ok(getGlobalProfitMultiplier(state) < baseProfit);
+  assert.ok(getPassiveIncomePerSec(state) < basePassive);
+
+  // Free 12s break rapidly recovers fatigue and emits staffBreakEnded
+  const brk = triggerStaffBreak(state, false);
+  assert.equal(brk.ok, true);
+  assert.equal(state.staffOps.restingSec, 12);
+  assert.equal(triggerStaffBreak(state, false).ok, false); // already resting
+  let breakEnded = false;
+  for (let i = 0; i < 60; i++) {
+    const ev = stepEconomy(state, 0.25, () => 0.9);
+    if (ev.staffBreakEnded) {
+      breakEnded = true;
+      break;
+    }
+  }
+  assert.equal(breakEnded, true);
+  assert.equal(state.staffOps.restingSec, 0);
+  assert.equal(state.staffOps.fatigue, 0);
+
+  // Measure fatigue accumulation before vs after training
+  setShiftMode(state, 'standard');
+  for (let i = 0; i < 20; i++) {
+    stepEconomy(state, 0.25, () => 0.9);
+  }
+  const untrainedFatigueDelta = state.staffOps.fatigue;
+
+  // Paid instant shift rotation resets fatigue immediately and respects cash guard
+  state.staffOps.fatigue = 75;
+  const rotCost = getInstantRotationCost(state);
+  state.cash = rotCost - 1;
+  assert.equal(triggerStaffBreak(state, true).ok, false);
+  state.cash = rotCost + 500;
+  const instant = triggerStaffBreak(state, true);
+  assert.equal(instant.ok, true);
+  assert.equal(state.staffOps.fatigue, 0);
+  assert.equal(state.cash, 500);
+
+  // Staff training increases level up to 3, scales cost, improves efficiency, and dampens fatigue
+  state.cash = 25000;
+  const c0 = getStaffTrainingCost('attendant', 0);
+  const c1 = getStaffTrainingCost('attendant', 1);
+  assert.ok(c1 > c0);
+  assert.equal(trainStaffRole(state, 'attendant').level, 1);
+  assert.equal(trainStaffRole(state, 'attendant').level, 2);
+  assert.equal(trainStaffRole(state, 'attendant').level, 3);
+  assert.equal(trainStaffRole(state, 'attendant').ok, false);
+  assert.ok(getStaffEfficiencyMultiplier(state) > 1.08);
+
+  state.staffOps.fatigue = 0;
+  for (let i = 0; i < 20; i++) {
+    stepEconomy(state, 0.25, () => 0.9);
+  }
+  assert.ok(state.staffOps.fatigue < untrainedFatigueDelta);
+});
+
+test('Single-station missions/achievements, stats export helpers, and zero-emoji invariant in src/core/', () => {
+  // Single-station mission & achievement replacements
+  assert.equal(MISSIONS.some((m) => m.id === 'm_branch_2'), false);
+  assert.equal(MISSIONS.some((m) => m.id === 'm_market_leader'), true);
+  assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_branch'), false);
+  assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_market_leader'), true);
+  assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_loyalty_club'), true);
+  assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_emergency_hero'), true);
+  assert.equal(ACHIEVEMENTS.some((a) => a.id === 'ach_trained_crew'), true);
+
+  // Stats export JSON, CSV, and Turkish summary
+  const state = createRuntimeState(createInitialSaveData('Boğaziçi Petrol'), true);
+  state.cash = 4850;
+  state.stats.totalEarned = 31200;
+  state.stats.carsServed = 88;
+  state.stats.specialServed = 11;
+  state.stats.emergencyServed = 4;
+  state.stats.litersSold = 2450;
+  state.stats.playTimeSec = 745;
+  state.competitor.marketShare = 68.4;
+  state.loyalty.tier = 2;
+  state.loyalty.members = 35;
+
+  const jsonText = buildStatsExportJson(state);
+  const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+  assert.equal(parsed.stationName, 'Boğaziçi Petrol');
+  assert.equal(parsed.marketShare, 68.4);
+  assert.equal(parsed.loyaltyMembers, 35);
+  assert.equal(parsed.specialServed, 11);
+
+  const csvText = buildStatsExportCsv(state);
+  assert.ok(csvText.startsWith('Metrik,Değer\n'));
+  assert.ok(csvText.includes('Boğaziçi Petrol'));
+  assert.ok(csvText.includes('Gümüş Kart'));
+
+  const summary = buildStatsSummaryText(state);
+  assert.ok(summary.includes('Boğaziçi Petrol'));
+  assert.ok(summary.includes('₺'));
+  assert.ok(summary.includes('%68.4'));
+  assert.ok(summary.includes('Gümüş Kart'));
+
+  // Zero Unicode emojis across all src/core/*.ts files
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  const coreDir = new URL('../src/core', import.meta.url).pathname;
+  for (const file of readdirSync(coreDir)) {
+    if (!file.endsWith('.ts')) continue;
+    const content = readFileSync(join(coreDir, file), 'utf8');
+    assert.equal(emojiRegex.test(content), false, `Found Unicode emoji in src/core/${file}`);
   }
 });

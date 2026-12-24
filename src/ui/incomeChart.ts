@@ -44,16 +44,16 @@ export function renderIncomeChartSvg(history: number[]): string {
       <svg class="income-chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Canlı gelir grafiği">
         <defs>
           <linearGradient id="incomeAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#d97706" stop-opacity="0.26" />
-            <stop offset="100%" stop-color="#d97706" stop-opacity="0.02" />
+            <stop offset="0%" stop-color="var(--amber)" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="var(--amber)" stop-opacity="0.02" />
           </linearGradient>
         </defs>
-        <line x1="${padX}" y1="${padTop}" x2="${width - padX}" y2="${padTop}" stroke="#e2e8f0" stroke-dasharray="3 4" />
-        <line x1="${padX}" y1="${padTop + innerH / 2}" x2="${width - padX}" y2="${padTop + innerH / 2}" stroke="#e2e8f0" stroke-dasharray="3 4" />
-        <line x1="${padX}" y1="${padTop + innerH}" x2="${width - padX}" y2="${padTop + innerH}" stroke="#cbd5e1" />
+        <line x1="${padX}" y1="${padTop}" x2="${width - padX}" y2="${padTop}" stroke="var(--border-subtle)" stroke-dasharray="3 4" />
+        <line x1="${padX}" y1="${padTop + innerH / 2}" x2="${width - padX}" y2="${padTop + innerH / 2}" stroke="var(--border-subtle)" stroke-dasharray="3 4" />
+        <line x1="${padX}" y1="${padTop + innerH}" x2="${width - padX}" y2="${padTop + innerH}" stroke="var(--border-strong)" />
         <path d="${areaPath}" fill="url(#incomeAreaGrad)" />
-        <path d="${linePath}" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-        <circle cx="${last.x}" cy="${last.y}" r="3.8" fill="#ffffff" stroke="#dc2626" stroke-width="2.2" />
+        <path d="${linePath}" fill="none" stroke="var(--amber)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="${last.x}" cy="${last.y}" r="3.8" fill="var(--bg-surface)" stroke="var(--crimson)" stroke-width="2.2" />
       </svg>
     </div>
   `;
@@ -147,9 +147,9 @@ export function renderFuelMarketChartSvg(marketHistory: Record<FuelType, number[
       </div>
       <div class="market-chart-plot">
         <svg class="market-chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Benzin, Dizel ve LPG yakıt borsası trend grafiği">
-          <line x1="${padLeft}" y1="${expensiveY}" x2="${width - padRight}" y2="${expensiveY}" stroke="rgba(220,38,38,0.22)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
-          <line x1="${padLeft}" y1="${refY}" x2="${width - padRight}" y2="${refY}" stroke="rgba(217,119,6,0.48)" stroke-dasharray="4 4" stroke-width="1.2" vector-effect="non-scaling-stroke" />
-          <line x1="${padLeft}" y1="${cheapY}" x2="${width - padRight}" y2="${cheapY}" stroke="rgba(22,163,74,0.24)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+          <line x1="${padLeft}" y1="${expensiveY}" x2="${width - padRight}" y2="${expensiveY}" stroke="var(--chart-line-expensive)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+          <line x1="${padLeft}" y1="${refY}" x2="${width - padRight}" y2="${refY}" stroke="var(--chart-line-ref)" stroke-dasharray="4 4" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+          <line x1="${padLeft}" y1="${cheapY}" x2="${width - padRight}" y2="${cheapY}" stroke="var(--chart-line-cheap)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
           ${pathsHtml}
         </svg>
         ${dotsHtml}

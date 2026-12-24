@@ -1,6 +1,8 @@
 import {
   ACHIEVEMENTS,
+  AD_BUDGET_TIERS,
   BRANCHES,
+  CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
   DYNAMIC_EVENTS,
@@ -8,15 +10,23 @@ import {
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
+  LOYALTY_TIERS,
   MISSIONS,
   PRICING_POLICIES,
+  SHIFT_MODES,
+  STAFF_TRAINING_BASE_COST,
+  STAFF_TRAINING_MAX_LEVEL,
   STAFF_UPGRADES,
   STATION_UPGRADES,
   VEHICLE_SPECS,
   createInitialSaveData,
+  isPriorityVehicle,
+  isSpecialCustomer,
 } from './config';
-import { formatTL } from './format';
+import { formatDuration, formatLiters, formatTL } from './format';
 import type {
+  ActiveCampaignState,
+  CampaignId,
   DynamicEventId,
   FacilityId,
   FleetContractState,
@@ -25,12 +35,15 @@ import type {
   ManagerDecisionState,
   PricingPolicy,
   RuntimeGameState,
+  ShiftMode,
   StaffId,
   StationUpgradeId,
   TankerQuote,
   UpgradeDef,
   VehicleKind,
 } from './types';
+
+export { isPriorityVehicle, isSpecialCustomer };
 
 export function getUpgradeCost<T extends string>(def: UpgradeDef<T>, currentLevel: number): number {
   const effectiveIdx = def.id === 'pumps' ? Math.max(0, currentLevel - 1) : currentLevel;
@@ -65,6 +78,60 @@ export function getStarRatingModifiers(state: RuntimeGameState): {
   };
 }
 
+export function adjustMarketShare(state: RuntimeGameState, delta: number): number {
+  const safeDelta = Number.isFinite(delta) ? delta : 0;
+  const next = Math.min(92, Math.max(15, state.competitor.marketShare + safeDelta));
+  state.competitor.marketShare = Math.round(next * 100) / 100;
+  return state.competitor.marketShare;
+}
+
+export function getMarketShareModifiers(state: RuntimeGameState): {
+  spawnMult: number;
+  revenueMult: number;
+} {
+  const share = Math.min(92, Math.max(15, state.competitor.marketShare));
+  const spawnMult = Math.max(0.72, Math.min(1.42, 1 + (share - 50) * 0.0085));
+  const revenueMult = Math.max(0.92, Math.min(1.18, 1 + (share - 50) * 0.003));
+  return {
+    spawnMult: Math.round(spawnMult * 1000) / 1000,
+    revenueMult: Math.round(revenueMult * 1000) / 1000,
+  };
+}
+
+export function getLoyaltyModifiers(state: RuntimeGameState): {
+  tier: number;
+  discountMult: number;
+  trafficMult: number;
+  tipMult: number;
+  priceWarShield: number;
+} {
+  const idx = Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)));
+  const def = LOYALTY_TIERS[idx];
+  return {
+    tier: def.tier,
+    discountMult: 1 - def.discountPct / 100,
+    trafficMult: 1 + def.trafficBonus,
+    tipMult: 1 + def.tipBonus,
+    priceWarShield: def.priceWarShield,
+  };
+}
+
+export function getStaffEfficiencyMultiplier(state: RuntimeGameState): number {
+  const ops = state.staffOps;
+  const shiftDef = SHIFT_MODES[ops.shiftMode] ?? SHIFT_MODES.standard;
+  const totalTraining =
+    ops.training.attendant +
+    ops.training.cashier +
+    ops.training.ledSign +
+    ops.training.manager;
+  const trainingMult = 1 + totalTraining * 0.03;
+  const fatigue = Math.max(0, Math.min(100, ops.fatigue));
+  const fatigueMult = fatigue <= 25 ? 1.0 : Math.max(0.65, 1 - ((fatigue - 25) / 75) * 0.35);
+  const restMult = ops.restingSec > 0 ? 0.72 : 1.0;
+  const raw = shiftDef.speedMult * trainingMult * fatigueMult * restMult;
+  return Math.round(Math.max(0.5, Math.min(1.8, raw)) * 1000) / 1000;
+}
+
 export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const branchMult = getBranchMultiplier(state);
   const managerMult = 1 + state.staff.manager * 0.14;
@@ -73,7 +140,20 @@ export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const starMult = getStarRatingModifiers(state).profitMult;
   const contractMult = state.contractBuffSec > 0 ? 1.25 : 1.0;
   const overdriveMult = state.overdriveTimerSec > 0 ? 1.35 : 1.0;
-  return branchMult * managerMult * cashierMult * eventMult * starMult * contractMult * overdriveMult;
+  const marketShareMult = getMarketShareModifiers(state).revenueMult;
+  const staffEff = getStaffEfficiencyMultiplier(state);
+  const staffProfitMult = Math.max(0.75, 1 + (staffEff - 1) * 0.5);
+  return (
+    branchMult *
+    managerMult *
+    cashierMult *
+    eventMult *
+    starMult *
+    contractMult *
+    overdriveMult *
+    marketShareMult *
+    staffProfitMult
+  );
 }
 
 export function getPassiveIncomePerSec(state: RuntimeGameState): number {
@@ -84,7 +164,9 @@ export function getPassiveIncomePerSec(state: RuntimeGameState): number {
     state.facilities.evCharger * 64 +
     state.facilities.highwayCafe * 105;
 
-  const staffBase = state.staff.cashier * 6 + state.upgrades.solarRoof * 8;
+  const staffEff = getStaffEfficiencyMultiplier(state);
+  const cashierTrainingMult = 1 + state.staffOps.training.cashier * 0.12;
+  const staffBase = state.staff.cashier * 6 * cashierTrainingMult * staffEff + state.upgrades.solarRoof * 8;
   const raw = facilityBase + staffBase;
   if (raw <= 0) return 0;
 
@@ -106,10 +188,20 @@ export function getFuelRevenueForVehicle(
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const qualityMult = 1 + state.upgrades.fuelQuality * 0.2;
   const marketBonus = 1 + state.facilities.market * 0.06 + state.facilities.tireService * 0.04;
+  const campaignDiscount = state.competitor.activeCampaign?.discountMult ?? 1.0;
+  const loyaltyDiscount = getLoyaltyModifiers(state).discountMult;
   const globalMult = getGlobalProfitMultiplier(state);
 
   const amount =
-    liters * fuelDef.baseRevenuePerLiter * spec.revenueBonus * policy.revenueMult * qualityMult * marketBonus * globalMult;
+    liters *
+    fuelDef.baseRevenuePerLiter *
+    spec.revenueBonus *
+    policy.revenueMult *
+    qualityMult *
+    marketBonus *
+    campaignDiscount *
+    loyaltyDiscount *
+    globalMult;
   return Math.max(5, Math.round(amount));
 }
 
@@ -148,10 +240,19 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
   const branchMult = getBranchMultiplier(state);
   const comboMult = 1 + Math.min(combo, 5) * 0.25;
   const overdriveMult = state.overdriveTimerSec > 0 ? 1.35 : 1.0;
+  const loyaltyTipMult = getLoyaltyModifiers(state).tipMult;
   return Math.max(
     2,
     Math.round(
-      3.5 * spec.tipBonus * policy.tipMult * qualityMult * branchMult * comboMult * vipConvoyMult * overdriveMult
+      3.5 *
+        spec.tipBonus *
+        policy.tipMult *
+        qualityMult *
+        branchMult *
+        comboMult *
+        vipConvoyMult *
+        overdriveMult *
+        loyaltyTipMult
     )
   );
 }
@@ -320,7 +421,8 @@ export function getBaseFillRatePerSec(state: RuntimeGameState, hasAttendant: boo
   const turboMult = 1 + state.upgrades.turboNozzle * 0.18;
   const attendantMult = hasAttendant ? 1.55 : 1.0;
   const overdriveMult = state.overdriveTimerSec > 0 ? 2.0 : 1.0;
-  return 0.19 * turboMult * attendantMult * overdriveMult;
+  const staffEff = getStaffEfficiencyMultiplier(state);
+  return 0.19 * turboMult * attendantMult * overdriveMult * staffEff;
 }
 
 export function getTapFillBoost(state: RuntimeGameState): number {
@@ -334,8 +436,25 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
     state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
   const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
   const starMult = getStarRatingModifiers(state).spawnRateMult;
+  const shareMult = getMarketShareModifiers(state).spawnMult;
+  const adTier = AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
+  const adTrafficMult = adTier.costPerSec <= 0 || state.cash >= adTier.costPerSec ? adTier.trafficMult : 1.0;
+  const campaignTrafficMult = state.competitor.activeCampaign?.trafficMult ?? 1.0;
+  const loyaltyTrafficMult = getLoyaltyModifiers(state).trafficMult;
   const baseSec = 4.2;
-  return Math.max(0.95, baseSec / (policy.spawnRateMult * ledMult * eventMult * pumpsFactor * starMult));
+  return Math.max(
+    0.85,
+    baseSec /
+      (policy.spawnRateMult *
+        ledMult *
+        eventMult *
+        pumpsFactor *
+        starMult *
+        shareMult *
+        adTrafficMult *
+        campaignTrafficMult *
+        loyaltyTrafficMult)
+  );
 }
 
 const COMPATIBLE_FUELS: Record<Exclude<VehicleKind, 'ev'>, FuelType[]> = {
@@ -345,6 +464,11 @@ const COMPATIBLE_FUELS: Record<Exclude<VehicleKind, 'ev'>, FuelType[]> = {
   vip: ['benzin'],
   bus: ['dizel'],
   truck: ['dizel'],
+  taxi: ['lpg', 'benzin'],
+  courier: ['dizel', 'lpg'],
+  influencer: ['benzin'],
+  ambulance: ['dizel'],
+  police: ['benzin', 'dizel'],
 };
 
 export function pickFuelVehicleAndType(
@@ -358,20 +482,31 @@ export function pickFuelVehicleAndType(
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const ledBonus = state.staff.ledSign * 0.025;
   const starVipMult = getStarRatingModifiers(state).vipMult;
-  const vipChance = Math.min(0.4, (0.065 + ledBonus) * policy.vipChanceMult * starVipMult);
+  const vipChance = Math.min(0.35, (0.06 + ledBonus) * policy.vipChanceMult * starVipMult);
   const heavyUnlocked = state.upgrades.pumps >= 2;
-  const truckChance = heavyUnlocked ? 0.1 : 0.035;
-  const busChance = heavyUnlocked ? 0.1 : 0.035;
-  const minibusChance = 0.14;
-  const suvChance = 0.24;
+  const ambulanceChance = heavyUnlocked ? 0.03 : 0.02;
+  const policeChance = 0.03;
+  const influencerChance = Math.min(0.06, 0.022 * starVipMult);
+  const taxiChance = 0.065;
+  const courierChance = 0.055;
+  const truckChance = heavyUnlocked ? 0.085 : 0.03;
+  const busChance = heavyUnlocked ? 0.085 : 0.03;
+  const minibusChance = 0.11;
+  const suvChance = 0.19;
 
   const r = rng();
+  let acc = 0;
   let kind: Exclude<VehicleKind, 'ev'> = 'sedan';
-  if (r < vipChance) kind = 'vip';
-  else if (r < vipChance + truckChance) kind = 'truck';
-  else if (r < vipChance + truckChance + busChance) kind = 'bus';
-  else if (r < vipChance + truckChance + busChance + minibusChance) kind = 'minibus';
-  else if (r < vipChance + truckChance + busChance + minibusChance + suvChance) kind = 'suv';
+  if (r < (acc += vipChance)) kind = 'vip';
+  else if (r < (acc += ambulanceChance)) kind = 'ambulance';
+  else if (r < (acc += policeChance)) kind = 'police';
+  else if (r < (acc += influencerChance)) kind = 'influencer';
+  else if (r < (acc += taxiChance)) kind = 'taxi';
+  else if (r < (acc += courierChance)) kind = 'courier';
+  else if (r < (acc += truckChance)) kind = 'truck';
+  else if (r < (acc += busChance)) kind = 'bus';
+  else if (r < (acc += minibusChance)) kind = 'minibus';
+  else if (r < (acc += suvChance)) kind = 'suv';
 
   const compatible = COMPATIBLE_FUELS[kind];
   const stocked = compatible.filter((ft) => state.fuels[ft] >= 15);
@@ -907,6 +1042,301 @@ export function recordContractProgress(
   return { completed: false, reward: 0, title: '' };
 }
 
+export interface SpecialCustomerRewardResult {
+  isSpecial: boolean;
+  bonusCash: number;
+  starDelta: number;
+  marketShareDelta: number;
+  loyaltyMembersAdded: number;
+  toast: string;
+}
+
+export function handleSpecialCustomerServed(
+  state: RuntimeGameState,
+  kind: VehicleKind,
+  fastServed: boolean
+): SpecialCustomerRewardResult {
+  if (!isSpecialCustomer(kind)) {
+    return {
+      isSpecial: false,
+      bonusCash: 0,
+      starDelta: 0,
+      marketShareDelta: 0,
+      loyaltyMembersAdded: 0,
+      toast: '',
+    };
+  }
+
+  const branchMult = getBranchMultiplier(state);
+  let bonusCash = 0;
+  let starDelta = 0;
+  let marketShareDelta = 0;
+  let loyaltyMembersAdded = 0;
+  let toast = '';
+
+  switch (kind) {
+    case 'taxi': {
+      bonusCash = Math.round((fastServed ? 65 : 42) * branchMult);
+      addCash(state, bonusCash);
+      state.stats.specialServed += 1;
+      marketShareDelta = 0.25;
+      adjustMarketShare(state, marketShareDelta);
+      if (state.loyalty.tier > 0) {
+        loyaltyMembersAdded = 1;
+        state.loyalty.members = Math.min(999_999, state.loyalty.members + loyaltyMembersAdded);
+      }
+      toast = `Ticari taksi sürekli müşteri bonusu: +${formatTL(bonusCash)}.`;
+      break;
+    }
+    case 'courier': {
+      bonusCash = Math.round((fastServed ? 95 : 50) * branchMult);
+      addCash(state, bonusCash);
+      state.stats.specialServed += 1;
+      marketShareDelta = fastServed ? 0.4 : 0.15;
+      adjustMarketShare(state, marketShareDelta);
+      toast = fastServed
+        ? `Hızlı kurye teslimat bonusu: +${formatTL(bonusCash)}.`
+        : `Kurye aracı yakıt ikmali tamamlandı: +${formatTL(bonusCash)}.`;
+      break;
+    }
+    case 'influencer': {
+      starDelta = 0.22;
+      marketShareDelta = 1.8;
+      bonusCash = Math.round((fastServed ? 190 : 135) * branchMult);
+      adjustStarRating(state, starDelta);
+      adjustMarketShare(state, marketShareDelta);
+      addCash(state, bonusCash);
+      state.stats.specialServed += 1;
+      state.stats.influencersServed += 1;
+      if (state.loyalty.tier > 0) {
+        loyaltyMembersAdded = 3;
+        state.loyalty.members = Math.min(999_999, state.loyalty.members + loyaltyMembersAdded);
+      }
+      toast = `Fenomen istasyonunu paylaştı! +0,22 yıldız, +%1,8 pazar payı ve +${formatTL(bonusCash)}.`;
+      break;
+    }
+    case 'ambulance': {
+      state.stats.specialServed += 1;
+      state.stats.emergencyServed += 1;
+      if (fastServed) {
+        starDelta = 0.2;
+        marketShareDelta = 1.5;
+        bonusCash = Math.round(160 * branchMult);
+        adjustStarRating(state, starDelta);
+        adjustMarketShare(state, marketShareDelta);
+        addCash(state, bonusCash);
+        toast = `Acil ambulansa öncelikli ikmal! +0,20 yıldız, +%1,5 pazar payı ve +${formatTL(bonusCash)}.`;
+      } else {
+        starDelta = 0.06;
+        marketShareDelta = 0.4;
+        bonusCash = Math.round(60 * branchMult);
+        adjustStarRating(state, starDelta);
+        adjustMarketShare(state, marketShareDelta);
+        addCash(state, bonusCash);
+        toast = `Ambulans ikmali tamamlandı (+${formatTL(bonusCash)}).`;
+      }
+      break;
+    }
+    case 'police': {
+      state.stats.specialServed += 1;
+      state.stats.emergencyServed += 1;
+      if (fastServed) {
+        starDelta = 0.15;
+        marketShareDelta = 1.2;
+        bonusCash = Math.round(135 * branchMult);
+        adjustStarRating(state, starDelta);
+        adjustMarketShare(state, marketShareDelta);
+        addCash(state, bonusCash);
+        toast = `Polis devriyesine hızlı hizmet! +0,15 yıldız, +%1,2 pazar payı ve +${formatTL(bonusCash)}.`;
+      } else {
+        starDelta = 0.05;
+        marketShareDelta = 0.35;
+        bonusCash = Math.round(50 * branchMult);
+        adjustStarRating(state, starDelta);
+        adjustMarketShare(state, marketShareDelta);
+        addCash(state, bonusCash);
+        toast = `Polis devriyesi ikmali tamamlandı (+${formatTL(bonusCash)}).`;
+      }
+      break;
+    }
+  }
+
+  return {
+    isSpecial: true,
+    bonusCash,
+    starDelta,
+    marketShareDelta,
+    loyaltyMembersAdded,
+    toast,
+  };
+}
+
+export function setAdBudgetLevel(state: RuntimeGameState, level: number): { ok: boolean; level: number } {
+  if (!Number.isFinite(level)) {
+    return { ok: false, level: state.competitor.adBudgetLevel };
+  }
+  const clamped = Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, Math.floor(level)));
+  state.competitor.adBudgetLevel = clamped;
+  return { ok: true, level: clamped };
+}
+
+export function launchCampaign(
+  state: RuntimeGameState,
+  id: CampaignId
+): { ok: boolean; cost: number; campaign: ActiveCampaignState | null; reason?: string } {
+  const def = CAMPAIGN_DEFS[id];
+  if (!def) {
+    return { ok: false, cost: 0, campaign: null, reason: 'Geçersiz kampanya.' };
+  }
+  if (state.competitor.activeCampaign !== null) {
+    return { ok: false, cost: def.cost, campaign: null, reason: 'Zaten aktif bir kampanya sürüyor.' };
+  }
+  if (state.cash < def.cost) {
+    return { ok: false, cost: def.cost, campaign: null, reason: 'Kampanya başlatmak için yeterli bakiye yok.' };
+  }
+
+  state.cash -= def.cost;
+  const campaign: ActiveCampaignState = {
+    id: def.id,
+    title: def.title,
+    remainingSec: def.durationSec,
+    durationSec: def.durationSec,
+    discountMult: def.discountMult,
+    trafficMult: def.trafficMult,
+    shareGainPerMin: def.shareGainPerMin,
+  };
+  state.competitor.activeCampaign = campaign;
+
+  if (id === 'price_war_counter' && state.competitor.priceWarActive) {
+    state.competitor.priceWarRemainingSec = Math.max(5, Math.round(state.competitor.priceWarRemainingSec * 0.5));
+  }
+
+  return { ok: true, cost: def.cost, campaign };
+}
+
+export function upgradeLoyaltyTier(
+  state: RuntimeGameState
+): { ok: boolean; tier: number; cost: number; label: string } {
+  const current = Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)));
+  const next = current + 1;
+  if (next >= LOYALTY_TIERS.length) {
+    return { ok: false, tier: current, cost: 0, label: LOYALTY_TIERS[current].label };
+  }
+  const nextDef = LOYALTY_TIERS[next];
+  if (state.cash < nextDef.upgradeCost) {
+    return { ok: false, tier: current, cost: nextDef.upgradeCost, label: nextDef.label };
+  }
+  state.cash -= nextDef.upgradeCost;
+  state.loyalty.tier = next;
+  if (state.loyalty.members < 5) {
+    state.loyalty.members = 5;
+  }
+  return { ok: true, tier: next, cost: nextDef.upgradeCost, label: nextDef.label };
+}
+
+export function recordLoyaltyVisit(
+  state: RuntimeGameState,
+  liters: number,
+  rng = Math.random
+): { memberAdded: boolean; pointsAdded: number } {
+  if (state.loyalty.tier <= 0) {
+    return { memberAdded: false, pointsAdded: 0 };
+  }
+  const safeLiters = Number.isFinite(liters) && liters > 0 ? liters : 0;
+  const pointsAdded = Math.max(1, Math.round(safeLiters * (0.5 + state.loyalty.tier * 0.25)));
+  state.loyalty.pointsIssued = Math.min(999_999_999, state.loyalty.pointsIssued + pointsAdded);
+
+  const enrollChance = state.loyalty.members < 10 ? 0.65 : Math.min(0.75, 0.22 + state.loyalty.tier * 0.12);
+  let memberAdded = false;
+  if (rng() < enrollChance && state.loyalty.members < 999_999) {
+    state.loyalty.members += 1;
+    memberAdded = true;
+  }
+
+  return { memberAdded, pointsAdded };
+}
+
+export function setShiftMode(state: RuntimeGameState, mode: ShiftMode): { ok: boolean; mode: ShiftMode } {
+  if (mode !== 'standard' && mode !== 'extended' && mode !== 'double') {
+    return { ok: false, mode: state.staffOps.shiftMode };
+  }
+  state.staffOps.shiftMode = mode;
+  return { ok: true, mode };
+}
+
+export function getInstantRotationCost(state: RuntimeGameState): number {
+  const crewSize = state.staff.attendant + state.staff.cashier + state.staff.manager;
+  return Math.round((140 + crewSize * 35) * getBranchMultiplier(state));
+}
+
+export function triggerStaffBreak(
+  state: RuntimeGameState,
+  instantPaid = false
+): { ok: boolean; cost: number; mode: 'free_break' | 'instant_rotation'; toast: string } {
+  if (instantPaid) {
+    const cost = getInstantRotationCost(state);
+    if (state.cash < cost) {
+      return {
+        ok: false,
+        cost,
+        mode: 'instant_rotation',
+        toast: 'Anında vardiya değişimi için yeterli bakiye yok.',
+      };
+    }
+    state.cash -= cost;
+    state.staffOps.fatigue = 0;
+    state.staffOps.restingSec = 0;
+    return {
+      ok: true,
+      cost,
+      mode: 'instant_rotation',
+      toast: `Yedek ekip göreve başladı! Yorgunluk sıfırlandı (-${formatTL(cost)}).`,
+    };
+  }
+
+  if (state.staffOps.restingSec > 0) {
+    return {
+      ok: false,
+      cost: 0,
+      mode: 'free_break',
+      toast: 'Ekip zaten dinlenme molasında.',
+    };
+  }
+
+  state.staffOps.restingSec = 12;
+  return {
+    ok: true,
+    cost: 0,
+    mode: 'free_break',
+    toast: 'Ekip 12 saniyelik dinlenme molasına çıktı.',
+  };
+}
+
+export function getStaffTrainingCost(id: StaffId, level: number): number {
+  const base = STAFF_TRAINING_BASE_COST[id] ?? 450;
+  return Math.round(base * Math.pow(1.9, Math.max(0, Math.floor(level))));
+}
+
+export function trainStaffRole(
+  state: RuntimeGameState,
+  id: StaffId
+): { ok: boolean; cost: number; level: number } {
+  if (!(id in state.staffOps.training)) {
+    return { ok: false, cost: 0, level: 0 };
+  }
+  const current = state.staffOps.training[id];
+  if (current >= STAFF_TRAINING_MAX_LEVEL) {
+    return { ok: false, cost: 0, level: current };
+  }
+  const cost = getStaffTrainingCost(id, current);
+  if (state.cash < cost) {
+    return { ok: false, cost, level: current };
+  }
+  state.cash -= cost;
+  state.staffOps.training[id] = current + 1;
+  return { ok: true, cost, level: state.staffOps.training[id] };
+}
+
 export interface TickEvents {
   marketChanged: FuelType[];
   weatherChanged: boolean;
@@ -918,7 +1348,14 @@ export interface TickEvents {
   decisionSpawned: boolean;
   decisionExpired: boolean;
   contractExpired: boolean;
+  priceWarStarted: boolean;
+  priceWarEnded: boolean;
+  campaignEnded: boolean;
+  rivalPolicyChanged: boolean;
+  staffBreakEnded: boolean;
 }
+
+export type EconomyTickResult = TickEvents;
 
 export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.random): TickEvents {
   const out: TickEvents = {
@@ -932,6 +1369,11 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     decisionSpawned: false,
     decisionExpired: false,
     contractExpired: false,
+    priceWarStarted: false,
+    priceWarEnded: false,
+    campaignEnded: false,
+    rivalPolicyChanged: false,
+    staffBreakEnded: false,
   };
 
   const simDt = Math.min(0.25, Math.max(0, dtSec)) * state.settings.gameSpeed;
@@ -1075,6 +1517,112 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     }
   }
 
+  // Competitor station: ad budget, campaigns, rival policy, price war, and market share drift
+  const adTier = AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
+  let adBoostActive = false;
+  if (adTier.costPerSec > 0) {
+    const adCost = adTier.costPerSec * simDt;
+    if (state.cash >= adCost) {
+      state.cash = Math.max(0, state.cash - adCost);
+      adBoostActive = true;
+    }
+  }
+
+  let campaignShareGainPerMin = 0;
+  let hasPriceWarCounter = false;
+  if (state.competitor.activeCampaign) {
+    campaignShareGainPerMin = state.competitor.activeCampaign.shareGainPerMin;
+    hasPriceWarCounter = state.competitor.activeCampaign.id === 'price_war_counter';
+    state.competitor.activeCampaign.remainingSec -= simDt;
+    if (state.competitor.activeCampaign.remainingSec <= 0) {
+      state.competitor.activeCampaign = null;
+      out.campaignEnded = true;
+    }
+  }
+
+  if (state.competitor.priceWarActive) {
+    state.competitor.priceWarRemainingSec -= simDt;
+    if (state.competitor.priceWarRemainingSec <= 0) {
+      state.competitor.priceWarActive = false;
+      state.competitor.priceWarRemainingSec = 0;
+      out.priceWarEnded = true;
+    }
+  }
+
+  state.competitor.rivalTimerSec -= simDt;
+  if (state.competitor.rivalTimerSec <= 0) {
+    const policies: PricingPolicy[] = ['economic', 'balanced', 'premium'];
+    const nextPolicy = policies[Math.min(policies.length - 1, Math.floor(rng() * policies.length))];
+    if (nextPolicy !== state.competitor.rivalPolicy) {
+      state.competitor.rivalPolicy = nextPolicy;
+      out.rivalPolicyChanged = true;
+    }
+
+    const canStartWar = !state.competitor.priceWarActive && state.stats.carsServed >= 3;
+    const warChance = state.competitor.marketShare >= 54 ? 0.42 : 0.18;
+    if (canStartWar && rng() < warChance) {
+      state.competitor.priceWarActive = true;
+      state.competitor.priceWarRemainingSec = 45;
+      state.competitor.rivalPolicy = 'economic';
+      out.priceWarStarted = true;
+    }
+
+    state.competitor.rivalTimerSec = 45 + rng() * 35;
+  }
+
+  const policyRank = (p: PricingPolicy): number => (p === 'economic' ? 0 : p === 'balanced' ? 1 : 2);
+  const priceAdvantagePerMin = (policyRank(state.competitor.rivalPolicy) - policyRank(state.pricingPolicy)) * 2.2;
+  const starDriftPerMin = (state.starRating - 3.2) * 1.4;
+  const adSharePerMin = adBoostActive ? adTier.shareGainPerMin : 0;
+  const loyaltyMods = getLoyaltyModifiers(state);
+  const loyaltySharePerMin = loyaltyMods.tier * 0.55;
+
+  let priceWarDragPerMin = 0;
+  if (state.competitor.priceWarActive) {
+    const baseDrag = 5.2 * (1 - loyaltyMods.priceWarShield);
+    const policyFactor = state.pricingPolicy === 'economic' ? 0.45 : state.pricingPolicy === 'balanced' ? 0.85 : 1.15;
+    const counterFactor = hasPriceWarCounter ? 0.2 : 1.0;
+    priceWarDragPerMin = baseDrag * policyFactor * counterFactor;
+  }
+
+  const netSharePerMin =
+    priceAdvantagePerMin +
+    starDriftPerMin +
+    adSharePerMin +
+    campaignShareGainPerMin +
+    loyaltySharePerMin -
+    priceWarDragPerMin;
+  adjustMarketShare(state, (netSharePerMin * simDt) / 60);
+
+  // Staff break recovery & shift fatigue
+  if (state.staffOps.restingSec > 0) {
+    state.staffOps.restingSec = Math.max(0, state.staffOps.restingSec - simDt);
+    state.staffOps.fatigue = Math.max(0, state.staffOps.fatigue - 9.0 * simDt);
+    if (state.staffOps.restingSec <= 0) {
+      out.staffBreakEnded = true;
+    }
+  } else {
+    const activeStaffCount = state.staff.attendant + state.staff.cashier + state.staff.manager;
+    if (activeStaffCount > 0) {
+      const shiftDef = SHIFT_MODES[state.staffOps.shiftMode] ?? SHIFT_MODES.standard;
+      const avgTraining =
+        (state.staffOps.training.attendant +
+          state.staffOps.training.cashier +
+          state.staffOps.training.ledSign +
+          state.staffOps.training.manager) /
+        4;
+      const trainingDamp = Math.max(0.55, 1 - avgTraining * 0.14);
+      state.staffOps.fatigue = Math.min(
+        100,
+        state.staffOps.fatigue + shiftDef.fatiguePerSec * trainingDamp * simDt
+      );
+      if (shiftDef.wagePerSec > 0 && state.cash > 0) {
+        const wage = shiftDef.wagePerSec * simDt;
+        state.cash = Math.max(0, state.cash - Math.min(state.cash, wage));
+      }
+    }
+  }
+
   // Auto-tanker check across all 3 fuel tanks
   if (state.upgrades.autoTanker > 0 && !state.tankerActive) {
     const maxCap = Math.max(1, getMaxFuelCapacity(state));
@@ -1112,4 +1660,86 @@ export function computeOfflineEarnings(state: RuntimeGameState, awaySec: number)
   const baseStationRate = Math.max(2, state.upgrades.pumps * 4 * getBranchMultiplier(state));
   const managerEff = 0.35 + state.staff.manager * 0.12;
   return Math.round((passive + baseStationRate) * capped * Math.min(0.95, managerEff));
+}
+
+function escapeCsvCell(value: string | number): string {
+  const text = String(value);
+  if (text.includes(',') || text.includes('"') || text.includes('\n')) {
+    return `"${text.replaceAll('"', '""')}"`;
+  }
+  return text;
+}
+
+export function buildStatsExportJson(state: RuntimeGameState): string {
+  const loyaltyDef =
+    LOYALTY_TIERS[Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)))];
+  const shiftDef = SHIFT_MODES[state.staffOps.shiftMode] ?? SHIFT_MODES.standard;
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    stationName: state.stationName,
+    cash: Math.round(state.cash),
+    totalEarned: Math.round(state.stats.totalEarned),
+    starRating: state.starRating,
+    marketShare: state.competitor.marketShare,
+    rivalName: state.competitor.name,
+    loyaltyTier: loyaltyDef.label,
+    loyaltyMembers: state.loyalty.members,
+    loyaltyPointsIssued: state.loyalty.pointsIssued,
+    shiftMode: shiftDef.label,
+    staffFatigue: Math.round(state.staffOps.fatigue),
+    staffEfficiency: getStaffEfficiencyMultiplier(state),
+    carsServed: state.stats.carsServed,
+    vipServed: state.stats.vipServed,
+    specialServed: state.stats.specialServed,
+    influencersServed: state.stats.influencersServed,
+    emergencyServed: state.stats.emergencyServed,
+    litersSold: Math.round(state.stats.litersSold),
+    evCharged: state.stats.evCharged,
+    carsWashed: state.stats.carsWashed,
+    tiresServiced: state.stats.tiresServiced,
+    contractsCompleted: state.stats.contractsCompleted,
+    decisionsMade: state.stats.decisionsMade,
+    playTimeSec: Math.round(state.stats.playTimeSec),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function buildStatsExportCsv(state: RuntimeGameState): string {
+  const loyaltyDef =
+    LOYALTY_TIERS[Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)))];
+  const rows: Array<[string, string | number]> = [
+    ['Metrik', 'Değer'],
+    ['İstasyon Adı', state.stationName],
+    ['Nakit (₺)', Math.round(state.cash)],
+    ['Toplam Ciro (₺)', Math.round(state.stats.totalEarned)],
+    ['Yıldız Puanı', state.starRating.toFixed(2)],
+    ['Pazar Payı (%)', state.competitor.marketShare.toFixed(1)],
+    ['Sadakat Seviyesi', loyaltyDef.label],
+    ['Sadakat Üyesi', state.loyalty.members],
+    ['Toplam Hizmet Verilen Araç', state.stats.carsServed],
+    ['VIP Araç', state.stats.vipServed],
+    ['Özel Müşteri', state.stats.specialServed],
+    ['Fenomen Ziyareti', state.stats.influencersServed],
+    ['Acil Durum Aracı', state.stats.emergencyServed],
+    ['Satılan Yakıt (L)', Math.round(state.stats.litersSold)],
+    ['EV Şarj', state.stats.evCharged],
+    ['Oto Yıkama', state.stats.carsWashed],
+    ['Lastik & Bakım', state.stats.tiresServiced],
+    ['Tamamlanan Filo Kontratı', state.stats.contractsCompleted],
+    ['Oynama Süresi (sn)', Math.round(state.stats.playTimeSec)],
+  ];
+  return rows.map(([k, v]) => `${escapeCsvCell(k)},${escapeCsvCell(v)}`).join('\n');
+}
+
+export function buildStatsSummaryText(state: RuntimeGameState): string {
+  const loyaltyDef =
+    LOYALTY_TIERS[Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(state.loyalty.tier)))];
+  return [
+    `Petrol Ofisi Tycoon — ${state.stationName}`,
+    `Nakit: ${formatTL(state.cash)} | Toplam Ciro: ${formatTL(state.stats.totalEarned)}`,
+    `Hizmet Verilen Araç: ${state.stats.carsServed} (Özel: ${state.stats.specialServed}, Acil: ${state.stats.emergencyServed})`,
+    `Pazar Payı: %${state.competitor.marketShare.toFixed(1)} | Yıldız Puanı: ${state.starRating.toFixed(2)}/5,00`,
+    `Sadakat Programı: ${loyaltyDef.label} (${state.loyalty.members} üye)`,
+    `Satılan Yakıt: ${formatLiters(state.stats.litersSold)} | Oynama Süresi: ${formatDuration(state.stats.playTimeSec)}`,
+  ].join('\n');
 }

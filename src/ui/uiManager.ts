@@ -2,36 +2,51 @@ import { iconSvg } from '../assets/svgIcons';
 import { soundEngine } from '../core/audio';
 import {
   ACHIEVEMENTS,
-  BRANCHES,
+  AD_BUDGET_TIERS,
+  CAMPAIGN_LIST,
   DYNAMIC_EVENTS,
   FACILITY_UPGRADES,
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
+  LOYALTY_TIERS,
   PRICING_POLICIES,
+  SHIFT_MODES,
+  STAFF_TRAINING_MAX_LEVEL,
   STAFF_UPGRADES,
   STATION_UPGRADES,
 } from '../core/config';
 import {
   acceptContract,
+  buildStatsExportCsv,
+  buildStatsExportJson,
+  buildStatsSummaryText,
   buyFacilityUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
-  canExpandToNextBranch,
   claimAchievement,
   claimActiveMission,
-  expandToNextBranch,
   getActiveMission,
   getAvailableContracts,
+  getBranchMultiplier,
   getFuelRetailPrice,
+  getInstantRotationCost,
   getMaxFuelCapacity,
   getPassiveIncomePerSec,
+  getStaffEfficiencyMultiplier,
+  getStaffTrainingCost,
   getTankerRefillQuote,
   getUnclaimedAchievementCount,
   getUpgradeCost,
   getUrgentTankTarget,
+  launchCampaign,
   resolveDecision,
+  setAdBudgetLevel,
   setPricingPolicy,
+  setShiftMode,
+  trainStaffRole,
+  triggerStaffBreak,
+  upgradeLoyaltyTier,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
 import {
@@ -45,16 +60,21 @@ import {
 } from '../core/format';
 import { exportSaveCode, extractSaveData, importSaveCode } from '../core/saveSystem';
 import type {
+  CampaignId,
   FacilityId,
+  FontSizeMode,
+  FpsMode,
   FuelType,
   GameSpeed,
   PricingPolicy,
   QualityPreset,
   RuntimeGameState,
-  SaveDataV2,
+  SaveData,
+  ShiftMode,
   StaffId,
   StationUpgradeId,
   TabId,
+  ThemeMode,
   TimeLockMode,
   WeatherMode,
 } from '../core/types';
@@ -63,10 +83,18 @@ import { renderFuelMarketChartSvg, renderIncomeChartSvg } from './incomeChart';
 export interface UiCallbacks {
   onManualSave: () => void;
   onHardReset: () => void;
-  onImportSave: (data: SaveDataV2, migratedFromV1: boolean) => void;
+  onImportSave: (data: SaveData, migratedFromV1: boolean) => void;
   onDispatchTanker: (target: FuelType | 'all', auto: boolean) => void;
   onStartGame: (stationName: string) => void;
 }
+
+const COLOR_SCHEME_STORAGE_KEY = 'pot_color_scheme';
+
+const FTUE_HINTS: readonly string[] = [
+  'İpucu 1/3: Dolum yapan bir araca dokunarak turbo hız ve bahşiş kazan.',
+  'İpucu 2/3: Üst bardaki yakıt depolarına dokunarak ucuz borsada tanker çağır.',
+  'İpucu 3/3: Alt panelden pompa, sadakat kartı veya personelini geliştir.',
+];
 
 const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: 'station', label: 'İstasyon', icon: 'station' },
@@ -93,16 +121,23 @@ export class UIManager {
   private importErrorEl: HTMLElement;
   private importApplyEl: HTMLButtonElement;
 
+  private darkMediaQuery: MediaQueryList | null =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+
   private pendingConfirmAction: (() => void) | null = null;
   private focusPulseTimer: number | null = null;
   private focusedEl: HTMLElement | null = null;
   private lastTabSignature = '';
   private lastStartVisible = true;
   private lastSoundIconState: boolean | null = null;
+  private lastThemeIconState: 'light' | 'dark' | null = null;
   private lastWeatherIconName = '';
   private lastEventIconName = '';
   private lastDecisionIconName = '';
   private lastComboIconName = '';
+  private lastFtueStepRendered = -1;
 
   constructor(
     private state: RuntimeGameState,
@@ -125,11 +160,114 @@ export class UIManager {
     this.importErrorEl = document.getElementById('import-dialog-error')!;
     this.importApplyEl = document.getElementById('import-dialog-apply') as HTMLButtonElement;
 
+    if (!this.state.hasExistingSave) {
+      try {
+        const storedScheme = window.localStorage.getItem(COLOR_SCHEME_STORAGE_KEY);
+        if (storedScheme === 'light' || storedScheme === 'dark') {
+          this.state.settings.themeMode = storedScheme;
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+
     this.mountPersistentChrome();
     this.setupDialogHandlers();
     this.setupDelegatedListeners();
+    this.setupSystemThemeListeners();
     this.subscribeEvents();
+    this.applyDisplayPreferences();
     this.renderAll(true);
+  }
+
+  private resolveEffectiveTheme(): 'light' | 'dark' {
+    const mode = this.state.settings.themeMode;
+    if (mode === 'dark') return 'dark';
+    if (mode === 'light') return 'light';
+    return this.darkMediaQuery?.matches ? 'dark' : 'light';
+  }
+
+  public applyDisplayPreferences(): void {
+    const s = this.state.settings;
+    const mode: ThemeMode = s.themeMode === 'dark' || s.themeMode === 'system' ? s.themeMode : 'light';
+    const effective = this.resolveEffectiveTheme();
+
+    const schemeMeta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (schemeMeta) {
+      schemeMeta.content = mode === 'system' ? 'light dark' : mode;
+    }
+
+    if (mode === 'light' || mode === 'dark') {
+      document.documentElement.dataset.theme = mode;
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+
+    const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.content = effective === 'dark' ? '#161c26' : '#ffffff';
+    }
+
+    try {
+      if (mode === 'light' || mode === 'dark') {
+        window.localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, mode);
+      } else {
+        window.localStorage.removeItem(COLOR_SCHEME_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const isLargeFont = s.fontSize === 'large';
+    document.body.classList.toggle('font-large', isLargeFont);
+    document.documentElement.classList.toggle('font-large', isLargeFont);
+    document.body.classList.toggle('cb-safe', Boolean(s.colorBlindSafe));
+    document.body.classList.toggle('reduce-motion', Boolean(s.reduceMotion));
+    document.body.classList.toggle('lock-portrait', s.orientationMode === 'portrait');
+
+    this.syncThemeToggleButton(effective);
+  }
+
+  private syncThemeToggleButton(effective: 'light' | 'dark'): void {
+    if (this.lastThemeIconState === effective) return;
+    this.lastThemeIconState = effective;
+    const themeBtn = this.topHudEl.querySelector<HTMLButtonElement>('[data-bind="theme-btn"]');
+    if (themeBtn) {
+      const nextLabel = effective === 'dark' ? 'Açık temaya geç' : 'Karanlık temaya geç';
+      themeBtn.innerHTML = iconSvg(effective === 'dark' ? 'sun' : 'moon', 18);
+      themeBtn.title = nextLabel;
+      themeBtn.setAttribute('aria-label', 'Karanlık / Açık tema değiştir');
+    }
+  }
+
+  private setupSystemThemeListeners(): void {
+    if (this.darkMediaQuery) {
+      const onSchemeChange = () => {
+        if (this.state.settings.themeMode === 'system') {
+          this.applyDisplayPreferences();
+          if (this.state.activeTab === 'settings') {
+            this.renderActiveTab(true);
+          }
+        }
+      };
+      if (typeof this.darkMediaQuery.addEventListener === 'function') {
+        this.darkMediaQuery.addEventListener('change', onSchemeChange);
+      }
+    }
+
+    window.addEventListener('storage', (e) => {
+      if (e.key !== COLOR_SCHEME_STORAGE_KEY) return;
+      const val = e.newValue;
+      const next: ThemeMode = val === 'dark' || val === 'light' ? val : 'system';
+      if (next !== this.state.settings.themeMode) {
+        this.state.settings.themeMode = next;
+        this.applyDisplayPreferences();
+        this.bus.emit('theme:changed', next);
+        if (this.state.activeTab === 'settings') {
+          this.renderActiveTab(true);
+        }
+      }
+    });
   }
 
   /**
@@ -144,7 +282,10 @@ export class UIManager {
           <div class="hud-brand-meta">
             <div class="hud-station-name" data-bind="station-name"></div>
             <div class="hud-brand-sub">
-              <div class="hud-branch-badge" data-bind="branch-badge"></div>
+              <div class="hud-share-pill" data-bind="share-pill" title="Bölge pazar payı">
+                <span class="hud-share-war-icon" data-bind="share-war-icon" hidden>${iconSvg('siren', 12)}</span>
+                <span data-bind="share-val">Pazar %52</span>
+              </div>
               <div class="hud-star-pill is-neutral" data-bind="star-pill" title="İstasyon yıldız puanı">
                 ${iconSvg('star', 13)}
                 <span data-bind="star-rating">3,5</span>
@@ -163,7 +304,7 @@ export class UIManager {
           </div>
         </div>
 
-        <div class="fuel-tri-group" role="group" aria-label="Yakıt depoları">
+        <div class="fuel-tri-group" role="group" aria-label="Yakıt depoları" data-action="focus-fuel-market">
           ${FUEL_TYPE_LIST.map(
             (ft) => `
               <div class="fuel-mini" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80" data-fuel="${ft}" data-bind="fuel-mini-${ft}">
@@ -186,6 +327,7 @@ export class UIManager {
       </div>
 
       <div class="hud-actions">
+        <button type="button" class="icon-btn" data-action="toggle-theme" data-bind="theme-btn" aria-label="Karanlık / Açık tema değiştir"></button>
         <button type="button" class="icon-btn" data-action="toggle-sound" data-bind="sound-btn" aria-label="Sesi aç veya kapat"></button>
         <button type="button" class="icon-btn" data-action="open-menu" aria-label="Ana menüyü aç">
           ${iconSvg('menu', 19)}
@@ -245,6 +387,15 @@ export class UIManager {
               </div>
               <span data-bind="contract-pill-count"></span>
             </div>
+          </div>
+        </div>
+
+        <div class="ftue-bar" data-bind="ftue-bar" role="status" aria-live="polite" hidden>
+          <span class="ftue-icon">${iconSvg('lightbulb', 16)}</span>
+          <span class="ftue-text" data-bind="ftue-text"></span>
+          <div class="ftue-actions">
+            <button type="button" class="ftue-btn ftue-btn-skip" data-action="ftue-skip">Atla</button>
+            <button type="button" class="ftue-btn ftue-btn-next" data-action="ftue-next">Anladım</button>
           </div>
         </div>
 
@@ -453,24 +604,141 @@ export class UIManager {
     });
 
     this.bus.on('game:branchExpanded', () => {
+      this.applyDisplayPreferences();
       this.renderAll(true);
     });
 
     this.bus.on('game:reset', () => {
+      this.applyDisplayPreferences();
       this.renderAll(true);
+    });
+
+    this.bus.on('settings:changed', () => {
+      this.applyDisplayPreferences();
+    });
+
+    this.bus.on('ftue:advance', ({ step, completed }) => {
+      this.state.settings.ftueStep = Math.max(0, Math.min(3, Math.floor(step)));
+      this.state.settings.ftueCompleted = Boolean(completed);
+      this.renderStageOverlay();
+    });
+
+    this.bus.on('upgrade:bought', () => {
+      if (this.state.started && !this.state.settings.ftueCompleted) {
+        const nextStep = Math.min(3, Math.max(this.state.settings.ftueStep + 1, 3));
+        this.state.settings.ftueStep = nextStep;
+        this.state.settings.ftueCompleted = true;
+        this.bus.emit('ftue:advance', { step: nextStep, completed: true });
+        this.bus.emit('settings:changed');
+      }
+    });
+
+    this.bus.on('competitor:priceWar', () => {
+      this.renderTopHud();
+      if (this.state.activeTab === 'station') {
+        this.renderActiveTab(true);
+      }
+    });
+
+    this.bus.on('staff:breakStarted', () => {
+      if (this.state.activeTab === 'staff') {
+        this.renderActiveTab(true);
+      }
     });
   }
 
+  private advanceFtue(skipAll = false): void {
+    if (this.state.settings.ftueCompleted) return;
+    const nextStep = skipAll ? 3 : Math.min(3, this.state.settings.ftueStep + 1);
+    const completed = skipAll || nextStep >= 3;
+    this.state.settings.ftueStep = nextStep;
+    this.state.settings.ftueCompleted = completed;
+    this.bus.emit('ftue:advance', { step: nextStep, completed });
+    this.bus.emit('settings:changed');
+  }
+
+  private triggerFileDownload(filename: string, content: string, mimeType: string): void {
+    try {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      this.showToast('Dosya indirilemedi.', 'warn');
+    }
+  }
+
+  private copyTextToClipboard(text: string, successToast: string): void {
+    void (async () => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          this.showToast(successToast, 'success');
+          return;
+        }
+        throw new Error('Clipboard API unavailable');
+      } catch {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const copied = document.execCommand('copy');
+          ta.remove();
+          if (copied) {
+            this.showToast(successToast, 'success');
+            return;
+          }
+        } catch {
+          // ignore fallback copy failure
+        }
+        this.showToast('Pano erişilemedi — kopyalama başarısız oldu.', 'warn');
+      }
+    })();
+  }
+
   private setupDelegatedListeners(): void {
-    // Top HUD button actions
+    // Top HUD button & fuel bar actions
     this.topHudEl.addEventListener('click', (e) => {
-      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+      const targetEl = e.target as HTMLElement;
+      const fuelGroup = targetEl.closest<HTMLElement>('.fuel-tri-group');
+      if (fuelGroup && !targetEl.closest('button')) {
+        soundEngine.unlock();
+        if (this.state.started && !this.state.settings.ftueCompleted && this.state.settings.ftueStep === 1) {
+          this.advanceFtue(false);
+        }
+        this.bus.emit('scene:focusUpgrade', { tab: 'station', selector: '#fuel-market-section' });
+        return;
+      }
+
+      const btn = targetEl.closest<HTMLButtonElement>('button[data-action]');
       if (!btn || btn.disabled) return;
       soundEngine.unlock();
       const action = btn.dataset.action;
       if (action === 'call-tanker') {
         soundEngine.triggerHaptic(10);
+        if (this.state.started && !this.state.settings.ftueCompleted && this.state.settings.ftueStep === 1) {
+          this.advanceFtue(false);
+        }
         this.callbacks.onDispatchTanker(getUrgentTankTarget(this.state), false);
+      } else if (action === 'toggle-theme') {
+        const nextTheme: ThemeMode = this.resolveEffectiveTheme() === 'dark' ? 'light' : 'dark';
+        this.state.settings.themeMode = nextTheme;
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.applyDisplayPreferences();
+        this.bus.emit('theme:changed', nextTheme);
+        this.bus.emit('settings:changed');
+        if (this.state.activeTab === 'settings') this.renderActiveTab(true);
       } else if (action === 'toggle-sound') {
         this.state.settings.soundEnabled = !this.state.settings.soundEnabled;
         soundEngine.configure(
@@ -492,12 +760,13 @@ export class UIManager {
       }
     });
 
-    // Stage Overlay actions (claim mission)
+    // Stage Overlay actions (claim mission & FTUE controls)
     this.stageOverlayEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
       if (!btn) return;
       soundEngine.unlock();
-      if (btn.dataset.action === 'claim-mission') {
+      const action = btn.dataset.action;
+      if (action === 'claim-mission') {
         const res = claimActiveMission(this.state);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
@@ -505,6 +774,14 @@ export class UIManager {
           this.showToast(`Görev tamamlandı! +${formatTL(res.reward)}`, 'gold');
           this.bus.emit('state:changed');
         }
+      } else if (action === 'ftue-next') {
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.advanceFtue(false);
+      } else if (action === 'ftue-skip') {
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.advanceFtue(true);
       }
     });
 
@@ -629,27 +906,161 @@ export class UIManager {
           this.showToast(`Başarım ödülü: ${res.title} (+${formatTL(res.reward)})`, 'gold');
           this.bus.emit('state:changed');
         }
-      } else if (action === 'expand-branch') {
-        const check = canExpandToNextBranch(this.state);
-        if (!check.canExpand || !check.nextBranch) return;
-        const next = check.nextBranch;
-        soundEngine.triggerHaptic(10);
-        this.openConfirmDialog(
-          `${next.city} Şubesini Aç`,
-          `Yeni şubeye geçildiğinde kalıcı ${next.multiplier.toFixed(1)}x gelir çarpanı kazanırsın. Mevcut şube yükseltmeleri sıfırlanır; başarımlar, toplam istatistikler ve ayarlar korunur.`,
-          `${next.city} Şubesine Geç`,
-          false,
-          () => {
-            const exp = expandToNextBranch(this.state);
-            if (exp.ok) {
-              soundEngine.playEventStart();
-              soundEngine.triggerHaptic(10);
-              this.showToast(`${next.city} Şubesi açıldı! Kalıcı ${next.multiplier.toFixed(1)}x gelir!`, 'gold');
-              this.bus.emit('game:branchExpanded', exp.newBranchIndex);
-              this.callbacks.onManualSave();
-            }
+      } else if (action === 'set-ad-budget') {
+        const level = Number(btn.dataset.level ?? 0);
+        const res = setAdBudgetLevel(this.state, level);
+        if (res.ok) {
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          const tierDef = AD_BUDGET_TIERS[res.level];
+          this.showToast(`Reklam bütçesi: ${tierDef.label}`, 'info');
+          this.bus.emit('state:changed');
+        }
+      } else if (action === 'launch-campaign') {
+        const id = btn.dataset.id as CampaignId;
+        const res = launchCampaign(this.state, id);
+        if (res.ok && res.campaign) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.showToast(`Kampanya başladı: ${res.campaign.title}`, 'gold');
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Kampanya başlatılamadı.', 'warn');
+        }
+      } else if (action === 'upgrade-loyalty') {
+        const res = upgradeLoyaltyTier(this.state);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.showToast(`Sadakat Kulübü yükseltildi: ${res.label}!`, 'gold');
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          this.showToast('Sadakat programı yükseltmesi için yeterli bakiye yok.', 'warn');
+        }
+      } else if (action === 'set-shift-mode') {
+        const mode = btn.dataset.mode as ShiftMode;
+        if (mode !== this.state.staffOps.shiftMode) {
+          const res = setShiftMode(this.state, mode);
+          if (res.ok) {
+            soundEngine.playUiClick();
+            soundEngine.triggerHaptic(10);
+            this.showToast(`Vardiya modu: ${SHIFT_MODES[res.mode].label}`, 'info');
+            this.bus.emit('state:changed');
           }
-        );
+        }
+      } else if (action === 'staff-break-free') {
+        const res = triggerStaffBreak(this.state, false);
+        if (res.ok) {
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('staff:breakStarted', { instantPaid: false, durationSec: 12 });
+          this.showToast(res.toast, 'info');
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.toast, 'warn');
+        }
+      } else if (action === 'staff-break-paid') {
+        const res = triggerStaffBreak(this.state, true);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('staff:breakStarted', { instantPaid: true, durationSec: 0 });
+          this.showToast(res.toast, 'success');
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.toast, 'warn');
+        }
+      } else if (action === 'train-staff') {
+        const id = btn.dataset.id as StaffId;
+        if ((this.state.staff[id] ?? 0) < 1) {
+          soundEngine.playError();
+          this.showToast('Önce bu personeli işe almalısın.', 'warn');
+          return;
+        }
+        const res = trainStaffRole(this.state, id);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.showToast(`Eğitim tamamlandı (Lv ${res.level}/${STAFF_TRAINING_MAX_LEVEL})!`, 'gold');
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+        }
+      } else if (action === 'export-stats-json') {
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        const json = buildStatsExportJson(this.state);
+        this.triggerFileDownload('petrol-ofisi-istatistik.json', json, 'application/json;charset=utf-8');
+        this.showToast('İstatistikler JSON olarak indirildi.', 'success');
+      } else if (action === 'export-stats-csv') {
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        const csv = `\uFEFF${buildStatsExportCsv(this.state)}`;
+        this.triggerFileDownload('petrol-ofisi-istatistik.csv', csv, 'text/csv;charset=utf-8');
+        this.showToast('İstatistikler CSV olarak indirildi.', 'success');
+      } else if (action === 'copy-stats-summary') {
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        const summary = buildStatsSummaryText(this.state);
+        this.copyTextToClipboard(summary, 'İstatistik özeti panoya kopyalandı!');
+      } else if (action === 'set-theme') {
+        const val = btn.dataset.val;
+        const nextTheme: ThemeMode = val === 'dark' || val === 'system' ? val : 'light';
+        if (nextTheme !== this.state.settings.themeMode) {
+          this.state.settings.themeMode = nextTheme;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.applyDisplayPreferences();
+          this.bus.emit('theme:changed', nextTheme);
+          this.bus.emit('settings:changed');
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'set-font-size') {
+        const val: FontSizeMode = btn.dataset.val === 'large' ? 'large' : 'normal';
+        if (val !== this.state.settings.fontSize) {
+          this.state.settings.fontSize = val;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.applyDisplayPreferences();
+          this.bus.emit('settings:changed');
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'toggle-cb-safe') {
+        this.state.settings.colorBlindSafe = !this.state.settings.colorBlindSafe;
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.applyDisplayPreferences();
+        this.bus.emit('settings:changed');
+        this.renderActiveTab(true);
+      } else if (action === 'set-fps-mode') {
+        const raw = btn.dataset.val;
+        const nextFps: FpsMode = raw === '60' || raw === '120' ? raw : 'auto';
+        if (nextFps !== this.state.settings.fpsMode) {
+          this.state.settings.fpsMode = nextFps;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('settings:changed');
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'toggle-auto-quality') {
+        this.state.settings.autoQuality = !this.state.settings.autoQuality;
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.bus.emit('settings:changed');
+        this.renderActiveTab(true);
+      } else if (action === 'replay-ftue') {
+        this.state.settings.ftueCompleted = false;
+        this.state.settings.ftueStep = 0;
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.bus.emit('ftue:advance', { step: 0, completed: false });
+        this.bus.emit('settings:changed');
+        this.renderStageOverlay();
+        this.showToast('Hızlı başlangıç ipuçları tekrar açıldı.', 'info');
       } else if (action === 'set-quality') {
         this.state.settings.quality = btn.dataset.val as QualityPreset;
         soundEngine.playUiClick();
@@ -678,7 +1089,7 @@ export class UIManager {
         const mode = btn.dataset.val === 'portrait' ? 'portrait' : 'auto';
         if (mode !== this.state.settings.orientationMode) {
           this.state.settings.orientationMode = mode;
-          document.body.classList.toggle('lock-portrait', mode === 'portrait');
+          this.applyDisplayPreferences();
           soundEngine.playUiClick();
           soundEngine.triggerHaptic(10);
           this.bus.emit('settings:changed');
@@ -704,6 +1115,7 @@ export class UIManager {
         this.renderActiveTab(true);
       } else if (action === 'toggle-motion-setting') {
         this.state.settings.reduceMotion = !this.state.settings.reduceMotion;
+        this.applyDisplayPreferences();
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
@@ -753,7 +1165,7 @@ export class UIManager {
         soundEngine.triggerHaptic(10);
         this.openConfirmDialog(
           'Kaydı Sıfırla',
-          'Tüm şubeler, yükseltmeler, başarımlar ve istatistikler kalıcı olarak silinecek ve oyun baştan başlayacak. Emin misin?',
+          'İstasyonunuzdaki tüm yükseltmeler, personel, tesisler, başarımlar ve istatistikler kalıcı olarak silinecek ve oyun baştan başlayacak. Emin misin?',
           'Evet, Sıfırla',
           true,
           () => {
@@ -835,9 +1247,12 @@ export class UIManager {
     this.lastStartVisible = true;
     this.startOverlayEl.classList.remove('is-hidden');
 
-    const branch = BRANCHES[Math.min(this.state.branchIndex, BRANCHES.length - 1)];
     const hasProgress = this.state.hasExistingSave || this.state.stats.carsServed > 0 || this.state.stats.totalEarned > 0;
     const unlockedFacs = Object.values(this.state.facilities).filter((lvl) => lvl > 0).length;
+    const starFormatted = (Number.isFinite(this.state.starRating) ? this.state.starRating : 3.5)
+      .toFixed(1)
+      .replace('.', ',');
+    const marketShareRounded = Math.round(this.state.competitor.marketShare);
 
     this.startOverlayEl.innerHTML = `
       <div class="start-card">
@@ -853,9 +1268,19 @@ export class UIManager {
           hasProgress
             ? `
           <div class="start-resume-box">
-            <div class="start-resume-head">
-              <span class="badge badge-gold">${escapeHtml(branch.city)} Şubesi • ${branch.multiplier.toFixed(1)}x</span>
-              <span class="start-resume-cash">${formatTL(this.state.cash)}</span>
+            <div class="start-resume-summary">
+              <div class="start-summary-chip">
+                <span>Kasa</span>
+                <strong>${formatTL(this.state.cash)}</strong>
+              </div>
+              <div class="start-summary-chip is-gold">
+                <span>Yıldız</span>
+                <strong>${iconSvg('star', 13)} ${starFormatted}</strong>
+              </div>
+              <div class="start-summary-chip">
+                <span>Pazar Payı</span>
+                <strong>%${marketShareRounded}</strong>
+              </div>
             </div>
             <div class="start-resume-grid">
               <div><span>Araç</span><strong>${this.state.stats.carsServed}</strong></div>
@@ -878,7 +1303,7 @@ export class UIManager {
         `
             : `
           <p class="start-subtitle">
-            Tek bir pompa ile başla; market, köpüklü oto yıkama, EV hızlı şarj ve kafe kurarak Türkiye'den Avrupa'ya uzanan akaryakıt zincirini yönet.
+            Tek bir pompa ile başla; 3 yakıt borsası, ekibin, yan tesisler ve sadakat kulübü ile bölgenin en gözde akaryakıt istasyonunu kur.
           </p>
         `
         }
@@ -904,7 +1329,6 @@ export class UIManager {
   }
 
   private renderTopHud(): void {
-    const branch = BRANCHES[Math.min(this.state.branchIndex, BRANCHES.length - 1)];
     const maxFuel = Math.max(1, getMaxFuelCapacity(this.state));
     const urgentTarget = getUrgentTankTarget(this.state);
     const quote = getTankerRefillQuote(this.state, urgentTarget);
@@ -945,8 +1369,27 @@ export class UIManager {
     const q = <T extends HTMLElement>(bind: string) => this.topHudEl.querySelector<T>(`[data-bind="${bind}"]`);
     const nameEl = q('station-name');
     if (nameEl) nameEl.textContent = this.state.stationName;
-    const branchEl = q('branch-badge');
-    if (branchEl) branchEl.textContent = `${branch.city} • ${branch.multiplier.toFixed(1)}x`;
+
+    const shareVal = Math.round(this.state.competitor.marketShare);
+    const isPriceWar = this.state.competitor.priceWarActive;
+    const sharePillEl = q('share-pill');
+    const shareValEl = q('share-val');
+    const shareWarIconEl = q('share-war-icon');
+    if (shareValEl) shareValEl.textContent = `Pazar %${shareVal}`;
+    if (shareWarIconEl) shareWarIconEl.hidden = !isPriceWar;
+    if (sharePillEl) {
+      sharePillEl.className = isPriceWar
+        ? 'hud-share-pill is-war'
+        : shareVal >= 60
+          ? 'hud-share-pill is-strong'
+          : 'hud-share-pill';
+      const label = isPriceWar
+        ? `Pazar payı %${shareVal} — Rakip fiyat savaşı aktif (${Math.ceil(this.state.competitor.priceWarRemainingSec)}sn)`
+        : `Bölge pazar payı %${shareVal}`;
+      sharePillEl.title = label;
+      sharePillEl.setAttribute('aria-label', label);
+    }
+
     const starVal = Number.isFinite(this.state.starRating) ? this.state.starRating : 3.5;
     const starFormatted = starVal.toFixed(1).replace('.', ',');
     const starTextEl = q('star-rating');
@@ -994,6 +1437,8 @@ export class UIManager {
     }
     const tankerLbl = q('tanker-label');
     if (tankerLbl) tankerLbl.textContent = tankerLabel;
+
+    this.syncThemeToggleButton(this.resolveEffectiveTheme());
 
     if (this.lastSoundIconState !== this.state.settings.soundEnabled) {
       this.lastSoundIconState = this.state.settings.soundEnabled;
@@ -1054,7 +1499,7 @@ export class UIManager {
         const progRow = q('mission-prog-row');
         if (claimBtn && progRow) {
           if (mission.completed) {
-            const reward = Math.round(mission.def.reward * BRANCHES[this.state.branchIndex].multiplier);
+            const reward = Math.round(mission.def.reward * getBranchMultiplier(this.state));
             claimBtn.hidden = false;
             claimBtn.textContent = `Ödül Al +${formatTL(reward)}`;
             progRow.hidden = true;
@@ -1117,6 +1562,21 @@ export class UIManager {
         if (cc) cc.textContent = `${cur}/${contract.target}${unit}`;
         const cbf = q('contract-pill-bar-fill');
         if (cbf) cbf.style.width = `${pct.toFixed(1)}%`;
+      }
+    }
+
+    // Persistent FTUE (<5s onboarding) non-blocking hint bar
+    const ftueBar = q('ftue-bar');
+    if (ftueBar) {
+      const showFtue = this.state.started && !this.state.settings.ftueCompleted;
+      ftueBar.hidden = !showFtue;
+      if (showFtue) {
+        const stepIdx = Math.max(0, Math.min(FTUE_HINTS.length - 1, Math.floor(this.state.settings.ftueStep)));
+        if (this.lastFtueStepRendered !== stepIdx) {
+          this.lastFtueStepRendered = stepIdx;
+          const ftueText = q('ftue-text');
+          if (ftueText) ftueText.textContent = FTUE_HINTS[stepIdx];
+        }
       }
     }
 
@@ -1207,31 +1667,94 @@ export class UIManager {
   }
 
   private renderStationLiveTimers(): void {
-    if (this.state.activeTab !== 'station') return;
-    const c = this.state.activeContract;
-    if (c) {
-      const timerEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-timer"]');
-      if (timerEl) timerEl.textContent = `${Math.ceil(c.remainingSec)}sn`;
-      const cur = Math.min(c.target, Math.floor(c.progress));
-      const unit = c.metric === 'liters' ? ' L' : '';
-      const countEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-count"]');
-      if (countEl) countEl.textContent = `${cur}/${c.target}${unit}`;
-      const barEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-bar-fill"]');
-      if (barEl) {
-        const pct = Math.max(0, Math.min(100, (c.progress / Math.max(1, c.target)) * 100));
-        barEl.style.width = `${pct.toFixed(1)}%`;
+    if (this.state.activeTab === 'station') {
+      const c = this.state.activeContract;
+      if (c) {
+        const timerEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-timer"]');
+        if (timerEl) timerEl.textContent = `${Math.ceil(c.remainingSec)}sn`;
+        const cur = Math.min(c.target, Math.floor(c.progress));
+        const unit = c.metric === 'liters' ? ' L' : '';
+        const countEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-count"]');
+        if (countEl) countEl.textContent = `${cur}/${c.target}${unit}`;
+        const barEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-contract-bar-fill"]');
+        if (barEl) {
+          const pct = Math.max(0, Math.min(100, (c.progress / Math.max(1, c.target)) * 100));
+          barEl.style.width = `${pct.toFixed(1)}%`;
+        }
       }
+      if (this.state.contractBuffSec > 0) {
+        const buffEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="contract-buff-timer"]');
+        if (buffEl) buffEl.textContent = `${Math.ceil(this.state.contractBuffSec)}sn`;
+      }
+
+      const comp = this.state.competitor;
+      const youPct = Math.max(15, Math.min(92, comp.marketShare));
+      const rivalPct = Math.max(0, 100 - youPct);
+      const youValEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="market-share-val"]');
+      if (youValEl) youValEl.textContent = `%${youPct.toFixed(1).replace('.', ',')}`;
+      const rivalValEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="rival-share-val"]');
+      if (rivalValEl) rivalValEl.textContent = `%${rivalPct.toFixed(1).replace('.', ',')}`;
+      const youBarEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="market-share-bar-you"]');
+      if (youBarEl) youBarEl.style.width = `${youPct.toFixed(1)}%`;
+      if (comp.priceWarActive) {
+        const warTimer = this.tabContentEl.querySelector<HTMLElement>('[data-bind="price-war-timer"]');
+        if (warTimer) warTimer.textContent = `${Math.ceil(comp.priceWarRemainingSec)}sn`;
+      }
+      if (comp.activeCampaign) {
+        const campTimer = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-campaign-timer"]');
+        if (campTimer) campTimer.textContent = `${Math.ceil(comp.activeCampaign.remainingSec)}sn`;
+        const campBar = this.tabContentEl.querySelector<HTMLElement>('[data-bind="active-campaign-bar-fill"]');
+        if (campBar) {
+          const pct = Math.max(
+            0,
+            Math.min(100, (comp.activeCampaign.remainingSec / Math.max(1, comp.activeCampaign.durationSec)) * 100)
+          );
+          campBar.style.width = `${pct.toFixed(1)}%`;
+        }
+      }
+      return;
     }
-    if (this.state.contractBuffSec > 0) {
-      const buffEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="contract-buff-timer"]');
-      if (buffEl) buffEl.textContent = `${Math.ceil(this.state.contractBuffSec)}sn`;
+
+    if (this.state.activeTab === 'staff') {
+      const ops = this.state.staffOps;
+      const fatigue = Math.max(0, Math.min(100, ops.fatigue));
+      const resting = ops.restingSec > 0;
+      const effPct = Math.round(getStaffEfficiencyMultiplier(this.state) * 100);
+      const statusLabel = resting
+        ? `Molada (${Math.ceil(ops.restingSec)}sn)`
+        : fatigue >= 70
+          ? 'Yorgun'
+          : fatigue >= 35
+            ? 'Normal'
+            : 'Dinç';
+
+      const valEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-fatigue-val"]');
+      if (valEl) valEl.textContent = `%${Math.round(fatigue)}`;
+      const statusEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-fatigue-status"]');
+      if (statusEl) {
+        statusEl.textContent = statusLabel;
+        statusEl.className = `fatigue-status-badge ${
+          resting ? 'is-resting' : fatigue >= 70 ? 'is-tired' : fatigue >= 35 ? 'is-normal' : 'is-fresh'
+        }`;
+      }
+      const effEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-eff-val"]');
+      if (effEl) effEl.textContent = `Verim %${effPct}`;
+      const barEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-fatigue-bar"]');
+      if (barEl) {
+        barEl.style.width = `${fatigue.toFixed(1)}%`;
+        barEl.className = `fuel-bar-fill ${
+          resting ? 'tone-ok' : fatigue >= 70 ? 'tone-danger' : fatigue >= 35 ? 'tone-warn' : 'tone-ok'
+        }`;
+      }
+      const restLbl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-rest-btn-label"]');
+      if (restLbl) {
+        restLbl.textContent = resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola Ver (12 sn)';
+      }
     }
   }
 
   private renderTabBar(): void {
-    const unclaimedAch = getUnclaimedAchievementCount(this.state);
-    const branchReady = canExpandToNextBranch(this.state).canExpand;
-    const statsBadgeCount = unclaimedAch + (branchReady ? 1 : 0);
+    const statsBadgeCount = getUnclaimedAchievementCount(this.state);
 
     for (const t of TABS) {
       const btn = this.tabBarEl.querySelector<HTMLButtonElement>(`button[data-tab="${t.id}"]`);
@@ -1280,14 +1803,29 @@ export class UIManager {
         : 'none';
       const buffActive = s.contractBuffSec > 0 ? '1' : '0';
       const starTenths = Math.round(s.starRating * 10);
-      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|${Object.values(s.upgrades).join(',')}`;
+      const comp = s.competitor;
+      const campAff = CAMPAIGN_LIST.map((cp) => (s.cash >= cp.cost ? '1' : '0')).join('');
+      const campSig = comp.activeCampaign ? comp.activeCampaign.id : 'none';
+      const nextLoyalty = LOYALTY_TIERS[s.loyalty.tier + 1];
+      const loyAff = nextLoyalty ? (s.cash >= nextLoyalty.upgradeCost ? '1' : '0') : 'M';
+      return `st|${afford}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
         const lvl = s.staff[u.id];
         return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
-      return `sf|${afford}|${Object.values(s.staff).join(',')}`;
+      const trainAff = STAFF_UPGRADES.map((u) => {
+        const tl = s.staffOps.training[u.id];
+        const hired = s.staff[u.id] >= 1;
+        if (tl >= STAFF_TRAINING_MAX_LEVEL) return 'M';
+        if (!hired) return 'L';
+        return s.cash >= getStaffTrainingCost(u.id, tl) ? '1' : '0';
+      }).join('');
+      const rotCost = getInstantRotationCost(s);
+      const canRot = s.cash >= rotCost ? '1' : '0';
+      const resting = s.staffOps.restingSec > 0 ? '1' : '0';
+      return `sf|${afford}|tr:${trainAff}|tl:${Object.values(s.staffOps.training).join(',')}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${Object.values(s.staff).join(',')}`;
     }
     if (s.activeTab === 'facilities') {
       const afford = FACILITY_UPGRADES.map((u) => {
@@ -1298,9 +1836,10 @@ export class UIManager {
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(s.starRating * 10);
-      return `stat|${s.stats.carsServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${s.branchIndex}|${getUnclaimedAchievementCount(s)}`;
+      const shareInt = Math.round(s.competitor.marketShare);
+      return `stat|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}`;
     }
-    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.stationName}`;
+    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -1553,6 +2092,89 @@ export class UIManager {
       })
       .join('');
 
+    const comp = this.state.competitor;
+    const youShare = Math.max(15, Math.min(92, comp.marketShare));
+    const rivalShare = Math.max(0, 100 - youShare);
+    const rivalPolicyDef = PRICING_POLICIES[comp.rivalPolicy];
+    const adPillsHtml = AD_BUDGET_TIERS.map((tier) => {
+      const active = comp.adBudgetLevel === tier.level;
+      const costText = tier.costPerSec > 0 ? `${formatRateTL(tier.costPerSec)}` : 'Ücretsiz';
+      const boostText = tier.shareGainPerMin > 0 ? `+%${tier.shareGainPerMin.toFixed(1).replace('.', ',')}/dk` : 'Temel';
+      return `
+        <button
+          type="button"
+          class="ad-tier-btn ${active ? 'is-active' : ''}"
+          data-action="set-ad-budget"
+          data-level="${tier.level}"
+          aria-pressed="${active ? 'true' : 'false'}"
+          title="${escapeHtml(tier.desc)}"
+        >
+          <span class="ad-tier-name">${tier.label}</span>
+          <span class="ad-tier-meta">${costText} • ${boostText}</span>
+        </button>
+      `;
+    }).join('');
+
+    const activeCamp = comp.activeCampaign;
+    const campaignAreaHtml = activeCamp
+      ? (() => {
+          const campPct = Math.max(0, Math.min(100, (activeCamp.remainingSec / Math.max(1, activeCamp.durationSec)) * 100));
+          return `
+            <div class="campaign-active-box">
+              <div class="campaign-active-head">
+                <span class="campaign-active-title">${iconSvg('megaphone', 15)} <strong>${escapeHtml(activeCamp.title)}</strong></span>
+                <span class="contract-timer-tag" data-bind="active-campaign-timer">${Math.ceil(activeCamp.remainingSec)}sn</span>
+              </div>
+              <div class="campaign-active-sub">
+                <span>+${Math.round((activeCamp.trafficMult - 1) * 100)}% trafik • +${activeCamp.shareGainPerMin.toFixed(1).replace('.', ',')}%/dk pazar payı</span>
+              </div>
+              <div class="fuel-bar-track">
+                <div class="fuel-bar-fill tone-gold" data-bind="active-campaign-bar-fill" style="width:${campPct.toFixed(1)}%"></div>
+              </div>
+            </div>
+          `;
+        })()
+      : `
+        <div class="campaigns-grid">
+          ${CAMPAIGN_LIST.map((cp) => {
+            const canLaunch = this.state.cash >= cp.cost;
+            const trafficPct = Math.round((cp.trafficMult - 1) * 100);
+            const discPct = Math.round((1 - cp.discountMult) * 100);
+            const effectBits = [
+              `+%${trafficPct} trafik`,
+              `+%${cp.shareGainPerMin.toFixed(1).replace('.', ',')}/dk pay`,
+              discPct > 0 ? `-%${discPct} fiyat` : `${cp.durationSec}sn`,
+            ];
+            return `
+              <article class="campaign-card ${cp.id === 'price_war_counter' && comp.priceWarActive ? 'is-recommended' : ''}">
+                <div class="campaign-card-top">
+                  <span class="campaign-card-icon">${iconSvg(cp.icon, 17)}</span>
+                  <div class="campaign-card-info">
+                    <div class="campaign-card-title">${escapeHtml(cp.title)}</div>
+                    <div class="campaign-card-effect">${effectBits.join(' • ')}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="btn ${canLaunch ? 'btn-gold' : 'btn-secondary'} campaign-launch-btn"
+                  data-action="launch-campaign"
+                  data-id="${cp.id}"
+                  ${!canLaunch ? 'disabled' : ''}
+                >
+                  <span>Başlat</span>
+                  <strong>${formatTL(cp.cost)}</strong>
+                </button>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+    const loyaltyIdx = Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(this.state.loyalty.tier)));
+    const curLoyalty = LOYALTY_TIERS[loyaltyIdx];
+    const nextLoyalty = LOYALTY_TIERS[loyaltyIdx + 1] ?? null;
+    const canUpgradeLoyalty = nextLoyalty !== null && this.state.cash >= nextLoyalty.upgradeCost;
+
     return `
       <div id="policy-section" class="panel-section">
         <div class="section-row">
@@ -1560,6 +2182,93 @@ export class UIManager {
           <span class="section-hint">Yol tabelası anında güncellenir</span>
         </div>
         <div class="policy-grid">${policiesHtml}</div>
+      </div>
+
+      <div id="competitor-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('megaphone', 16)} Rekabet ve Pazar Payı</h2>
+          <span class="section-hint">Rakip: ${escapeHtml(comp.name)}</span>
+        </div>
+        <div class="competitor-card ${comp.priceWarActive ? 'is-war' : ''}">
+          <div class="competitor-head">
+            <div class="competitor-versus">
+              <span class="competitor-you">${escapeHtml(this.state.stationName)} <strong data-bind="market-share-val">%${youShare.toFixed(1).replace('.', ',')}</strong></span>
+              <span class="competitor-rival">${escapeHtml(comp.name)} <strong data-bind="rival-share-val">%${rivalShare.toFixed(1).replace('.', ',')}</strong></span>
+            </div>
+            <span class="rival-policy-badge policy-tone-${comp.rivalPolicy}">Rakip: ${rivalPolicyDef.label}</span>
+          </div>
+
+          <div class="share-split-bar" role="img" aria-label="Pazar payı: sizin %${Math.round(youShare)}, rakip %${Math.round(rivalShare)}">
+            <div class="share-split-you" data-bind="market-share-bar-you" style="width:${youShare.toFixed(1)}%"></div>
+          </div>
+
+          ${
+            comp.priceWarActive
+              ? `
+            <div class="price-war-strip" role="alert">
+              <span class="price-war-left">
+                ${iconSvg('siren', 16)}
+                <strong>Fiyat Savaşı Aktif! Rakip fiyatları kırdı.</strong>
+              </span>
+              <span class="price-war-timer" data-bind="price-war-timer">${Math.ceil(comp.priceWarRemainingSec)}sn</span>
+            </div>
+          `
+              : ''
+          }
+
+          <div class="competitor-subblock">
+            <div class="competitor-subhead">
+              <span>Reklam Bütçesi</span>
+              <span class="section-hint">${escapeHtml(AD_BUDGET_TIERS[comp.adBudgetLevel]?.desc ?? '')}</span>
+            </div>
+            <div class="ad-tier-grid">${adPillsHtml}</div>
+          </div>
+
+          <div class="competitor-subblock">
+            <div class="competitor-subhead">
+              <span>${activeCamp ? 'Aktif Kampanya' : 'Kampanya Başlat'}</span>
+              <span class="section-hint">${activeCamp ? 'Süreli trafik & pazar payı desteği' : 'Pazar payını hızla büyüt'}</span>
+            </div>
+            ${campaignAreaHtml}
+          </div>
+        </div>
+      </div>
+
+      <div id="loyalty-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('badgePercent', 16)} Sadakat Kartı Kulübü</h2>
+          <span class="section-hint">${this.state.loyalty.members} kayıtlı üye</span>
+        </div>
+        <div class="loyalty-card">
+          <div class="loyalty-main">
+            <div class="loyalty-head">
+              <span class="loyalty-tier-badge tier-${curLoyalty.tier}">${iconSvg('card', 14)} ${curLoyalty.label}</span>
+              <span class="loyalty-members"><strong>${this.state.loyalty.members}</strong> Üye</span>
+            </div>
+            <p class="card-desc">${escapeHtml(curLoyalty.desc)}</p>
+            <div class="loyalty-kpis">
+              <span>İndirim: <strong>%${curLoyalty.discountPct}</strong></span>
+              <span>Trafik: <strong>+%${Math.round(curLoyalty.trafficBonus * 100)}</strong></span>
+              <span>Bahşiş: <strong>+%${Math.round(curLoyalty.tipBonus * 100)}</strong></span>
+              <span>Kalkan: <strong>%${Math.round(curLoyalty.priceWarShield * 100)}</strong></span>
+            </div>
+          </div>
+          ${
+            nextLoyalty
+              ? `
+            <button
+              type="button"
+              class="btn ${canUpgradeLoyalty ? 'btn-primary' : 'btn-secondary'} loyalty-upgrade-btn"
+              data-action="upgrade-loyalty"
+              ${!canUpgradeLoyalty ? 'disabled' : ''}
+            >
+              <span>${nextLoyalty.label}</span>
+              <strong>${formatTL(nextLoyalty.upgradeCost)}</strong>
+            </button>
+          `
+              : `<div class="loyalty-max-badge">${iconSvg('check', 16)} <span>MAKS SEVİYE</span></div>`
+          }
+        </div>
       </div>
 
       <div id="fuel-market-section" class="panel-section">
@@ -1601,39 +2310,144 @@ export class UIManager {
   }
 
   private buildStaffTab(): string {
+    const ops = this.state.staffOps;
+    const fatigue = Math.max(0, Math.min(100, ops.fatigue));
+    const resting = ops.restingSec > 0;
+    const effPct = Math.round(getStaffEfficiencyMultiplier(this.state) * 100);
+    const statusLabel = resting
+      ? `Molada (${Math.ceil(ops.restingSec)}sn)`
+      : fatigue >= 70
+        ? 'Yorgun'
+        : fatigue >= 35
+          ? 'Normal'
+          : 'Dinç';
+    const statusTone = resting ? 'is-resting' : fatigue >= 70 ? 'is-tired' : fatigue >= 35 ? 'is-normal' : 'is-fresh';
+    const barTone = resting ? 'tone-ok' : fatigue >= 70 ? 'tone-danger' : fatigue >= 35 ? 'tone-warn' : 'tone-ok';
+    const rotCost = getInstantRotationCost(this.state);
+    const canPaidRot = this.state.cash >= rotCost && fatigue > 0;
+
+    const shiftModesHtml = (['standard', 'extended', 'double'] as ShiftMode[])
+      .map((modeId) => {
+        const def = SHIFT_MODES[modeId];
+        const active = ops.shiftMode === modeId;
+        const wageLabel = def.wagePerSec > 0 ? formatRateTL(def.wagePerSec) : 'Ek ücret yok';
+        const speedPct = Math.round(def.speedMult * 100);
+        return `
+          <button
+            type="button"
+            class="shift-mode-btn ${active ? 'is-active' : ''}"
+            data-action="set-shift-mode"
+            data-mode="${modeId}"
+            aria-pressed="${active ? 'true' : 'false'}"
+            title="${escapeHtml(def.desc)}"
+          >
+            <span class="shift-mode-name">${def.label}</span>
+            <span class="shift-mode-meta">Hız %${speedPct} • ${wageLabel}</span>
+          </button>
+        `;
+      })
+      .join('');
+
     const cardsHtml = STAFF_UPGRADES.map((def) => {
       const lvl = this.state.staff[def.id];
       const maxed = lvl >= def.maxLevel;
       const cost = getUpgradeCost(def, lvl);
       const canBuy = !maxed && this.state.cash >= cost;
+
+      const trainLvl = ops.training[def.id] ?? 0;
+      const trainMaxed = trainLvl >= STAFF_TRAINING_MAX_LEVEL;
+      const trainCost = getStaffTrainingCost(def.id, trainLvl);
+      const canTrain = lvl >= 1 && !trainMaxed && this.state.cash >= trainCost;
+
       return `
-        <article class="upgrade-card" data-card-id="staff-${def.id}">
+        <article class="upgrade-card staff-upgrade-card" data-card-id="staff-${def.id}">
           <div class="card-icon card-icon-gold">${iconSvg(def.icon, 22)}</div>
           <div class="card-info">
             <div class="card-head">
               <h3>${def.name}</h3>
-              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+              <div class="staff-tags">
+                <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+                <span class="train-tag ${trainLvl > 0 ? 'has-training' : ''}">${iconSvg('graduationCap', 12)} Eğitim Lv ${trainLvl}/${STAFF_TRAINING_MAX_LEVEL}</span>
+              </div>
             </div>
             <p class="card-desc">${def.description}</p>
             <div class="card-effect">${def.effectText(lvl)}</div>
           </div>
-          <button
-            type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
-            data-action="buy-staff"
-            data-id="${def.id}"
-            ${!canBuy ? 'disabled' : ''}
-          >
-            ${maxed ? `${iconSvg('check', 16)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
-          </button>
+          <div class="staff-card-actions">
+            <button
+              type="button"
+              class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+              data-action="buy-staff"
+              data-id="${def.id}"
+              ${!canBuy ? 'disabled' : ''}
+            >
+              ${maxed ? `${iconSvg('check', 16)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+            </button>
+            <button
+              type="button"
+              class="train-btn ${trainMaxed ? 'is-maxed' : canTrain ? 'can-buy' : ''}"
+              data-action="train-staff"
+              data-id="${def.id}"
+              aria-label="${def.name} personelini eğit"
+              ${!canTrain ? 'disabled' : ''}
+            >
+              ${
+                trainMaxed
+                  ? `${iconSvg('check', 14)} <span>Eğitim Maks</span>`
+                  : `<span class="train-btn-top">${iconSvg('graduationCap', 13)} Eğit ${formatTL(trainCost)}</span><span class="train-btn-sub">${lvl < 1 ? 'Önce işe al' : '+%12 verim'}</span>`
+              }
+            </button>
+          </div>
         </article>
       `;
     }).join('');
 
     return `
+      <div id="shift-ops-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('coffeeBreak', 16)} Vardiya ve Yorgunluk</h2>
+          <span class="staff-eff-pill" data-bind="staff-eff-val">Verim %${effPct}</span>
+        </div>
+        <div class="shift-ops-card">
+          <div class="fatigue-head">
+            <div class="fatigue-meta">
+              <span class="fatigue-title">Ekip Yorgunluğu</span>
+              <span class="fatigue-status-badge ${statusTone}" data-bind="staff-fatigue-status">${statusLabel}</span>
+            </div>
+            <strong class="fatigue-val" data-bind="staff-fatigue-val">%${Math.round(fatigue)}</strong>
+          </div>
+          <div class="fuel-bar-track fatigue-track">
+            <div class="fuel-bar-fill ${barTone}" data-bind="staff-fatigue-bar" style="width:${fatigue.toFixed(1)}%"></div>
+          </div>
+
+          <div class="shift-mode-grid">${shiftModesHtml}</div>
+
+          <div class="break-actions-row">
+            <button
+              type="button"
+              class="btn btn-secondary break-btn"
+              data-action="staff-break-free"
+              ${resting ? 'disabled' : ''}
+            >
+              ${iconSvg('coffeeBreak', 16)}
+              <span data-bind="staff-rest-btn-label">${resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola Ver (12 sn)'}</span>
+            </button>
+            <button
+              type="button"
+              class="btn ${canPaidRot ? 'btn-gold' : 'btn-secondary'} break-btn"
+              data-action="staff-break-paid"
+              ${!canPaidRot ? 'disabled' : ''}
+            >
+              ${iconSvg('sparkles', 16)}
+              <span>Yedek Vardiya (${formatTL(rotCost)})</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">Personel & Pazarlama</h2>
+          <h2 class="section-title">Personel &amp; Eğitim</h2>
           <span class="section-hint">Pompacılar sahada araçlara koşar</span>
         </div>
         <div class="cards-grid">${cardsHtml}</div>
@@ -1688,17 +2502,11 @@ export class UIManager {
   }
 
   private buildStatsTab(): string {
-    const branch = BRANCHES[Math.min(this.state.branchIndex, BRANCHES.length - 1)];
-    const exp = canExpandToNextBranch(this.state);
-    const branchStepsHtml = BRANCHES.map((b, idx) => {
-      const stateCls = idx < this.state.branchIndex ? 'done' : idx === this.state.branchIndex ? 'current' : 'locked';
-      return `<span class="branch-chip is-${stateCls}">${b.city} (${b.multiplier.toFixed(1)}x)</span>`;
-    }).join('');
-
+    const branchMult = getBranchMultiplier(this.state);
     const achHtml = ACHIEVEMENTS.map((a) => {
       const claimed = this.state.claimedAchievements.includes(a.id);
       const unlocked = a.check(this.state);
-      const reward = Math.round(a.reward * branch.multiplier);
+      const reward = Math.round(a.reward * branchMult);
       return `
         <div class="ach-card ${claimed ? 'is-claimed' : unlocked ? 'is-ready' : ''}">
           <div class="ach-icon">${iconSvg(a.icon, 19)}</div>
@@ -1717,6 +2525,8 @@ export class UIManager {
       `;
     }).join('');
 
+    const shareFormatted = `%${this.state.competitor.marketShare.toFixed(1).replace('.', ',')}`;
+
     return `
       <div class="panel-section">
         ${renderIncomeChartSvg(this.state.stats.incomeHistory)}
@@ -1728,6 +2538,11 @@ export class UIManager {
           <div class="stat-box"><span>Toplam Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
           <div class="stat-box"><span>Hizmet Edilen Araç</span><strong>${this.state.stats.carsServed}</strong></div>
           <div class="stat-box"><span>Satılan Yakıt</span><strong>${formatLiters(this.state.stats.litersSold)}</strong></div>
+          <div class="stat-box"><span>Pazar Payı</span><strong>${shareFormatted}</strong></div>
+          <div class="stat-box"><span>Sadakat Üyesi</span><strong>${this.state.loyalty.members}</strong></div>
+          <div class="stat-box"><span>Özel Müşteri</span><strong>${this.state.stats.specialServed}</strong></div>
+          <div class="stat-box"><span>Acil Öncelik</span><strong>${this.state.stats.emergencyServed}</strong></div>
+          <div class="stat-box"><span>İnfluencer</span><strong>${this.state.stats.influencersServed}</strong></div>
           <div class="stat-box"><span>VIP Müşteri</span><strong>${this.state.stats.vipServed}</strong></div>
           <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
           <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
@@ -1744,38 +2559,25 @@ export class UIManager {
       </div>
 
       <div class="panel-section">
-        <div class="prestige-card">
-          <div class="prestige-head">
-            <div>
-              <h2 class="section-title">${iconSvg('globe', 17)} Şube Genişletme (Prestij)</h2>
-              <p class="card-desc">Aktif Şube: <strong>${branch.city}</strong> (${branch.multiplier.toFixed(1)}x gelir çarpanı)</p>
-            </div>
+        <div class="export-stats-card">
+          <div class="export-stats-head">
+            <h2 class="section-title">${iconSvg('download', 17)} İstatistik Dışa Aktar</h2>
+            <p class="card-desc">İstasyon performans verilerini JSON, CSV dosyası olarak indir veya metin özetini kopyala.</p>
           </div>
-          <div class="branch-chain">${branchStepsHtml}</div>
-          ${
-            exp.nextBranch
-              ? `
-            <div class="prestige-progress">
-              <div class="prestige-bar-head">
-                <span>Sonraki Hedef: ${exp.nextBranch.city} (${exp.nextBranch.multiplier.toFixed(1)}x)</span>
-                <span>${formatTL(this.state.stats.totalEarned)} / ${formatTL(exp.nextBranch.unlockTotalEarned)}</span>
-              </div>
-              <div class="fuel-bar-track">
-                <div class="fuel-bar-fill tone-gold" style="width:${(exp.progressRatio * 100).toFixed(1)}%"></div>
-              </div>
-              <button
-                type="button"
-                class="btn ${exp.canExpand ? 'btn-primary' : 'btn-secondary'} prestige-btn"
-                data-action="expand-branch"
-                ${!exp.canExpand ? 'disabled' : ''}
-              >
-                ${iconSvg('crown', 18)}
-                <span>${exp.canExpand ? `${exp.nextBranch.city} Şubesini Aç (${exp.nextBranch.multiplier.toFixed(1)}x)` : `${exp.nextBranch.city} için Ciro Biriktir`}</span>
-              </button>
-            </div>
-          `
-              : `<div class="badge badge-gold">Tüm Şubeler Açıldı — Avrupa Lideri!</div>`
-          }
+          <div class="export-actions-grid">
+            <button type="button" class="btn btn-secondary export-btn" data-action="export-stats-json">
+              ${iconSvg('download', 16)}
+              <span>JSON İndir</span>
+            </button>
+            <button type="button" class="btn btn-secondary export-btn" data-action="export-stats-csv">
+              ${iconSvg('download', 16)}
+              <span>CSV İndir</span>
+            </button>
+            <button type="button" class="btn btn-gold export-btn" data-action="copy-stats-summary">
+              ${iconSvg('copy', 16)}
+              <span>Özeti Kopyala</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1793,6 +2595,7 @@ export class UIManager {
     const st = this.state.settings;
     const volPct = Math.round(st.soundVolume * 100);
     const ambPct = Math.round(st.ambientVolume * 100);
+    const osSchemeLabel = this.darkMediaQuery?.matches ? 'Karanlık' : 'Açık';
 
     const seg = <T extends string | number>(
       action: string,
@@ -1803,7 +2606,7 @@ export class UIManager {
         ${options
           .map(
             (o) => `
-          <button type="button" class="seg-btn ${current === o.val ? 'is-active' : ''}" data-action="${action}" data-val="${o.val}">
+          <button type="button" class="seg-btn ${current === o.val ? 'is-active' : ''}" data-action="${action}" data-val="${o.val}" aria-pressed="${current === o.val ? 'true' : 'false'}">
             ${o.label}
           </button>
         `
@@ -1814,6 +2617,49 @@ export class UIManager {
 
     return `
       <div class="panel-section settings-list">
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('contrast', 17)}<span>Tema (Görünüm)</span></h3>
+            <p>Göz yormayan açık veya karanlık tema seçimi (Sistem: ${osSchemeLabel})</p>
+          </div>
+          ${seg('set-theme', st.themeMode, [
+            { val: 'light', label: 'Açık' },
+            { val: 'dark', label: 'Karanlık' },
+            { val: 'system', label: `Sistem (${osSchemeLabel})` },
+          ])}
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('typeSize', 17)}<span>Yazı Boyutu</span></h3>
+            <p>Okunabilirliği artırmak için arayüz metin ölçeğini büyüt</p>
+          </div>
+          ${seg('set-font-size', st.fontSize, [
+            { val: 'normal', label: 'Normal' },
+            { val: 'large', label: 'Büyük' },
+          ])}
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('eye', 17)}<span>Renk Körü Güvenli Mod</span></h3>
+            <p>Yakıt barları, borsa ve yorgunluk göstergelerine şekil ve etiket ekler</p>
+          </div>
+          <button type="button" class="toggle-btn ${st.colorBlindSafe ? 'is-on' : ''}" data-action="toggle-cb-safe" aria-pressed="${st.colorBlindSafe ? 'true' : 'false'}">
+            ${st.colorBlindSafe ? 'Açık' : 'Kapalı'}
+          </button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>Sarsıntı &amp; Hareketi Azalt</h3>
+            <p>Kamera sarsıntısı ve sıçrama animasyonlarını kapatır</p>
+          </div>
+          <button type="button" class="toggle-btn ${st.reduceMotion ? 'is-on' : ''}" data-action="toggle-motion-setting" aria-pressed="${st.reduceMotion ? 'true' : 'false'}">
+            ${st.reduceMotion ? 'Açık' : 'Kapalı'}
+          </button>
+        </div>
+
         <div class="setting-row">
           <div class="setting-info">
             <h3>Ses Efektleri</h3>
@@ -1872,7 +2718,29 @@ export class UIManager {
 
         <div class="setting-row setting-col">
           <div class="setting-info">
-            <h3>Görsel Kalite & Pil Optimizasyonu</h3>
+            <h3 class="setting-heading-icon">${iconSvg('gauge', 17)}<span>Kare Hızı (FPS)</span></h3>
+            <p>Ekran tazeleme hedefi ve akıcılık tercihi</p>
+          </div>
+          ${seg('set-fps-mode', st.fpsMode, [
+            { val: 'auto', label: 'Otomatik' },
+            { val: '60', label: '60 FPS' },
+            { val: '120', label: '120 Hz' },
+          ])}
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('battery', 17)}<span>Otomatik Kalite (Pil/Isı)</span></h3>
+            <p>Kare hızı düşerse efekt yoğunluğunu otomatik dengeler</p>
+          </div>
+          <button type="button" class="toggle-btn ${st.autoQuality ? 'is-on' : ''}" data-action="toggle-auto-quality" aria-pressed="${st.autoQuality ? 'true' : 'false'}">
+            ${st.autoQuality ? 'Açık' : 'Kapalı'}
+          </button>
+        </div>
+
+        <div class="setting-row setting-col">
+          <div class="setting-info">
+            <h3>Görsel Kalite &amp; Pil Optimizasyonu</h3>
             <p>Tablet sıcaklığı ve pil ömrü için efekt yoğunluğu</p>
           </div>
           ${seg('set-quality', st.quality, [
@@ -1930,11 +2798,11 @@ export class UIManager {
 
         <div class="setting-row">
           <div class="setting-info">
-            <h3>Sarsıntı & Hareketi Azalt</h3>
-            <p>Kamera sarsıntısı ve sıçrama efektlerini kapatır</p>
+            <h3 class="setting-heading-icon">${iconSvg('lightbulb', 16)}<span>Hızlı Başlangıç İpuçları</span></h3>
+            <p>Sahnedeki 3 adımlı etkileşim rehberini yeniden başlat</p>
           </div>
-          <button type="button" class="toggle-btn ${st.reduceMotion ? 'is-on' : ''}" data-action="toggle-motion-setting">
-            ${st.reduceMotion ? 'Açık' : 'Kapalı'}
+          <button type="button" class="btn btn-secondary" data-action="replay-ftue">
+            Tekrar Göster
           </button>
         </div>
 
@@ -1959,7 +2827,7 @@ export class UIManager {
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Kayıt Yedekleme</h3>
-            <p>İlerlemeni POT2 kayıt koduyla kopyala veya başka cihazdan yükle</p>
+            <p>İlerlemeni POT3 (POT2 uyumlu) kayıt koduyla kopyala veya başka cihazdan yükle</p>
           </div>
           <div class="backup-actions">
             <button type="button" class="btn btn-secondary" data-action="export-save-code">

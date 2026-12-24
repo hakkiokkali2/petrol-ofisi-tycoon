@@ -1,23 +1,34 @@
 import type {
   AchievementDef,
+  AdBudgetTierDef,
   BranchDef,
+  CampaignDef,
+  CampaignId,
+  CompetitorState,
   DynamicEventDef,
   DynamicEventId,
   FacilityId,
   FuelMarketTier,
   FuelType,
+  LoyaltyState,
+  LoyaltyTierDef,
   ManagerDecisionOption,
   MissionDef,
   PricingPolicy,
   RuntimeGameState,
   SaveDataV2,
+  SaveDataV3,
+  ShiftMode,
+  ShiftModeDef,
   StaffId,
+  StaffOpsState,
   StationUpgradeId,
   UpgradeDef,
   VehicleKind,
+  VehicleSpec,
 } from './types';
 
-export const SAVE_VERSION = 2 as const;
+export const SAVE_VERSION = 3 as const;
 export const BASE_FUEL_PRICE_PER_LITER = 44.5; // ₺ display price for totem
 export const BASE_REVENUE_PER_LITER = 2.85; // Balanced gameplay cash/liter
 export const BASE_WHOLESALE_COST_PER_LITER = 0.55; // Tanker refill cost/liter
@@ -159,20 +170,7 @@ export const FUEL_MARKET_TIERS: Record<
   },
 };
 
-export const VEHICLE_SPECS: Record<
-  VehicleKind,
-  {
-    kind: VehicleKind;
-    label: string;
-    fuelMin: number;
-    fuelMax: number;
-    revenueBonus: number;
-    tipBonus: number;
-    speed: number;
-    length: number;
-    width: number;
-  }
-> = {
+export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
   sedan: {
     kind: 'sedan',
     label: 'Sedan',
@@ -250,6 +248,274 @@ export const VEHICLE_SPECS: Record<
     length: 54,
     width: 27,
   },
+  taxi: {
+    kind: 'taxi',
+    label: 'Ticari Taksi',
+    fuelMin: 20,
+    fuelMax: 30,
+    revenueBonus: 1.22,
+    tipBonus: 1.35,
+    speed: 148,
+    length: 53,
+    width: 26,
+    isSpecial: true,
+    isPriority: false,
+  },
+  courier: {
+    kind: 'courier',
+    label: 'Kurye Vanı',
+    fuelMin: 24,
+    fuelMax: 34,
+    revenueBonus: 1.28,
+    tipBonus: 1.3,
+    speed: 152,
+    length: 56,
+    width: 27,
+    isSpecial: true,
+    isPriority: false,
+  },
+  influencer: {
+    kind: 'influencer',
+    label: 'Fenomen Araç',
+    fuelMin: 26,
+    fuelMax: 38,
+    revenueBonus: 1.85,
+    tipBonus: 2.2,
+    speed: 156,
+    length: 56,
+    width: 28,
+    isSpecial: true,
+    isPriority: false,
+  },
+  ambulance: {
+    kind: 'ambulance',
+    label: 'Acil Ambulans',
+    fuelMin: 34,
+    fuelMax: 46,
+    revenueBonus: 1.45,
+    tipBonus: 1.65,
+    speed: 170,
+    length: 64,
+    width: 30,
+    isSpecial: true,
+    isPriority: true,
+  },
+  police: {
+    kind: 'police',
+    label: 'Polis Devriyesi',
+    fuelMin: 24,
+    fuelMax: 36,
+    revenueBonus: 1.4,
+    tipBonus: 1.55,
+    speed: 168,
+    length: 55,
+    width: 27,
+    isSpecial: true,
+    isPriority: true,
+  },
+};
+
+export function isPriorityVehicle(kind: VehicleKind): boolean {
+  return kind === 'ambulance' || kind === 'police';
+}
+
+export function isSpecialCustomer(kind: VehicleKind): boolean {
+  return (
+    kind === 'taxi' ||
+    kind === 'courier' ||
+    kind === 'influencer' ||
+    kind === 'ambulance' ||
+    kind === 'police'
+  );
+}
+
+export const AD_BUDGET_TIERS: AdBudgetTierDef[] = [
+  {
+    level: 0,
+    label: 'Kapalı',
+    desc: 'Aktif reklam yayını yok.',
+    costPerSec: 0,
+    shareGainPerMin: 0,
+    trafficMult: 1.0,
+  },
+  {
+    level: 1,
+    label: 'Yerel İlan',
+    desc: 'Mahalle ve sürücü duraklarında broşür (+%7 trafik).',
+    costPerSec: 2.5,
+    shareGainPerMin: 1.1,
+    trafficMult: 1.07,
+  },
+  {
+    level: 2,
+    label: 'Radyo Spotu',
+    desc: 'Trafik radyosunda saatlik anons (+%15 trafik).',
+    costPerSec: 7.0,
+    shareGainPerMin: 2.3,
+    trafficMult: 1.15,
+  },
+  {
+    level: 3,
+    label: 'Otoyol Panosu',
+    desc: 'Gişe öncesi ışıklı dev pano (+%24 trafik).',
+    costPerSec: 16.0,
+    shareGainPerMin: 3.8,
+    trafficMult: 1.24,
+  },
+  {
+    level: 4,
+    label: 'Şehir Ağı',
+    desc: 'Şehir geneli dijital ekran ağı (+%35 trafik).',
+    costPerSec: 32.0,
+    shareGainPerMin: 5.6,
+    trafficMult: 1.35,
+  },
+];
+
+export const CAMPAIGN_DEFS: Record<CampaignId, CampaignDef> = {
+  weekend_discount: {
+    id: 'weekend_discount',
+    title: 'Hafta Sonu İndirimi',
+    desc: 'Kısa süreli yakıt indirimi ile yüksek sürücü akışı oluşturur.',
+    icon: 'tag',
+    cost: 320,
+    durationSec: 60,
+    discountMult: 0.92,
+    trafficMult: 1.32,
+    shareGainPerMin: 3.2,
+  },
+  night_drivers: {
+    id: 'night_drivers',
+    title: 'Gece Sürücüleri',
+    desc: 'Uzun yol ve gece sürücülerine özel mola kampanyası başlatır.',
+    icon: 'moon',
+    cost: 480,
+    durationSec: 75,
+    discountMult: 0.96,
+    trafficMult: 1.24,
+    shareGainPerMin: 4.0,
+  },
+  local_radio: {
+    id: 'local_radio',
+    title: 'Yerel Radyo Maratonu',
+    desc: 'Bölge genelinde marka bilinirliğini ve pazar payını hızla artırır.',
+    icon: 'radio',
+    cost: 760,
+    durationSec: 90,
+    discountMult: 1.0,
+    trafficMult: 1.28,
+    shareGainPerMin: 5.5,
+  },
+  price_war_counter: {
+    id: 'price_war_counter',
+    title: 'Fiyat Savaşı Karşı Hamlesi',
+    desc: 'Rakip fiyat savaşının etkisini kırar ve pazar payını hızla toparlar.',
+    icon: 'shield',
+    cost: 620,
+    durationSec: 55,
+    discountMult: 0.9,
+    trafficMult: 1.38,
+    shareGainPerMin: 7.5,
+  },
+};
+
+export const CAMPAIGN_LIST: CampaignDef[] = [
+  CAMPAIGN_DEFS.weekend_discount,
+  CAMPAIGN_DEFS.night_drivers,
+  CAMPAIGN_DEFS.local_radio,
+  CAMPAIGN_DEFS.price_war_counter,
+];
+
+export const LOYALTY_TIERS: LoyaltyTierDef[] = [
+  {
+    tier: 0,
+    label: 'Kapalı',
+    desc: 'Sadakat kartı programı henüz aktif değil.',
+    upgradeCost: 0,
+    discountPct: 0,
+    trafficBonus: 0,
+    tipBonus: 0,
+    priceWarShield: 0,
+  },
+  {
+    tier: 1,
+    label: 'Bronz Kart',
+    desc: 'Düzenli sürücüler puan biriktirir (+%8 trafik, +%10 bahşiş).',
+    upgradeCost: 550,
+    discountPct: 3,
+    trafficBonus: 0.08,
+    tipBonus: 0.1,
+    priceWarShield: 0.15,
+  },
+  {
+    tier: 2,
+    label: 'Gümüş Kart',
+    desc: 'Haftalık üyelere ekstra avantaj (+%16 trafik, +%20 bahşiş).',
+    upgradeCost: 1450,
+    discountPct: 5,
+    trafficBonus: 0.16,
+    tipBonus: 0.2,
+    priceWarShield: 0.3,
+  },
+  {
+    tier: 3,
+    label: 'Altın Kart',
+    desc: 'Sadık filo ve yerel sürücü ağı (+%25 trafik, +%32 bahşiş).',
+    upgradeCost: 3400,
+    discountPct: 7,
+    trafficBonus: 0.25,
+    tipBonus: 0.32,
+    priceWarShield: 0.48,
+  },
+  {
+    tier: 4,
+    label: 'Platin Kulüp',
+    desc: 'Zirve müşteri bağlılığı ve güçlü fiyat savaşı kalkanı.',
+    upgradeCost: 7800,
+    discountPct: 10,
+    trafficBonus: 0.35,
+    tipBonus: 0.45,
+    priceWarShield: 0.65,
+  },
+];
+
+export const SHIFT_MODES: Record<ShiftMode, ShiftModeDef> = {
+  standard: {
+    id: 'standard',
+    label: 'Standart Vardiya',
+    desc: 'Dengeli çalışma temposu, ekstra vardiya ücreti yok.',
+    speedMult: 1.0,
+    profitMult: 1.0,
+    fatiguePerSec: 0.55,
+    wagePerSec: 0,
+  },
+  extended: {
+    id: 'extended',
+    label: 'Yoğun Mesai',
+    desc: 'Yüksek dolum hızı ve kâr, ancak personel daha hızlı yorulur.',
+    speedMult: 1.22,
+    profitMult: 1.12,
+    fatiguePerSec: 1.15,
+    wagePerSec: 3.5,
+  },
+  double: {
+    id: 'double',
+    label: 'Çift Vardiya',
+    desc: 'Çok düşük yorgunluk ve istikrarlı yüksek verimlilik.',
+    speedMult: 1.12,
+    profitMult: 1.08,
+    fatiguePerSec: 0.2,
+    wagePerSec: 5.0,
+  },
+};
+
+export const STAFF_TRAINING_MAX_LEVEL = 3;
+
+export const STAFF_TRAINING_BASE_COST: Record<StaffId, number> = {
+  attendant: 420,
+  cashier: 520,
+  ledSign: 600,
+  manager: 950,
 };
 
 export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
@@ -785,11 +1051,11 @@ export const MISSIONS: MissionDef[] = [
     progress: (s) => s.facilities.highwayCafe,
   },
   {
-    id: 'm_branch_2',
-    title: 'Ankara Şubesine genişle',
+    id: 'm_market_leader',
+    title: 'Pazar payını %65 seviyesine çıkar',
     reward: 6500,
-    target: 1,
-    progress: (s) => s.branchIndex,
+    target: 65,
+    progress: (s) => Math.round(s.competitor.marketShare),
   },
   {
     id: 'm_cars_150',
@@ -935,16 +1201,80 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     check: (s) => s.stats.totalEarned >= 50000,
   },
   {
-    id: 'ach_branch',
-    title: 'Zincir Kurucusu',
-    description: 'Yeni bir şehir şubesine genişle.',
-    icon: 'globe',
+    id: 'ach_market_leader',
+    title: 'Bölge Lideri',
+    description: 'Bölgedeki pazar payını %70 üzerine çıkar.',
+    icon: 'trophy',
     reward: 4500,
-    check: (s) => s.branchIndex >= 1,
+    check: (s) => s.competitor.marketShare >= 70,
+  },
+  {
+    id: 'ach_loyalty_club',
+    title: 'Sadakat Kulübü',
+    description: 'Sadakat programını Gümüş Kart yap ve 40 üyeye ulaş.',
+    icon: 'card',
+    reward: 2200,
+    check: (s) => s.loyalty.tier >= 2 && s.loyalty.members >= 40,
+  },
+  {
+    id: 'ach_emergency_hero',
+    title: 'Acil Durum Kahramanı',
+    description: '5 ambulans veya polis aracına öncelikli hizmet ver.',
+    icon: 'shield',
+    reward: 2600,
+    check: (s) => s.stats.emergencyServed >= 5,
+  },
+  {
+    id: 'ach_trained_crew',
+    title: 'Usta Ekip',
+    description: 'Personel eğitimlerinde toplam 6 seviyeye ulaş.',
+    icon: 'award',
+    reward: 2800,
+    check: (s) =>
+      s.staffOps.training.attendant +
+        s.staffOps.training.cashier +
+        s.staffOps.training.ledSign +
+        s.staffOps.training.manager >=
+      6,
   },
 ];
 
-export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV2 {
+export function createInitialCompetitorState(): CompetitorState {
+  return {
+    name: 'Rakip Petrol A.Ş.',
+    marketShare: 52,
+    rivalPolicy: 'balanced',
+    rivalTimerSec: 45,
+    priceWarActive: false,
+    priceWarRemainingSec: 0,
+    adBudgetLevel: 0,
+    activeCampaign: null,
+  };
+}
+
+export function createInitialLoyaltyState(): LoyaltyState {
+  return {
+    tier: 0,
+    members: 0,
+    pointsIssued: 0,
+  };
+}
+
+export function createInitialStaffOpsState(): StaffOpsState {
+  return {
+    shiftMode: 'standard',
+    fatigue: 0,
+    restingSec: 0,
+    training: {
+      attendant: 0,
+      cashier: 0,
+      ledSign: 0,
+      manager: 0,
+    },
+  };
+}
+
+export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV3 {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
@@ -970,6 +1300,9 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     starRating: 3.5,
     activeContract: null,
     contractBuffSec: 0,
+    competitor: createInitialCompetitorState(),
+    loyalty: createInitialLoyaltyState(),
+    staffOps: createInitialStaffOpsState(),
     upgrades: {
       pumps: 1,
       turboNozzle: 0,
@@ -1010,6 +1343,9 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       spillsCleaned: 0,
       contractsCompleted: 0,
       decisionsMade: 0,
+      specialServed: 0,
+      influencersServed: 0,
+      emergencyServed: 0,
     },
     settings: {
       soundEnabled: true,
@@ -1022,13 +1358,57 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       weatherMode: 'auto',
       gameSpeed: 1,
       reduceMotion: false,
+      themeMode: 'light',
+      fontSize: 'normal',
+      colorBlindSafe: false,
+      fpsMode: 'auto',
+      autoQuality: true,
+      ftueCompleted: false,
+      ftueStep: 0,
     },
   };
 }
 
-export function createRuntimeState(save: SaveDataV2, hasExistingSave: boolean): RuntimeGameState {
+export function createRuntimeState(save: SaveDataV3 | SaveDataV2, hasExistingSave: boolean): RuntimeGameState {
+  const defaults = createInitialSaveData(save.stationName);
+  const maybeV3 = save as Partial<SaveDataV3>;
+  const competitor: CompetitorState = maybeV3.competitor
+    ? {
+        ...defaults.competitor,
+        ...maybeV3.competitor,
+        activeCampaign: maybeV3.competitor.activeCampaign
+          ? { ...maybeV3.competitor.activeCampaign }
+          : null,
+      }
+    : defaults.competitor;
+  const loyalty: LoyaltyState = maybeV3.loyalty
+    ? { ...defaults.loyalty, ...maybeV3.loyalty }
+    : defaults.loyalty;
+  const staffOps: StaffOpsState = maybeV3.staffOps
+    ? {
+        ...defaults.staffOps,
+        ...maybeV3.staffOps,
+        training: {
+          ...defaults.staffOps.training,
+          ...(maybeV3.staffOps.training ?? {}),
+        },
+      }
+    : defaults.staffOps;
+
   return {
     ...save,
+    version: SAVE_VERSION,
+    competitor,
+    loyalty,
+    staffOps,
+    stats: {
+      ...defaults.stats,
+      ...save.stats,
+    },
+    settings: {
+      ...defaults.settings,
+      ...save.settings,
+    },
     started: false,
     activeTab: 'station',
     activeEvent: null,

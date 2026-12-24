@@ -1,4 +1,13 @@
-import type { DynamicEventId, FacilityId, FuelType, PricingPolicy, StaffId, StationUpgradeId, TabId } from './types';
+import type {
+  DynamicEventId,
+  FacilityId,
+  FuelType,
+  PricingPolicy,
+  StaffId,
+  StationUpgradeId,
+  TabId,
+  ThemeMode,
+} from './types';
 
 export interface GameEvents {
   'state:changed': void;
@@ -24,6 +33,10 @@ export interface GameEvents {
   'spill:cleaned': { amount: number };
   'event:started': DynamicEventId;
   'event:ended': DynamicEventId;
+  'competitor:priceWar': { active: boolean; remainingSec: number };
+  'staff:breakStarted': { instantPaid: boolean; durationSec: number };
+  'theme:changed': ThemeMode;
+  'ftue:advance': { step: number; completed: boolean };
   'toast': { text: string; tone?: 'info' | 'success' | 'warn' | 'gold' };
   'game:started': void;
   'game:branchExpanded': number;

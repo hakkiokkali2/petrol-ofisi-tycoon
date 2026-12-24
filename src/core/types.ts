@@ -7,8 +7,30 @@ export type WeatherMode = 'auto' | 'sunny' | 'rain';
 export type ActiveWeather = 'sunny' | 'rain';
 export type GameSpeed = 1 | 1.5;
 export type OrientationMode = 'auto' | 'portrait';
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type FontSizeMode = 'normal' | 'large';
+export type FpsMode = 'auto' | '60' | '120';
+export type ShiftMode = 'standard' | 'extended' | 'double';
 export type TabId = 'station' | 'staff' | 'facilities' | 'stats' | 'settings';
-export type VehicleKind = 'sedan' | 'suv' | 'minibus' | 'vip' | 'bus' | 'truck' | 'ev';
+export type VehicleKind =
+  | 'sedan'
+  | 'suv'
+  | 'minibus'
+  | 'vip'
+  | 'bus'
+  | 'truck'
+  | 'ev'
+  | 'taxi'
+  | 'courier'
+  | 'influencer'
+  | 'ambulance'
+  | 'police';
+
+export type CampaignId =
+  | 'weekend_discount'
+  | 'night_drivers'
+  | 'local_radio'
+  | 'price_war_counter';
 
 export type DynamicEventId =
   | 'holiday_traffic'
@@ -32,6 +54,96 @@ export type FacilityId =
   | 'tireService'
   | 'evCharger'
   | 'highwayCafe';
+
+export interface VehicleSpec {
+  kind: VehicleKind;
+  label: string;
+  fuelMin: number;
+  fuelMax: number;
+  revenueBonus: number;
+  tipBonus: number;
+  speed: number;
+  length: number;
+  width: number;
+  isSpecial?: boolean;
+  isPriority?: boolean;
+}
+
+export interface AdBudgetTierDef {
+  level: number;
+  label: string;
+  desc: string;
+  costPerSec: number;
+  shareGainPerMin: number;
+  trafficMult: number;
+}
+
+export interface CampaignDef {
+  id: CampaignId;
+  title: string;
+  desc: string;
+  icon: string;
+  cost: number;
+  durationSec: number;
+  discountMult: number;
+  trafficMult: number;
+  shareGainPerMin: number;
+}
+
+export interface ActiveCampaignState {
+  id: CampaignId;
+  title: string;
+  remainingSec: number;
+  durationSec: number;
+  discountMult: number;
+  trafficMult: number;
+  shareGainPerMin: number;
+}
+
+export interface CompetitorState {
+  name: string;
+  marketShare: number; // 15..92
+  rivalPolicy: PricingPolicy;
+  rivalTimerSec: number;
+  priceWarActive: boolean;
+  priceWarRemainingSec: number;
+  adBudgetLevel: number; // 0..4
+  activeCampaign: ActiveCampaignState | null;
+}
+
+export interface LoyaltyTierDef {
+  tier: number;
+  label: string;
+  desc: string;
+  upgradeCost: number;
+  discountPct: number;
+  trafficBonus: number;
+  tipBonus: number;
+  priceWarShield: number;
+}
+
+export interface LoyaltyState {
+  tier: number; // 0..4
+  members: number; // 0..999999
+  pointsIssued: number;
+}
+
+export interface ShiftModeDef {
+  id: ShiftMode;
+  label: string;
+  desc: string;
+  speedMult: number;
+  profitMult: number;
+  fatiguePerSec: number;
+  wagePerSec: number;
+}
+
+export interface StaffOpsState {
+  shiftMode: ShiftMode;
+  fatigue: number; // 0..100
+  restingSec: number; // 0..15
+  training: Record<StaffId, number>; // 0..3
+}
 
 export interface ActiveDynamicEvent {
   id: DynamicEventId;
@@ -87,10 +199,20 @@ export interface GameSettingsV1 {
   reduceMotion: boolean;
 }
 
-export interface GameSettings extends GameSettingsV1 {
+export interface GameSettingsV2 extends GameSettingsV1 {
   ambientVolume: number;
   hapticsEnabled: boolean;
   orientationMode: OrientationMode;
+}
+
+export interface GameSettings extends GameSettingsV2 {
+  themeMode: ThemeMode;
+  fontSize: FontSizeMode;
+  colorBlindSafe: boolean;
+  fpsMode: FpsMode;
+  autoQuality: boolean;
+  ftueCompleted: boolean;
+  ftueStep: number; // 0..3
 }
 
 export interface GameStatsV1 {
@@ -106,13 +228,19 @@ export interface GameStatsV1 {
   incomeHistory: number[];
 }
 
-export interface GameStats extends GameStatsV1 {
+export interface GameStatsV2 extends GameStatsV1 {
   evCharged: number;
   carsWashed: number;
   tiresServiced: number;
   spillsCleaned: number;
   contractsCompleted: number;
   decisionsMade: number;
+}
+
+export interface GameStats extends GameStatsV2 {
+  specialServed: number;
+  influencersServed: number;
+  emergencyServed: number;
 }
 
 export interface SaveDataV1 {
@@ -138,7 +266,7 @@ export interface SaveDataV1 {
 }
 
 export interface SaveDataV2 {
-  version: 2;
+  version: 2 | 3;
   savedAt: number;
   stationName: string;
   branchIndex: number;
@@ -159,13 +287,22 @@ export interface SaveDataV2 {
   facilities: Record<FacilityId, number>;
   missionIndex: number;
   claimedAchievements: string[];
+  stats: GameStatsV2;
+  settings: GameSettingsV2;
+}
+
+export interface SaveDataV3 extends Omit<SaveDataV2, 'version' | 'stats' | 'settings'> {
+  version: 3;
+  competitor: CompetitorState;
+  loyalty: LoyaltyState;
+  staffOps: StaffOpsState;
   stats: GameStats;
   settings: GameSettings;
 }
 
-export type SaveData = SaveDataV2;
+export type SaveData = SaveDataV3;
 
-export interface RuntimeGameState extends SaveDataV2 {
+export interface RuntimeGameState extends SaveDataV3 {
   started: boolean;
   activeTab: TabId;
   activeEvent: ActiveDynamicEvent | null;

@@ -3,6 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var s = localStorage.getItem('pot_color_scheme');
+        if (s === 'light' || s === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = s;
+          document.documentElement.dataset.theme = s;
+        } else {
+          document.querySelector('meta[name="color-scheme"]').content = 'light dark';
+        }
+      } catch (e) {}
+    </script>
     <meta name="theme-color" content="#ffffff" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -66,7 +78,7 @@
       <div class="dialog-card">
         <h1 id="import-dialog-title" class="dialog-title">Kayıt Kodu Yükle</h1>
         <p class="dialog-body">
-          Başka bir cihazdan kopyaladığınız <strong>POT2:</strong> ile başlayan kayıt kodunu aşağıya yapıştırın. Mevcut ilerlemeniz bu kayıtla değiştirilir.
+          Başka bir cihazdan kopyaladığınız <strong>POT3:</strong> (<strong>POT2:</strong> uyumlu) ile başlayan kayıt kodunu aşağıya yapıştırın. Mevcut ilerlemeniz bu kayıtla değiştirilir.
         </p>
         <textarea
           id="import-code-input"
@@ -76,7 +88,7 @@
           autocomplete="off"
           aria-label="Kayıt kodu"
           aria-describedby="import-dialog-error"
-          placeholder="POT2:..."
+          placeholder="POT3:..."
         ></textarea>
         <p id="import-dialog-error" class="dialog-error" role="alert" hidden></p>
         <form method="dialog" class="dialog-actions">

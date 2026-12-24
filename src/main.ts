@@ -113,6 +113,11 @@ function bootstrap(): void {
           ? `Tüm depolar için tanker yola çıktı (+${quote.affordableLiters} L)`
           : `${fuelLabel} tankeri sevk edildi (+${quote.affordableLiters} L)`;
 
+    if (!state.settings.ftueCompleted && state.settings.ftueStep === 1) {
+      state.settings.ftueStep = 2;
+      bus.emit('ftue:advance', { step: 2, completed: false });
+    }
+
     bus.emit('toast', { text: toastText, tone: 'info' });
     bus.emit('state:changed');
   };
@@ -185,6 +190,8 @@ function bootstrap(): void {
   }
   if (loaded.migratedFromV1) {
     ui.showToast('Eski v1 kaydınız 3 depolu (Benzin, Dizel, LPG) yeni sürüme aktarıldı!', 'success');
+  } else if (loaded.migratedFromLegacy) {
+    ui.showToast('Kayıt yeni sürüme (Rekabet, Sadakat ve Personel Yönetimi) sorunsuz aktarıldı!', 'success');
   }
 
   const { game, scene } = createStationGame('game-container', state, bus);
@@ -235,6 +242,40 @@ function bootstrap(): void {
       bus.emit('toast', { text: 'Filo kontratının süresi doldu.', tone: 'warn' });
     }
 
+    if (events.priceWarStarted) {
+      soundEngine.playError();
+      bus.emit('competitor:priceWar', {
+        active: true,
+        remainingSec: state.competitor.priceWarRemainingSec,
+      });
+      bus.emit('toast', {
+        text: 'Rakip Petrol fiyat savaşı başlattı! İndirim veya kampanya ile karşılık ver.',
+        tone: 'warn',
+      });
+    }
+
+    if (events.priceWarEnded) {
+      bus.emit('competitor:priceWar', { active: false, remainingSec: 0 });
+      bus.emit('toast', {
+        text: 'Fiyat savaşı sona erdi, piyasa dengeleniyor.',
+        tone: 'info',
+      });
+    }
+
+    if (events.campaignEnded) {
+      bus.emit('toast', {
+        text: 'Aktif reklam/indirim kampanyası tamamlandı.',
+        tone: 'info',
+      });
+    }
+
+    if (events.staffBreakEnded) {
+      bus.emit('toast', {
+        text: 'Personel molası bitti, ekip dinç şekilde iş başında!',
+        tone: 'success',
+      });
+    }
+
     if (events.shouldAutoDispatchTanker) {
       dispatchTanker(events.autoTankerTarget, true);
     }
@@ -262,13 +303,20 @@ function bootstrap(): void {
     }
   }, 100);
 
-  // Mobile lifecycle handling: save & pause audio on backgrounding (mobile-game-dev)
+  // Mobile lifecycle handling: save, pause audio & sleep Phaser loop on backgrounding (mobile-game-dev)
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (state.started) performSave();
       soundEngine.setBackgroundPaused(true);
+      if (game.loop && game.loop.running) {
+        game.loop.sleep();
+      }
     } else {
       lastTickMs = performance.now();
+      scene.resetAdaptiveQualityWarmup();
+      if (game.loop && !game.loop.running) {
+        game.loop.wake();
+      }
       soundEngine.setBackgroundPaused(false);
     }
   });

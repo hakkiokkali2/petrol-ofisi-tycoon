@@ -1,24 +1,45 @@
 import {
+  AD_BUDGET_TIERS,
+  CAMPAIGN_DEFS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
+  LOYALTY_TIERS,
   SAVE_VERSION,
+  STAFF_TRAINING_MAX_LEVEL,
+  createInitialCompetitorState,
+  createInitialLoyaltyState,
   createInitialSaveData,
+  createInitialStaffOpsState,
   createSeededMarketHistory,
 } from './config';
 import type {
+  ActiveCampaignState,
+  CampaignId,
+  CompetitorState,
   FleetContractState,
+  FpsMode,
+  FontSizeMode,
   FuelMarketTier,
   FuelType,
+  LoyaltyState,
+  PricingPolicy,
   RuntimeGameState,
   SaveDataV2,
+  SaveDataV3,
+  ShiftMode,
+  StaffOpsState,
+  ThemeMode,
 } from './types';
 
-export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v2';
-export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v2_bak';
-export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v2_tmp';
+export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v3';
+export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v3_bak';
+export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v3_tmp';
+export const LEGACY_V2_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v2';
+export const LEGACY_V2_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v2_bak';
 export const LEGACY_V1_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v1';
 export const LEGACY_V1_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v1_bak';
-export const SAVE_CODE_PREFIX = 'POT2:';
+export const SAVE_CODE_PREFIX = 'POT3:';
+export const LEGACY_SAVE_CODE_PREFIX = 'POT2:';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -32,10 +53,11 @@ interface SaveEnvelope {
 }
 
 export interface LoadSaveResult {
-  data: SaveDataV2;
+  data: SaveDataV3;
   found: boolean;
   recoveredFromBackup: boolean;
   migratedFromV1: boolean;
+  migratedFromLegacy: boolean;
   refusedNewerVersion: boolean;
 }
 
@@ -63,6 +85,109 @@ function clampInt(val: unknown, fallback: number, min: number, max: number): num
 function normalizeMarketTier(val: unknown, fallback: FuelMarketTier): FuelMarketTier {
   if (val === 'cheap' || val === 'normal' || val === 'expensive') return val;
   return fallback;
+}
+
+function normalizePricingPolicy(val: unknown, fallback: PricingPolicy = 'balanced'): PricingPolicy {
+  if (val === 'economic' || val === 'balanced' || val === 'premium') return val;
+  return fallback;
+}
+
+function normalizeThemeMode(val: unknown): ThemeMode {
+  if (val === 'dark' || val === 'system' || val === 'light') return val;
+  return 'light';
+}
+
+function normalizeFontSize(val: unknown): FontSizeMode {
+  return val === 'large' ? 'large' : 'normal';
+}
+
+function normalizeFpsMode(val: unknown): FpsMode {
+  if (val === '60' || val === '120' || val === 'auto') return val;
+  return 'auto';
+}
+
+function normalizeShiftMode(val: unknown): ShiftMode {
+  if (val === 'extended' || val === 'double' || val === 'standard') return val;
+  return 'standard';
+}
+
+function normalizeCampaignId(val: unknown): CampaignId | null {
+  if (
+    val === 'weekend_discount' ||
+    val === 'night_drivers' ||
+    val === 'local_radio' ||
+    val === 'price_war_counter'
+  ) {
+    return val;
+  }
+  return null;
+}
+
+function normalizeActiveCampaign(raw: unknown): ActiveCampaignState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  const id = normalizeCampaignId(c.id);
+  if (!id) return null;
+  const def = CAMPAIGN_DEFS[id];
+  const durationSec = clampFinite(c.durationSec, def.durationSec, 5, 600);
+  const remainingSec = clampFinite(c.remainingSec, durationSec, 0, durationSec);
+  if (remainingSec <= 0) return null;
+  return {
+    id,
+    title: typeof c.title === 'string' && c.title.trim().length > 0 ? c.title.slice(0, 64) : def.title,
+    remainingSec,
+    durationSec,
+    discountMult: clampFinite(c.discountMult, def.discountMult, 0.5, 1.5),
+    trafficMult: clampFinite(c.trafficMult, def.trafficMult, 0.5, 3.0),
+    shareGainPerMin: clampFinite(c.shareGainPerMin, def.shareGainPerMin, 0, 30),
+  };
+}
+
+function normalizeCompetitor(raw: unknown): CompetitorState {
+  const defaults = createInitialCompetitorState();
+  const r = asRecord(raw);
+  const priceWarActive = Boolean(r.priceWarActive);
+  const priceWarRemainingSec = priceWarActive ? clampFinite(r.priceWarRemainingSec, 30, 0, 180) : 0;
+  return {
+    name:
+      typeof r.name === 'string' && r.name.trim().length > 0
+        ? r.name.trim().slice(0, 32)
+        : defaults.name,
+    marketShare: Math.round(clampFinite(r.marketShare, defaults.marketShare, 15, 92) * 100) / 100,
+    rivalPolicy: normalizePricingPolicy(r.rivalPolicy, defaults.rivalPolicy),
+    rivalTimerSec: clampFinite(r.rivalTimerSec, defaults.rivalTimerSec, 1, 180),
+    priceWarActive: priceWarActive && priceWarRemainingSec > 0,
+    priceWarRemainingSec,
+    adBudgetLevel: clampInt(r.adBudgetLevel, defaults.adBudgetLevel, 0, AD_BUDGET_TIERS.length - 1),
+    activeCampaign: normalizeActiveCampaign(r.activeCampaign),
+  };
+}
+
+function normalizeLoyalty(raw: unknown): LoyaltyState {
+  const defaults = createInitialLoyaltyState();
+  const r = asRecord(raw);
+  return {
+    tier: clampInt(r.tier, defaults.tier, 0, LOYALTY_TIERS.length - 1),
+    members: clampInt(r.members, defaults.members, 0, 999_999),
+    pointsIssued: clampInt(r.pointsIssued, defaults.pointsIssued, 0, 999_999_999),
+  };
+}
+
+function normalizeStaffOps(raw: unknown): StaffOpsState {
+  const defaults = createInitialStaffOpsState();
+  const r = asRecord(raw);
+  const tr = asRecord(r.training);
+  return {
+    shiftMode: normalizeShiftMode(r.shiftMode),
+    fatigue: Math.round(clampFinite(r.fatigue, defaults.fatigue, 0, 100) * 100) / 100,
+    restingSec: clampFinite(r.restingSec, defaults.restingSec, 0, 15),
+    training: {
+      attendant: clampInt(tr.attendant, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      cashier: clampInt(tr.cashier, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      ledSign: clampInt(tr.ledSign, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      manager: clampInt(tr.manager, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+    },
+  };
 }
 
 function normalizeContract(raw: unknown): FleetContractState | null {
@@ -153,11 +278,42 @@ export function migrateV1ToV2(d: Record<string, unknown>): Record<string, unknow
   };
 }
 
+export function migrateV2ToV3(d: Record<string, unknown>): Record<string, unknown> {
+  const stats = asRecord(d.stats);
+  const settings = asRecord(d.settings);
+  const hasPlayed = clampInt(stats.carsServed, 0, 0, 1e9) >= 1;
+
+  return {
+    ...d,
+    version: 3,
+    competitor: createInitialCompetitorState(),
+    loyalty: createInitialLoyaltyState(),
+    staffOps: createInitialStaffOpsState(),
+    stats: {
+      ...stats,
+      specialServed: 0,
+      influencersServed: 0,
+      emergencyServed: 0,
+    },
+    settings: {
+      ...settings,
+      themeMode: 'light',
+      fontSize: 'normal',
+      colorBlindSafe: false,
+      fpsMode: 'auto',
+      autoQuality: true,
+      ftueCompleted: hasPlayed,
+      ftueStep: hasPlayed ? 3 : 0,
+    },
+  };
+}
+
 export const MIGRATIONS: Record<number, MigrationFn> = {
   1: migrateV1ToV2,
+  2: migrateV2ToV3,
 };
 
-export function extractSaveData(state: RuntimeGameState): SaveDataV2 {
+export function extractSaveData(state: RuntimeGameState): SaveDataV3 {
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
   const maxCap = 300 + tankCapLvl * 150;
 
@@ -172,8 +328,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV2 {
       dizel: clampFinite(state.fuels.dizel, 250, 0, maxCap),
       lpg: clampFinite(state.fuels.lpg, 220, 0, maxCap),
     },
-    pricingPolicy:
-      state.pricingPolicy === 'economic' || state.pricingPolicy === 'premium' ? state.pricingPolicy : 'balanced',
+    pricingPolicy: normalizePricingPolicy(state.pricingPolicy, 'balanced'),
     marketTiers: {
       benzin: normalizeMarketTier(state.marketTiers.benzin, 'normal'),
       dizel: normalizeMarketTier(state.marketTiers.dizel, 'cheap'),
@@ -197,6 +352,9 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV2 {
     starRating: clampFinite(state.starRating, 3.5, 1.0, 5.0),
     activeContract: state.activeContract ? normalizeContract(state.activeContract) : null,
     contractBuffSec: clampFinite(state.contractBuffSec, 0, 0, 3600),
+    competitor: normalizeCompetitor(state.competitor),
+    loyalty: normalizeLoyalty(state.loyalty),
+    staffOps: normalizeStaffOps(state.staffOps),
     upgrades: {
       pumps: clampInt(state.upgrades.pumps, 1, 1, 4),
       turboNozzle: clampInt(state.upgrades.turboNozzle, 0, 0, 10),
@@ -241,6 +399,9 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV2 {
       spillsCleaned: clampInt(state.stats.spillsCleaned, 0, 0, 1e9),
       contractsCompleted: clampInt(state.stats.contractsCompleted, 0, 0, 1e9),
       decisionsMade: clampInt(state.stats.decisionsMade, 0, 0, 1e9),
+      specialServed: clampInt(state.stats.specialServed, 0, 0, 1e9),
+      influencersServed: clampInt(state.stats.influencersServed, 0, 0, 1e9),
+      emergencyServed: clampInt(state.stats.emergencyServed, 0, 0, 1e9),
     },
     settings: {
       soundEnabled: Boolean(state.settings.soundEnabled),
@@ -260,37 +421,47 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV2 {
           : 'auto',
       gameSpeed: state.settings.gameSpeed === 1.5 ? 1.5 : 1,
       reduceMotion: Boolean(state.settings.reduceMotion),
+      themeMode: normalizeThemeMode(state.settings.themeMode),
+      fontSize: normalizeFontSize(state.settings.fontSize),
+      colorBlindSafe: Boolean(state.settings.colorBlindSafe),
+      fpsMode: normalizeFpsMode(state.settings.fpsMode),
+      autoQuality: Boolean(state.settings.autoQuality),
+      ftueCompleted: Boolean(state.settings.ftueCompleted),
+      ftueStep: clampInt(state.settings.ftueStep, 0, 0, 3),
     },
   };
 }
 
 interface ValidationOutcome {
-  data: SaveDataV2 | null;
+  data: SaveDataV3 | null;
   newerVersion: boolean;
   migratedFromV1: boolean;
+  migratedFromLegacy: boolean;
 }
 
 function validateAndNormalize(raw: unknown): ValidationOutcome {
   if (!raw || typeof raw !== 'object') {
-    return { data: null, newerVersion: false, migratedFromV1: false };
+    return { data: null, newerVersion: false, migratedFromV1: false, migratedFromLegacy: false };
   }
   const initialRecord = raw as Record<string, unknown>;
   let ver = Math.floor(Number(initialRecord.version ?? 0));
   if (!Number.isFinite(ver) || ver < 1) {
-    return { data: null, newerVersion: false, migratedFromV1: false };
+    return { data: null, newerVersion: false, migratedFromV1: false, migratedFromLegacy: false };
   }
   if (ver > SAVE_VERSION) {
-    return { data: null, newerVersion: true, migratedFromV1: false };
+    return { data: null, newerVersion: true, migratedFromV1: false, migratedFromLegacy: false };
   }
 
   let record: Record<string, unknown> = initialRecord;
   let migratedFromV1 = false;
+  let migratedFromLegacy = false;
   while (ver < SAVE_VERSION) {
     const migrate = MIGRATIONS[ver];
     if (!migrate) {
-      return { data: null, newerVersion: false, migratedFromV1: false };
+      return { data: null, newerVersion: false, migratedFromV1: false, migratedFromLegacy: false };
     }
     if (ver === 1) migratedFromV1 = true;
+    migratedFromLegacy = true;
     record = migrate(record);
     ver += 1;
     record.version = ver;
@@ -321,7 +492,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     }
   }
 
-  const normalized: SaveDataV2 = {
+  const normalized: SaveDataV3 = {
     version: SAVE_VERSION,
     savedAt: clampFinite(record.savedAt, Date.now(), 0),
     stationName:
@@ -335,8 +506,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       dizel: clampFinite(fuelsRaw.dizel, defaults.fuels.dizel, 0, maxCap),
       lpg: clampFinite(fuelsRaw.lpg, defaults.fuels.lpg, 0, maxCap),
     },
-    pricingPolicy:
-      record.pricingPolicy === 'economic' || record.pricingPolicy === 'premium' ? record.pricingPolicy : 'balanced',
+    pricingPolicy: normalizePricingPolicy(record.pricingPolicy, 'balanced'),
     marketTiers: {
       benzin: normalizeMarketTier(marketTiersRaw.benzin, defaults.marketTiers.benzin),
       dizel: normalizeMarketTier(marketTiersRaw.dizel, defaults.marketTiers.dizel),
@@ -350,6 +520,9 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     starRating: clampFinite(record.starRating, defaults.starRating, 1.0, 5.0),
     activeContract: normalizeContract(record.activeContract),
     contractBuffSec: clampFinite(record.contractBuffSec, 0, 0, 3600),
+    competitor: normalizeCompetitor(record.competitor),
+    loyalty: normalizeLoyalty(record.loyalty),
+    staffOps: normalizeStaffOps(record.staffOps),
     upgrades: {
       pumps: clampInt(upg.pumps, 1, 1, 4),
       turboNozzle: clampInt(upg.turboNozzle, 0, 0, 10),
@@ -395,6 +568,9 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       spillsCleaned: clampInt(stats.spillsCleaned, 0, 0, 1e9),
       contractsCompleted: clampInt(stats.contractsCompleted, 0, 0, 1e9),
       decisionsMade: clampInt(stats.decisionsMade, 0, 0, 1e9),
+      specialServed: clampInt(stats.specialServed, 0, 0, 1e9),
+      influencersServed: clampInt(stats.influencersServed, 0, 0, 1e9),
+      emergencyServed: clampInt(stats.emergencyServed, 0, 0, 1e9),
     },
     settings: {
       soundEnabled: settings.soundEnabled !== false,
@@ -410,35 +586,56 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
         settings.weatherMode === 'sunny' || settings.weatherMode === 'rain' ? settings.weatherMode : 'auto',
       gameSpeed: settings.gameSpeed === 1.5 ? 1.5 : 1,
       reduceMotion: Boolean(settings.reduceMotion),
+      themeMode: normalizeThemeMode(settings.themeMode),
+      fontSize: normalizeFontSize(settings.fontSize),
+      colorBlindSafe: Boolean(settings.colorBlindSafe),
+      fpsMode: normalizeFpsMode(settings.fpsMode),
+      autoQuality: settings.autoQuality !== false,
+      ftueCompleted: Boolean(settings.ftueCompleted),
+      ftueStep: clampInt(settings.ftueStep, 0, 0, 3),
     },
   };
 
-  return { data: normalized, newerVersion: false, migratedFromV1 };
+  return { data: normalized, newerVersion: false, migratedFromV1, migratedFromLegacy };
 }
 
 function parseEnvelope(rawText: string | null): ValidationOutcome {
-  if (!rawText) return { data: null, newerVersion: false, migratedFromV1: false };
+  if (!rawText) {
+    return { data: null, newerVersion: false, migratedFromV1: false, migratedFromLegacy: false };
+  }
   try {
     const parsed = JSON.parse(rawText) as Partial<SaveEnvelope>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.checksum !== 'string' || !parsed.payload) {
-      return { data: null, newerVersion: false, migratedFromV1: false };
+      return { data: null, newerVersion: false, migratedFromV1: false, migratedFromLegacy: false };
     }
     const serializedPayload = JSON.stringify(parsed.payload);
     if (fnv1aHash(serializedPayload) !== parsed.checksum) {
-      return { data: null, newerVersion: false, migratedFromV1: false };
+      return { data: null, newerVersion: false, migratedFromV1: false, migratedFromLegacy: false };
     }
     return validateAndNormalize(parsed.payload);
   } catch {
-    return { data: null, newerVersion: false, migratedFromV1: false };
+    return { data: null, newerVersion: false, migratedFromV1: false, migratedFromLegacy: false };
   }
 }
 
-export function saveGameAtomic(data: SaveDataV2, storage: StorageLike = window.localStorage): boolean {
+export function saveGameAtomic(
+  data: SaveDataV3 | SaveDataV2,
+  storage: StorageLike = window.localStorage
+): boolean {
   try {
-    const payloadJson = JSON.stringify(data);
+    let payloadData: SaveDataV3;
+    if (data.version === SAVE_VERSION && 'competitor' in data && 'loyalty' in data && 'staffOps' in data) {
+      payloadData = data;
+    } else {
+      const normalized = validateAndNormalize(data);
+      if (!normalized.data) return false;
+      payloadData = normalized.data;
+    }
+
+    const payloadJson = JSON.stringify(payloadData);
     const envelope: SaveEnvelope = {
       checksum: fnv1aHash(payloadJson),
-      payload: data as unknown as Record<string, unknown>,
+      payload: payloadData as unknown as Record<string, unknown>,
     };
     const serialized = JSON.stringify(envelope);
 
@@ -466,10 +663,11 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     found: false,
     recoveredFromBackup: false,
     migratedFromV1: false,
+    migratedFromLegacy: false,
     refusedNewerVersion: true,
   };
 
-  // 1. V2 primary
+  // 1. V3 primary
   const primary = parseEnvelope(storage.getItem(SAVE_PRIMARY_KEY));
   if (primary.newerVersion) return refuseResult;
   if (primary.data) {
@@ -478,11 +676,12 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
       found: true,
       recoveredFromBackup: false,
       migratedFromV1: primary.migratedFromV1,
+      migratedFromLegacy: primary.migratedFromLegacy,
       refusedNewerVersion: false,
     };
   }
 
-  // 2. V2 backup (with primary self-heal)
+  // 2. V3 backup (with primary self-heal)
   const backupRaw = storage.getItem(SAVE_BACKUP_KEY);
   const backup = parseEnvelope(backupRaw);
   if (backup.newerVersion) return refuseResult;
@@ -497,30 +696,61 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
       found: true,
       recoveredFromBackup: true,
       migratedFromV1: backup.migratedFromV1,
+      migratedFromLegacy: backup.migratedFromLegacy,
       refusedNewerVersion: false,
     };
   }
 
-  // 3. Legacy V1 primary
-  const legacyPrimary = parseEnvelope(storage.getItem(LEGACY_V1_PRIMARY_KEY));
-  if (legacyPrimary.data) {
+  // 3. Legacy V2 primary
+  const legacyV2Primary = parseEnvelope(storage.getItem(LEGACY_V2_PRIMARY_KEY));
+  if (legacyV2Primary.newerVersion) return refuseResult;
+  if (legacyV2Primary.data) {
     return {
-      data: legacyPrimary.data,
+      data: legacyV2Primary.data,
+      found: true,
+      recoveredFromBackup: false,
+      migratedFromV1: legacyV2Primary.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 4. Legacy V2 backup
+  const legacyV2Backup = parseEnvelope(storage.getItem(LEGACY_V2_BACKUP_KEY));
+  if (legacyV2Backup.newerVersion) return refuseResult;
+  if (legacyV2Backup.data) {
+    return {
+      data: legacyV2Backup.data,
+      found: true,
+      recoveredFromBackup: true,
+      migratedFromV1: legacyV2Backup.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 5. Legacy V1 primary
+  const legacyV1Primary = parseEnvelope(storage.getItem(LEGACY_V1_PRIMARY_KEY));
+  if (legacyV1Primary.data) {
+    return {
+      data: legacyV1Primary.data,
       found: true,
       recoveredFromBackup: false,
       migratedFromV1: true,
+      migratedFromLegacy: true,
       refusedNewerVersion: false,
     };
   }
 
-  // 4. Legacy V1 backup
-  const legacyBackup = parseEnvelope(storage.getItem(LEGACY_V1_BACKUP_KEY));
-  if (legacyBackup.data) {
+  // 6. Legacy V1 backup
+  const legacyV1Backup = parseEnvelope(storage.getItem(LEGACY_V1_BACKUP_KEY));
+  if (legacyV1Backup.data) {
     return {
-      data: legacyBackup.data,
+      data: legacyV1Backup.data,
       found: true,
       recoveredFromBackup: true,
       migratedFromV1: true,
+      migratedFromLegacy: true,
       refusedNewerVersion: false,
     };
   }
@@ -530,6 +760,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     found: false,
     recoveredFromBackup: false,
     migratedFromV1: false,
+    migratedFromLegacy: false,
     refusedNewerVersion: false,
   };
 }
@@ -539,6 +770,8 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
     storage.removeItem(SAVE_PRIMARY_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);
     storage.removeItem(SAVE_TEMP_KEY);
+    storage.removeItem(LEGACY_V2_PRIMARY_KEY);
+    storage.removeItem(LEGACY_V2_BACKUP_KEY);
     storage.removeItem(LEGACY_V1_PRIMARY_KEY);
     storage.removeItem(LEGACY_V1_BACKUP_KEY);
   } catch {
@@ -547,7 +780,7 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
 }
 
 export type ImportSaveResult =
-  | { ok: true; data: SaveDataV2; migratedFromV1: boolean }
+  | { ok: true; data: SaveDataV3; migratedFromV1: boolean; migratedFromLegacy: boolean }
   | { ok: false; error: string };
 
 function utf8ToBase64(text: string): string {
@@ -574,7 +807,7 @@ function base64ToUtf8(base64: string): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-export function exportSaveCode(data: SaveDataV2): string {
+export function exportSaveCode(data: SaveDataV3 | SaveDataV2): string {
   const envelope: SaveEnvelope = {
     checksum: fnv1aHash(JSON.stringify(data)),
     payload: data as unknown as Record<string, unknown>,
@@ -590,8 +823,11 @@ export function importSaveCode(raw: string): ImportSaveResult {
   }
 
   let jsonText: string;
-  if (compact.startsWith(SAVE_CODE_PREFIX)) {
-    const encoded = compact.slice(SAVE_CODE_PREFIX.length);
+  if (compact.startsWith(SAVE_CODE_PREFIX) || compact.startsWith(LEGACY_SAVE_CODE_PREFIX)) {
+    const prefixLen = compact.startsWith(SAVE_CODE_PREFIX)
+      ? SAVE_CODE_PREFIX.length
+      : LEGACY_SAVE_CODE_PREFIX.length;
+    const encoded = compact.slice(prefixLen);
     if (!encoded) {
       return { ok: false, error: 'Kayıt kodu çözülemedi. Kod eksik veya bozuk.' };
     }
@@ -639,5 +875,10 @@ export function importSaveCode(raw: string): ImportSaveResult {
     return { ok: false, error: 'Kayıt kodu içeriği geçersiz.' };
   }
 
-  return { ok: true, data: outcome.data, migratedFromV1: outcome.migratedFromV1 };
+  return {
+    ok: true,
+    data: outcome.data,
+    migratedFromV1: outcome.migratedFromV1,
+    migratedFromLegacy: outcome.migratedFromLegacy,
+  };
 }

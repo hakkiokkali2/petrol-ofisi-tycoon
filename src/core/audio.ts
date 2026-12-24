@@ -352,6 +352,21 @@ export class SoundEngine {
     this.playTone('sfx', 520 * jitter, 0.08, 'sine', 0.17, 0.145, 980 * jitter);
   }
 
+  public playEmergencyChime(): void {
+    // Soft two-tone priority arrival chime (no harsh siren)
+    const jitter = 0.98 + Math.random() * 0.04;
+    this.playTone('sfx', 659.25 * jitter, 0.11, 'triangle', 0.16, 0);
+    this.playTone('sfx', 880 * jitter, 0.13, 'sine', 0.16, 0.11);
+  }
+
+  public playCampaignFanfare(): void {
+    // Warm upbeat triad for campaign or loyalty tier unlock
+    this.playTone('ui', 523.25, 0.11, 'triangle', 0.17, 0);
+    this.playTone('ui', 659.25, 0.12, 'triangle', 0.17, 0.06);
+    this.playTone('ui', 783.99, 0.14, 'sine', 0.18, 0.12);
+    this.playTone('ui', 1046.5, 0.22, 'sine', 0.19, 0.18);
+  }
+
   public playError(): void {
     this.playTone('ui', 220, 0.11, 'sine', 0.16, 0, 185);
   }

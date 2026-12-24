@@ -15,6 +15,10 @@ export function createStationGame(
   const width = Math.max(320, parentEl?.clientWidth ?? 800);
   const height = Math.max(240, parentEl?.clientHeight ?? 600);
 
+  const fpsMode = state.settings.fpsMode;
+  const targetFps = fpsMode === '60' ? 60 : 120;
+  const limitFps = fpsMode === '60' ? 60 : fpsMode === '120' ? 120 : 0;
+
   const config: Phaser.Types.Core.GameConfig = {
     type: Phaser.AUTO,
     parent: parentId,
@@ -24,7 +28,8 @@ export function createStationGame(
     antialias: true,
     roundPixels: false,
     fps: {
-      target: 60,
+      target: targetFps,
+      limit: limitFps,
       forceSetTimeOut: false,
     },
     scale: {

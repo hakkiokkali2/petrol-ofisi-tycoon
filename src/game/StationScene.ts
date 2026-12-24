@@ -16,11 +16,16 @@ import {
   getRepairBonus,
   getSpawnIntervalSec,
   getSpillCleanBonus,
+  getStaffEfficiencyMultiplier,
   getTapFillBoost,
   getTapTipAmount,
   getTireServicePayout,
+  handleSpecialCustomerServed,
+  isPriorityVehicle,
+  isSpecialCustomer,
   pickFuelVehicleAndType,
   recordContractProgress,
+  recordLoyaltyVisit,
   registerComboTapWithOverdrive,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
@@ -80,14 +85,16 @@ function formatOneDecimalPrice(value: number): string {
 function getVehicleBaseScale(kind: VehicleKind): number {
   if (kind === 'bus') return 0.46;
   if (kind === 'truck') return 0.45;
-  if (kind === 'minibus') return 0.48;
+  if (kind === 'minibus' || kind === 'ambulance') return 0.48;
+  if (kind === 'courier') return 0.485;
   return 0.49;
 }
 
 function getVehicleHeadlightOffset(kind: VehicleKind): number {
   if (kind === 'truck') return 36;
   if (kind === 'bus') return 33;
-  if (kind === 'minibus') return 30;
+  if (kind === 'minibus' || kind === 'ambulance') return 30;
+  if (kind === 'courier') return 26;
   return 24;
 }
 
@@ -108,6 +115,7 @@ interface PumpEntity {
   repairBarBg: Phaser.GameObjects.Rectangle;
   repairBarFill: Phaser.GameObjects.Rectangle;
   downlight: Phaser.GameObjects.Image;
+  cbFuelStrip: Phaser.GameObjects.Container;
   unlocked: boolean;
   broken: boolean;
   repairProgress: number; // 0..1
@@ -128,10 +136,15 @@ interface CustomerVehicle {
   waitTimer: number;
   fuelNeeded: number;
   fuelProgress: number; // 0..1
+  fuelingElapsedSec: number;
+  expectedFillDurationSec: number;
+  playerBoosted: boolean;
   patience: number; // 1..0
   baseScale: number;
   sprite: Phaser.GameObjects.Image;
   fuelBadge: Phaser.GameObjects.Image;
+  priorityBadge: Phaser.GameObjects.Image | null;
+  priorityRing: Phaser.GameObjects.Arc | null;
   headlight: Phaser.GameObjects.Image;
   barBg: Phaser.GameObjects.Rectangle;
   barFill: Phaser.GameObjects.Rectangle;
@@ -306,6 +319,8 @@ export class StationScene extends Phaser.Scene {
   private ledGlow!: Phaser.GameObjects.Image;
   private lowFuelBanner!: Phaser.GameObjects.Container;
   private lowFuelBannerText!: Phaser.GameObjects.Text;
+  private staffRestBanner!: Phaser.GameObjects.Container;
+  private tankHatchCbGroup!: Phaser.GameObjects.Container;
   private carWashBrushGfx!: Phaser.GameObjects.Graphics;
 
   private nextVehicleId = 1;
@@ -326,6 +341,12 @@ export class StationScene extends Phaser.Scene {
   private overdriveEmitting = false;
   private clockSec = 0;
   private trauma = 0;
+  private prefersReducedMotionMedia = false;
+  private mediaMotionQuery: MediaQueryList | null = null;
+  private mediaMotionListener: ((ev: MediaQueryListEvent) => void) | null = null;
+  private perfWarmupSec = 5.0;
+  private avgFrameDeltaMs = 16.67;
+  private slowFrameStreakSec = 0;
   private unsubscribers: (() => void)[] = [];
 
   constructor() {
@@ -382,6 +403,18 @@ export class StationScene extends Phaser.Scene {
     this.applyActiveBiome();
     this.syncAllVisualsFromState(false);
 
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      this.mediaMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this.prefersReducedMotionMedia = this.mediaMotionQuery.matches;
+      this.mediaMotionListener = (ev: MediaQueryListEvent) => {
+        this.prefersReducedMotionMedia = ev.matches;
+        this.syncSettingsVisuals();
+      };
+      this.mediaMotionQuery.addEventListener?.('change', this.mediaMotionListener);
+    }
+    this.resetAdaptiveQualityWarmup();
+    this.syncSettingsVisuals();
+
     this.applyCameraFit(this.scale.width, this.scale.height);
     this.scale.on('resize', this.handleResize, this);
 
@@ -406,7 +439,11 @@ export class StationScene extends Phaser.Scene {
           this.triggerOverdrivePresentation();
         }
       }),
+      this.bus.on('settings:changed', () => {
+        this.syncSettingsVisuals();
+      }),
       this.bus.on('game:started', () => {
+        this.resetAdaptiveQualityWarmup();
         if (this.vehicles.length === 0) {
           this.spawnCustomerVehicle(110);
           this.spawnTimer = 2.4;
@@ -422,9 +459,59 @@ export class StationScene extends Phaser.Scene {
 
     this.events.once('shutdown', () => {
       this.scale.off('resize', this.handleResize, this);
+      if (this.mediaMotionQuery && this.mediaMotionListener) {
+        this.mediaMotionQuery.removeEventListener?.('change', this.mediaMotionListener);
+      }
+      this.mediaMotionQuery = null;
+      this.mediaMotionListener = null;
       for (const unsub of this.unsubscribers) unsub();
       this.unsubscribers = [];
     });
+  }
+
+  public resetAdaptiveQualityWarmup(): void {
+    this.perfWarmupSec = 5.0;
+    this.avgFrameDeltaMs = 16.67;
+    this.slowFrameStreakSec = 0;
+  }
+
+  private isReduceMotion(): boolean {
+    return this.state.settings.reduceMotion || this.prefersReducedMotionMedia;
+  }
+
+  private applyFpsModeFromSettings(): void {
+    const loop = this.game?.loop;
+    if (!loop) return;
+    const mode = this.state.settings.fpsMode;
+    loop.targetFps = mode === '60' ? 60 : 120;
+    const limit = mode === '60' ? 60 : mode === '120' ? 120 : 0;
+    if (typeof loop.setFPSLimit === 'function') {
+      loop.setFPSLimit(limit);
+    }
+  }
+
+  private syncSettingsVisuals(): void {
+    this.applyFpsModeFromSettings();
+    const cb = this.state.settings.colorBlindSafe;
+
+    if (this.tankHatchCbGroup) {
+      this.tankHatchCbGroup.setVisible(cb);
+    }
+    for (const p of this.pumps) {
+      p.cbFuelStrip.setVisible(cb && p.unlocked);
+    }
+    for (const car of this.vehicles) {
+      const badgeKey = cb ? `fuel_badge_cb_${car.fuelType}` : `fuel_badge_${car.fuelType}`;
+      car.fuelBadge.setTexture(badgeKey).setScale(cb ? 0.56 : 0.46);
+    }
+
+    if (this.isReduceMotion()) {
+      this.trauma = 0;
+      const cam = this.cameras?.main;
+      if (cam && cam.width > 0 && cam.height > 0) {
+        cam.centerOn(WORLD_W / 2, WORLD_H / 2);
+      }
+    }
   }
 
   private handleResize(gameSize?: Phaser.Structs.Size): void {
@@ -833,6 +920,15 @@ export class StationScene extends Phaser.Scene {
         .setVisible(false)
         .setDepth(33);
 
+      // Color-blind safe geometric fuel markers (B circle, D square, L diamond) on pump island
+      const cbB = this.add.image(-12, 0, 'fuel_badge_cb_benzin').setScale(0.32);
+      const cbD = this.add.image(0, 0, 'fuel_badge_cb_dizel').setScale(0.32);
+      const cbL = this.add.image(12, 0, 'fuel_badge_cb_lpg').setScale(0.32);
+      const cbFuelStrip = this.add
+        .container(bay.pumpX, bay.pumpY + 34, [cbB, cbD, cbL])
+        .setDepth(23)
+        .setVisible(false);
+
       // Generous >= 64x72 interactive tap zone covering both pump & lane
       const hitZone = this.add
         .zone(bay.pumpX + 18, bay.pumpY, 72, 92)
@@ -847,6 +943,7 @@ export class StationScene extends Phaser.Scene {
         repairBarBg,
         repairBarFill,
         downlight,
+        cbFuelStrip,
         unlocked: bay.index === 0,
         broken: false,
         repairProgress: 0,
@@ -857,6 +954,15 @@ export class StationScene extends Phaser.Scene {
 
       hitZone.on('pointerdown', () => this.handleBayTap(entity));
       this.pumps.push(entity);
+    }
+
+    // Color-blind safe geometric tank hatch overlays (B circle, D square, L diamond)
+    this.tankHatchCbGroup = this.add.container(0, 0).setDepth(14).setVisible(false);
+    for (const ft of FUEL_TYPE_LIST) {
+      const badge = this.add
+        .image(TANK_HATCH_X, TANK_HATCH_YS[ft], `fuel_badge_cb_${ft}`)
+        .setScale(0.58);
+      this.tankHatchCbGroup.add(badge);
     }
 
     // Architectural Skylight Canopy Frame (open center so cars stay 100% readable)
@@ -876,6 +982,22 @@ export class StationScene extends Phaser.Scene {
       .setDepth(25);
 
     this.solarGroup = this.add.container(0, 0).setDepth(26);
+
+    // Subtle Staff Break ("Mola") indicator near station building sidewalk (no emoji)
+    this.staffRestBanner = this.add.container(98, WALKWAY_Y - 14).setDepth(26).setVisible(false);
+    const restBg = this.add
+      .rectangle(0, 0, 56, 17, 0x0f172a, 0.9)
+      .setStrokeStyle(1.4, 0xf59e0b, 0.95);
+    const restTxt = this.add
+      .text(0, 0, 'MOLA', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '9.5px',
+        fontStyle: '800',
+        color: '#fde68a',
+        letterSpacing: 0.8,
+      })
+      .setOrigin(0.5);
+    this.staffRestBanner.add([restBg, restTxt]);
 
     // Low / Empty Fuel Alert Banner
     this.lowFuelBanner = this.add.container(x + w / 2, y + h / 2).setDepth(35).setVisible(false);
@@ -1103,6 +1225,7 @@ export class StationScene extends Phaser.Scene {
         p.unlocked = shouldBeUnlocked;
         p.sprite.setTexture(shouldBeUnlocked ? 'pump_active' : 'pump_locked');
       }
+      p.cbFuelStrip.setVisible(this.state.settings.colorBlindSafe && p.unlocked);
     }
 
     // 2. Sync Facilities
@@ -1224,6 +1347,8 @@ export class StationScene extends Phaser.Scene {
   private destroyCustomerVehicle(car: CustomerVehicle): void {
     car.sprite.destroy();
     car.fuelBadge.destroy();
+    car.priorityBadge?.destroy();
+    car.priorityRing?.destroy();
     car.headlight.destroy();
     car.barBg.destroy();
     car.barFill.destroy();
@@ -1293,8 +1418,10 @@ export class StationScene extends Phaser.Scene {
     this.reflectionGfx?.clear();
     this.reflectionGfx?.setVisible(false);
 
+    this.resetAdaptiveQualityWarmup();
     this.applyActiveBiome();
     this.syncAllVisualsFromState(false);
+    this.syncSettingsVisuals();
   }
 
   private startTankerDelivery(
@@ -1388,6 +1515,13 @@ export class StationScene extends Phaser.Scene {
 
   private tapFuelingVehicle(car: CustomerVehicle): void {
     if (!this.state.started || car.stage !== 'fueling') return;
+    car.playerBoosted = true;
+
+    if (this.state.settings.ftueStep === 0 && !this.state.settings.ftueCompleted) {
+      this.state.settings.ftueStep = 1;
+      this.bus.emit('ftue:advance', { step: 1, completed: false });
+    }
+
     const tapResult = registerComboTapWithOverdrive(this.state);
     const combo = tapResult.combo;
     const tip = getTapTipAmount(this.state, car.kind, combo);
@@ -1528,7 +1662,16 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    const chosenBay = freeBays[Math.floor(Math.random() * freeBays.length)];
+    const priority = isPriorityVehicle(kind);
+    let chosenBay: PumpEntity;
+    if (priority) {
+      // Priority vehicles prefer the closest/frontmost available bay (lowest index)
+      const sorted = [...freeBays].sort((a, b) => a.index - b.index);
+      chosenBay = sorted[0];
+    } else {
+      chosenBay = freeBays[Math.floor(Math.random() * freeBays.length)];
+    }
+
     const spec = VEHICLE_SPECS[kind];
     const fuelNeeded = Math.max(10, Math.round(spec.fuelMin + Math.random() * (spec.fuelMax - spec.fuelMin)));
     const baseScale = getVehicleBaseScale(kind);
@@ -1552,11 +1695,33 @@ export class StationScene extends Phaser.Scene {
       .setRotation(startPose.angle)
       .setDepth(20);
 
+    const cb = this.state.settings.colorBlindSafe;
     const fuelBadge = this.add
-      .image(startPose.x - 28, startPose.y - 38, `fuel_badge_${fuelType}`)
-      .setScale(0.46)
+      .image(startPose.x - 28, startPose.y - 38, cb ? `fuel_badge_cb_${fuelType}` : `fuel_badge_${fuelType}`)
+      .setScale(cb ? 0.56 : 0.46)
       .setVisible(false)
       .setDepth(28);
+
+    let priorityRing: Phaser.GameObjects.Arc | null = null;
+    let priorityBadge: Phaser.GameObjects.Image | null = null;
+    if (priority) {
+      const ringColor = kind === 'ambulance' ? 0xef4444 : 0x2563eb;
+      priorityRing = this.add
+        .circle(startPose.x, startPose.y - 26, 11, ringColor, 0.14)
+        .setStrokeStyle(2, ringColor, 0.82)
+        .setDepth(28.2);
+      priorityBadge = this.add
+        .image(
+          startPose.x,
+          startPose.y - 26,
+          kind === 'ambulance' ? 'badge_priority_ambulance' : 'badge_priority_police'
+        )
+        .setScale(0.46)
+        .setDepth(28.4);
+      if (this.state.started) {
+        soundEngine.playEmergencyChime();
+      }
+    }
 
     const barBg = this.add
       .rectangle(startPose.x + 8, startPose.y - 38, 42, 7, 0x0b1426, 0.9)
@@ -1564,7 +1729,14 @@ export class StationScene extends Phaser.Scene {
       .setVisible(false)
       .setDepth(27);
 
-    const barColor = kind === 'vip' ? 0xf5b841 : FUEL_TYPES[fuelType].hex;
+    const barColor =
+      kind === 'vip'
+        ? 0xf5b841
+        : kind === 'influencer'
+          ? 0xec4899
+          : priority
+            ? 0xef4444
+            : FUEL_TYPES[fuelType].hex;
     const barFill = this.add
       .rectangle(startPose.x - 12, startPose.y - 38, 0, 5, barColor, 1)
       .setOrigin(0, 0.5)
@@ -1603,10 +1775,15 @@ export class StationScene extends Phaser.Scene {
       waitTimer: 0,
       fuelNeeded,
       fuelProgress: 0,
+      fuelingElapsedSec: 0,
+      expectedFillDurationSec: 5.2,
+      playerBoosted: false,
       patience: 1,
       baseScale,
       sprite,
       fuelBadge,
+      priorityBadge,
+      priorityRing,
       headlight,
       barBg,
       barFill,
@@ -1782,13 +1959,33 @@ export class StationScene extends Phaser.Scene {
   }
 
   private pickTextureForKind(kind: VehicleKind): string {
-    if (kind === 'bus') return 'car_bus';
-    if (kind === 'truck') return 'car_truck';
-    if (kind === 'vip') return 'car_vip';
-    if (kind === 'ev') return `car_ev_${Math.floor(Math.random() * 2)}`;
-    if (kind === 'minibus') return `car_minibus_${Math.floor(Math.random() * 2)}`;
-    if (kind === 'suv') return `car_suv_${Math.floor(Math.random() * 3)}`;
-    return `car_sedan_${Math.floor(Math.random() * 4)}`;
+    switch (kind) {
+      case 'taxi':
+        return 'veh_taxi';
+      case 'courier':
+        return 'veh_courier';
+      case 'influencer':
+        return 'veh_influencer';
+      case 'ambulance':
+        return 'veh_ambulance';
+      case 'police':
+        return 'veh_police';
+      case 'bus':
+        return 'car_bus';
+      case 'truck':
+        return 'car_truck';
+      case 'vip':
+        return 'car_vip';
+      case 'ev':
+        return `car_ev_${Math.floor(Math.random() * 2)}`;
+      case 'minibus':
+        return `car_minibus_${Math.floor(Math.random() * 2)}`;
+      case 'suv':
+        return `car_suv_${Math.floor(Math.random() * 3)}`;
+      case 'sedan':
+      default:
+        return `car_sedan_${Math.floor(Math.random() * 4)}`;
+    }
   }
 
   private getNightFactor(): number {
@@ -1799,10 +1996,42 @@ export class StationScene extends Phaser.Scene {
     return 0;
   }
 
+  private updateAdaptiveQuality(rawDeltaMs: number, dt: number): void {
+    if (!this.state.started || !this.state.settings.autoQuality || this.state.settings.quality === 'battery') {
+      this.slowFrameStreakSec = 0;
+      return;
+    }
+    if (this.perfWarmupSec > 0) {
+      this.perfWarmupSec = Math.max(0, this.perfWarmupSec - dt);
+      this.slowFrameStreakSec = 0;
+      return;
+    }
+    const sampleMs = Math.min(120, Math.max(4, rawDeltaMs));
+    this.avgFrameDeltaMs += (sampleMs - this.avgFrameDeltaMs) * 0.08;
+    if (this.avgFrameDeltaMs > 36) {
+      this.slowFrameStreakSec += dt;
+      if (this.slowFrameStreakSec >= 6.0) {
+        this.state.settings.quality = this.state.settings.quality === 'high' ? 'balanced' : 'battery';
+        this.slowFrameStreakSec = 0;
+        this.avgFrameDeltaMs = 16.67;
+        this.perfWarmupSec = 5.0;
+        this.bus.emit('settings:changed');
+        this.bus.emit('toast', {
+          text: 'Performans koruması: görsel kalite pil dostu seviyeye ayarlandı.',
+          tone: 'info',
+        });
+      }
+    } else {
+      this.slowFrameStreakSec = 0;
+    }
+  }
+
   update(_time: number, rawDeltaMs: number): void {
     const dt = Math.min(0.1, rawDeltaMs / 1000);
     const simDt = dt * this.state.settings.gameSpeed;
     this.clockSec += dt;
+
+    this.updateAdaptiveQuality(rawDeltaMs, dt);
 
     const targetBiome = Math.max(0, Math.min(BIOMES.length - 1, this.state.branchIndex));
     if (targetBiome !== this.renderedBiomeIndex) {
@@ -1979,17 +2208,22 @@ export class StationScene extends Phaser.Scene {
         if (car.dist >= car.path.totalLength) {
           car.stage = 'fueling';
           car.angle = -Math.PI / 2; // Facing North neatly beside pump
+          car.fuelingElapsedSec = 0;
+          car.expectedFillDurationSec = 1 / Math.max(0.05, getBaseFillRatePerSec(this.state, false));
           car.fuelBadge.setVisible(true);
           car.barBg.setVisible(true);
           car.barFill.setVisible(true);
           this.maybeSpawnPedestrianFromCar(car);
         }
       } else if (car.stage === 'fueling') {
+        car.fuelingElapsedSec += simDt;
         const hasFuel = this.state.fuels[car.fuelType] > 0.5 || !this.state.started;
         const stalled = this.state.started && (!hasFuel || pump.broken);
-        const hasAttendant = this.attendants.some((a) => a.assignedBay === car.bayIndex);
+        const hasAttendant =
+          this.state.staffOps.restingSec <= 0 &&
+          this.attendants.some((a) => a.assignedBay === car.bayIndex);
         if (!stalled) {
-          // Overdrive 2.0x boost is already applied inside getBaseFillRatePerSec
+          // Overdrive 2.0x & staff efficiency multipliers are applied inside getBaseFillRatePerSec
           const fillRate = getBaseFillRatePerSec(this.state, hasAttendant);
           const deltaProgress = fillRate * simDt;
           car.fuelProgress = Math.min(1, car.fuelProgress + deltaProgress);
@@ -2017,7 +2251,7 @@ export class StationScene extends Phaser.Scene {
           car.patBarBg.setVisible(true).setPosition(car.x, patY);
           car.patBarFill.setVisible(true).setPosition(car.x - 18, patY);
           car.patBarFill.width = Math.max(0, Math.round(36 * car.patience));
-          if (car.patience < 0.35 && !this.state.settings.reduceMotion) {
+          if (car.patience < 0.35 && !this.isReduceMotion()) {
             car.patBarFill.setAlpha(0.6 + Math.sin(this.clockSec * 14) * 0.4);
           } else {
             car.patBarFill.setAlpha(1);
@@ -2032,6 +2266,8 @@ export class StationScene extends Phaser.Scene {
           car.path = this.bayExitPaths[car.bayIndex];
           car.dist = 0;
           car.fuelBadge.setVisible(false);
+          car.priorityBadge?.setVisible(false);
+          car.priorityRing?.setVisible(false);
           car.barBg.setVisible(false);
           car.barFill.setVisible(false);
           car.patBarBg.setVisible(false);
@@ -2050,6 +2286,8 @@ export class StationScene extends Phaser.Scene {
           car.path = this.bayExitPaths[car.bayIndex];
           car.dist = 0;
           car.fuelBadge.setVisible(false);
+          car.priorityBadge?.setVisible(false);
+          car.priorityRing?.setVisible(false);
           car.barBg.setVisible(false);
           car.barFill.setVisible(false);
           car.patBarBg.setVisible(false);
@@ -2066,14 +2304,61 @@ export class StationScene extends Phaser.Scene {
               this.state.stats.vipServed += 1;
               this.addTrauma(0.24);
             }
-            soundEngine.playCashRegister(car.kind === 'vip');
-            this.burstParticles(car.x, car.y - 10, 'p_spark', car.kind === 'vip' ? 14 : 7);
-            this.spawnFloatingText(
-              car.x,
-              car.y - 34,
-              car.kind === 'vip' ? `VIP +${formatTL(revenue)}` : `+${formatTL(revenue)}`,
-              car.kind === 'vip' ? '#fde047' : '#4ade80'
-            );
+            if (this.state.loyalty.tier > 0) {
+              recordLoyaltyVisit(this.state, car.fuelNeeded);
+            }
+
+            const fastServed =
+              car.playerBoosted || car.fuelingElapsedSec <= car.expectedFillDurationSec * 1.15;
+            const special = isSpecialCustomer(car.kind)
+              ? handleSpecialCustomerServed(this.state, car.kind, fastServed)
+              : null;
+
+            const isHighlight = car.kind === 'vip' || car.kind === 'influencer' || isPriorityVehicle(car.kind);
+            soundEngine.playCashRegister(isHighlight);
+            this.burstParticles(car.x, car.y - 10, 'p_spark', isHighlight ? 12 : 7);
+
+            if (special && special.isSpecial) {
+              const totalCash = revenue + special.bonusCash;
+              if (isPriorityVehicle(car.kind)) {
+                if (fastServed) {
+                  this.spawnFloatingText(
+                    car.x,
+                    car.y - 38,
+                    `Öncelik +${formatTL(totalCash)} • +${special.starDelta.toFixed(1)}★`,
+                    '#7dd3fc',
+                    {
+                      pill: true,
+                      pillColor: car.kind === 'ambulance' ? 0xef4444 : 0x2563eb,
+                      fontSize: '12px',
+                    }
+                  );
+                  this.bus.emit('toast', { text: special.toast, tone: 'success' });
+                } else {
+                  this.spawnFloatingText(car.x, car.y - 34, `+${formatTL(totalCash)}`, '#4ade80');
+                }
+              } else if (car.kind === 'influencer') {
+                this.spawnFloatingText(
+                  car.x,
+                  car.y - 38,
+                  `İnfluencer +${special.starDelta.toFixed(1)}★ • +%${special.marketShareDelta.toFixed(1)} Pazar!`,
+                  '#f472b6',
+                  { pill: true, pillColor: 0xec4899, fontSize: '12px' }
+                );
+                this.bus.emit('toast', { text: special.toast, tone: 'gold' });
+              } else {
+                const tag = car.kind === 'taxi' ? 'Taksi' : 'Kurye';
+                this.spawnFloatingText(car.x, car.y - 34, `+${formatTL(totalCash)} ${tag}`, '#fde047');
+              }
+            } else {
+              this.spawnFloatingText(
+                car.x,
+                car.y - 34,
+                car.kind === 'vip' ? `VIP +${formatTL(revenue)}` : `+${formatTL(revenue)}`,
+                car.kind === 'vip' ? '#fde047' : '#4ade80'
+              );
+            }
+
             this.handleContractResult(
               recordContractProgress(this.state, 'cars', 1),
               car.x,
@@ -2116,6 +2401,30 @@ export class StationScene extends Phaser.Scene {
       car.sprite.setRotation(car.angle);
       car.sprite.setScale(s * (1 + car.popScale), s * (1 - car.popScale * 0.55));
       car.hitZone.setPosition(car.x, car.y);
+
+      // Update priority vehicle badge & <= 1.8Hz gentle pulse ring (static when reduceMotion is active)
+      if (car.priorityBadge && car.priorityRing) {
+        const showPriority = car.stage !== 'exiting';
+        car.priorityBadge.setVisible(showPriority);
+        car.priorityRing.setVisible(showPriority);
+        if (showPriority) {
+          const badgeY = car.stage === 'fueling' ? car.y - 55 : car.y - 26;
+          car.priorityBadge.setPosition(car.x, badgeY);
+          car.priorityRing.setPosition(car.x, badgeY);
+          if (this.isReduceMotion()) {
+            const staticColor = car.kind === 'ambulance' ? 0xef4444 : 0x2563eb;
+            car.priorityRing.setScale(1).setAlpha(0.75).setStrokeStyle(2, staticColor, 0.85);
+          } else {
+            // Strictly <= 1.8 Hz (1.4 Hz smooth oscillation)
+            const wave = Math.sin(this.clockSec * 1.4 * Math.PI * 2);
+            const ringColor = wave >= 0 ? 0xef4444 : 0x2563eb;
+            car.priorityRing
+              .setScale(0.95 + Math.abs(wave) * 0.14)
+              .setAlpha(0.55 + Math.abs(wave) * 0.35)
+              .setStrokeStyle(2, ringColor, 0.88);
+          }
+        }
+      }
 
       const hOffset = getVehicleHeadlightOffset(car.kind);
       const hx = car.x + Math.cos(car.angle) * hOffset;
@@ -2427,6 +2736,36 @@ export class StationScene extends Phaser.Scene {
   }
 
   private updateAttendants(simDt: number): void {
+    const resting = this.state.staffOps.restingSec > 0;
+    const fatigue = this.state.staffOps.fatigue;
+    const eff = getStaffEfficiencyMultiplier(this.state);
+    const reduceMotion = this.isReduceMotion();
+
+    if (this.staffRestBanner) {
+      this.staffRestBanner.setVisible(resting && this.attendants.length > 0);
+    }
+
+    if (resting) {
+      for (const att of this.attendants) {
+        att.assignedBay = null;
+        const restX = 68 + att.index * 22;
+        const restY = WALKWAY_Y + 3;
+        const dx = restX - att.sprite.x;
+        const dy = restY - att.sprite.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 2) {
+          const step = Math.min(dist, 64 * simDt);
+          att.sprite.x += (dx / dist) * step;
+          att.sprite.y += (dy / dist) * step;
+          att.sprite.setRotation(Math.atan2(dy, dx));
+        } else {
+          att.sprite.setRotation(Math.PI / 2);
+        }
+        att.sprite.setScale(0.62);
+      }
+      return;
+    }
+
     const busyFuelingBays = new Set<number>(
       this.vehicles.filter((v) => v.stage === 'fueling').map((v) => v.bayIndex)
     );
@@ -2452,6 +2791,9 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
+    const fatigueSpeedFactor = fatigue > 75 ? 0.78 : 1.0;
+    const moveSpeed = Math.max(46, Math.min(145, 92 * eff * fatigueSpeedFactor));
+
     for (const att of this.attendants) {
       let tx = att.homeX;
       let ty = att.homeY;
@@ -2464,12 +2806,16 @@ export class StationScene extends Phaser.Scene {
       const dy = ty - att.sprite.y;
       const dist = Math.hypot(dx, dy);
       if (dist > 2) {
-        const step = Math.min(dist, 92 * simDt);
+        const step = Math.min(dist, moveSpeed * simDt);
         att.sprite.x += (dx / dist) * step;
         att.sprite.y += (dy / dist) * step;
         att.sprite.setRotation(Math.atan2(dy, dx));
-        att.bobPhase += simDt * 12;
-        att.sprite.setScale(0.62 + Math.sin(att.bobPhase) * 0.04);
+        if (!reduceMotion) {
+          att.bobPhase += simDt * 12 * (moveSpeed / 92);
+          att.sprite.setScale(0.62 + Math.sin(att.bobPhase) * 0.04);
+        } else {
+          att.sprite.setScale(0.62);
+        }
       } else {
         att.sprite.setScale(0.62);
       }
@@ -2501,6 +2847,7 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
+    const reduceMotion = this.isReduceMotion();
     for (const p of this.pumps) {
       if (!p.broken) continue;
       p.brokenSinceSec += simDt;
@@ -2510,7 +2857,7 @@ export class StationScene extends Phaser.Scene {
         p.smokeTimer = 0.34;
       }
 
-      const pulse = 0.52 + Math.sin(this.clockSec * 7) * 0.06;
+      const pulse = reduceMotion ? 0.55 : 0.52 + Math.sin(this.clockSec * 7) * 0.06;
       p.repairBadge.setScale(pulse);
       p.repairBarFill.width = Math.round(40 * p.repairProgress);
 
@@ -2534,7 +2881,7 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    const reduceMotion = this.state.settings.reduceMotion;
+    const reduceMotion = this.isReduceMotion();
     for (let i = this.spills.length - 1; i >= 0; i--) {
       const sp = this.spills[i];
       sp.ageSec += simDt;
@@ -2732,7 +3079,7 @@ export class StationScene extends Phaser.Scene {
     // 5. Overdrive subtle warm golden canopy rim highlight on dedicated overlay above canopy (depth 25.5)
     const odGfx = this.overdriveGfx;
     if (this.state.overdriveTimerSec > 0) {
-      const reduceMotion = this.state.settings.reduceMotion;
+      const reduceMotion = this.isReduceMotion();
       const pulse = reduceMotion ? 0.65 : 0.58 + Math.sin(this.clockSec * 8) * 0.16;
       const lx = CANOPY_RECT.x - 5;
       const ty = CANOPY_RECT.y - 11;
@@ -2872,8 +3219,10 @@ export class StationScene extends Phaser.Scene {
   }
 
   private burstParticles(x: number, y: number, key: 'p_spark' | 'p_smoke' | 'p_foam', count: number): void {
-    const budget = this.state.settings.quality === 'battery' ? 18 : 64;
-    for (let i = 0; i < count; i++) {
+    const reduceMotion = this.isReduceMotion();
+    const effectiveCount = reduceMotion ? Math.max(1, Math.floor(count * 0.4)) : count;
+    const budget = reduceMotion ? 12 : this.state.settings.quality === 'battery' ? 18 : 64;
+    for (let i = 0; i < effectiveCount; i++) {
       if (this.particles.length >= budget) break;
       const sprite = this.add.image(x, y, key).setDepth(31);
       if (key === 'p_smoke') {
@@ -2987,7 +3336,7 @@ export class StationScene extends Phaser.Scene {
   }
 
   private popObject(obj: Phaser.GameObjects.Image, baseScaleX: number, baseScaleY = baseScaleX): void {
-    if (this.state.settings.reduceMotion) return;
+    if (this.isReduceMotion()) return;
     this.tweens.killTweensOf(obj);
     obj.setScale(baseScaleX * 1.18, baseScaleY * 0.88);
     this.tweens.add({
@@ -3000,14 +3349,14 @@ export class StationScene extends Phaser.Scene {
   }
 
   private addTrauma(amount: number): void {
-    if (this.state.settings.reduceMotion) return;
+    if (this.isReduceMotion()) return;
     this.trauma = Math.min(0.65, this.trauma + amount);
   }
 
   private updateCameraShake(dt: number): void {
     const cam = this.cameras?.main;
     if (!cam || cam.width <= 0 || cam.height <= 0) return;
-    if (this.trauma <= 0.001) {
+    if (this.isReduceMotion() || this.trauma <= 0.001) {
       this.trauma = 0;
       cam.centerOn(WORLD_W / 2, WORLD_H / 2);
       return;
@@ -3042,6 +3391,10 @@ export class StationScene extends Phaser.Scene {
       overdriveActive: this.state.overdriveTimerSec > 0,
       overdriveCharge: this.state.overdriveCharge,
       reflectionsVisible: Boolean(this.reflectionGfx?.visible),
+      fpsMode: this.state.settings.fpsMode,
+      colorBlindSafe: this.state.settings.colorBlindSafe,
+      staffResting: this.state.staffOps.restingSec > 0,
+      staffFatigue: Math.round(this.state.staffOps.fatigue),
     };
   }
 }
