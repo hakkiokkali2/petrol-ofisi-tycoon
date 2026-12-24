@@ -3,6 +3,8 @@ import { soundEngine } from '../core/audio';
 import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
+  BRAND_COLOR_IDS,
+  BRAND_COLOR_THEMES,
   CAMPAIGN_LIST,
   DYNAMIC_EVENTS,
   FACILITY_UPGRADES,
@@ -17,6 +19,7 @@ import {
   STAFF_UPGRADES,
   STATION_EXPANSIONS,
   STATION_UPGRADES,
+  getBrandColorTheme,
 } from '../core/config';
 import {
   acceptContract,
@@ -58,6 +61,7 @@ import {
   isHeavyTruckBayUnlocked,
   launchCampaign,
   resolveDecision,
+  selectOrBuyBrandColor,
   setAdBudgetLevel,
   setPricingPolicy,
   setShiftMode,
@@ -77,6 +81,7 @@ import {
 } from '../core/format';
 import { exportSaveCode, extractSaveData, importSaveCode } from '../core/saveSystem';
 import type {
+  BrandColorId,
   CampaignId,
   FacilityId,
   FontSizeMode,
@@ -303,10 +308,11 @@ export class UIManager {
    * so rapid HUD ticks NEVER detach buttons mid-tap on mobile touchscreens.
    */
   private mountPersistentChrome(): void {
+    const initialBrandTheme = getBrandColorTheme(this.state.brandColor);
     this.topHudEl.innerHTML = `
       <div class="hud-left">
         <div class="hud-brand-row">
-          <span class="hud-brand-icon">${iconSvg('pump', 17)}</span>
+          <span class="hud-brand-icon" data-bind="brand-icon" style="background:${initialBrandTheme.primaryHex}">${iconSvg('pump', 17)}</span>
           <div class="hud-brand-meta">
             <div class="hud-station-name" data-bind="station-name"></div>
             <div class="hud-brand-sub">
@@ -1300,6 +1306,27 @@ export class UIManager {
         soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
+      } else if (action === 'select-brand-color') {
+        const colorId = btn.dataset.brandColor as BrandColorId | undefined;
+        if (!colorId || !BRAND_COLOR_THEMES[colorId]) return;
+        const theme = getBrandColorTheme(colorId);
+        const res = selectOrBuyBrandColor(this.state, colorId);
+        if (res.ok) {
+          if (res.purchased) {
+            soundEngine.playUpgradeBuy();
+          } else {
+            soundEngine.playUiClick();
+          }
+          soundEngine.triggerHaptic(10);
+          this.renderTopHud();
+          this.bus.emit('station:brandColorChanged', { brandColor: colorId });
+          this.bus.emit('state:changed');
+          this.renderActiveTab(true);
+          this.showToast(`${theme.name} uygulandı`, 'success');
+        } else {
+          soundEngine.playError();
+          this.showToast(`${theme.name} için ${formatTL(theme.cost)} gerekiyor.`, 'warn');
+        }
       } else if (action === 'save-station-name') {
         const input = this.tabContentEl.querySelector<HTMLInputElement>('#settings-station-name');
         const nextName = (input?.value ?? '').trim().slice(0, 24);
@@ -1549,6 +1576,10 @@ export class UIManager {
     }
 
     const q = <T extends HTMLElement>(bind: string) => this.topHudEl.querySelector<T>(`[data-bind="${bind}"]`);
+    const brandIconEl = q('brand-icon');
+    if (brandIconEl) {
+      brandIconEl.style.background = getBrandColorTheme(this.state.brandColor).primaryHex;
+    }
     const nameEl = q('station-name');
     if (nameEl) nameEl.textContent = this.state.stationName;
 
@@ -2086,7 +2117,14 @@ export class UIManager {
       const shareInt = Math.round(s.competitor.marketShare);
       return `stat|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}`;
     }
-    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}`;
+    const unlockedBrands = Array.isArray(s.unlockedBrandColors) ? s.unlockedBrandColors : ['crimson'];
+    const brandAff = BRAND_COLOR_IDS.map((id) => {
+      if (s.brandColor === id) return 'A';
+      const def = BRAND_COLOR_THEMES[id];
+      if (unlockedBrands.includes(id) || def.cost <= 0) return 'U';
+      return s.cash >= def.cost ? '1' : '0';
+    }).join('');
+    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -3288,6 +3326,38 @@ export class UIManager {
       </div>
     `;
 
+    const unlockedBrands = Array.isArray(this.state.unlockedBrandColors)
+      ? this.state.unlockedBrandColors
+      : ['crimson'];
+    const brandColorButtonsHtml = BRAND_COLOR_IDS.map((colorId) => {
+      const theme = BRAND_COLOR_THEMES[colorId];
+      const isActive = this.state.brandColor === colorId;
+      const isUnlocked = unlockedBrands.includes(colorId) || theme.cost <= 0;
+      const canAfford = isUnlocked || this.state.cash >= theme.cost;
+      const statusText = isActive
+        ? 'Aktif'
+        : isUnlocked
+          ? 'Seç'
+          : formatTL(theme.cost);
+      return `
+        <button
+          type="button"
+          class="brand-swatch-btn ${isActive ? 'is-active' : ''} ${!canAfford ? 'is-locked' : ''}"
+          data-action="select-brand-color"
+          data-brand-color="${colorId}"
+          aria-pressed="${isActive ? 'true' : 'false'}"
+          ${!canAfford ? 'disabled' : ''}
+          style="--swatch-color:${theme.primaryHex}"
+        >
+          <span class="brand-swatch-dot" style="background:${theme.primaryHex}" aria-hidden="true"></span>
+          <span class="brand-swatch-meta">
+            <span class="brand-swatch-name">${escapeHtml(theme.name)}</span>
+            <span class="brand-swatch-status">${escapeHtml(statusText)}</span>
+          </span>
+        </button>
+      `;
+    }).join('');
+
     return `
       <div class="panel-section settings-list">
         <div class="setting-row setting-col">
@@ -3300,6 +3370,16 @@ export class UIManager {
             { val: 'dark', label: 'Karanlık' },
             { val: 'system', label: `Sistem (${osSchemeLabel})` },
           ])}
+        </div>
+
+        <div class="setting-row setting-col" data-card-id="settings-brand-color">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('sparkle', 17)}<span>İstasyon Marka Rengi</span></h3>
+            <p>Kanopi, totem ve üst marka logosu rengini özelleştir</p>
+          </div>
+          <div class="brand-color-grid" role="group" aria-label="İstasyon Marka Rengi">
+            ${brandColorButtonsHtml}
+          </div>
         </div>
 
         <div class="setting-row setting-col">

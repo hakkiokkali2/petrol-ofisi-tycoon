@@ -17,7 +17,13 @@ import {
 } from '../assets/stationPropsTextures';
 import { generateStationTextures } from '../assets/textureGenerator';
 import { soundEngine } from '../core/audio';
-import { DYNAMIC_EVENTS, FUEL_TYPES, FUEL_TYPE_LIST, VEHICLE_SPECS } from '../core/config';
+import {
+  DYNAMIC_EVENTS,
+  FUEL_TYPES,
+  FUEL_TYPE_LIST,
+  VEHICLE_SPECS,
+  getBrandColorTheme,
+} from '../core/config';
 import {
   addCash,
   adjustStarRating,
@@ -141,6 +147,7 @@ interface PumpEntity {
   index: number;
   sprite: Phaser.GameObjects.Image;
   nightOverlay: Phaser.GameObjects.Image;
+  brandTrim: Phaser.GameObjects.Rectangle;
   hitZone: Phaser.GameObjects.Zone;
   repairBadge: Phaser.GameObjects.Image;
   repairBarBg: Phaser.GameObjects.Rectangle;
@@ -353,6 +360,8 @@ interface GiftRevealPayload {
 
 interface ActiveGiftBox {
   key: string;
+  payload: GiftRevealPayload;
+  baseScale: number;
   x: number;
   y: number;
   container: Phaser.GameObjects.Container;
@@ -434,12 +443,16 @@ export class StationScene extends Phaser.Scene {
   private renderedPrestigeCanopy = false;
   private totemSprite!: Phaser.GameObjects.Image;
   private totemNightOverlay!: Phaser.GameObjects.Image;
+  private totemBrandHeader?: Phaser.GameObjects.Rectangle;
+  private totemBrandDropGfx?: Phaser.GameObjects.Graphics;
   private comfortSignSprite!: Phaser.GameObjects.Image;
   private comfortSignNightOverlay!: Phaser.GameObjects.Image;
+  private comfortSignBrandTrim?: Phaser.GameObjects.Rectangle;
   private airWaterSprite?: Phaser.GameObjects.Image;
   private airWaterNightOverlay?: Phaser.GameObjects.Image;
   private airWaterUnlocked = false;
   private airWaterServiceTimer = 12.5;
+  private hiddenForReveal = new Set<string>();
   private activeGiftBoxes: ActiveGiftBox[] = [];
   private confettiPieces: ConfettiPiece[] = [];
   private parkingOverlayGfx!: Phaser.GameObjects.Graphics;
@@ -554,6 +567,7 @@ export class StationScene extends Phaser.Scene {
     this.lastOverlapCount = 0;
     this.maxOverlapEver = 0;
     this.lastMinVehicleGap = 999;
+    this.hiddenForReveal.clear();
     this.unsubscribers = [];
 
     generateStationTextures(this);
@@ -587,6 +601,9 @@ export class StationScene extends Phaser.Scene {
     this.unsubscribers.push(
       this.bus.on('station:nameChanged', () => {
         this.updateTotemSign();
+      }),
+      this.bus.on('station:brandColorChanged', () => {
+        this.applyBrandColorTheme();
       }),
       this.bus.on('station:expanded', () => {
         this.handleStationExpanded();
@@ -636,20 +653,15 @@ export class StationScene extends Phaser.Scene {
       }),
       this.bus.on('game:reset', () => {
         this.resetEntitiesForBranchChange();
-      })
-    );
-
-    const untypedBus = this.bus as unknown as {
-      on: (event: string, handler: (payload: GiftRevealPayload) => void) => () => void;
-    };
-    this.unsubscribers.push(
-      untypedBus.on('scene:giftReveal', (payload) => {
+      }),
+      this.bus.on('scene:giftReveal', (payload) => {
         this.spawnGiftBoxReveal(payload);
       })
     );
 
     this.events.once('shutdown', () => {
       this.scale.off('resize', this.handleResize, this);
+      this.hiddenForReveal.clear();
       this.clearGiftBoxesAndConfetti();
       if (this.mediaMotionQuery && this.mediaMotionListener) {
         this.mediaMotionQuery.removeEventListener?.('change', this.mediaMotionListener);
@@ -877,6 +889,7 @@ export class StationScene extends Phaser.Scene {
     for (const p of this.pumps) {
       p.sprite.destroy();
       p.nightOverlay.destroy();
+      p.brandTrim.destroy();
       p.hitZone.destroy();
       p.repairBadge.destroy();
       p.repairBarBg.destroy();
@@ -908,6 +921,10 @@ export class StationScene extends Phaser.Scene {
 
     this.totemSprite?.destroy();
     this.totemNightOverlay?.destroy();
+    this.totemBrandHeader?.destroy();
+    this.totemBrandHeader = undefined;
+    this.totemBrandDropGfx?.destroy();
+    this.totemBrandDropGfx = undefined;
     this.totemNameText?.destroy();
     if (this.totemFuelTexts) {
       for (const ft of FUEL_TYPE_LIST) {
@@ -916,6 +933,8 @@ export class StationScene extends Phaser.Scene {
     }
     this.comfortSignSprite?.destroy();
     this.comfortSignNightOverlay?.destroy();
+    this.comfortSignBrandTrim?.destroy();
+    this.comfortSignBrandTrim = undefined;
     this.airWaterSprite?.destroy();
     this.airWaterSprite = undefined;
     this.airWaterNightOverlay?.destroy();
@@ -929,6 +948,7 @@ export class StationScene extends Phaser.Scene {
     this.parkingHeaderText?.destroy();
     this.valetMarkerGroup?.destroy();
 
+    this.hiddenForReveal.clear();
     this.clearGiftBoxesAndConfetti();
 
     for (const z of this.staticShortcutZones) z.destroy();
@@ -2059,10 +2079,16 @@ export class StationScene extends Phaser.Scene {
         .setInteractive({ useHandCursor: true })
         .setDepth(34);
 
+      const brandTrim = this.add
+        .rectangle(bay.pumpX, bay.pumpY - 10.5, 64, 2.8, 0xdc2626, 0.92)
+        .setDepth(12.5)
+        .setVisible(false);
+
       const entity: PumpEntity = {
         index: bay.index,
         sprite,
         nightOverlay,
+        brandTrim,
         hitZone,
         repairBadge,
         repairBarBg,
@@ -2222,6 +2248,26 @@ export class StationScene extends Phaser.Scene {
       .setAlpha(0)
       .setDepth(28.45);
 
+    this.totemBrandHeader = this.add
+      .rectangle(L.totemPos.x, L.totemPos.y - 26, 100, 25, 0xb91c1c, 0)
+      .setDepth(18.5);
+
+    this.totemBrandDropGfx = this.add.graphics().setDepth(18.6).setVisible(false);
+    const dropCx = L.totemPos.x - 40;
+    const dropCy = L.totemPos.y - 26;
+    this.totemBrandDropGfx.lineStyle(1, 0xffffff, 0.36);
+    this.totemBrandDropGfx.strokeCircle(dropCx, dropCy, 6.2);
+    this.totemBrandDropGfx.fillStyle(0xffffff, 0.96);
+    this.totemBrandDropGfx.fillTriangle(
+      dropCx,
+      dropCy - 4.4,
+      dropCx - 3.1,
+      dropCy + 1.2,
+      dropCx + 3.1,
+      dropCy + 1.2
+    );
+    this.totemBrandDropGfx.fillCircle(dropCx, dropCy + 1.6, 3.1);
+
     this.totemNameText = this.add
       .text(L.totemPos.x + 10, L.totemPos.y - 26, this.state.stationName.toLocaleUpperCase('tr-TR'), {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
@@ -2266,6 +2312,9 @@ export class StationScene extends Phaser.Scene {
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
       .setDepth(28.45);
+    this.comfortSignBrandTrim = this.add
+      .rectangle(L.ledSignPos.x, L.ledSignPos.y - 17.5, 103, 3.5, 0xdc2626, 0.94)
+      .setDepth(18.5);
 
     this.ledBillboardText = this.add
       .text(L.ledSignPos.x, L.ledSignPos.y - 2, 'KONFORLU\nPETROL OFİSİ', {
@@ -2427,6 +2476,7 @@ export class StationScene extends Phaser.Scene {
     this.updateLedBillboard();
     this.updateAirWaterVisuals(false);
     this.updateParkingVisuals();
+    this.applyBrandColorTheme();
   }
 
   private createTanker(): void {
@@ -2546,13 +2596,14 @@ export class StationScene extends Phaser.Scene {
     this.ambientCars.push({ sprite, headlight, x, y, dir, speed });
   }
 
-  private syncAllVisualsFromState(animateNew: boolean, justBoughtFacility?: FacilityId): void {
-    const L = this.layout;
-
-    // 1. Sync Pumps (Horizontal Stacked Dual-Side)
+  private updatePumpVisuals(animateNew = false): void {
     const dualUnlocked = isDualSideFuelingUnlocked(this.state);
     for (const p of this.pumps) {
-      const shouldBeUnlocked = p.index < this.state.upgrades.pumps;
+      const isHidden = this.hiddenForReveal.has(`pump:${p.index}`);
+      const shouldBeUnlocked = p.index < this.state.upgrades.pumps && !isHidden;
+      if (isHidden) {
+        this.tweens.killTweensOf(p.sprite);
+      }
       if (shouldBeUnlocked && !p.unlocked) {
         p.unlocked = true;
         p.sprite.setTexture('prop_pump_horiz_active').setScale(PUMP_HORIZ_SCALE);
@@ -2569,24 +2620,15 @@ export class StationScene extends Phaser.Scene {
       if (!p.unlocked) {
         p.nightOverlay.setAlpha(0);
       }
+      p.brandTrim.setVisible(p.unlocked);
       p.cbFuelStrip.setVisible(this.state.settings.colorBlindSafe && p.unlocked);
       p.sideBLockBadge.setVisible(p.unlocked && !dualUnlocked);
     }
+  }
 
-    // 1b. Sync Dedicated TIR Fast Diesel Bay (Tier 3–4)
-    const tirUnlocked = isHeavyTruckBayUnlocked(this.state);
-    if (this.tirBaySprite) {
-      this.tirBaySprite.setAlpha(tirUnlocked ? 1.0 : 0.45);
-    }
-    if (this.tirBayLockBanner) {
-      this.tirBayLockBanner.setVisible(!tirUnlocked);
-    }
-    if (!tirUnlocked) {
-      this.tirBayNightOverlay?.setAlpha(0);
-      this.tirBayDownlight?.setAlpha(0);
-    }
-
-    // 2. Sync Facilities (day texture + realistic night interior glow overlay)
+  private updateFacilityVisuals(animateNew = false, justBoughtFacility?: FacilityId): void {
+    if (!this.layout) return;
+    const L = this.layout;
     const texMap: Record<FacilityId, string> = {
       market: 'fac_market',
       carWash: 'fac_carwash',
@@ -2604,8 +2646,13 @@ export class StationScene extends Phaser.Scene {
     for (const plot of L.facilityPlots) {
       const vis = this.facilities.get(plot.id);
       if (!vis) continue;
-      const lvl = this.state.facilities[plot.id];
+      const isHidden = this.hiddenForReveal.has(`facility:${plot.id}`);
+      const rawLvl = this.state.facilities[plot.id];
+      const lvl = isHidden ? 0 : rawLvl;
       const wasUnlocked = vis.unlocked;
+      if (isHidden) {
+        this.tweens.killTweensOf(vis.sprite);
+      }
       vis.level = lvl;
       vis.unlocked = lvl > 0;
       vis.sprite.setTexture(lvl > 0 ? texMap[plot.id] : 'fac_locked');
@@ -2618,12 +2665,49 @@ export class StationScene extends Phaser.Scene {
       vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
       vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
 
-      if (animateNew && justBoughtFacility === plot.id) {
+      if (animateNew && !isHidden && justBoughtFacility === plot.id) {
         this.popObject(vis.sprite, vis.baseScale, vis.baseScale);
         this.burstParticles(plot.x, plot.y, 'p_spark', wasUnlocked ? 10 : 18);
         if (!wasUnlocked) this.addTrauma(0.28);
       }
     }
+  }
+
+  private applyBrandColorTheme(): void {
+    const theme = getBrandColorTheme(this.state.brandColor);
+    const isCustomBrand = this.state.brandColor !== 'crimson';
+
+    this.totemBrandHeader?.setFillStyle(theme.primaryNum, isCustomBrand ? 0.94 : 0);
+    this.totemBrandDropGfx?.setVisible(isCustomBrand);
+    this.comfortSignBrandTrim?.setFillStyle(theme.accentNum, 0.94);
+
+    for (const p of this.pumps) {
+      p.brandTrim.setFillStyle(theme.accentNum, 0.92);
+      p.brandTrim.setVisible(p.unlocked);
+    }
+  }
+
+  private syncAllVisualsFromState(animateNew: boolean, justBoughtFacility?: FacilityId): void {
+    const L = this.layout;
+
+    // 1. Sync Pumps (Horizontal Stacked Dual-Side)
+    this.updatePumpVisuals(animateNew);
+
+    // 1b. Sync Dedicated TIR Fast Diesel Bay (Tier 3–4)
+    const tirUnlocked = isHeavyTruckBayUnlocked(this.state);
+    if (this.tirBaySprite) {
+      this.tirBaySprite.setAlpha(tirUnlocked ? 1.0 : 0.45);
+    }
+    if (this.tirBayLockBanner) {
+      this.tirBayLockBanner.setVisible(!tirUnlocked);
+    }
+    if (!tirUnlocked) {
+      this.tirBayNightOverlay?.setAlpha(0);
+      this.tirBayDownlight?.setAlpha(0);
+    }
+
+    // 2. Sync Facilities (day texture + realistic night interior glow overlay)
+    this.updateFacilityVisuals(animateNew, justBoughtFacility);
 
     // 3. Sync Solar Panels on Canopy Roof
     this.solarGroup.removeAll(true);
@@ -2689,6 +2773,7 @@ export class StationScene extends Phaser.Scene {
     this.updateLedBillboard();
     this.updateParkingVisuals();
     this.updateAirWaterVisuals(animateNew);
+    this.applyBrandColorTheme();
   }
 
   private updateTotemSign(): void {
@@ -2732,7 +2817,8 @@ export class StationScene extends Phaser.Scene {
     const g = this.parkingOverlayGfx;
     g.clear();
 
-    const lvl = this.state.upgrades.parkingLot ?? 0;
+    const isHidden = this.hiddenForReveal.has('parkingLot');
+    const lvl = isHidden ? 0 : (this.state.upgrades.parkingLot ?? 0);
     const capacity = getParkingCapacity(lvl);
     const maxSlots = Math.min(capacity, L.parkingSlots.length);
     const rect = L.parkingAreaRect;
@@ -2990,6 +3076,7 @@ export class StationScene extends Phaser.Scene {
     this.reflectionGfx?.clear();
     this.reflectionGfx?.setVisible(false);
     this.airWaterServiceTimer = 11 + Math.random() * 4;
+    this.hiddenForReveal.clear();
     this.clearGiftBoxesAndConfetti();
     this.updateParkingVisuals();
   }
@@ -6116,11 +6203,17 @@ export class StationScene extends Phaser.Scene {
   }
 
   private updateAirWaterVisuals(animateNew = false): void {
-    const unlocked = (this.state.upgrades.airWater ?? 0) >= 1;
+    const isHidden = this.hiddenForReveal.has('airWater');
+    const unlocked = !isHidden && (this.state.upgrades.airWater ?? 0) >= 1;
     const wasUnlocked = this.airWaterUnlocked;
     this.airWaterUnlocked = unlocked;
     if (this.airWaterSprite) {
-      this.airWaterSprite.setTexture(unlocked ? 'prop_air_water_day' : 'prop_air_water_locked');
+      if (isHidden) {
+        this.tweens.killTweensOf(this.airWaterSprite);
+      }
+      this.airWaterSprite
+        .setTexture(unlocked ? 'prop_air_water_day' : 'prop_air_water_locked')
+        .setScale(AIR_WATER_SCALE);
       if (animateNew && unlocked && !wasUnlocked) {
         this.popObject(this.airWaterSprite, AIR_WATER_SCALE);
       }
@@ -6164,6 +6257,63 @@ export class StationScene extends Phaser.Scene {
     this.confettiPieces = [];
   }
 
+  private getGiftRevealKey(payload: GiftRevealPayload): string {
+    if (payload.kind === 'facility') return `facility:${payload.id ?? ''}`;
+    if (payload.kind === 'pump') return `pump:${payload.pumpIndex ?? -1}`;
+    if (payload.kind === 'parkingLot') return 'parkingLot';
+    return 'airWater';
+  }
+
+  private getGiftBoxScale(kind: GiftRevealPayload['kind']): number {
+    if (kind === 'facility') return 1.08;
+    if (kind === 'pump') return 0.95;
+    if (kind === 'parkingLot') return 1.12;
+    if (kind === 'airWater') return 0.88;
+    return GIFT_BOX_SCALE;
+  }
+
+  private refreshVisualForReveal(payload: GiftRevealPayload): void {
+    if (payload.kind === 'facility') {
+      this.updateFacilityVisuals(false);
+    } else if (payload.kind === 'pump') {
+      this.updatePumpVisuals(false);
+    } else if (payload.kind === 'parkingLot') {
+      this.updateParkingVisuals();
+    } else if (payload.kind === 'airWater') {
+      this.updateAirWaterVisuals(false);
+    }
+  }
+
+  private playRevealPopIn(
+    target: { active?: boolean; setScale: (x: number, y?: number) => unknown },
+    baseScaleX: number,
+    baseScaleY = baseScaleX
+  ): void {
+    if (this.isReduceMotion()) {
+      target.setScale(baseScaleX, baseScaleY);
+      return;
+    }
+    this.tweens.killTweensOf(target);
+    target.setScale(baseScaleX * 0.25, baseScaleY * 0.25);
+    this.tweens.add({
+      targets: target,
+      scaleX: baseScaleX * 1.12,
+      scaleY: baseScaleY * 1.12,
+      duration: 240,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        if (target.active === false) return;
+        this.tweens.add({
+          targets: target,
+          scaleX: baseScaleX,
+          scaleY: baseScaleY,
+          duration: 160,
+          ease: 'Back.easeOut',
+        });
+      },
+    });
+  }
+
   private resolveGiftRevealPosition(payload: GiftRevealPayload): Vec2 | null {
     if (!this.layout) return null;
     const L = this.layout;
@@ -6192,12 +6342,16 @@ export class StationScene extends Phaser.Scene {
     const pos = this.resolveGiftRevealPosition(payload);
     if (!pos) return;
 
-    const key = `${payload.kind}:${payload.id ?? payload.pumpIndex ?? ''}`;
+    const key = this.getGiftRevealKey(payload);
+    this.hiddenForReveal.add(key);
+    this.refreshVisualForReveal(payload);
+
     if (this.activeGiftBoxes.some((b) => b.key === key && !b.opening)) {
       return;
     }
 
-    const boxSprite = this.add.image(0, 0, 'prop_gift_box').setScale(GIFT_BOX_SCALE);
+    const boxScale = this.getGiftBoxScale(payload.kind);
+    const boxSprite = this.add.image(0, 0, 'prop_gift_box').setScale(boxScale);
 
     const pillTxt = this.add
       .text(0, 0, 'Dokun ve Aç!', {
@@ -6217,14 +6371,17 @@ export class StationScene extends Phaser.Scene {
     pillBg.fillRoundedRect(-pillW / 2, -pillH / 2, pillW, pillH, 10);
     pillBg.lineStyle(1.4, 0xfbbf24, 0.9);
     pillBg.strokeRoundedRect(-pillW / 2, -pillH / 2, pillW, pillH, 10);
-    const pillContainer = this.add.container(0, 42, [pillBg, pillTxt]);
+    const pillOffsetY = Math.round(48 * boxScale + 8);
+    const pillContainer = this.add.container(0, pillOffsetY, [pillBg, pillTxt]);
 
     const container = this.add.container(pos.x, pos.y, [boxSprite, pillContainer]).setDepth(38);
-    container.setSize(96, 96);
+    container.setSize(Math.round(96 * boxScale + 12), Math.round(96 * boxScale + 24));
     container.setInteractive({ useHandCursor: true });
 
     const entry: ActiveGiftBox = {
       key,
+      payload,
+      baseScale: boxScale,
       x: pos.x,
       y: pos.y,
       container,
@@ -6244,8 +6401,8 @@ export class StationScene extends Phaser.Scene {
       });
       entry.squeezeTween = this.tweens.add({
         targets: boxSprite,
-        scaleX: GIFT_BOX_SCALE * 1.07,
-        scaleY: GIFT_BOX_SCALE * 0.93,
+        scaleX: boxScale * 1.07,
+        scaleY: boxScale * 0.93,
         duration: 480,
         yoyo: true,
         repeat: -1,
@@ -6273,11 +6430,39 @@ export class StationScene extends Phaser.Scene {
     entry.squeezeTween?.stop();
     entry.pillContainer.destroy();
 
+    // Reveal the hidden entity right now and play elastic pop-in on its sprite(s)
+    this.hiddenForReveal.delete(entry.key);
+    this.refreshVisualForReveal(entry.payload);
+    if (entry.payload.kind === 'facility' && entry.payload.id) {
+      const vis = this.facilities.get(entry.payload.id as FacilityId);
+      if (vis) {
+        this.playRevealPopIn(vis.sprite, vis.baseScale);
+        if (vis.nightOverlay.visible) {
+          this.playRevealPopIn(vis.nightOverlay, vis.baseScale);
+        }
+      }
+    } else if (entry.payload.kind === 'pump') {
+      const idx = entry.payload.pumpIndex ?? -1;
+      const pump = this.pumps[idx];
+      if (pump) {
+        this.playRevealPopIn(pump.sprite, PUMP_HORIZ_SCALE);
+        this.playRevealPopIn(pump.nightOverlay, PUMP_HORIZ_SCALE);
+        this.playRevealPopIn(pump.brandTrim, 1);
+      }
+    } else if (entry.payload.kind === 'parkingLot') {
+      if (this.parkingHeaderBg?.visible) this.playRevealPopIn(this.parkingHeaderBg, 1);
+      if (this.parkingHeaderText?.visible) this.playRevealPopIn(this.parkingHeaderText, 1);
+      if (this.valetMarkerGroup?.visible) this.playRevealPopIn(this.valetMarkerGroup, 1);
+    } else if (entry.payload.kind === 'airWater') {
+      if (this.airWaterSprite) this.playRevealPopIn(this.airWaterSprite, AIR_WATER_SCALE);
+      if (this.airWaterNightOverlay) this.playRevealPopIn(this.airWaterNightOverlay, AIR_WATER_SCALE);
+    }
+
     soundEngine.unlock();
     soundEngine.playCampaignFanfare();
     soundEngine.triggerHaptic([14, 28, 18]);
 
-    const { x, y } = entry;
+    const { x, y, baseScale } = entry;
     const reduceMotion = this.isReduceMotion();
 
     // 1. Crimson ribbon strips untying and curling outward
@@ -6318,8 +6503,8 @@ export class StationScene extends Phaser.Scene {
     // 3. Box pop-open scale 1.0 -> 1.28 -> 0 over ~320ms
     this.tweens.add({
       targets: entry.boxSprite,
-      scaleX: GIFT_BOX_SCALE * 1.28,
-      scaleY: GIFT_BOX_SCALE * 1.28,
+      scaleX: baseScale * 1.28,
+      scaleY: baseScale * 1.28,
       y: -8,
       duration: reduceMotion ? 90 : 140,
       ease: 'Back.easeOut',
@@ -6482,6 +6667,7 @@ export class StationScene extends Phaser.Scene {
       occupiedParkingCount: this.getOccupiedParkingCount(),
       parkingCapacity: getParkingCapacity(this.state.upgrades.parkingLot ?? 0),
       activeGiftBoxCount: this.activeGiftBoxes.length,
+      hiddenRevealCount: this.hiddenForReveal.size,
       pumpOrientation: 'horizontal-stacked' as const,
     };
   }

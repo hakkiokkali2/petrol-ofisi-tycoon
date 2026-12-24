@@ -3288,6 +3288,82 @@ textarea:focus-visible {
   color: var(--crimson-text);
 }
 
+.brand-color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.brand-swatch-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  min-width: 0;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-subtle);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.brand-swatch-btn.is-active {
+  background: var(--bg-surface);
+  border-color: var(--swatch-color, var(--crimson));
+  box-shadow: 0 0 0 1px var(--swatch-color, var(--crimson));
+}
+
+.brand-swatch-btn.is-locked,
+.brand-swatch-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.brand-swatch-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+.brand-swatch-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.brand-swatch-name {
+  font-size: 0.73rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brand-swatch-status {
+  font-size: 0.67rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.brand-swatch-btn.is-active .brand-swatch-status {
+  color: var(--text-main);
+  font-weight: 800;
+}
+
 .rename-row {
   display: flex;
   gap: 7px;
