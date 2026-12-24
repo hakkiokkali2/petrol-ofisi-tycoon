@@ -7,6 +7,7 @@ import {
   SAVE_VERSION,
   STAFF_TRAINING_MAX_LEVEL,
   createInitialCompetitorState,
+  createInitialInvestments,
   createInitialLoyaltyState,
   createInitialSaveData,
   createInitialStaffOpsState,
@@ -21,28 +22,33 @@ import type {
   FontSizeMode,
   FuelMarketTier,
   FuelType,
+  InvestmentId,
   LoyaltyState,
   PricingPolicy,
   RuntimeGameState,
   SaveDataV2,
   SaveDataV3,
   SaveDataV4,
+  SaveDataV5,
   ShiftMode,
   StaffOpsState,
   StationExpansionTier,
   ThemeMode,
 } from './types';
 
-export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v4';
-export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v4_bak';
-export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v4_tmp';
+export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v5';
+export const SAVE_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v5_bak';
+export const SAVE_TEMP_KEY = 'petrol_ofisi_tycoon_save_v5_tmp';
+export const LEGACY_V4_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v4';
+export const LEGACY_V4_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v4_bak';
 export const LEGACY_V3_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v3';
 export const LEGACY_V3_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v3_bak';
 export const LEGACY_V2_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v2';
 export const LEGACY_V2_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v2_bak';
 export const LEGACY_V1_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v1';
 export const LEGACY_V1_BACKUP_KEY = 'petrol_ofisi_tycoon_save_v1_bak';
-export const SAVE_CODE_PREFIX = 'POT4:';
+export const SAVE_CODE_PREFIX = 'POT5:';
+export const LEGACY_V4_SAVE_CODE_PREFIX = 'POT4:';
 export const LEGACY_V3_SAVE_CODE_PREFIX = 'POT3:';
 export const LEGACY_SAVE_CODE_PREFIX = 'POT2:';
 
@@ -58,7 +64,7 @@ interface SaveEnvelope {
 }
 
 export interface LoadSaveResult {
-  data: SaveDataV4;
+  data: SaveDataV5;
   found: boolean;
   recoveredFromBackup: boolean;
   migratedFromV1: boolean;
@@ -191,7 +197,23 @@ function normalizeStaffOps(raw: unknown): StaffOpsState {
       cashier: clampInt(tr.cashier, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       ledSign: clampInt(tr.ledSign, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       manager: clampInt(tr.manager, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      technician: clampInt(tr.technician, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      security: clampInt(tr.security, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      detailer: clampInt(tr.detailer, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      barista: clampInt(tr.barista, 0, 0, STAFF_TRAINING_MAX_LEVEL),
     },
+  };
+}
+
+function normalizeInvestments(raw: unknown): Record<InvestmentId, number> {
+  const inv = asRecord(raw);
+  return {
+    smartAutomation: clampInt(inv.smartAutomation, 0, 0, 5),
+    vipLounge: clampInt(inv.vipLounge, 0, 0, 4),
+    megaReserve: clampInt(inv.megaReserve, 0, 0, 4),
+    solarFarm: clampInt(inv.solarFarm, 0, 0, 4),
+    corporateFleet: clampInt(inv.corporateFleet, 0, 0, 3),
+    prestigeCanopy: clampInt(inv.prestigeCanopy, 0, 0, 3),
   };
 }
 
@@ -321,15 +343,51 @@ export function migrateV3ToV4(d: Record<string, unknown>): Record<string, unknow
   };
 }
 
+export function migrateV4ToV5(d: Record<string, unknown>): Record<string, unknown> {
+  const staff = asRecord(d.staff);
+  const staffOps = asRecord(d.staffOps);
+  const training = asRecord(staffOps.training);
+  return {
+    ...d,
+    version: 5,
+    staff: {
+      attendant: clampInt(staff.attendant, 0, 0, 8),
+      cashier: clampInt(staff.cashier, 0, 0, 6),
+      ledSign: clampInt(staff.ledSign, 0, 0, 5),
+      manager: clampInt(staff.manager, 0, 0, 5),
+      technician: clampInt(staff.technician, 0, 0, 6),
+      security: clampInt(staff.security, 0, 0, 6),
+      detailer: clampInt(staff.detailer, 0, 0, 6),
+      barista: clampInt(staff.barista, 0, 0, 6),
+    },
+    staffOps: {
+      ...staffOps,
+      training: {
+        attendant: clampInt(training.attendant, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        cashier: clampInt(training.cashier, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        ledSign: clampInt(training.ledSign, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        manager: clampInt(training.manager, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        technician: clampInt(training.technician, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        security: clampInt(training.security, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        detailer: clampInt(training.detailer, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        barista: clampInt(training.barista, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      },
+    },
+    investments: createInitialInvestments(),
+  };
+}
+
 export const MIGRATIONS: Record<number, MigrationFn> = {
   1: migrateV1ToV2,
   2: migrateV2ToV3,
   3: migrateV3ToV4,
+  4: migrateV4ToV5,
 };
 
-export function extractSaveData(state: RuntimeGameState): SaveDataV4 {
+export function extractSaveData(state: RuntimeGameState): SaveDataV5 {
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
-  const maxCap = 300 + tankCapLvl * 150;
+  const investments = normalizeInvestments(state.investments);
+  const maxCap = 300 + tankCapLvl * 150 + investments.megaReserve * 600;
 
   return {
     version: SAVE_VERSION,
@@ -379,10 +437,14 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV4 {
       autoTanker: clampInt(state.upgrades.autoTanker, 0, 0, 3),
     },
     staff: {
-      attendant: clampInt(state.staff.attendant, 0, 0, 4),
+      attendant: clampInt(state.staff.attendant, 0, 0, 8),
       cashier: clampInt(state.staff.cashier, 0, 0, 6),
       ledSign: clampInt(state.staff.ledSign, 0, 0, 5),
       manager: clampInt(state.staff.manager, 0, 0, 5),
+      technician: clampInt(state.staff.technician, 0, 0, 6),
+      security: clampInt(state.staff.security, 0, 0, 6),
+      detailer: clampInt(state.staff.detailer, 0, 0, 6),
+      barista: clampInt(state.staff.barista, 0, 0, 6),
     },
     facilities: {
       market: clampInt(state.facilities.market, 0, 0, 8),
@@ -391,6 +453,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV4 {
       evCharger: clampInt(state.facilities.evCharger, 0, 0, 8),
       highwayCafe: clampInt(state.facilities.highwayCafe, 0, 0, 8),
     },
+    investments,
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -448,7 +511,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV4 {
 }
 
 interface ValidationOutcome {
-  data: SaveDataV4 | null;
+  data: SaveDataV5 | null;
   newerVersion: boolean;
   migratedFromV1: boolean;
   migratedFromLegacy: boolean;
@@ -493,7 +556,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
   const marketHistoryRaw = asRecord(record.marketHistory);
 
   const tankCapLvl = clampInt(upg.tankCapacity, 0, 0, 8);
-  const maxCap = 300 + tankCapLvl * 150;
+  const investments = normalizeInvestments(record.investments);
+  const maxCap = 300 + tankCapLvl * 150 + investments.megaReserve * 600;
 
   const marketHistory: Record<FuelType, number[]> = {
     benzin: defaults.marketHistory.benzin,
@@ -507,7 +571,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     }
   }
 
-  const normalized: SaveDataV4 = {
+  const normalized: SaveDataV5 = {
     version: SAVE_VERSION,
     savedAt: clampFinite(record.savedAt, Date.now(), 0),
     stationName:
@@ -548,10 +612,14 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       autoTanker: clampInt(upg.autoTanker, 0, 0, 3),
     },
     staff: {
-      attendant: clampInt(stf.attendant, 0, 0, 4),
+      attendant: clampInt(stf.attendant, 0, 0, 8),
       cashier: clampInt(stf.cashier, 0, 0, 6),
       ledSign: clampInt(stf.ledSign, 0, 0, 5),
       manager: clampInt(stf.manager, 0, 0, 5),
+      technician: clampInt(stf.technician, 0, 0, 6),
+      security: clampInt(stf.security, 0, 0, 6),
+      detailer: clampInt(stf.detailer, 0, 0, 6),
+      barista: clampInt(stf.barista, 0, 0, 6),
     },
     facilities: {
       market: clampInt(fac.market, 0, 0, 8),
@@ -560,6 +628,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       evCharger: clampInt(fac.evCharger, 0, 0, 8),
       highwayCafe: clampInt(fac.highwayCafe, 0, 0, 8),
     },
+    investments,
     missionIndex: clampInt(record.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(record.claimedAchievements)
       ? record.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -635,13 +704,14 @@ function parseEnvelope(rawText: string | null): ValidationOutcome {
 }
 
 export function saveGameAtomic(
-  data: SaveDataV4 | SaveDataV3 | SaveDataV2,
+  data: SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
   storage: StorageLike = window.localStorage
 ): boolean {
   try {
-    let payloadData: SaveDataV4;
+    let payloadData: SaveDataV5;
     if (
       data.version === SAVE_VERSION &&
+      'investments' in data &&
       'stationExpansion' in data &&
       'competitor' in data &&
       'loyalty' in data &&
@@ -689,7 +759,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     refusedNewerVersion: true,
   };
 
-  // 1. V4 primary
+  // 1. V5 primary
   const primary = parseEnvelope(storage.getItem(SAVE_PRIMARY_KEY));
   if (primary.newerVersion) return refuseResult;
   if (primary.data) {
@@ -703,7 +773,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 2. V4 backup (with primary self-heal)
+  // 2. V5 backup (with primary self-heal)
   const backupRaw = storage.getItem(SAVE_BACKUP_KEY);
   const backup = parseEnvelope(backupRaw);
   if (backup.newerVersion) return refuseResult;
@@ -723,7 +793,35 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
     };
   }
 
-  // 3. Legacy V3 primary
+  // 3. Legacy V4 primary
+  const legacyV4Primary = parseEnvelope(storage.getItem(LEGACY_V4_PRIMARY_KEY));
+  if (legacyV4Primary.newerVersion) return refuseResult;
+  if (legacyV4Primary.data) {
+    return {
+      data: legacyV4Primary.data,
+      found: true,
+      recoveredFromBackup: false,
+      migratedFromV1: legacyV4Primary.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 4. Legacy V4 backup
+  const legacyV4Backup = parseEnvelope(storage.getItem(LEGACY_V4_BACKUP_KEY));
+  if (legacyV4Backup.newerVersion) return refuseResult;
+  if (legacyV4Backup.data) {
+    return {
+      data: legacyV4Backup.data,
+      found: true,
+      recoveredFromBackup: true,
+      migratedFromV1: legacyV4Backup.migratedFromV1,
+      migratedFromLegacy: true,
+      refusedNewerVersion: false,
+    };
+  }
+
+  // 5. Legacy V3 primary
   const legacyV3Primary = parseEnvelope(storage.getItem(LEGACY_V3_PRIMARY_KEY));
   if (legacyV3Primary.newerVersion) return refuseResult;
   if (legacyV3Primary.data) {
@@ -820,6 +918,8 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
     storage.removeItem(SAVE_PRIMARY_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);
     storage.removeItem(SAVE_TEMP_KEY);
+    storage.removeItem(LEGACY_V4_PRIMARY_KEY);
+    storage.removeItem(LEGACY_V4_BACKUP_KEY);
     storage.removeItem(LEGACY_V3_PRIMARY_KEY);
     storage.removeItem(LEGACY_V3_BACKUP_KEY);
     storage.removeItem(LEGACY_V2_PRIMARY_KEY);
@@ -832,7 +932,7 @@ export function clearSavedGame(storage: StorageLike = window.localStorage): void
 }
 
 export type ImportSaveResult =
-  | { ok: true; data: SaveDataV4; migratedFromV1: boolean; migratedFromLegacy: boolean }
+  | { ok: true; data: SaveDataV5; migratedFromV1: boolean; migratedFromLegacy: boolean }
   | { ok: false; error: string };
 
 function utf8ToBase64(text: string): string {
@@ -859,7 +959,7 @@ function base64ToUtf8(base64: string): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-export function exportSaveCode(data: SaveDataV4 | SaveDataV3 | SaveDataV2): string {
+export function exportSaveCode(data: SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2): string {
   const envelope: SaveEnvelope = {
     checksum: fnv1aHash(JSON.stringify(data)),
     payload: data as unknown as Record<string, unknown>,
@@ -874,9 +974,12 @@ export function importSaveCode(raw: string): ImportSaveResult {
     return { ok: false, error: 'Lütfen geçerli bir kayıt kodu yapıştırın.' };
   }
 
-  const matchedPrefix = [SAVE_CODE_PREFIX, LEGACY_V3_SAVE_CODE_PREFIX, LEGACY_SAVE_CODE_PREFIX].find((p) =>
-    compact.startsWith(p)
-  );
+  const matchedPrefix = [
+    SAVE_CODE_PREFIX,
+    LEGACY_V4_SAVE_CODE_PREFIX,
+    LEGACY_V3_SAVE_CODE_PREFIX,
+    LEGACY_SAVE_CODE_PREFIX,
+  ].find((p) => compact.startsWith(p));
 
   let jsonText: string;
   if (matchedPrefix) {

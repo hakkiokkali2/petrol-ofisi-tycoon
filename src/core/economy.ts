@@ -10,10 +10,13 @@ import {
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
+  INVESTMENT_UPGRADES,
   LOYALTY_TIERS,
   MISSIONS,
   PRICING_POLICIES,
   SHIFT_MODES,
+  STAFF_EXPANSION_CAPS,
+  STAFF_ID_LIST,
   STAFF_TRAINING_BASE_COST,
   STAFF_TRAINING_MAX_LEVEL,
   STAFF_UPGRADES,
@@ -33,6 +36,7 @@ import type {
   FleetContractState,
   FuelMarketTier,
   FuelType,
+  InvestmentId,
   ManagerDecisionState,
   PricingPolicy,
   RuntimeGameState,
@@ -66,6 +70,53 @@ export function getStationExpansionDef(tier: number): StationExpansionDef {
 
 export function getMaxPumpsAllowed(state: RuntimeGameState): number {
   return getStationExpansionDef(state.stationExpansion).maxPumps;
+}
+
+export function getMaxStaffAllowed(state: RuntimeGameState, id: StaffId): number {
+  const caps = STAFF_EXPANSION_CAPS[id];
+  const def = STAFF_UPGRADES.find((u) => u.id === id);
+  const tier = getStationExpansionDef(state.stationExpansion).tier;
+  const tierCap = caps ? caps[tier - 1] : def?.maxLevel ?? 0;
+  return def ? Math.min(def.maxLevel, tierCap) : tierCap;
+}
+
+export function getRequiredExpansionTierForStaff(
+  id: StaffId,
+  nextLevel: number
+): StationExpansionTier | null {
+  const caps = STAFF_EXPANSION_CAPS[id];
+  if (!caps || !Number.isFinite(nextLevel) || nextLevel <= 0) return null;
+  for (let i = 0; i < caps.length; i++) {
+    if (caps[i] >= nextLevel) {
+      return (i + 1) as StationExpansionTier;
+    }
+  }
+  return null;
+}
+
+export function getFacilityServiceSpeedMultiplier(state: RuntimeGameState): number {
+  return Math.round((1 + state.staff.detailer * 0.1) * 1000) / 1000;
+}
+
+export function getBreakdownIntervalMultiplier(state: RuntimeGameState): number {
+  return Math.round((1 + state.staff.technician * 0.18) * 1000) / 1000;
+}
+
+export function getSecurityNightBonus(state: RuntimeGameState): {
+  patienceMult: number;
+  vipWeightMult: number;
+  starGainMult: number;
+  isNight: boolean;
+} {
+  const lvl = state.staff.security;
+  const h = state.dayTimeHours;
+  const isNight = h >= 20 || h < 6;
+  return {
+    patienceMult: Math.round((1 + lvl * (isNight ? 0.18 : 0.08)) * 1000) / 1000,
+    vipWeightMult: Math.round((1 + lvl * 0.12) * 1000) / 1000,
+    starGainMult: Math.round((1 + lvl * 0.08) * 1000) / 1000,
+    isNight,
+  };
 }
 
 export function getExpansionTrafficMultiplier(state: RuntimeGameState): number {
@@ -121,12 +172,16 @@ export function expandStation(
 }
 
 export function getMaxFuelCapacity(state: RuntimeGameState): number {
-  return 300 + state.upgrades.tankCapacity * 150;
+  return 300 + state.upgrades.tankCapacity * 150 + state.investments.megaReserve * 600;
 }
 
 export function adjustStarRating(state: RuntimeGameState, delta: number): number {
   const safeDelta = Number.isFinite(delta) ? delta : 0;
-  const next = Math.min(5.0, Math.max(1.0, state.starRating + safeDelta));
+  const gainMult =
+    safeDelta > 0
+      ? getSecurityNightBonus(state).starGainMult * (1 + state.investments.vipLounge * 0.15)
+      : 1.0;
+  const next = Math.min(5.0, Math.max(1.0, state.starRating + safeDelta * gainMult));
   state.starRating = Math.round(next * 100) / 100;
   return state.starRating;
 }
@@ -184,11 +239,7 @@ export function getLoyaltyModifiers(state: RuntimeGameState): {
 export function getStaffEfficiencyMultiplier(state: RuntimeGameState): number {
   const ops = state.staffOps;
   const shiftDef = SHIFT_MODES[ops.shiftMode] ?? SHIFT_MODES.standard;
-  const totalTraining =
-    ops.training.attendant +
-    ops.training.cashier +
-    ops.training.ledSign +
-    ops.training.manager;
+  const totalTraining = STAFF_ID_LIST.reduce((acc, id) => acc + (ops.training[id] ?? 0), 0);
   const trainingMult = 1 + totalTraining * 0.03;
   const fatigue = Math.max(0, Math.min(100, ops.fatigue));
   const fatigueMult = fatigue <= 25 ? 1.0 : Math.max(0.65, 1 - ((fatigue - 25) / 75) * 0.35);
@@ -202,6 +253,7 @@ export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const expansionMult = getStationExpansionDef(state.stationExpansion).profitMult;
   const managerMult = 1 + state.staff.manager * 0.14;
   const cashierMult = 1 + state.staff.cashier * 0.06;
+  const prestigeMult = 1 + state.investments.prestigeCanopy * 0.2;
   const eventMult = state.activeEvent?.id === 'golden_hour' ? 2.0 : 1.0;
   const starMult = getStarRatingModifiers(state).profitMult;
   const contractMult = state.contractBuffSec > 0 ? 1.25 : 1.0;
@@ -214,6 +266,7 @@ export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
     expansionMult *
     managerMult *
     cashierMult *
+    prestigeMult *
     eventMult *
     starMult *
     contractMult *
@@ -233,8 +286,13 @@ export function getPassiveIncomePerSec(state: RuntimeGameState): number {
 
   const staffEff = getStaffEfficiencyMultiplier(state);
   const cashierTrainingMult = 1 + state.staffOps.training.cashier * 0.12;
-  const staffBase = state.staff.cashier * 6 * cashierTrainingMult * staffEff + state.upgrades.solarRoof * 8;
-  const raw = facilityBase + staffBase;
+  const baristaTrainingMult = 1 + state.staffOps.training.barista * 0.12;
+  const staffBase =
+    state.staff.cashier * 6 * cashierTrainingMult * staffEff +
+    state.staff.barista * 14 * baristaTrainingMult * staffEff +
+    state.upgrades.solarRoof * 8;
+  const investmentBase = state.investments.solarFarm * 120;
+  const raw = facilityBase + staffBase + investmentBase;
   if (raw <= 0) return 0;
 
   return raw * getGlobalProfitMultiplier(state);
@@ -255,6 +313,7 @@ export function getFuelRevenueForVehicle(
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const qualityMult = 1 + state.upgrades.fuelQuality * 0.2;
   const marketBonus = 1 + state.facilities.market * 0.06 + state.facilities.tireService * 0.04;
+  const fleetMult = 1 + state.investments.corporateFleet * 0.18;
   const campaignDiscount = state.competitor.activeCampaign?.discountMult ?? 1.0;
   const loyaltyDiscount = getLoyaltyModifiers(state).discountMult;
   const globalMult = getGlobalProfitMultiplier(state);
@@ -266,6 +325,7 @@ export function getFuelRevenueForVehicle(
     policy.revenueMult *
     qualityMult *
     marketBonus *
+    fleetMult *
     campaignDiscount *
     loyaltyDiscount *
     globalMult;
@@ -274,19 +334,28 @@ export function getFuelRevenueForVehicle(
 
 export function getCarWashPayout(state: RuntimeGameState): number {
   const level = Math.max(1, state.facilities.carWash);
-  const raw = (48 + level * 28) * getGlobalProfitMultiplier(state);
+  const detailerMult = 1 + state.staff.detailer * 0.15;
+  const raw = (48 + level * 28) * detailerMult * getGlobalProfitMultiplier(state);
   return Math.max(15, Math.round(raw));
 }
 
 export function getEvChargePayout(state: RuntimeGameState): number {
   const level = Math.max(1, state.facilities.evCharger);
-  const raw = (115 + level * 58) * VEHICLE_SPECS.ev.revenueBonus * getGlobalProfitMultiplier(state);
+  const detailerMult = 1 + state.staff.detailer * 0.15;
+  const solarFarmEvMult = 1 + state.investments.solarFarm * 0.25;
+  const raw =
+    (115 + level * 58) *
+    VEHICLE_SPECS.ev.revenueBonus *
+    detailerMult *
+    solarFarmEvMult *
+    getGlobalProfitMultiplier(state);
   return Math.max(40, Math.round(raw));
 }
 
 export function getTireServicePayout(state: RuntimeGameState): number {
   const level = Math.max(1, state.facilities.tireService);
-  const raw = (78 + level * 42) * getGlobalProfitMultiplier(state);
+  const detailerMult = 1 + state.staff.detailer * 0.15;
+  const raw = (78 + level * 42) * detailerMult * getGlobalProfitMultiplier(state);
   return Math.max(25, Math.round(raw));
 }
 
@@ -296,7 +365,8 @@ export function getPedestrianShopPayout(
 ): number {
   const level = Math.max(1, state.facilities[facility]);
   const base = facility === 'market' ? 24 + level * 14 : 68 + level * 36;
-  return Math.max(10, Math.round(base * getGlobalProfitMultiplier(state)));
+  const baristaMult = 1 + state.staff.barista * 0.18;
+  return Math.max(10, Math.round(base * baristaMult * getGlobalProfitMultiplier(state)));
 }
 
 export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, combo: number): number {
@@ -304,6 +374,7 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const vipConvoyMult = state.activeEvent?.id === 'vip_convoy' ? 3.0 : 1.0;
   const qualityMult = 1 + state.upgrades.fuelQuality * 0.15;
+  const automationTipMult = 1 + state.investments.smartAutomation * 0.18;
   const branchMult = getBranchMultiplier(state);
   const comboMult = 1 + Math.min(combo, 5) * 0.25;
   const overdriveMult = state.overdriveTimerSec > 0 ? 1.35 : 1.0;
@@ -315,6 +386,7 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
         spec.tipBonus *
         policy.tipMult *
         qualityMult *
+        automationTipMult *
         branchMult *
         comboMult *
         vipConvoyMult *
@@ -326,11 +398,15 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
 
 export function getRepairBonus(state: RuntimeGameState): number {
   const branchMult = getBranchMultiplier(state);
-  return Math.round((75 + state.upgrades.pumps * 30 + state.upgrades.fuelQuality * 20) * branchMult);
+  const technicianMult = 1 + state.staff.technician * 0.15;
+  return Math.round(
+    (75 + state.upgrades.pumps * 30 + state.upgrades.fuelQuality * 20) * branchMult * technicianMult
+  );
 }
 
 export function getSpillCleanBonus(state: RuntimeGameState): number {
-  return Math.round((55 + state.upgrades.pumps * 20) * getBranchMultiplier(state));
+  const technicianMult = 1 + state.staff.technician * 0.15;
+  return Math.round((55 + state.upgrades.pumps * 20) * getBranchMultiplier(state) * technicianMult);
 }
 
 export function getFuelUnitWholesaleCost(state: RuntimeGameState, fuelType: FuelType): number {
@@ -338,8 +414,9 @@ export function getFuelUnitWholesaleCost(state: RuntimeGameState, fuelType: Fuel
   const market = FUEL_MARKET_TIERS[state.marketTiers[fuelType]];
   const solarDiscount = Math.max(0.65, 1 - state.upgrades.solarRoof * 0.06);
   const autoDiscount = Math.max(0.75, 1 - state.upgrades.autoTanker * 0.07);
+  const reserveDiscount = Math.max(0.6, 1 - state.investments.megaReserve * 0.08);
   const eventDiscount = state.activeEvent?.id === 'tanker_discount' ? 0.5 : 1.0;
-  return fuelDef.baseWholesale * market.costMult * solarDiscount * autoDiscount * eventDiscount;
+  return fuelDef.baseWholesale * market.costMult * solarDiscount * autoDiscount * reserveDiscount * eventDiscount;
 }
 
 export function getUrgentTankTarget(state: RuntimeGameState): FuelType | 'all' {
@@ -486,10 +563,11 @@ export function getTankerRefillQuote(state: RuntimeGameState, target: FuelType |
 
 export function getBaseFillRatePerSec(state: RuntimeGameState, hasAttendant: boolean): number {
   const turboMult = 1 + state.upgrades.turboNozzle * 0.18;
+  const automationMult = 1 + state.investments.smartAutomation * 0.16;
   const attendantMult = hasAttendant ? 1.55 : 1.0;
   const overdriveMult = state.overdriveTimerSec > 0 ? 2.0 : 1.0;
   const staffEff = getStaffEfficiencyMultiplier(state);
-  return 0.19 * turboMult * attendantMult * overdriveMult * staffEff;
+  return 0.19 * turboMult * automationMult * attendantMult * overdriveMult * staffEff;
 }
 
 export function getTapFillBoost(state: RuntimeGameState): number {
@@ -503,6 +581,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
     state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
   const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
   const expansionTrafficMult = getExpansionTrafficMultiplier(state);
+  const fleetTrafficMult = 1 + state.investments.corporateFleet * 0.18;
   const starMult = getStarRatingModifiers(state).spawnRateMult;
   const shareMult = getMarketShareModifiers(state).spawnMult;
   const adTier = AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
@@ -518,6 +597,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
         eventMult *
         pumpsFactor *
         expansionTrafficMult *
+        fleetTrafficMult *
         starMult *
         shareMult *
         adTrafficMult *
@@ -551,11 +631,16 @@ export function pickFuelVehicleAndType(
   const policy = PRICING_POLICIES[state.pricingPolicy];
   const ledBonus = state.staff.ledSign * 0.025;
   const starVipMult = getStarRatingModifiers(state).vipMult;
-  const vipChance = Math.min(0.35, (0.06 + ledBonus) * policy.vipChanceMult * starVipMult);
+  const securityVipMult = getSecurityNightBonus(state).vipWeightMult;
+  const vipLoungeMult = 1 + state.investments.vipLounge * 0.22;
+  const vipChance = Math.min(
+    0.42,
+    (0.06 + ledBonus) * policy.vipChanceMult * starVipMult * securityVipMult * vipLoungeMult
+  );
   const heavyUnlocked = state.upgrades.pumps >= 2;
-  const ambulanceChance = heavyUnlocked ? 0.03 : 0.02;
-  const policeChance = 0.03;
-  const influencerChance = Math.min(0.06, 0.022 * starVipMult);
+  const ambulanceChance = Math.min(0.06, (heavyUnlocked ? 0.03 : 0.02) * securityVipMult);
+  const policeChance = Math.min(0.06, 0.03 * securityVipMult);
+  const influencerChance = Math.min(0.12, 0.022 * starVipMult * vipLoungeMult);
   const taxiChance = 0.065;
   const courierChance = 0.055;
   const truckChance = heavyUnlocked ? 0.085 : 0.03;
@@ -626,7 +711,8 @@ export function buyStaffUpgrade(
   const def = STAFF_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.staff[id];
-  if (current >= def.maxLevel) return { ok: false, cost: 0, level: current };
+  const effectiveMax = Math.min(def.maxLevel, getMaxStaffAllowed(state, id));
+  if (current >= effectiveMax) return { ok: false, cost: 0, level: current };
   const cost = getUpgradeCost(def, current);
   if (state.cash < cost) return { ok: false, cost, level: current };
 
@@ -649,6 +735,28 @@ export function buyFacilityUpgrade(
   state.cash -= cost;
   state.facilities[id] = current + 1;
   return { ok: true, cost, level: state.facilities[id] };
+}
+
+export function buyInvestmentUpgrade(
+  state: RuntimeGameState,
+  id: InvestmentId
+): { ok: boolean; level: number; cost: number } {
+  const def = INVESTMENT_UPGRADES.find((u) => u.id === id);
+  if (!def) return { ok: false, level: 0, cost: 0 };
+  const current = state.investments[id];
+  if (current >= def.maxLevel) return { ok: false, level: current, cost: 0 };
+  const cost = getUpgradeCost(def, current);
+  if (state.cash < cost) return { ok: false, level: current, cost };
+
+  state.cash -= cost;
+  state.investments[id] = current + 1;
+  if (id === 'megaReserve') {
+    const cap = getMaxFuelCapacity(state);
+    for (const ft of FUEL_TYPE_LIST) {
+      state.fuels[ft] = Math.min(cap, state.fuels[ft] + 300);
+    }
+  }
+  return { ok: true, level: state.investments[id], cost };
 }
 
 export function setPricingPolicy(state: RuntimeGameState, policy: PricingPolicy): void {
@@ -781,6 +889,7 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.upgrades = { ...fresh.upgrades };
   state.staff = { ...fresh.staff };
   state.facilities = { ...fresh.facilities };
+  state.investments = { ...fresh.investments };
   state.stats.branchEarned = 0;
   state.activeEvent = null;
   state.tankerActive = false;
@@ -1335,7 +1444,14 @@ export function setShiftMode(state: RuntimeGameState, mode: ShiftMode): { ok: bo
 }
 
 export function getInstantRotationCost(state: RuntimeGameState): number {
-  const crewSize = state.staff.attendant + state.staff.cashier + state.staff.manager;
+  const crewSize =
+    state.staff.attendant +
+    state.staff.cashier +
+    state.staff.manager +
+    state.staff.technician +
+    state.staff.security +
+    state.staff.detailer +
+    state.staff.barista;
   return Math.round((140 + crewSize * 35) * getBranchMultiplier(state));
 }
 
@@ -1672,15 +1788,21 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
       out.staffBreakEnded = true;
     }
   } else {
-    const activeStaffCount = state.staff.attendant + state.staff.cashier + state.staff.manager;
+    const activeStaffCount =
+      state.staff.attendant +
+      state.staff.cashier +
+      state.staff.manager +
+      state.staff.technician +
+      state.staff.security +
+      state.staff.detailer +
+      state.staff.barista;
     if (activeStaffCount > 0) {
       const shiftDef = SHIFT_MODES[state.staffOps.shiftMode] ?? SHIFT_MODES.standard;
-      const avgTraining =
-        (state.staffOps.training.attendant +
-          state.staffOps.training.cashier +
-          state.staffOps.training.ledSign +
-          state.staffOps.training.manager) /
-        4;
+      const totalTraining = STAFF_ID_LIST.reduce(
+        (acc, id) => acc + (state.staffOps.training[id] ?? 0),
+        0
+      );
+      const avgTraining = totalTraining / STAFF_ID_LIST.length;
       const trainingDamp = Math.max(0.55, 1 - avgTraining * 0.14);
       state.staffOps.fatigue = Math.min(
         100,

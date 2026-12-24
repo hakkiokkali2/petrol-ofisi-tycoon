@@ -46,7 +46,22 @@ export type StationUpgradeId =
   | 'solarRoof'
   | 'autoTanker';
 
-export type StaffId = 'attendant' | 'cashier' | 'ledSign' | 'manager';
+export type LegacyStaffId = 'attendant' | 'cashier' | 'ledSign' | 'manager';
+
+export type StaffId =
+  | LegacyStaffId
+  | 'technician'
+  | 'security'
+  | 'detailer'
+  | 'barista';
+
+export type InvestmentId =
+  | 'smartAutomation'
+  | 'vipLounge'
+  | 'megaReserve'
+  | 'solarFarm'
+  | 'corporateFleet'
+  | 'prestigeCanopy';
 
 export type FacilityId =
   | 'market'
@@ -136,6 +151,13 @@ export interface ShiftModeDef {
   profitMult: number;
   fatiguePerSec: number;
   wagePerSec: number;
+}
+
+export interface StaffOpsStateV3 {
+  shiftMode: ShiftMode;
+  fatigue: number; // 0..100
+  restingSec: number; // 0..15
+  training: Record<LegacyStaffId, number>; // 0..3
 }
 
 export interface StaffOpsState {
@@ -257,7 +279,7 @@ export interface SaveDataV1 {
   activeWeather: ActiveWeather;
   weatherTimerSec: number;
   upgrades: Record<StationUpgradeId, number>;
-  staff: Record<StaffId, number>;
+  staff: Record<LegacyStaffId, number>;
   facilities: Record<FacilityId, number>;
   missionIndex: number;
   claimedAchievements: string[];
@@ -283,7 +305,7 @@ export interface SaveDataV2 {
   activeContract: FleetContractState | null;
   contractBuffSec: number;
   upgrades: Record<StationUpgradeId, number>;
-  staff: Record<StaffId, number>;
+  staff: Record<LegacyStaffId, number>;
   facilities: Record<FacilityId, number>;
   missionIndex: number;
   claimedAchievements: string[];
@@ -314,7 +336,7 @@ export interface SaveDataV3 extends Omit<SaveDataV2, 'version' | 'stats' | 'sett
   version: 3;
   competitor: CompetitorState;
   loyalty: LoyaltyState;
-  staffOps: StaffOpsState;
+  staffOps: StaffOpsStateV3;
   stats: GameStats;
   settings: GameSettings;
 }
@@ -324,9 +346,16 @@ export interface SaveDataV4 extends Omit<SaveDataV3, 'version'> {
   stationExpansion: StationExpansionTier;
 }
 
-export type SaveData = SaveDataV4;
+export interface SaveDataV5 extends Omit<SaveDataV4, 'version' | 'staff' | 'staffOps'> {
+  version: 5;
+  staff: Record<StaffId, number>;
+  staffOps: StaffOpsState;
+  investments: Record<InvestmentId, number>;
+}
 
-export interface RuntimeGameState extends SaveDataV4 {
+export type SaveData = SaveDataV5;
+
+export interface RuntimeGameState extends SaveDataV5 {
   started: boolean;
   activeTab: TabId;
   activeEvent: ActiveDynamicEvent | null;

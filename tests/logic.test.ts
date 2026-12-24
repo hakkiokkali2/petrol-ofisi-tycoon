@@ -10,8 +10,11 @@ import {
   DECISION_POOL,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
+  INVESTMENT_UPGRADES,
   LOYALTY_TIERS,
   MISSIONS,
+  STAFF_EXPANSION_CAPS,
+  STAFF_UPGRADES,
   STATION_EXPANSIONS,
   VEHICLE_SPECS,
   createInitialSaveData,
@@ -28,6 +31,7 @@ import {
   buildStatsExportJson,
   buildStatsSummaryText,
   buyFacilityUpgrade,
+  buyInvestmentUpgrade,
   buyStaffUpgrade,
   buyStationUpgrade,
   canExpandStation,
@@ -36,13 +40,25 @@ import {
   expandToNextBranch,
   getAvailableContracts,
   getBaseFillRatePerSec,
+  getBreakdownIntervalMultiplier,
+  getCarWashPayout,
+  getEvChargePayout,
   getExpansionTrafficMultiplier,
+  getFacilityServiceSpeedMultiplier,
+  getFuelRevenueForVehicle,
+  getFuelUnitWholesaleCost,
   getGlobalProfitMultiplier,
   getInstantRotationCost,
   getLoyaltyModifiers,
   getMarketShareModifiers,
+  getMaxFuelCapacity,
   getMaxPumpsAllowed,
+  getMaxStaffAllowed,
   getPassiveIncomePerSec,
+  getPedestrianShopPayout,
+  getRepairBonus,
+  getRequiredExpansionTierForStaff,
+  getSecurityNightBonus,
   getSpawnIntervalSec,
   getSpillCleanBonus,
   getStaffEfficiencyMultiplier,
@@ -51,9 +67,12 @@ import {
   getStationExpansionDef,
   getTankerRefillQuote,
   getTapTipAmount,
+  getTireServicePayout,
+  getUpgradeCost,
   handleSpecialCustomerServed,
   launchCampaign,
   maybeSpawnDecision,
+  pickFuelVehicleAndType,
   recordContractProgress,
   recordLoyaltyVisit,
   registerComboTapWithOverdrive,
@@ -73,6 +92,9 @@ import {
   LEGACY_V3_BACKUP_KEY,
   LEGACY_V3_PRIMARY_KEY,
   LEGACY_V3_SAVE_CODE_PREFIX,
+  LEGACY_V4_BACKUP_KEY,
+  LEGACY_V4_PRIMARY_KEY,
+  LEGACY_V4_SAVE_CODE_PREFIX,
   SAVE_CODE_PREFIX,
   SAVE_PRIMARY_KEY,
   exportSaveCode,
@@ -82,7 +104,15 @@ import {
   saveGameAtomic,
   type StorageLike,
 } from '../src/core/saveSystem.ts';
-import type { SaveDataV1, SaveDataV2, SaveDataV3, StationExpansionTier } from '../src/core/types.ts';
+import type {
+  InvestmentId,
+  SaveDataV1,
+  SaveDataV2,
+  SaveDataV3,
+  SaveDataV4,
+  StaffId,
+  StationExpansionTier,
+} from '../src/core/types.ts';
 import {
   FACILITY_PLOTS,
   PUMP_BAYS,
@@ -407,12 +437,19 @@ test('Legacy v1 save envelope migrates cleanly through v2 and v3 to v4 format', 
   assert.equal(loaded.recoveredFromBackup, false);
   assert.equal(loaded.refusedNewerVersion, false);
 
-  assert.equal(loaded.data.version, 4);
+  assert.equal(loaded.data.version, 5);
   assert.equal(loaded.data.stationExpansion, 1);
   assert.equal(loaded.data.stationName, 'Anadolu Yıldız');
   assert.equal(loaded.data.cash, 4200);
   assert.equal(loaded.data.upgrades.pumps, 2);
   assert.equal(loaded.data.starRating, 3.5);
+  assert.equal(loaded.data.staff.technician, 0);
+  assert.equal(loaded.data.staff.security, 0);
+  assert.equal(loaded.data.staff.detailer, 0);
+  assert.equal(loaded.data.staff.barista, 0);
+  assert.equal(loaded.data.staffOps.training.technician, 0);
+  assert.equal(loaded.data.investments.smartAutomation, 0);
+  assert.equal(loaded.data.investments.prestigeCanopy, 0);
 
   // maxCap = 300 (tankCapacity 0); 360 * 0.6/0.55/0.5 = 216/198/180
   assert.equal(loaded.data.fuels.benzin, 216);
@@ -441,19 +478,23 @@ test('Legacy v1 save envelope migrates cleanly through v2 and v3 to v4 format', 
   assert.equal(loaded.data.settings.ftueCompleted, true);
 });
 
-test('Save system v4 atomic round-trip, stationExpansion & 6-pump persistence, backup recovery, and newer-version (99) refusal', () => {
-  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v4');
+test('Save system v5 atomic round-trip, stationExpansion, 8 staff roles, 6 investments, backup recovery, and newer-version (99) refusal', () => {
+  assert.equal(SAVE_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v5');
   const storage = makeMemoryStorage();
   const s1 = createRuntimeState(createInitialSaveData('Anadolu Petrol'), false);
   s1.cash = 1234;
   s1.stationExpansion = 2;
   s1.upgrades.pumps = 5;
+  s1.staff.technician = 2;
+  s1.staff.barista = 3;
+  s1.investments.solarFarm = 2;
   s1.fuels = { benzin: 140, dizel: 200, lpg: 90 };
   s1.competitor.marketShare = 61.5;
   s1.loyalty.tier = 2;
   s1.loyalty.members = 24;
   s1.staffOps.shiftMode = 'double';
   s1.staffOps.training.attendant = 2;
+  s1.staffOps.training.technician = 1;
   s1.settings.themeMode = 'dark';
   assert.equal(saveGameAtomic(extractSaveData(s1), storage), true);
 
@@ -461,28 +502,37 @@ test('Save system v4 atomic round-trip, stationExpansion & 6-pump persistence, b
   s2.cash = 9876;
   s2.stationExpansion = 4;
   s2.upgrades.pumps = 6;
-  s2.fuels = { benzin: 260, dizel: 280, lpg: 210 };
+  s2.staff.attendant = 8;
+  s2.staff.detailer = 5;
+  s2.investments.megaReserve = 2;
+  s2.investments.prestigeCanopy = 3;
+  s2.fuels = { benzin: 1100, dizel: 950, lpg: 820 };
   s2.competitor.marketShare = 74;
   s2.settings.fontSize = 'large';
   assert.equal(saveGameAtomic(extractSaveData(s2), storage), true);
 
-  // Normal load returns latest v4 save
+  // Normal load returns latest v5 save
   const loadedOk = loadGameSafe(storage);
   assert.equal(loadedOk.found, true);
   assert.equal(loadedOk.recoveredFromBackup, false);
   assert.equal(loadedOk.migratedFromV1, false);
   assert.equal(loadedOk.migratedFromLegacy, false);
   assert.equal(loadedOk.refusedNewerVersion, false);
-  assert.equal(loadedOk.data.version, 4);
+  assert.equal(loadedOk.data.version, 5);
   assert.equal(loadedOk.data.stationExpansion, 4);
   assert.equal(loadedOk.data.cash, 9876);
   assert.equal(loadedOk.data.upgrades.pumps, 6);
-  assert.equal(loadedOk.data.fuels.lpg, 210);
+  assert.equal(loadedOk.data.staff.attendant, 8);
+  assert.equal(loadedOk.data.staff.detailer, 5);
+  assert.equal(loadedOk.data.investments.megaReserve, 2);
+  assert.equal(loadedOk.data.investments.prestigeCanopy, 3);
+  assert.equal(loadedOk.data.fuels.benzin, 1100);
+  assert.equal(loadedOk.data.fuels.lpg, 820);
   assert.equal(loadedOk.data.competitor.marketShare, 74);
   assert.equal(loadedOk.data.settings.fontSize, 'large');
 
   // Corrupt primary save -> falls back to backup (s1) and self-heals primary
-  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":4');
+  storage.setItem(SAVE_PRIMARY_KEY, '{"checksum":"bad","payload":{"version":5');
   const recovered = loadGameSafe(storage);
   assert.equal(recovered.found, true);
   assert.equal(recovered.recoveredFromBackup, true);
@@ -490,12 +540,16 @@ test('Save system v4 atomic round-trip, stationExpansion & 6-pump persistence, b
   assert.equal(recovered.data.stationExpansion, 2);
   assert.equal(recovered.data.cash, 1234);
   assert.equal(recovered.data.upgrades.pumps, 5);
+  assert.equal(recovered.data.staff.technician, 2);
+  assert.equal(recovered.data.staff.barista, 3);
+  assert.equal(recovered.data.investments.solarFarm, 2);
   assert.equal(recovered.data.fuels.benzin, 140);
   assert.equal(recovered.data.competitor.marketShare, 61.5);
   assert.equal(recovered.data.loyalty.tier, 2);
   assert.equal(recovered.data.loyalty.members, 24);
   assert.equal(recovered.data.staffOps.shiftMode, 'double');
   assert.equal(recovered.data.staffOps.training.attendant, 2);
+  assert.equal(recovered.data.staffOps.training.technician, 1);
   assert.equal(recovered.data.settings.themeMode, 'dark');
 
   const healed = loadGameSafe(storage);
@@ -513,7 +567,7 @@ test('Save system v4 atomic round-trip, stationExpansion & 6-pump persistence, b
   assert.equal(refused.refusedNewerVersion, true);
   assert.equal(refused.found, false);
   assert.equal(refused.recoveredFromBackup, false);
-  assert.equal(refused.data.version, 4);
+  assert.equal(refused.data.version, 5);
 });
 
 test('3-tank getTankerRefillQuote supports single fuel, all, partial low-cash, and emergency free refill', () => {
@@ -1032,7 +1086,7 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   };
 
   const exported = exportSaveCode(extractSaveData(state));
-  assert.equal(SAVE_CODE_PREFIX, 'POT4:');
+  assert.equal(SAVE_CODE_PREFIX, 'POT5:');
   assert.ok(exported.startsWith(SAVE_CODE_PREFIX), `Expected ${SAVE_CODE_PREFIX} prefix`);
 
   const imported = importSaveCode(exported);
@@ -1040,7 +1094,7 @@ test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-
   if (imported.ok) {
     assert.equal(imported.migratedFromV1, false);
     assert.equal(imported.migratedFromLegacy, false);
-    assert.equal(imported.data.version, 4);
+    assert.equal(imported.data.version, 5);
     assert.equal(imported.data.stationExpansion, 3);
     assert.equal(imported.data.stationName, 'Yıldız Göktürk');
     assert.equal(imported.data.cash, 15432);
@@ -1211,7 +1265,7 @@ test('importSaveCode migrates legacy v1 envelope from raw JSON and POT2 code wit
     if (res.ok) {
       assert.equal(res.migratedFromV1, true);
       assert.equal(res.migratedFromLegacy, true);
-      assert.equal(res.data.version, 4);
+      assert.equal(res.data.version, 5);
       assert.equal(res.data.stationExpansion, 1);
       assert.equal(res.data.stationName, 'Eski Şube Çağrı');
       assert.equal(res.data.branchIndex, 1);
@@ -1308,7 +1362,7 @@ test('Legacy v2 storage and POT2: code migrate cleanly to v3 with migratedFromLe
   assert.equal(loaded.found, true);
   assert.equal(loaded.migratedFromLegacy, true);
   assert.equal(loaded.migratedFromV1, false);
-  assert.equal(loaded.data.version, 4);
+  assert.equal(loaded.data.version, 5);
   assert.equal(loaded.data.stationExpansion, 1);
   assert.equal(loaded.data.stationName, 'Marmara Petrol');
   assert.equal(loaded.data.cash, 7350);
@@ -1321,33 +1375,51 @@ test('Legacy v2 storage and POT2: code migrate cleanly to v3 with migratedFromLe
   assert.equal(loaded.data.settings.orientationMode, 'portrait');
   assert.equal(loaded.data.settings.ftueCompleted, true);
   assert.equal(loaded.data.stats.specialServed, 0);
+  assert.equal(loaded.data.staff.technician, 0);
+  assert.equal(loaded.data.investments.megaReserve, 0);
 
-  // POT2: code import migrates to V4 cleanly
+  // POT2: code import migrates to V5 cleanly
   const pot2Code = `${LEGACY_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
   const imported = importSaveCode(pot2Code);
   assert.equal(imported.ok, true);
   if (imported.ok) {
     assert.equal(imported.migratedFromLegacy, true);
     assert.equal(imported.migratedFromV1, false);
-    assert.equal(imported.data.version, 4);
+    assert.equal(imported.data.version, 5);
     assert.equal(imported.data.stationExpansion, 1);
     assert.equal(imported.data.stationName, 'Marmara Petrol');
     assert.equal(imported.data.competitor.marketShare, 52);
   }
 });
 
-test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v4 with stationExpansion=1', () => {
-  const baseV4 = createInitialSaveData('Ege Otoyol');
-  const { stationExpansion: _unused, ...restV4 } = baseV4;
-  void _unused;
+test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v5 with stationExpansion=1', () => {
+  const baseV5 = createInitialSaveData('Ege Otoyol');
+  const { stationExpansion: _unusedExp, investments: _unusedInv, ...restV5 } = baseV5;
+  void _unusedExp;
+  void _unusedInv;
   const frozenV3: SaveDataV3 = {
-    ...restV4,
+    ...restV5,
     version: 3,
     cash: 18400,
     starRating: 4.35,
     upgrades: {
-      ...restV4.upgrades,
+      ...restV5.upgrades,
       pumps: 4,
+    },
+    staff: {
+      attendant: 2,
+      cashier: 1,
+      ledSign: 1,
+      manager: 1,
+    },
+    staffOps: {
+      ...restV5.staffOps,
+      training: {
+        attendant: 1,
+        cashier: 1,
+        ledSign: 0,
+        manager: 0,
+      },
     },
   };
   const envelopeStr = makeEnvelope(frozenV3 as unknown as Record<string, unknown>);
@@ -1362,10 +1434,13 @@ test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v4 
   assert.equal(loadedPrimary.recoveredFromBackup, false);
   assert.equal(loadedPrimary.migratedFromLegacy, true);
   assert.equal(loadedPrimary.migratedFromV1, false);
-  assert.equal(loadedPrimary.data.version, 4);
+  assert.equal(loadedPrimary.data.version, 5);
   assert.equal(loadedPrimary.data.stationExpansion, 1);
   assert.equal(loadedPrimary.data.cash, 18400);
   assert.equal(loadedPrimary.data.upgrades.pumps, 4);
+  assert.equal(loadedPrimary.data.staff.technician, 0);
+  assert.equal(loadedPrimary.data.staffOps.training.barista, 0);
+  assert.equal(loadedPrimary.data.investments.solarFarm, 0);
 
   // V3 backup fallback
   const storageBackup = makeMemoryStorage();
@@ -1374,11 +1449,11 @@ test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v4 
   assert.equal(loadedBackup.found, true);
   assert.equal(loadedBackup.recoveredFromBackup, true);
   assert.equal(loadedBackup.migratedFromLegacy, true);
-  assert.equal(loadedBackup.data.version, 4);
+  assert.equal(loadedBackup.data.version, 5);
   assert.equal(loadedBackup.data.stationExpansion, 1);
   assert.equal(loadedBackup.data.stationName, 'Ege Otoyol');
 
-  // POT3: code import migrates to V4 cleanly
+  // POT3: code import migrates to V5 cleanly
   assert.equal(LEGACY_V3_SAVE_CODE_PREFIX, 'POT3:');
   const pot3Code = `${LEGACY_V3_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
   const imported = importSaveCode(pot3Code);
@@ -1386,7 +1461,7 @@ test('Legacy v3 storage (primary & backup) and POT3: code migrate cleanly to v4 
   if (imported.ok) {
     assert.equal(imported.migratedFromLegacy, true);
     assert.equal(imported.migratedFromV1, false);
-    assert.equal(imported.data.version, 4);
+    assert.equal(imported.data.version, 5);
     assert.equal(imported.data.stationExpansion, 1);
     assert.equal(imported.data.cash, 18400);
   }
@@ -1832,4 +1907,345 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
   }
   const layoutContent = readFileSync(new URL('../src/game/layout.ts', import.meta.url).pathname, 'utf8');
   assert.equal(emojiRegex.test(layoutContent), false, 'Found Unicode emoji in src/game/layout.ts');
+});
+
+test('v5.0 4 new staff roles, expansion-scaled staff caps, and staff economy hooks', () => {
+  const allRoles: StaffId[] = [
+    'attendant',
+    'cashier',
+    'ledSign',
+    'manager',
+    'technician',
+    'security',
+    'detailer',
+    'barista',
+  ];
+  assert.equal(STAFF_UPGRADES.length, 8);
+  for (const id of allRoles) {
+    assert.ok(STAFF_UPGRADES.some((u) => u.id === id), `Missing STAFF_UPGRADES entry for ${id}`);
+    assert.equal(STAFF_EXPANSION_CAPS[id].length, 4);
+  }
+  assert.equal(STAFF_UPGRADES.find((u) => u.id === 'attendant')?.maxLevel, 8);
+
+  // Required tier lookups
+  assert.equal(getRequiredExpansionTierForStaff('attendant', 4), 1);
+  assert.equal(getRequiredExpansionTierForStaff('attendant', 5), 2);
+  assert.equal(getRequiredExpansionTierForStaff('attendant', 6), 3);
+  assert.equal(getRequiredExpansionTierForStaff('attendant', 7), 4);
+  assert.equal(getRequiredExpansionTierForStaff('attendant', 8), 4);
+  assert.equal(getRequiredExpansionTierForStaff('attendant', 9), null);
+  assert.equal(getRequiredExpansionTierForStaff('technician', 2), 1);
+  assert.equal(getRequiredExpansionTierForStaff('technician', 3), 2);
+  assert.equal(getRequiredExpansionTierForStaff('technician', 5), 4);
+  assert.equal(getRequiredExpansionTierForStaff('manager', 5), 4);
+
+  const state = createRuntimeState(createInitialSaveData('Kadro Test'), false);
+  state.cash = 10_000_000;
+
+  // Tier 1 caps: technician capped at 2, attendant capped at 4
+  assert.equal(getMaxStaffAllowed(state, 'technician'), 2);
+  assert.equal(getMaxStaffAllowed(state, 'attendant'), 4);
+  assert.equal(buyStaffUpgrade(state, 'technician').level, 1);
+  assert.equal(buyStaffUpgrade(state, 'technician').level, 2);
+  assert.equal(buyStaffUpgrade(state, 'technician').ok, false);
+  assert.equal(state.staff.technician, 2);
+
+  for (let i = 1; i <= 4; i++) {
+    assert.equal(buyStaffUpgrade(state, 'attendant').level, i);
+  }
+  assert.equal(buyStaffUpgrade(state, 'attendant').ok, false);
+
+  // Expanding to Tier 2 unlocks 3rd technician and 5th attendant
+  assert.equal(expandStation(state).ok, true);
+  assert.equal(state.stationExpansion, 2);
+  assert.equal(getMaxStaffAllowed(state, 'technician'), 3);
+  assert.equal(getMaxStaffAllowed(state, 'attendant'), 5);
+  assert.equal(buyStaffUpgrade(state, 'technician').level, 3);
+  assert.equal(buyStaffUpgrade(state, 'technician').ok, false);
+  assert.equal(buyStaffUpgrade(state, 'attendant').level, 5);
+  assert.equal(buyStaffUpgrade(state, 'attendant').ok, false);
+
+  // Expanding to Tier 4 unlocks up to 8 attendants & 6 technicians
+  assert.equal(expandStation(state).ok, true);
+  assert.equal(expandStation(state).ok, true);
+  assert.equal(state.stationExpansion, 4);
+  assert.equal(getMaxStaffAllowed(state, 'attendant'), 8);
+  assert.equal(buyStaffUpgrade(state, 'attendant').level, 6);
+  assert.equal(buyStaffUpgrade(state, 'attendant').level, 7);
+  assert.equal(buyStaffUpgrade(state, 'attendant').level, 8);
+  assert.equal(buyStaffUpgrade(state, 'attendant').ok, false);
+
+  // Training works for all 4 new roles
+  for (const role of ['technician', 'security', 'detailer', 'barista'] as const) {
+    assert.equal(trainStaffRole(state, role).level, 1);
+    assert.equal(state.staffOps.training[role], 1);
+  }
+
+  // Economy hooks for each new staff role
+  const eco = createRuntimeState(createInitialSaveData('Ekonomi Kadro'), false);
+  eco.facilities.carWash = 1;
+  eco.facilities.tireService = 1;
+  eco.facilities.evCharger = 1;
+  eco.facilities.market = 1;
+  eco.facilities.highwayCafe = 1;
+
+  const baseRepair = getRepairBonus(eco);
+  const baseSpill = getSpillCleanBonus(eco);
+  const baseBreakdown = getBreakdownIntervalMultiplier(eco);
+  eco.staff.technician = 2;
+  assert.ok(getRepairBonus(eco) > baseRepair);
+  assert.ok(getSpillCleanBonus(eco) > baseSpill);
+  assert.equal(getBreakdownIntervalMultiplier(eco), 1.36);
+  assert.ok(getBreakdownIntervalMultiplier(eco) > baseBreakdown);
+
+  const baseWash = getCarWashPayout(eco);
+  const baseTire = getTireServicePayout(eco);
+  const baseEv = getEvChargePayout(eco);
+  assert.equal(getFacilityServiceSpeedMultiplier(eco), 1.0);
+  eco.staff.detailer = 2;
+  assert.equal(getFacilityServiceSpeedMultiplier(eco), 1.2);
+  assert.ok(getCarWashPayout(eco) > baseWash);
+  assert.ok(getTireServicePayout(eco) > baseTire);
+  assert.ok(getEvChargePayout(eco) > baseEv);
+
+  const baseMarketShop = getPedestrianShopPayout(eco, 'market');
+  const baseCafeShop = getPedestrianShopPayout(eco, 'highwayCafe');
+  const basePassive = getPassiveIncomePerSec(eco);
+  eco.staff.barista = 2;
+  assert.ok(getPedestrianShopPayout(eco, 'market') > baseMarketShop);
+  assert.ok(getPedestrianShopPayout(eco, 'highwayCafe') > baseCafeShop);
+  assert.ok(getPassiveIncomePerSec(eco) > basePassive);
+
+  // Security night vs day patience, VIP weight, and star rating gain
+  eco.staff.security = 2;
+  eco.dayTimeHours = 22.5;
+  const secNight = getSecurityNightBonus(eco);
+  assert.equal(secNight.isNight, true);
+  assert.equal(secNight.vipWeightMult, 1.24);
+  assert.equal(secNight.starGainMult, 1.16);
+  eco.dayTimeHours = 13.0;
+  const secDay = getSecurityNightBonus(eco);
+  assert.equal(secDay.isNight, false);
+  assert.ok(secNight.patienceMult > secDay.patienceMult);
+
+  eco.starRating = 3.0;
+  adjustStarRating(eco, 0.25); // 0.25 * 1.16 = 0.29 -> 3.29
+  assert.equal(eco.starRating, 3.29);
+});
+
+test('v5.0 6 investments: cost scaling, purchase guards, and economy effects', () => {
+  const expectedIds: InvestmentId[] = [
+    'smartAutomation',
+    'vipLounge',
+    'megaReserve',
+    'solarFarm',
+    'corporateFleet',
+    'prestigeCanopy',
+  ];
+  assert.equal(INVESTMENT_UPGRADES.length, 6);
+  for (const id of expectedIds) {
+    const def = INVESTMENT_UPGRADES.find((u) => u.id === id);
+    assert.ok(def, `Missing INVESTMENT_UPGRADES entry for ${id}`);
+    assert.ok(getUpgradeCost(def, 1) > getUpgradeCost(def, 0));
+  }
+
+  const state = createRuntimeState(createInitialSaveData('Yatırım Test'), false);
+  state.facilities.evCharger = 2;
+  state.fuels = { benzin: 100, dizel: 100, lpg: 100 };
+
+  // Insufficient cash guard
+  state.cash = 10_000;
+  const tooPoor = buyInvestmentUpgrade(state, 'smartAutomation');
+  assert.equal(tooPoor.ok, false);
+  assert.equal(tooPoor.cost, 25_000);
+  assert.equal(state.investments.smartAutomation, 0);
+
+  // Abundance of cash for testing all 6 investments
+  state.cash = 50_000_000;
+
+  // 1. smartAutomation: boosts fill rate & tap tip
+  const baseFill = getBaseFillRatePerSec(state, false);
+  const baseTip = getTapTipAmount(state, 'vip', 3);
+  const buyAuto = buyInvestmentUpgrade(state, 'smartAutomation');
+  assert.equal(buyAuto.ok, true);
+  assert.equal(buyAuto.level, 1);
+  assert.equal(buyAuto.cost, 25_000);
+  assert.ok(Math.abs(getBaseFillRatePerSec(state, false) / baseFill - 1.16) < 1e-9);
+  assert.ok(getTapTipAmount(state, 'vip', 3) > baseTip);
+
+  // 2. vipLounge: boosts star rating gain & VIP/influencer selection
+  state.starRating = 3.0;
+  assert.equal(buyInvestmentUpgrade(state, 'vipLounge').ok, true);
+  adjustStarRating(state, 0.2); // 0.2 * 1.15 = 0.23 -> 3.23
+  assert.equal(state.starRating, 3.23);
+  // Deterministic VIP check at low rng threshold that shifts with vipLounge
+  const noLoungeState = createRuntimeState(createInitialSaveData('No Lounge'), false);
+  const withLoungeState = createRuntimeState(createInitialSaveData('With Lounge'), false);
+  withLoungeState.investments.vipLounge = 4;
+  let vipCountNo = 0;
+  let vipCountYes = 0;
+  for (let i = 0; i < 100; i++) {
+    const r = (i + 0.5) / 100;
+    const kNo = pickFuelVehicleAndType(noLoungeState, () => r).kind;
+    const kYes = pickFuelVehicleAndType(withLoungeState, () => r).kind;
+    if (kNo === 'vip' || kNo === 'influencer') vipCountNo += 1;
+    if (kYes === 'vip' || kYes === 'influencer') vipCountYes += 1;
+  }
+  assert.ok(vipCountYes > vipCountNo, `Expected more VIP/influencer with vipLounge (${vipCountYes} vs ${vipCountNo})`);
+
+  // 3. megaReserve: +600 L/lvl capacity, -8%/lvl tanker wholesale cost, +300 L top-up
+  const baseCap = getMaxFuelCapacity(state);
+  const baseWholesale = getFuelUnitWholesaleCost(state, 'benzin');
+  assert.equal(buyInvestmentUpgrade(state, 'megaReserve').ok, true);
+  assert.equal(getMaxFuelCapacity(state), baseCap + 600);
+  assert.equal(state.fuels.benzin, 400); // 100 + 300 top-up
+  assert.ok(Math.abs(getFuelUnitWholesaleCost(state, 'benzin') / baseWholesale - 0.92) < 1e-9);
+  const tankerQuote = getTankerRefillQuote(state, 'benzin');
+  assert.equal(tankerQuote.missingLiters, getMaxFuelCapacity(state) - state.fuels.benzin);
+
+  // 4. solarFarm: +120/sn passive base & +25% EV payout
+  const passiveBeforeSolar = getPassiveIncomePerSec(state);
+  const evBeforeSolar = getEvChargePayout(state);
+  assert.equal(buyInvestmentUpgrade(state, 'solarFarm').ok, true);
+  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeSolar + 100);
+  assert.ok(getEvChargePayout(state) > evBeforeSolar);
+
+  // 5. corporateFleet: faster traffic spawn & +18% fuel revenue
+  const spawnBeforeFleet = getSpawnIntervalSec(state);
+  const revBeforeFleet = getFuelRevenueForVehicle(state, 'sedan', 'benzin', 30);
+  assert.equal(buyInvestmentUpgrade(state, 'corporateFleet').ok, true);
+  assert.ok(getSpawnIntervalSec(state) < spawnBeforeFleet);
+  assert.ok(getFuelRevenueForVehicle(state, 'sedan', 'benzin', 30) > revBeforeFleet);
+
+  // 6. prestigeCanopy: +20% global profit multiplier & caps at level 3
+  const profitBeforePrestige = getGlobalProfitMultiplier(state);
+  assert.equal(buyInvestmentUpgrade(state, 'prestigeCanopy').level, 1);
+  assert.ok(Math.abs(getGlobalProfitMultiplier(state) / profitBeforePrestige - 1.2) < 1e-9);
+  assert.equal(buyInvestmentUpgrade(state, 'prestigeCanopy').level, 2);
+  assert.equal(buyInvestmentUpgrade(state, 'prestigeCanopy').level, 3);
+  assert.equal(buyInvestmentUpgrade(state, 'prestigeCanopy').ok, false);
+});
+
+test('Legacy v4 storage (primary & backup) and POT4: code migrate cleanly to v5 with new staff & investments defaulted to 0', () => {
+  const baseV5 = createInitialSaveData('Boğaz Otoyol');
+  const { investments: _unusedInv, ...restV5 } = baseV5;
+  void _unusedInv;
+  const frozenV4: SaveDataV4 = {
+    ...restV5,
+    version: 4,
+    stationExpansion: 3,
+    cash: 42500,
+    upgrades: {
+      ...restV5.upgrades,
+      pumps: 6,
+    },
+    staff: {
+      attendant: 4,
+      cashier: 3,
+      ledSign: 2,
+      manager: 2,
+    },
+    staffOps: {
+      ...restV5.staffOps,
+      training: {
+        attendant: 2,
+        cashier: 1,
+        ledSign: 1,
+        manager: 1,
+      },
+    },
+  };
+  const envelopeStr = makeEnvelope(frozenV4 as unknown as Record<string, unknown>);
+
+  // V4 primary storage fallback
+  assert.equal(LEGACY_V4_PRIMARY_KEY, 'petrol_ofisi_tycoon_save_v4');
+  assert.equal(LEGACY_V4_BACKUP_KEY, 'petrol_ofisi_tycoon_save_v4_bak');
+  const storagePrimary = makeMemoryStorage();
+  storagePrimary.setItem(LEGACY_V4_PRIMARY_KEY, envelopeStr);
+  const loadedPrimary = loadGameSafe(storagePrimary);
+  assert.equal(loadedPrimary.found, true);
+  assert.equal(loadedPrimary.recoveredFromBackup, false);
+  assert.equal(loadedPrimary.migratedFromLegacy, true);
+  assert.equal(loadedPrimary.migratedFromV1, false);
+  assert.equal(loadedPrimary.data.version, 5);
+  assert.equal(loadedPrimary.data.stationExpansion, 3);
+  assert.equal(loadedPrimary.data.cash, 42500);
+  assert.equal(loadedPrimary.data.staff.attendant, 4);
+  assert.equal(loadedPrimary.data.staff.technician, 0);
+  assert.equal(loadedPrimary.data.staff.security, 0);
+  assert.equal(loadedPrimary.data.staff.detailer, 0);
+  assert.equal(loadedPrimary.data.staff.barista, 0);
+  assert.equal(loadedPrimary.data.staffOps.training.attendant, 2);
+  assert.equal(loadedPrimary.data.staffOps.training.detailer, 0);
+  assert.deepEqual(loadedPrimary.data.investments, {
+    smartAutomation: 0,
+    vipLounge: 0,
+    megaReserve: 0,
+    solarFarm: 0,
+    corporateFleet: 0,
+    prestigeCanopy: 0,
+  });
+
+  // V4 backup storage fallback
+  const storageBackup = makeMemoryStorage();
+  storageBackup.setItem(LEGACY_V4_BACKUP_KEY, envelopeStr);
+  const loadedBackup = loadGameSafe(storageBackup);
+  assert.equal(loadedBackup.found, true);
+  assert.equal(loadedBackup.recoveredFromBackup, true);
+  assert.equal(loadedBackup.migratedFromLegacy, true);
+  assert.equal(loadedBackup.data.version, 5);
+  assert.equal(loadedBackup.data.stationExpansion, 3);
+
+  // POT4: code import migrates to v5 cleanly
+  assert.equal(LEGACY_V4_SAVE_CODE_PREFIX, 'POT4:');
+  const pot4Code = `${LEGACY_V4_SAVE_CODE_PREFIX}${Buffer.from(envelopeStr, 'utf8').toString('base64')}`;
+  const importedV4 = importSaveCode(pot4Code);
+  assert.equal(importedV4.ok, true);
+  if (importedV4.ok) {
+    assert.equal(importedV4.migratedFromLegacy, true);
+    assert.equal(importedV4.migratedFromV1, false);
+    assert.equal(importedV4.data.version, 5);
+    assert.equal(importedV4.data.stationExpansion, 3);
+    assert.equal(importedV4.data.cash, 42500);
+    assert.equal(importedV4.data.staff.barista, 0);
+    assert.equal(importedV4.data.investments.prestigeCanopy, 0);
+  }
+
+  // POT5: round-trip preserves 8 staff roles, 8 trainings, 6 investments & megaReserve fuel capacity
+  const stateV5 = createRuntimeState(createInitialSaveData('Altın Kompleks'), true);
+  stateV5.stationExpansion = 4;
+  stateV5.staff = {
+    attendant: 8,
+    cashier: 6,
+    ledSign: 5,
+    manager: 5,
+    technician: 6,
+    security: 4,
+    detailer: 5,
+    barista: 6,
+  };
+  stateV5.staffOps.training.security = 3;
+  stateV5.staffOps.training.barista = 2;
+  stateV5.investments = {
+    smartAutomation: 3,
+    vipLounge: 2,
+    megaReserve: 3,
+    solarFarm: 4,
+    corporateFleet: 2,
+    prestigeCanopy: 3,
+  };
+  stateV5.fuels = { benzin: 1850, dizel: 1620, lpg: 1400 };
+  const pot5Code = exportSaveCode(extractSaveData(stateV5));
+  assert.ok(pot5Code.startsWith('POT5:'));
+  const importedV5 = importSaveCode(pot5Code);
+  assert.equal(importedV5.ok, true);
+  if (importedV5.ok) {
+    assert.equal(importedV5.migratedFromLegacy, false);
+    assert.equal(importedV5.data.version, 5);
+    assert.deepEqual(importedV5.data.staff, stateV5.staff);
+    assert.equal(importedV5.data.staffOps.training.security, 3);
+    assert.equal(importedV5.data.staffOps.training.barista, 2);
+    assert.deepEqual(importedV5.data.investments, stateV5.investments);
+    assert.deepEqual(importedV5.data.fuels, { benzin: 1850, dizel: 1620, lpg: 1400 });
+  }
 });

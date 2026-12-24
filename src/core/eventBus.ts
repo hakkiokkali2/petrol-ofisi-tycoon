@@ -2,6 +2,7 @@ import type {
   DynamicEventId,
   FacilityId,
   FuelType,
+  InvestmentId,
   PricingPolicy,
   StaffId,
   StationExpansionTier,
@@ -16,8 +17,13 @@ export interface GameEvents {
   'station:nameChanged': string;
   'station:expanded': StationExpansionTier;
   'camera:resetView': void;
+  'camera:zoomChanged': { zoomed: boolean; zoomFactor: number };
   'policy:changed': PricingPolicy;
-  'upgrade:bought': { category: 'station' | 'staff' | 'facility'; id: StationUpgradeId | StaffId | FacilityId; level: number };
+  'upgrade:bought': {
+    category: 'station' | 'staff' | 'facility' | 'investment';
+    id: StationUpgradeId | StaffId | FacilityId | InvestmentId;
+    level: number;
+  };
   'tanker:dispatch': {
     target: FuelType | 'all';
     deliveries: Partial<Record<FuelType, number>>;

@@ -10,6 +10,7 @@ import type {
   FacilityId,
   FuelMarketTier,
   FuelType,
+  InvestmentId,
   LoyaltyState,
   LoyaltyTierDef,
   ManagerDecisionOption,
@@ -19,6 +20,7 @@ import type {
   SaveDataV2,
   SaveDataV3,
   SaveDataV4,
+  SaveDataV5,
   ShiftMode,
   ShiftModeDef,
   StaffId,
@@ -31,7 +33,7 @@ import type {
   VehicleSpec,
 } from './types';
 
-export const SAVE_VERSION = 4 as const;
+export const SAVE_VERSION = 5 as const;
 export const BASE_FUEL_PRICE_PER_LITER = 44.5; // ₺ display price for totem
 export const BASE_REVENUE_PER_LITER = 2.85; // Balanced gameplay cash/liter
 export const BASE_WHOLESALE_COST_PER_LITER = 0.55; // Tanker refill cost/liter
@@ -595,11 +597,37 @@ export const SHIFT_MODES: Record<ShiftMode, ShiftModeDef> = {
 
 export const STAFF_TRAINING_MAX_LEVEL = 3;
 
+export const STAFF_ID_LIST: readonly StaffId[] = [
+  'attendant',
+  'cashier',
+  'ledSign',
+  'manager',
+  'technician',
+  'security',
+  'detailer',
+  'barista',
+];
+
 export const STAFF_TRAINING_BASE_COST: Record<StaffId, number> = {
   attendant: 420,
   cashier: 520,
   ledSign: 600,
   manager: 950,
+  technician: 680,
+  security: 760,
+  detailer: 840,
+  barista: 720,
+};
+
+export const STAFF_EXPANSION_CAPS: Record<StaffId, readonly [number, number, number, number]> = {
+  attendant: [4, 5, 6, 8],
+  cashier: [3, 4, 5, 6],
+  technician: [2, 3, 4, 6],
+  security: [2, 3, 4, 6],
+  detailer: [2, 3, 4, 6],
+  barista: [2, 3, 4, 6],
+  manager: [2, 3, 4, 5],
+  ledSign: [2, 3, 4, 5],
 };
 
 export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
@@ -673,8 +701,8 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
     icon: 'worker',
     baseCost: 260,
     costMultiplier: 2.35,
-    maxLevel: 4,
-    effectText: (lvl) => `${lvl} / 4 Sahada Görevli`,
+    maxLevel: 8,
+    effectText: (lvl) => `${lvl} / 8 Sahada Görevli`,
   },
   {
     id: 'cashier',
@@ -705,6 +733,46 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
     costMultiplier: 2.25,
     maxLevel: 5,
     effectText: (lvl) => (lvl === 0 ? 'Yok' : `Oto Tamir • +%${lvl * 14} Kâr`),
+  },
+  {
+    id: 'technician',
+    name: 'Bakım Teknisyeni',
+    description: 'Pompa arızalarını azaltır, oto-tamir ve dökülme temizliğini hızlandırır.',
+    icon: 'technician',
+    baseCost: 520,
+    costMultiplier: 2.05,
+    maxLevel: 6,
+    effectText: (lvl) => (lvl === 0 ? 'Yok' : `+%${lvl * 18} Arıza Aralığı • +%${lvl * 15} Tamir`),
+  },
+  {
+    id: 'security',
+    name: 'Güvenlik Görevlisi',
+    description: 'Gece müşteri sabrını korur, VIP önceliğini ve yıldız kazancını artırır.',
+    icon: 'security',
+    baseCost: 680,
+    costMultiplier: 2.1,
+    maxLevel: 6,
+    effectText: (lvl) => (lvl === 0 ? 'Yok' : `+%${lvl * 12} VIP • +%${lvl * 8} Puan`),
+  },
+  {
+    id: 'detailer',
+    name: 'Yıkama & Detay Uzmanı',
+    description: 'Oto yıkama, lastik bakımı ve EV şarj işlemlerini hızlandırır ve gelirini artırır.',
+    icon: 'detailer',
+    baseCost: 790,
+    costMultiplier: 2.15,
+    maxLevel: 6,
+    effectText: (lvl) => (lvl === 0 ? 'Yok' : `+%${lvl * 10} Hız • +%${lvl * 15} Servis Geliri`),
+  },
+  {
+    id: 'barista',
+    name: 'Barista & Market Şefi',
+    description: 'Market ve kafe yaya alışverişlerini büyütür, kasaya sürekli pasif gelir katar.',
+    icon: 'barista',
+    baseCost: 620,
+    costMultiplier: 2.0,
+    maxLevel: 6,
+    effectText: (lvl) => (lvl === 0 ? 'Yok' : `+%${lvl * 18} Market/Kafe • +₺${lvl * 14}/sn`),
   },
 ];
 
@@ -758,6 +826,70 @@ export const FACILITY_UPGRADES: UpgradeDef<FacilityId>[] = [
     costMultiplier: 2.05,
     maxLevel: 8,
     effectText: (lvl) => (lvl === 0 ? 'İnşa Edilmedi' : `Sv.${lvl} • +₺${lvl * 105}/sn`),
+  },
+];
+
+export const INVESTMENT_UPGRADES: UpgradeDef<InvestmentId>[] = [
+  {
+    id: 'smartAutomation',
+    name: 'Akıllı Pompa Otomasyonu',
+    description: 'Sensörlü hızlı dolum valfleri ve temassız ödeme ile dolum hızını ve bahşişi büyütür.',
+    icon: 'automation',
+    baseCost: 25_000,
+    costMultiplier: 2.35,
+    maxLevel: 5,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${lvl * 16} Dolum Hızı • +%${lvl * 18} Bahşiş`),
+  },
+  {
+    id: 'vipLounge',
+    name: 'VIP Dinlenme & Peyzaj',
+    description: 'Özel dinlenme alanı ve modern peyzaj ile VIP/Fenomen ilgisini ve yıldız kazancını artırır.',
+    icon: 'lounge',
+    baseCost: 60_000,
+    costMultiplier: 2.4,
+    maxLevel: 4,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${lvl * 22} VIP/Fenomen • +%${lvl * 15} Puan`),
+  },
+  {
+    id: 'megaReserve',
+    name: 'Mega Rezerv & Borsa Koruması',
+    description: 'Yüksek hacimli yeraltı rezervleri açar ve toptan yakıt alım maliyetini kalıcı düşürür.',
+    icon: 'reserve',
+    baseCost: 95_000,
+    costMultiplier: 2.45,
+    maxLevel: 4,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+${lvl * 600} L x 3 Depo • -%${lvl * 8} Tanker`),
+  },
+  {
+    id: 'solarFarm',
+    name: 'Güneş & Batarya Çiftliği',
+    description: 'Enerji depolama çiftliği ile güçlü pasif gelir ve yüksek EV hızlı şarj geliri sağlar.',
+    icon: 'battery',
+    baseCost: 140_000,
+    costMultiplier: 2.5,
+    maxLevel: 4,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+₺${lvl * 120}/sn Pasif • +%${lvl * 25} EV Geliri`),
+  },
+  {
+    id: 'corporateFleet',
+    name: 'Kurumsal Filo Anlaşması',
+    description: 'Ulusal lojistik filolarıyla uzun vadeli anlaşma yaparak araç trafiğini ve yakıt gelirini artırır.',
+    icon: 'fleet',
+    baseCost: 280_000,
+    costMultiplier: 2.6,
+    maxLevel: 3,
+    effectText: (lvl) => (lvl === 0 ? 'Anlaşma Yok' : `+%${lvl * 18} Trafik • +%${lvl * 18} Yakıt Geliri`),
+  },
+  {
+    id: 'prestigeCanopy',
+    name: 'Prestij Mimari & Altın Kanopi',
+    description: 'İkonik altın detaylı kanopi mimarisiyle tüm istasyon gelirini kalıcı olarak katlar.',
+    icon: 'prestige',
+    baseCost: 520_000,
+    costMultiplier: 2.75,
+    maxLevel: 3,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Standart Kanopi' : `+%${lvl * 20} Tüm Gelir • Altın Kanopi Sv.${lvl}`,
   },
 ];
 
@@ -1315,11 +1447,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'award',
     reward: 2800,
     check: (s) =>
-      s.staffOps.training.attendant +
-        s.staffOps.training.cashier +
-        s.staffOps.training.ledSign +
-        s.staffOps.training.manager >=
-      6,
+      Object.values(s.staffOps.training).reduce((acc, v) => acc + v, 0) >= 6,
   },
   {
     id: 'ach_expand_2',
@@ -1370,11 +1498,26 @@ export function createInitialStaffOpsState(): StaffOpsState {
       cashier: 0,
       ledSign: 0,
       manager: 0,
+      technician: 0,
+      security: 0,
+      detailer: 0,
+      barista: 0,
     },
   };
 }
 
-export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV4 {
+export function createInitialInvestments(): Record<InvestmentId, number> {
+  return {
+    smartAutomation: 0,
+    vipLounge: 0,
+    megaReserve: 0,
+    solarFarm: 0,
+    corporateFleet: 0,
+    prestigeCanopy: 0,
+  };
+}
+
+export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV5 {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
@@ -1417,6 +1560,10 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       cashier: 0,
       ledSign: 0,
       manager: 0,
+      technician: 0,
+      security: 0,
+      detailer: 0,
+      barista: 0,
     },
     facilities: {
       market: 0,
@@ -1425,6 +1572,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       evCharger: 0,
       highwayCafe: 0,
     },
+    investments: createInitialInvestments(),
     missionIndex: 0,
     claimedAchievements: [],
     stats: {
@@ -1471,37 +1619,45 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
 }
 
 export function createRuntimeState(
-  save: SaveDataV4 | SaveDataV3 | SaveDataV2,
+  save: SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
   hasExistingSave: boolean
 ): RuntimeGameState {
   const defaults = createInitialSaveData(save.stationName);
-  const maybeV4 = save as Partial<SaveDataV4>;
-  const rawTier = Number(maybeV4.stationExpansion ?? 1);
+  const maybeV5 = save as Partial<SaveDataV5>;
+  const rawTier = Number(maybeV5.stationExpansion ?? 1);
   const stationExpansion: StationExpansionTier = (
     Number.isFinite(rawTier) ? Math.max(1, Math.min(4, Math.floor(rawTier))) : 1
   ) as StationExpansionTier;
-  const competitor: CompetitorState = maybeV4.competitor
+  const competitor: CompetitorState = maybeV5.competitor
     ? {
         ...defaults.competitor,
-        ...maybeV4.competitor,
-        activeCampaign: maybeV4.competitor.activeCampaign
-          ? { ...maybeV4.competitor.activeCampaign }
+        ...maybeV5.competitor,
+        activeCampaign: maybeV5.competitor.activeCampaign
+          ? { ...maybeV5.competitor.activeCampaign }
           : null,
       }
     : defaults.competitor;
-  const loyalty: LoyaltyState = maybeV4.loyalty
-    ? { ...defaults.loyalty, ...maybeV4.loyalty }
+  const loyalty: LoyaltyState = maybeV5.loyalty
+    ? { ...defaults.loyalty, ...maybeV5.loyalty }
     : defaults.loyalty;
-  const staffOps: StaffOpsState = maybeV4.staffOps
+  const staffOps: StaffOpsState = maybeV5.staffOps
     ? {
         ...defaults.staffOps,
-        ...maybeV4.staffOps,
+        ...maybeV5.staffOps,
         training: {
           ...defaults.staffOps.training,
-          ...(maybeV4.staffOps.training ?? {}),
+          ...(maybeV5.staffOps.training ?? {}),
         },
       }
     : defaults.staffOps;
+  const staff: Record<StaffId, number> = {
+    ...defaults.staff,
+    ...(save.staff ?? {}),
+  };
+  const investments: Record<InvestmentId, number> = {
+    ...defaults.investments,
+    ...(maybeV5.investments ?? {}),
+  };
 
   return {
     ...save,
@@ -1510,6 +1666,8 @@ export function createRuntimeState(
     competitor,
     loyalty,
     staffOps,
+    staff,
+    investments,
     stats: {
       ...defaults.stats,
       ...save.stats,
