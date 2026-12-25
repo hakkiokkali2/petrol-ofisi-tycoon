@@ -1,4 +1,4 @@
-import type { FacilityId, FuelType, StationExpansionTier } from '../core/types';
+import type { FacilityId, FuelType, RearFacilityId, StationExpansionTier } from '../core/types';
 
 export interface Vec2 {
   x: number;
@@ -45,6 +45,25 @@ export interface FacilityPlot {
   label: string;
 }
 
+export interface OfficePlot {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  bounds: RectBox;
+  label: string;
+}
+
+export interface RearFacilityPlot {
+  id: RearFacilityId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  bounds: RectBox;
+  label: string;
+}
+
 export interface FacilityServiceSlotMap {
   carWash: Vec2[];
   tireService: Vec2[];
@@ -83,6 +102,14 @@ export interface StationLayout {
   pumpBays: PumpBayLayout[];
   tirBay: TirBayLayout | null;
   queueEntrySlots: Vec2[];
+  officePlot: OfficePlot;
+  rearLandRect: RectBox;
+  rearRoadY: number;
+  rearEntryX: number;
+  rearExitX: number;
+  rearEvRect: RectBox;
+  rearSolarRect: RectBox;
+  rearFacilityPlots: RearFacilityPlot[];
   facilityPlots: FacilityPlot[];
   facilityServiceSlots: FacilityServiceSlotMap;
   landscapingTrees: Vec2[];
@@ -138,12 +165,18 @@ interface TierGeometrySpec {
   extraTrees: Vec2[];
 }
 
-const FACILITY_META: ReadonlyArray<{ id: FacilityId; label: string }> = [
-  { id: 'market', label: '7/24 Market' },
+const FRONT_FACILITY_META: ReadonlyArray<{ id: Exclude<FacilityId, 'evCharger'>; label: string }> = [
   { id: 'carWash', label: 'Oto Yıkama' },
   { id: 'tireService', label: 'Lastik & Bakım' },
-  { id: 'evCharger', label: 'EV Hızlı Şarj' },
+  { id: 'market', label: '7/24 Market' },
   { id: 'highwayCafe', label: 'Otoyol Kafe' },
+];
+
+const REAR_FACILITY_META: ReadonlyArray<{ id: RearFacilityId; label: string }> = [
+  { id: 'fuelSilo', label: 'Yakıt Silosu' },
+  { id: 'driverRest', label: 'Şoför Dinlenme' },
+  { id: 'detailGarage', label: 'VIP Detay Garajı' },
+  { id: 'greenPark', label: 'Yeşil Park' },
 ];
 
 const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
@@ -152,9 +185,9 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     worldW: 860,
     worldH: 670,
     plotTopY: 58,
-    plotW: 140,
+    plotW: 130,
     plotH: 76,
-    plotGap: 24,
+    plotGap: 22,
     walkwayY: 140,
     serviceApronY: 165,
     upperExitY: 203,
@@ -214,9 +247,9 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     worldW: 980,
     worldH: 764,
     plotTopY: 58,
-    plotW: 144,
+    plotW: 136,
     plotH: 78,
-    plotGap: 40,
+    plotGap: 34,
     walkwayY: 142,
     serviceApronY: 167,
     upperExitY: 205,
@@ -276,9 +309,9 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     worldW: 1100,
     worldH: 910,
     plotTopY: 58,
-    plotW: 148,
+    plotW: 142,
     plotH: 80,
-    plotGap: 62,
+    plotGap: 44,
     walkwayY: 144,
     serviceApronY: 169,
     upperExitY: 207,
@@ -344,9 +377,9 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     worldW: 1200,
     worldH: 940,
     plotTopY: 58,
-    plotW: 150,
+    plotW: 148,
     plotH: 84,
-    plotGap: 80,
+    plotGap: 52,
     walkwayY: 148,
     serviceApronY: 173,
     upperExitY: 211,
@@ -443,15 +476,15 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     });
   }
 
-  const totalPlotsW = FACILITY_META.length * spec.plotW + (FACILITY_META.length - 1) * spec.plotGap;
+  const frontSlotCount = 5;
+  const totalPlotsW = frontSlotCount * spec.plotW + (frontSlotCount - 1) * spec.plotGap;
   const sideMargin = Math.round((spec.worldW - totalPlotsW) / 2);
-  const facilityPlots: FacilityPlot[] = FACILITY_META.map((meta, idx) => {
+
+  const makeFrontSlotGeometry = (idx: number) => {
     const left = sideMargin + idx * (spec.plotW + spec.plotGap);
     const centerX = Math.round(left + spec.plotW / 2);
     const centerY = Math.round(spec.plotTopY + spec.plotH / 2);
     return {
-      id: meta.id,
-      label: meta.label,
       x: centerX,
       y: centerY,
       w: spec.plotW,
@@ -463,35 +496,123 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
         h: spec.plotH,
       },
     };
+  };
+
+  // Front row: Slot 1 = Yönetim Ofisi, Slots 2..5 = carWash, tireService, market, highwayCafe
+  const officePlot: OfficePlot = {
+    label: 'Yönetim Ofisi',
+    ...makeFrontSlotGeometry(0),
+  };
+
+  const frontFacilityPlots: FacilityPlot[] = FRONT_FACILITY_META.map((meta, idx) => ({
+    id: meta.id,
+    label: meta.label,
+    ...makeFrontSlotGeometry(idx + 1),
+  }));
+
+  // Rear Land geometry above the front row (y < plotTopY - 22)
+  const rearLandRect: RectBox = {
+    x: spec.forecourtBounds.x,
+    y: spec.plotTopY - 252,
+    w: spec.forecourtBounds.w,
+    h: 230,
+  };
+  const rearRoadY = spec.plotTopY - 34;
+  const rearEntryX = spec.forecourtBounds.x + 18;
+  const rearExitX = spec.forecourtBounds.x + spec.forecourtBounds.w - 18;
+  const rearEvRect: RectBox = {
+    x: spec.forecourtBounds.x + 44,
+    y: spec.plotTopY - 122,
+    w: Math.round(spec.forecourtBounds.w * 0.48),
+    h: 76,
+  };
+  const rearSolarX = rearEvRect.x + rearEvRect.w + 20;
+  const rearSolarRect: RectBox = {
+    x: rearSolarX,
+    y: spec.plotTopY - 118,
+    w: spec.forecourtBounds.x + spec.forecourtBounds.w - 44 - rearSolarX,
+    h: 68,
+  };
+
+  const rearTopY = spec.plotTopY - 226;
+  const rearPlotH = 82;
+  const rearInnerPad = 44;
+  const rearInnerW = spec.forecourtBounds.w - rearInnerPad * 2;
+  const rearPlotGap = 28 + (spec.tier - 1) * 10;
+  const rearPlotW = Math.min(
+    220,
+    Math.floor((rearInnerW - (REAR_FACILITY_META.length - 1) * rearPlotGap) / REAR_FACILITY_META.length)
+  );
+  const rearTotalW =
+    REAR_FACILITY_META.length * rearPlotW + (REAR_FACILITY_META.length - 1) * rearPlotGap;
+  const rearStartX = Math.round(spec.forecourtBounds.x + (spec.forecourtBounds.w - rearTotalW) / 2);
+
+  const rearFacilityPlots: RearFacilityPlot[] = REAR_FACILITY_META.map((meta, idx) => {
+    const left = rearStartX + idx * (rearPlotW + rearPlotGap);
+    return {
+      id: meta.id,
+      label: meta.label,
+      x: Math.round(left + rearPlotW / 2),
+      y: Math.round(rearTopY + rearPlotH / 2),
+      w: rearPlotW,
+      h: rearPlotH,
+      bounds: {
+        x: left,
+        y: rearTopY,
+        w: rearPlotW,
+        h: rearPlotH,
+      },
+    };
   });
 
-  const marketPlot = facilityPlots[0];
-  const carWashPlot = facilityPlots[1];
-  const tirePlot = facilityPlots[2];
-  const evPlot = facilityPlots[3];
-  const cafePlot = facilityPlots[4];
+  // Relocated EV Hızlı Şarj plot inside Rear Land (lower-left)
+  const evPlot: FacilityPlot = {
+    id: 'evCharger',
+    label: 'EV Hızlı Şarj',
+    x: Math.round(rearEvRect.x + rearEvRect.w / 2),
+    y: Math.round(rearEvRect.y + rearEvRect.h / 2),
+    w: rearEvRect.w,
+    h: rearEvRect.h,
+    bounds: { ...rearEvRect },
+  };
+
+  const facilityPlots: FacilityPlot[] = [...frontFacilityPlots, evPlot];
+
+  const carWashPlot = frontFacilityPlots[0];
+  const tirePlot = frontFacilityPlots[1];
+  const marketPlot = frontFacilityPlots[2];
+  const cafePlot = frontFacilityPlots[3];
 
   const bayInteriorY = Math.round(spec.plotTopY + spec.plotH * 0.58);
+  const evSlotY = Math.round(rearEvRect.y + rearEvRect.h * 0.62);
+  const evStepX = Math.floor(rearEvRect.w / 5);
+  const evSlots: Vec2[] = [-2, -1, 0, 1, 2].map((offset) => ({
+    x: evPlot.x + offset * evStepX,
+    y: evSlotY,
+  }));
+
   const facilityServiceSlots: FacilityServiceSlotMap = {
     carWash: spec.carWashOffsets.map((dx) => ({ x: carWashPlot.x + dx, y: bayInteriorY })),
     tireService: spec.tireOffsets.map((dx) => ({ x: tirePlot.x + dx, y: bayInteriorY })),
-    evSlots: spec.evOffsets.map((dx) => ({ x: evPlot.x + dx, y: bayInteriorY })),
+    evSlots,
     market: [{ x: marketPlot.x, y: spec.serviceApronY }],
     highwayCafe: [{ x: cafePlot.x, y: spec.serviceApronY }],
   };
 
-  // Curated landscaping trees inside facility plot gaps, outer upper margins, and frontage boulevard
+  // Curated landscaping trees inside front-row gaps, outer verges clear of rear ramps, and frontage boulevard
   const landscapingTrees: Vec2[] = [];
-  const cornerTreeOffsetX = Math.max(18, Math.round(sideMargin * 0.45));
   const plotMidY = Math.round(spec.plotTopY + spec.plotH * 0.5);
+  const leftOuterTreeX = Math.max(12, rearEntryX - 24);
+  const rightOuterTreeX = Math.min(spec.worldW - 12, rearExitX + 24);
   landscapingTrees.push(
-    { x: cornerTreeOffsetX, y: plotMidY },
-    { x: spec.worldW - cornerTreeOffsetX, y: plotMidY }
+    { x: leftOuterTreeX, y: plotMidY },
+    { x: rightOuterTreeX, y: plotMidY }
   );
 
-  for (let i = 0; i < facilityPlots.length - 1; i++) {
-    const leftEdge = facilityPlots[i].bounds.x + facilityPlots[i].bounds.w;
-    const rightEdge = facilityPlots[i + 1].bounds.x;
+  const frontRowBoxes: RectBox[] = [officePlot.bounds, ...frontFacilityPlots.map((p) => p.bounds)];
+  for (let i = 0; i < frontRowBoxes.length - 1; i++) {
+    const leftEdge = frontRowBoxes[i].x + frontRowBoxes[i].w;
+    const rightEdge = frontRowBoxes[i + 1].x;
     const gapMidX = Math.round((leftEdge + rightEdge) / 2);
     if (spec.tier === 1) {
       landscapingTrees.push({ x: gapMidX, y: plotMidY });
@@ -554,6 +675,14 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
         }
       : null,
     queueEntrySlots,
+    officePlot,
+    rearLandRect,
+    rearRoadY,
+    rearEntryX,
+    rearExitX,
+    rearEvRect,
+    rearSolarRect,
+    rearFacilityPlots,
     facilityPlots,
     facilityServiceSlots,
     landscapingTrees,
@@ -884,12 +1013,36 @@ export function getTireServiceExitPathForLayout(layout: StationLayout, slotIndex
 
 export function getEvEntryPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {
   const slots = layout.facilityServiceSlots.evSlots;
-  return buildFacilityEntryPathForLayout(layout, slots[clampIndex(slotIndex, slots.length)]);
+  const slot = slots[clampIndex(slotIndex, slots.length)];
+  return buildSmoothPath(
+    [
+      { x: -70, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.rearRoadY },
+      { x: slot.x, y: layout.rearRoadY },
+      { x: slot.x, y: slot.y },
+    ],
+    16
+  );
 }
 
 export function getEvExitPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {
   const slots = layout.facilityServiceSlots.evSlots;
-  return buildFacilityExitPathForLayout(layout, slots[clampIndex(slotIndex, slots.length)]);
+  const slot = slots[clampIndex(slotIndex, slots.length)];
+  return buildSmoothPath(
+    [
+      { x: slot.x, y: slot.y },
+      { x: slot.x, y: layout.rearRoadY },
+      { x: layout.rearExitX, y: layout.rearRoadY },
+      { x: layout.rearExitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.highwayEastY },
+      { x: layout.worldW + 90, y: layout.highwayEastY },
+    ],
+    16
+  );
 }
 
 export function getParkingEntryPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {

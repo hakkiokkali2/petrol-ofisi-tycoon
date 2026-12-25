@@ -16,8 +16,16 @@ import {
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
   INVESTMENT_UPGRADES,
+  LOAN_OFFERS,
   LOYALTY_TIERS,
   MISSIONS,
+  OFFICE_LEVEL_DEFS,
+  OFFICE_MAX_LEVEL,
+  PATCH_NOTES,
+  REAR_FACILITY_IDS,
+  REAR_FACILITY_UPGRADES,
+  REAR_LAND_COST,
+  REAR_LAND_REQUIRED_OFFICE,
   STAFF_EXPANSION_CAPS,
   STAFF_TRAINING_BASE_COST,
   STAFF_UPGRADES,
@@ -28,6 +36,7 @@ import {
   createRuntimeState,
   getBrandColorTheme,
   getFacilitySubUpgradesFor,
+  getOfficeLevelDef,
   getParkingCapacity,
   isPriorityVehicle,
   isSpecialCustomer,
@@ -43,9 +52,15 @@ import {
   buyFacilitySubUpgrade,
   buyFacilityUpgrade,
   buyInvestmentUpgrade,
+  buyOfficeUpgrade,
+  buyRearFacilityUpgrade,
+  buyRearLand,
   buyStaffUpgrade,
   buyStationUpgrade,
   canBuyInvestment,
+  canBuyOfficeUpgrade,
+  canBuyRearFacilityUpgrade,
+  canBuyRearLand,
   canExpandStation,
   canExpandToNextBranch,
   expandStation,
@@ -56,6 +71,7 @@ import {
   getBaseFillRatePerSec,
   getBreakdownIntervalMultiplier,
   getCarWashPayout,
+  getCustomerReviews,
   getEffectiveStarRating,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
@@ -64,6 +80,7 @@ import {
   getFacilityRevenueMultiplier,
   getFacilityServiceSpeedMultiplier,
   getFacilitySubUpgradeCost,
+  getFinanceSummary,
   getFuelRevenueForVehicle,
   getFuelRetailPrice,
   getFuelUnitWholesaleCost,
@@ -72,15 +89,25 @@ import {
   getInstantRotationCost,
   getLoyaltyModifiers,
   getMarketShareModifiers,
+  getMaxFacilityLevelAllowed,
   getMaxFuelCapacity,
   getMaxPumpsAllowed,
   getMaxStaffAllowed,
+  getOfficeUpgradeCost,
   getPassiveIncomePerSec,
   getParkingFee,
   getParkingMarketBonus,
   getPedestrianShopPayout,
+  getRearFacilityCost,
+  getRearParkTrafficMultiplier,
   getRepairBonus,
   getRequiredExpansionTierForStaff,
+  getRequiredOfficeLevelForExpansion,
+  getRequiredOfficeLevelForFacilityLevel,
+  getRequiredOfficeLevelForInvestment,
+  getRequiredOfficeLevelForPump,
+  getRequiredOfficeLevelForRearFacilityLevel,
+  getRequiredOfficeLevelForStationUpgrade,
   getSecurityNightBonus,
   getSpawnIntervalSec,
   getSpillCleanBonus,
@@ -105,6 +132,7 @@ import {
   recordFacilityTransaction,
   recordLoyaltyVisit,
   registerComboTapWithOverdrive,
+  repayLoanEarly,
   resolveDecision,
   selectOrBuyBrandColor,
   setAdBudgetLevel,
@@ -112,6 +140,7 @@ import {
   setPricingPolicy,
   setShiftMode,
   stepEconomy,
+  takeLoan,
   trainStaffRole,
   triggerStaffBreak,
   tryResolveCrossSellCombo,
@@ -136,6 +165,7 @@ import {
   exportSaveCode,
   extractSaveData,
   importSaveCode,
+  inferLegacyOfficeLevel,
   loadGameSafe,
   saveGameAtomic,
   type StorageLike,
@@ -160,7 +190,9 @@ import {
   getCarWashEntryPath,
   getCarWashExitPath,
   getEvEntryPath,
+  getEvEntryPathForLayout,
   getEvExitPath,
+  getEvExitPathForLayout,
   getParkingEntryPathForLayout,
   getParkingExitPathForLayout,
   getParkingFromPointPathForLayout,
@@ -222,7 +254,8 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     assert.equal(layout.facilityPlots.length, 5, `Tier ${tier} must have 5 facilities`);
     assert.equal(layout.facilityServiceSlots.carWash.length, expDef.carWashSlotCount);
     assert.equal(layout.facilityServiceSlots.tireService.length, expDef.tireSlotCount);
-    assert.equal(layout.facilityServiceSlots.evSlots.length, expDef.evSlotCount);
+    assert.equal(layout.facilityServiceSlots.evSlots.length, 5, `Tier ${tier} must have 5 side-by-side Rear Land EV bays`);
+    assert.ok(layout.facilityServiceSlots.evSlots.length >= expDef.evSlotCount);
 
     // Road & apron spacing invariants
     assert.ok(
@@ -308,29 +341,126 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       assert.ok(layout.tirBay.laneY < layout.highwayTopY);
     }
 
-    // Facility plots: top HUD clearance >= 58, non-overlapping, generous horizontal gaps
+    // Front row reorder (5 slots across plotTopY):
+    // Slot 1: Yönetim Ofisi, Slot 2: carWash, Slot 3: tireService, Slot 4: market, Slot 5: highwayCafe
+    const carWashPlot = layout.facilityPlots.find((p) => p.id === 'carWash')!;
+    const tirePlot = layout.facilityPlots.find((p) => p.id === 'tireService')!;
+    const marketPlot = layout.facilityPlots.find((p) => p.id === 'market')!;
+    const cafePlot = layout.facilityPlots.find((p) => p.id === 'highwayCafe')!;
+    const evPlot = layout.facilityPlots.find((p) => p.id === 'evCharger')!;
+    assert.ok(carWashPlot && tirePlot && marketPlot && cafePlot && evPlot, `Tier ${tier}: all 5 facilityPlots must exist`);
+    assert.equal(layout.officePlot.label, 'Yönetim Ofisi');
+    assert.equal(carWashPlot.label, 'Oto Yıkama');
+    assert.equal(tirePlot.label, 'Lastik & Bakım');
+    assert.equal(marketPlot.label, '7/24 Market');
+    assert.equal(cafePlot.label, 'Otoyol Kafe');
+    assert.equal(evPlot.label, 'EV Hızlı Şarj');
+
+    const frontRow = [layout.officePlot, carWashPlot, tirePlot, marketPlot, cafePlot];
     let minGap = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < layout.facilityPlots.length; i++) {
-      const plot = layout.facilityPlots[i];
-      assert.ok(plot.bounds.y >= 58, `Tier ${tier} plot ${plot.id} encroaches on top 58px HUD band`);
+    for (let i = 0; i < frontRow.length; i++) {
+      const plot = frontRow[i];
+      assert.ok(plot.bounds.y >= 58, `Tier ${tier} front slot ${i} (${plot.label}) encroaches on top 58px HUD band`);
       assert.ok(plot.bounds.x > 0 && plot.bounds.x + plot.bounds.w < layout.worldW);
       if (i > 0) {
-        const prev = layout.facilityPlots[i - 1];
+        const prev = frontRow[i - 1];
         const gap = plot.bounds.x - (prev.bounds.x + prev.bounds.w);
-        assert.ok(gap >= 20, `Tier ${tier} gap between ${prev.id} and ${plot.id} too small: ${gap}`);
+        assert.ok(gap >= 20, `Tier ${tier} gap between ${prev.label} and ${plot.label} too small: ${gap}`);
         minGap = Math.min(minGap, gap);
       }
     }
     minFacilityGaps.push(minGap);
 
-    // Drive-in bay slots (carWash, tireService, evSlots) sit strictly INSIDE their facility plot bounds,
-    // centered on the plot with >= 36px separation; pedestrian shops (market, highwayCafe) remain at serviceApronY.
+    // Rear Land geometry (above front row, y < plotTopY - 22)
+    const plotTopY = layout.officePlot.bounds.y;
+    assert.equal(layout.rearLandRect.x, layout.forecourtBounds.x);
+    assert.equal(layout.rearLandRect.w, layout.forecourtBounds.w);
+    assert.equal(layout.rearLandRect.y, plotTopY - 252);
+    assert.equal(layout.rearLandRect.h, 230);
+    assert.equal(layout.rearLandRect.y + layout.rearLandRect.h, plotTopY - 22);
+    assert.equal(layout.rearRoadY, plotTopY - 34);
+    assert.equal(layout.rearEntryX, layout.forecourtBounds.x + 18);
+    assert.equal(layout.rearExitX, layout.forecourtBounds.x + layout.forecourtBounds.w - 18);
+    assert.ok(
+      layout.rearEntryX + 16 < layout.officePlot.bounds.x,
+      `Tier ${tier}: rearEntryX (${layout.rearEntryX}) must sit cleanly left of officePlot (${layout.officePlot.bounds.x})`
+    );
+    assert.ok(
+      layout.rearExitX - 16 > cafePlot.bounds.x + cafePlot.bounds.w,
+      `Tier ${tier}: rearExitX (${layout.rearExitX}) must sit cleanly right of highwayCafe (${cafePlot.bounds.x + cafePlot.bounds.w})`
+    );
+    assert.deepEqual(evPlot.bounds, layout.rearEvRect, `Tier ${tier}: evCharger facilityPlot must match rearEvRect`);
+    assert.ok(
+      layout.rearSolarRect.x >= layout.rearEvRect.x + layout.rearEvRect.w + 20,
+      `Tier ${tier}: rearSolarRect must sit >= 20px right of rearEvRect`
+    );
+    assert.ok(
+      layout.rearSolarRect.y + layout.rearSolarRect.h < layout.rearRoadY - 8,
+      `Tier ${tier}: rearSolarRect must stay above rearRoadY`
+    );
+
+    // 4 Rear Facility Plots across top row of Rear Land (fuelSilo, driverRest, detailGarage, greenPark), zero overlap
+    assert.deepEqual(
+      layout.rearFacilityPlots.map((p) => p.id),
+      ['fuelSilo', 'driverRest', 'detailGarage', 'greenPark']
+    );
+    assert.deepEqual(
+      layout.rearFacilityPlots.map((p) => p.label),
+      ['Yakıt Silosu', 'Şoför Dinlenme', 'VIP Detay Garajı', 'Yeşil Park']
+    );
+    for (let i = 0; i < layout.rearFacilityPlots.length; i++) {
+      const rp = layout.rearFacilityPlots[i];
+      assert.equal(rp.bounds.y, plotTopY - 226);
+      assert.equal(rp.bounds.h, 82);
+      assert.ok(rp.bounds.w >= 154 && rp.bounds.w <= 220, `Tier ${tier} rear plot width ${rp.bounds.w} out of 154..220`);
+      assert.ok(rp.bounds.x >= layout.rearLandRect.x + 20);
+      assert.ok(rp.bounds.x + rp.bounds.w <= layout.rearLandRect.x + layout.rearLandRect.w - 20);
+      assert.ok(
+        rp.bounds.y + rp.bounds.h < layout.rearEvRect.y && rp.bounds.y + rp.bounds.h < layout.rearSolarRect.y,
+        `Tier ${tier} rear plot ${rp.id} must stay cleanly above rearEvRect and rearSolarRect`
+      );
+      if (i > 0) {
+        const prev = layout.rearFacilityPlots[i - 1];
+        assert.ok(
+          rp.bounds.x - (prev.bounds.x + prev.bounds.w) >= 20,
+          `Tier ${tier} rear plots ${prev.id} & ${rp.id} must have >= 20px gap`
+        );
+      }
+    }
+
+    // Zero pairwise rectangle overlap across ALL major buildings, rear plots, pumps, TIR, parking, and props
+    const rectsOverlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    const namedBoxes: Array<{ name: string; box: { x: number; y: number; w: number; h: number } }> = [
+      { name: 'officePlot', box: layout.officePlot.bounds },
+      ...layout.facilityPlots.map((p) => ({ name: `facility:${p.id}`, box: p.bounds })),
+      ...layout.rearFacilityPlots.map((p) => ({ name: `rear:${p.id}`, box: p.bounds })),
+      { name: 'rearSolarRect', box: layout.rearSolarRect },
+      ...layout.pumpBays.map((b) => ({ name: `pump:${b.index}`, box: b.pumpBounds })),
+      ...(layout.tirBay ? [{ name: 'tirBay', box: layout.tirBay.bounds }] : []),
+      { name: 'parkingAreaRect', box: layout.parkingAreaRect },
+      { name: 'totem', box: { x: layout.totemPos.x - 44, y: layout.totemPos.y - 36, w: 88, h: 72 } },
+      { name: 'ledSign', box: { x: layout.ledSignPos.x - 36, y: layout.ledSignPos.y - 18, w: 72, h: 36 } },
+      { name: 'airWater', box: { x: layout.airWaterPos.x - 16, y: layout.airWaterPos.y - 16, w: 32, h: 32 } },
+    ];
+    for (let i = 0; i < namedBoxes.length; i++) {
+      for (let j = i + 1; j < namedBoxes.length; j++) {
+        assert.equal(
+          rectsOverlap(namedBoxes[i].box, namedBoxes[j].box),
+          false,
+          `Tier ${tier}: ${namedBoxes[i].name} overlaps ${namedBoxes[j].name}`
+        );
+      }
+    }
+
+    // Drive-in bay slots (carWash, tireService inside front plots; evSlots inside rearEvRect)
     const checkDriveInSlots = (
       label: string,
       slots: { x: number; y: number }[],
-      plot: { x: number; y: number; w: number; h: number; bounds: { x: number; y: number; w: number; h: number } }
+      plot: { x: number; y: number; w: number; h: number; bounds: { x: number; y: number; w: number; h: number } },
+      yRatio: number
     ) => {
-      const expectedY = Math.round(plot.bounds.y + plot.bounds.h * 0.58);
+      const expectedY = Math.round(plot.bounds.y + plot.bounds.h * yRatio);
       for (let i = 0; i < slots.length; i++) {
         assert.equal(slots[i].y, expectedY, `Tier ${tier} ${label} slot ${i} y must equal interior bay Y`);
         assert.equal(
@@ -352,23 +482,22 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
         assert.equal(avgX, plot.x, `Tier ${tier} ${label} slots must be centered on facility plot`);
       }
     };
-    checkDriveInSlots('carWash', layout.facilityServiceSlots.carWash, layout.facilityPlots[1]);
-    checkDriveInSlots('tireService', layout.facilityServiceSlots.tireService, layout.facilityPlots[2]);
-    checkDriveInSlots('evSlots', layout.facilityServiceSlots.evSlots, layout.facilityPlots[3]);
+    checkDriveInSlots('carWash', layout.facilityServiceSlots.carWash, carWashPlot, 0.58);
+    checkDriveInSlots('tireService', layout.facilityServiceSlots.tireService, tirePlot, 0.58);
+    checkDriveInSlots('evSlots', layout.facilityServiceSlots.evSlots, evPlot, 0.62);
     assert.equal(layout.facilityServiceSlots.market[0].y, layout.serviceApronY);
     assert.equal(layout.facilityServiceSlots.highwayCafe[0].y, layout.serviceApronY);
 
-    const allDriveInSlots = [
+    const frontDriveInSlots = [
       ...layout.facilityServiceSlots.carWash,
       ...layout.facilityServiceSlots.tireService,
-      ...layout.facilityServiceSlots.evSlots,
     ].sort((a, b) => a.x - b.x);
-    for (let i = 1; i < allDriveInSlots.length; i++) {
+    for (let i = 1; i < frontDriveInSlots.length; i++) {
       const dist = Math.hypot(
-        allDriveInSlots[i].x - allDriveInSlots[i - 1].x,
-        allDriveInSlots[i].y - allDriveInSlots[i - 1].y
+        frontDriveInSlots[i].x - frontDriveInSlots[i - 1].x,
+        frontDriveInSlots[i].y - frontDriveInSlots[i - 1].y
       );
-      assert.ok(dist >= 36, `Tier ${tier} adjacent drive-in slots ${i - 1} & ${i} too close: ${dist}`);
+      assert.ok(dist >= 36, `Tier ${tier} adjacent front drive-in slots ${i - 1} & ${i} too close: ${dist}`);
     }
 
     // Right-side parking pockets, parkingAreaRect, and 6 well-spaced parkingSlots on ALL 4 tiers
@@ -480,7 +609,24 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
         const dist = (path.totalLength * i) / samples;
         const p = samplePathAtDistance(path, dist);
 
-        // Must never clip any OTHER facility building (drive-in paths intentionally enter their OWN facility plot)
+        // Must never clip officePlot, rearSolarRect, rearFacilityPlots, or any OTHER facility building
+        assert.equal(
+          pointInRect(p.x, p.y, layout.officePlot.bounds, 8),
+          false,
+          `${name} clipped officePlot at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+        );
+        assert.equal(
+          pointInRect(p.x, p.y, layout.rearSolarRect, 8),
+          false,
+          `${name} clipped rearSolarRect at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+        );
+        for (const rplot of layout.rearFacilityPlots) {
+          assert.equal(
+            pointInRect(p.x, p.y, rplot.bounds, 8),
+            false,
+            `${name} clipped rear facility ${rplot.id} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+          );
+        }
         for (const plot of layout.facilityPlots) {
           if (ownFacilityId && plot.id === ownFacilityId) continue;
           assert.equal(
@@ -525,6 +671,39 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
           );
         }
       }
+    }
+
+    // Verify EV entry/exit routes travel via rearEntryX / rearExitX and rearRoadY cleanly
+    for (let slotIdx = 0; slotIdx < layout.facilityServiceSlots.evSlots.length; slotIdx++) {
+      const evIn = getEvEntryPathForLayout(layout, slotIdx);
+      const evOut = getEvExitPathForLayout(layout, slotIdx);
+      let sawRearEntryRamp = false;
+      let sawRearRoadIn = false;
+      for (let i = 0; i <= 140; i++) {
+        const p = samplePathAtDistance(evIn, (evIn.totalLength * i) / 140);
+        if (Math.abs(p.x - layout.rearEntryX) < 1 && p.y < layout.officePlot.bounds.y + layout.officePlot.bounds.h && p.y > layout.rearRoadY + 18) {
+          sawRearEntryRamp = true;
+        }
+        if (Math.abs(p.y - layout.rearRoadY) < 1 && p.x > layout.rearEntryX + 18) {
+          sawRearRoadIn = true;
+        }
+      }
+      assert.equal(sawRearEntryRamp, true, `Tier ${tier} EV entry slot ${slotIdx} must ascend rearEntryX ramp`);
+      assert.equal(sawRearRoadIn, true, `Tier ${tier} EV entry slot ${slotIdx} must travel along rearRoadY`);
+
+      let sawRearExitRamp = false;
+      let sawRearRoadOut = false;
+      for (let i = 0; i <= 140; i++) {
+        const p = samplePathAtDistance(evOut, (evOut.totalLength * i) / 140);
+        if (Math.abs(p.y - layout.rearRoadY) < 1 && p.x > layout.rearEvRect.x + layout.rearEvRect.w) {
+          sawRearRoadOut = true;
+        }
+        if (Math.abs(p.x - layout.rearExitX) < 1 && p.y < layout.upperExitY - 18 && p.y > layout.rearRoadY + 18) {
+          sawRearExitRamp = true;
+        }
+      }
+      assert.equal(sawRearRoadOut, true, `Tier ${tier} EV exit slot ${slotIdx} must travel east along rearRoadY`);
+      assert.equal(sawRearExitRamp, true, `Tier ${tier} EV exit slot ${slotIdx} must descend rearExitX ramp`);
     }
 
     // Parking entry (UP along parkingApproachX) and exit (DOWN along exitX) paths must never clip obstacles or share vertical lanes
@@ -596,8 +775,13 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       }
     }
 
-    // Landscaping trees must never sit inside any facility plot or parking pocket
+    // Landscaping trees must never sit inside officePlot, any facility plot, rear plots, solar farm, or parking pocket
     for (const tree of layout.landscapingTrees) {
+      assert.equal(pointInRect(tree.x, tree.y, layout.officePlot.bounds, 2), false, `Tier ${tier} tree inside officePlot`);
+      assert.equal(pointInRect(tree.x, tree.y, layout.rearSolarRect, 2), false, `Tier ${tier} tree inside rearSolarRect`);
+      for (const rplot of layout.rearFacilityPlots) {
+        assert.equal(pointInRect(tree.x, tree.y, rplot.bounds, 2), false, `Tier ${tier} tree inside rear ${rplot.id}`);
+      }
       for (const plot of layout.facilityPlots) {
         assert.equal(pointInRect(tree.x, tree.y, plot.bounds, 2), false, `Tier ${tier} tree inside ${plot.id}`);
       }
@@ -2021,6 +2205,8 @@ test('4-tier station expansion economy: pricing, boosts, pump cap gating, multip
   assert.equal(getStationExpansionDef(Number.NaN).tier, 1);
 
   const state = createRuntimeState(createInitialSaveData('Kompleks Test'), false);
+  state.officeLevel = 5;
+  state.rearLandUnlocked = true;
   assert.equal(state.stationExpansion, 1);
   assert.equal(getMaxPumpsAllowed(state), 4);
   assert.equal(getExpansionTrafficMultiplier(state), 1.0);
@@ -2235,22 +2421,25 @@ test('v5.0 4 new staff roles, expansion-scaled staff caps, and staff economy hoo
   }
   assert.equal(buyStaffUpgrade(state, 'attendant').ok, false);
 
-  // Expanding to Tier 2 unlocks 3rd technician and 5th attendant
+  // Expanding to Tier 2 (with Office Sv.2 -> 1.25x staffCapMult) unlocks 3rd technician and 5th-6th attendant
+  state.officeLevel = 2;
   assert.equal(expandStation(state).ok, true);
   assert.equal(state.stationExpansion, 2);
   assert.equal(getMaxStaffAllowed(state, 'technician'), 3);
-  assert.equal(getMaxStaffAllowed(state, 'attendant'), 5);
+  assert.equal(getMaxStaffAllowed(state, 'attendant'), 6);
   assert.equal(buyStaffUpgrade(state, 'technician').level, 3);
   assert.equal(buyStaffUpgrade(state, 'technician').ok, false);
   assert.equal(buyStaffUpgrade(state, 'attendant').level, 5);
+  assert.equal(buyStaffUpgrade(state, 'attendant').level, 6);
   assert.equal(buyStaffUpgrade(state, 'attendant').ok, false);
 
-  // Expanding to Tier 4 unlocks up to 8 attendants & 6 technicians
+  // Expanding to Tier 4 (with Office Sv.5) unlocks up to 8 attendants & 6 technicians
+  state.officeLevel = 5;
+  state.rearLandUnlocked = true;
   assert.equal(expandStation(state).ok, true);
   assert.equal(expandStation(state).ok, true);
   assert.equal(state.stationExpansion, 4);
   assert.equal(getMaxStaffAllowed(state, 'attendant'), 8);
-  assert.equal(buyStaffUpgrade(state, 'attendant').level, 6);
   assert.equal(buyStaffUpgrade(state, 'attendant').level, 7);
   assert.equal(buyStaffUpgrade(state, 'attendant').level, 8);
   assert.equal(buyStaffUpgrade(state, 'attendant').ok, false);
@@ -2332,6 +2521,8 @@ test('v5.0 6 investments: cost scaling, purchase guards, and economy effects', (
   }
 
   const state = createRuntimeState(createInitialSaveData('Yatırım Test'), false);
+  state.officeLevel = 5;
+  state.rearLandUnlocked = true;
   state.facilities.evCharger = 2;
   state.fuels = { benzin: 100, dizel: 100, lpg: 100 };
 
@@ -2596,6 +2787,8 @@ test('Legacy v4/v5 storage (primary & backup), POT4:/POT5: migration to v6, and 
 
 test('v6.0 dualSideFueling (₺750.000) & heavyTruckBay (₺1.500.000, Tier 3+): gating, lanes, traffic boost, and TIR revenue', () => {
   const state = createRuntimeState(createInitialSaveData('Çift Şerit Test'), false);
+  state.officeLevel = 5;
+  state.rearLandUnlocked = true;
   state.upgrades.pumps = 4;
 
   // Initial state: single-side only, 4 active lanes
@@ -2864,8 +3057,12 @@ test('v11.0 Hava & Su İstasyonu (airWater): fee, reputation bonus, rating lift,
     assert.deepEqual(L.facilityServiceSlots.market[0], { x: marketPlot.x, y: L.serviceApronY });
     assert.deepEqual(L.facilityServiceSlots.highwayCafe[0], { x: cafePlot.x, y: L.serviceApronY });
     assert.ok(
-      L.facilityServiceSlots.carWash[0].x - marketPlot.x >= 80,
+      Math.abs(marketPlot.x - L.facilityServiceSlots.carWash[0].x) >= 80,
       `Tier ${tier}: market front slot must stay clear of carWash slot`
+    );
+    assert.ok(
+      cafePlot.x - marketPlot.x >= 80,
+      `Tier ${tier}: cafe front slot must stay clear of market slot`
     );
     const lastEv = L.facilityServiceSlots.evSlots[L.facilityServiceSlots.evSlots.length - 1];
     assert.ok(
@@ -3520,6 +3717,459 @@ test('v15.0 nightLightTone setting: warm default, round-trip persistence, and le
   assert.equal(v1Imported.ok, true);
   if (v1Imported.ok) {
     assert.equal(v1Imported.data.settings.nightLightTone, 'warm');
+  }
+});
+
+test('v17.0 Management Office (Town Hall) Sv.1..Sv.5 gating for expansions, pumps, autoTanker, facilities, rearLand, and investments', () => {
+  assert.equal(OFFICE_MAX_LEVEL, 5);
+  assert.equal(OFFICE_LEVEL_DEFS.length, 5);
+  assert.deepEqual(
+    OFFICE_LEVEL_DEFS.map((d) => d.cost),
+    [0, 28_000, 145_000, 680_000, 2_400_000]
+  );
+  assert.equal(getOfficeLevelDef(0).level, 1);
+  assert.equal(getOfficeLevelDef(99).level, 5);
+  assert.equal(getOfficeUpgradeCost(1), 28_000);
+  assert.equal(getOfficeUpgradeCost(5), 0);
+
+  // Required office level helpers
+  assert.equal(getRequiredOfficeLevelForExpansion(1), 1);
+  assert.equal(getRequiredOfficeLevelForExpansion(2), 2);
+  assert.equal(getRequiredOfficeLevelForExpansion(3), 3);
+  assert.equal(getRequiredOfficeLevelForExpansion(4), 4);
+  assert.equal(getRequiredOfficeLevelForPump(2), 1);
+  assert.equal(getRequiredOfficeLevelForPump(3), 2);
+  assert.equal(getRequiredOfficeLevelForPump(4), 3);
+  assert.equal(getRequiredOfficeLevelForPump(5), 4);
+  assert.equal(getRequiredOfficeLevelForPump(6), 5);
+  assert.equal(getRequiredOfficeLevelForFacilityLevel(2), 1);
+  assert.equal(getRequiredOfficeLevelForFacilityLevel(3), 2);
+  assert.equal(getRequiredOfficeLevelForFacilityLevel(5), 3);
+  assert.equal(getRequiredOfficeLevelForFacilityLevel(6), 4);
+  assert.equal(getRequiredOfficeLevelForFacilityLevel(8), 5);
+  assert.equal(getRequiredOfficeLevelForStationUpgrade('autoTanker', 1), 2);
+  assert.equal(getRequiredOfficeLevelForRearFacilityLevel(3), 3);
+  assert.equal(getRequiredOfficeLevelForRearFacilityLevel(4), 4);
+  assert.equal(getRequiredOfficeLevelForRearFacilityLevel(5), 5);
+  assert.equal(getRequiredOfficeLevelForInvestment('smartAutomation'), 3);
+  assert.equal(getRequiredOfficeLevelForInvestment('dualSideFueling'), 4);
+  assert.equal(getRequiredOfficeLevelForInvestment('heavyTruckBay'), 4);
+  assert.equal(getRequiredOfficeLevelForInvestment('solarFarm'), 5);
+  assert.equal(getRequiredOfficeLevelForInvestment('prestigeCanopy'), 5);
+
+  const state = createRuntimeState(createInitialSaveData('Ofis Test'), false);
+  state.cash = 50_000_000;
+  assert.equal(state.officeLevel, 1);
+  assert.equal(getMaxPumpsAllowed(state), 2);
+  assert.equal(getMaxFacilityLevelAllowed(state), 2);
+
+  // Office Sv.1 allows pump 2 and market Sv.1-2, blocks Tier 2, pump 3, autoTanker, market Sv.3, rearLand, investments
+  assert.equal(buyStationUpgrade(state, 'pumps').ok, true);
+  assert.equal(state.upgrades.pumps, 2);
+  const blockedPump3 = buyStationUpgrade(state, 'pumps');
+  assert.equal(blockedPump3.ok, false);
+  assert.equal(blockedPump3.requiredOfficeLevel, 2);
+
+  const blockedAutoTanker = buyStationUpgrade(state, 'autoTanker');
+  assert.equal(blockedAutoTanker.ok, false);
+  assert.equal(blockedAutoTanker.requiredOfficeLevel, 2);
+
+  const exp2Blocked = canExpandStation(state);
+  assert.equal(exp2Blocked.canExpand, false);
+  assert.equal(exp2Blocked.officeLocked, true);
+  assert.equal(exp2Blocked.requiredOfficeLevel, 2);
+  assert.equal(expandStation(state).requiredOfficeLevel, 2);
+
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 1);
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 2);
+  const marketBlocked3 = buyFacilityUpgrade(state, 'market');
+  assert.equal(marketBlocked3.ok, false);
+  assert.equal(marketBlocked3.requiredOfficeLevel, 2);
+
+  assert.equal(canBuyRearLand(state).ok, false);
+  assert.equal(canBuyInvestment(state, 'smartAutomation').requiredOfficeLevel, 3);
+  assert.equal(canBuyInvestment(state, 'dualSideFueling').requiredOfficeLevel, 4);
+  assert.equal(canBuyInvestment(state, 'solarFarm').requiredOfficeLevel, 5);
+
+  // Upgrade Office Sv.1 -> Sv.2: unlocks Tier 2, pump 3, autoTanker, market Sv.3-4, boosts star & share
+  const starBefore = state.starRating;
+  const shareBefore = state.competitor.marketShare;
+  assert.equal(canBuyOfficeUpgrade(state).ok, true);
+  const up2 = buyOfficeUpgrade(state);
+  assert.equal(up2.ok, true);
+  assert.equal(up2.level, 2);
+  assert.equal(up2.cost, 28_000);
+  assert.ok(state.starRating > starBefore);
+  assert.ok(state.competitor.marketShare > shareBefore);
+  assert.equal(expandStation(state).ok, true);
+  assert.equal(state.stationExpansion, 2);
+  assert.equal(buyStationUpgrade(state, 'pumps').level, 3);
+  assert.equal(buyStationUpgrade(state, 'pumps').requiredOfficeLevel, 3);
+  assert.equal(buyStationUpgrade(state, 'autoTanker').level, 1);
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 3);
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 4);
+  assert.equal(buyFacilityUpgrade(state, 'market').requiredOfficeLevel, 3);
+
+  // Upgrade Office Sv.2 -> Sv.3: unlocks Tier 3, pump 4, market Sv.5, rearLand, smartAutomation
+  assert.equal(buyOfficeUpgrade(state).level, 3);
+  assert.equal(expandStation(state).ok, true);
+  assert.equal(state.stationExpansion, 3);
+  assert.equal(buyStationUpgrade(state, 'pumps').level, 4);
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 5);
+  assert.equal(buyFacilityUpgrade(state, 'market').requiredOfficeLevel, 4);
+  assert.equal(canBuyRearLand(state).ok, true);
+  assert.equal(buyInvestmentUpgrade(state, 'smartAutomation').ok, true);
+  assert.equal(buyInvestmentUpgrade(state, 'dualSideFueling').requiredOfficeLevel, 4);
+
+  // Upgrade Office Sv.3 -> Sv.4: unlocks Tier 4, pump 5, market Sv.6-7, dualSideFueling, heavyTruckBay
+  assert.equal(buyOfficeUpgrade(state).level, 4);
+  assert.equal(expandStation(state).ok, true);
+  assert.equal(state.stationExpansion, 4);
+  assert.equal(buyStationUpgrade(state, 'pumps').level, 5);
+  assert.equal(buyStationUpgrade(state, 'pumps').requiredOfficeLevel, 5);
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 6);
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 7);
+  assert.equal(buyFacilityUpgrade(state, 'market').requiredOfficeLevel, 5);
+  assert.equal(buyInvestmentUpgrade(state, 'dualSideFueling').ok, true);
+  assert.equal(buyInvestmentUpgrade(state, 'heavyTruckBay').ok, true);
+  assert.equal(buyInvestmentUpgrade(state, 'solarFarm').requiredOfficeLevel, 5);
+
+  // Upgrade Office Sv.4 -> Sv.5: unlocks pump 6, market Sv.8, solarFarm, prestigeCanopy, then caps at Sv.5
+  assert.equal(buyOfficeUpgrade(state).level, 5);
+  assert.equal(buyStationUpgrade(state, 'pumps').level, 6);
+  assert.equal(buyFacilityUpgrade(state, 'market').level, 8);
+  assert.equal(buyInvestmentUpgrade(state, 'solarFarm').ok, true);
+  assert.equal(buyInvestmentUpgrade(state, 'prestigeCanopy').ok, true);
+  const maxCheck = canBuyOfficeUpgrade(state);
+  assert.equal(maxCheck.ok, false);
+  assert.equal(maxCheck.isMax, true);
+  assert.equal(buyOfficeUpgrade(state).ok, false);
+});
+
+test('v17.0 Rear Land (₺2.500.000, Ofis Sv.3+), EV Rear Land gate, and all 4 Rear Facilities economy effects', () => {
+  assert.equal(REAR_LAND_COST, 2_500_000);
+  assert.equal(REAR_LAND_REQUIRED_OFFICE, 3);
+  assert.deepEqual([...REAR_FACILITY_IDS], ['fuelSilo', 'driverRest', 'detailGarage', 'greenPark']);
+  assert.equal(REAR_FACILITY_UPGRADES.length, 4);
+
+  const state = createRuntimeState(createInitialSaveData('Arka Arazi Test'), false);
+  state.cash = 10_000_000;
+  state.officeLevel = 2;
+  state.stationExpansion = 3;
+  state.investments.heavyTruckBay = 1;
+  state.fuels = { benzin: 100, dizel: 100, lpg: 100 };
+
+  // Rear Land blocked at Office Sv.2
+  assert.equal(canBuyRearLand(state).ok, false);
+  assert.equal(buyRearLand(state).ok, false);
+
+  // EV charger and rear facilities blocked before Rear Land unlock
+  const evLocked = buyFacilityUpgrade(state, 'evCharger');
+  assert.equal(evLocked.ok, false);
+  assert.equal(evLocked.requiresRearLand, true);
+  assert.equal(canBuyRearFacilityUpgrade(state, 'fuelSilo').ok, false);
+  assert.equal(buyRearFacilityUpgrade(state, 'fuelSilo').ok, false);
+
+  // Office Sv.3 with insufficient cash still blocked
+  state.officeLevel = 3;
+  state.cash = 2_499_999;
+  assert.equal(canBuyRearLand(state).ok, false);
+
+  // Unlock Rear Land at Sv.3 with ₺2.500.000
+  state.cash = 2_500_000;
+  const starBefore = state.starRating;
+  const shareBefore = state.competitor.marketShare;
+  assert.equal(buyRearLand(state).ok, true);
+  assert.equal(state.rearLandUnlocked, true);
+  assert.equal(state.cash, 0);
+  assert.ok(state.starRating > starBefore);
+  assert.ok(state.competitor.marketShare > shareBefore);
+  // Cannot buy Rear Land twice
+  state.cash = 50_000_000;
+  assert.equal(buyRearLand(state).ok, false);
+
+  // EV charger now unlocks
+  assert.equal(buyFacilityUpgrade(state, 'evCharger').ok, true);
+  assert.equal(state.facilities.evCharger, 1);
+
+  // 1. fuelSilo: +450 L/lvl capacity, +150 L top-up, -4%/lvl wholesale cost
+  const capBefore = getMaxFuelCapacity(state);
+  const wholesaleBefore = getFuelUnitWholesaleCost(state, 'benzin');
+  const siloCost0 = getRearFacilityCost('fuelSilo', 0);
+  const buySilo = buyRearFacilityUpgrade(state, 'fuelSilo');
+  assert.equal(buySilo.ok, true);
+  assert.equal(buySilo.cost, siloCost0);
+  assert.equal(buySilo.level, 1);
+  assert.equal(getMaxFuelCapacity(state), capBefore + 450);
+  assert.equal(state.fuels.benzin, 250);
+  assert.ok(Math.abs(getFuelUnitWholesaleCost(state, 'benzin') / wholesaleBefore - 0.96) < 1e-9);
+
+  // Rear facilities cap at Sv.3 while Office is Sv.3; Sv.4 needs Office Sv.4, Sv.5 needs Office Sv.5
+  assert.equal(buyRearFacilityUpgrade(state, 'fuelSilo').level, 2);
+  assert.equal(buyRearFacilityUpgrade(state, 'fuelSilo').level, 3);
+  const siloBlocked4 = buyRearFacilityUpgrade(state, 'fuelSilo');
+  assert.equal(siloBlocked4.ok, false);
+  assert.equal(siloBlocked4.requiredOfficeLevel, 4);
+  state.officeLevel = 4;
+  assert.equal(buyRearFacilityUpgrade(state, 'fuelSilo').level, 4);
+  assert.equal(buyRearFacilityUpgrade(state, 'fuelSilo').requiredOfficeLevel, 5);
+  state.officeLevel = 5;
+  assert.equal(buyRearFacilityUpgrade(state, 'fuelSilo').level, 5);
+  assert.equal(buyRearFacilityUpgrade(state, 'fuelSilo').ok, false);
+
+  // 2. driverRest: passive income, truck/bus & heavy TIR boost, effective star boost
+  state.starRating = 3.5;
+  const passiveBeforeRest = getPassiveIncomePerSec(state);
+  const truckRevBefore = getFuelRevenueForVehicle(state, 'truck', 'dizel', 90);
+  const heavyRevBefore = getHeavyTruckRevenue(state, 200);
+  const effStarBeforeRest = getEffectiveStarRating(state);
+  assert.equal(buyRearFacilityUpgrade(state, 'driverRest').ok, true);
+  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeRest + 200);
+  assert.ok(getFuelRevenueForVehicle(state, 'truck', 'dizel', 90) > truckRevBefore);
+  assert.ok(getHeavyTruckRevenue(state, 200) > heavyRevBefore);
+  assert.ok(getEffectiveStarRating(state) > effStarBeforeRest);
+
+  // 3. detailGarage: passive income & VIP fuel revenue boost
+  const passiveBeforeDetail = getPassiveIncomePerSec(state);
+  const vipRevBefore = getFuelRevenueForVehicle(state, 'vip', 'benzin', 30);
+  assert.equal(buyRearFacilityUpgrade(state, 'detailGarage').ok, true);
+  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeDetail + 300);
+  assert.ok(getFuelRevenueForVehicle(state, 'vip', 'benzin', 30) > vipRevBefore);
+
+  // 4. greenPark: effective star boost & rearParkTrafficMultiplier (+8%/lvl) speeds spawn
+  const effStarBeforePark = getEffectiveStarRating(state);
+  const spawnBeforePark = getSpawnIntervalSec(state);
+  assert.equal(getRearParkTrafficMultiplier(state), 1.0);
+  assert.equal(buyRearFacilityUpgrade(state, 'greenPark').ok, true);
+  assert.equal(getRearParkTrafficMultiplier(state), 1.08);
+  assert.ok(getEffectiveStarRating(state) > effStarBeforePark);
+  assert.ok(getSpawnIntervalSec(state) < spawnBeforePark);
+});
+
+test('v17.0 Finance Summary, Investment Loans (takeLoan, stepEconomy auto-deduction, repayLoanEarly), Reviews, and Patch Notes', () => {
+  assert.equal(LOAN_OFFERS.length, 3);
+  const state = createRuntimeState(createInitialSaveData('Finans Test'), true);
+  state.started = true;
+  state.officeLevel = 5;
+  state.rearLandUnlocked = true;
+  state.facilities.market = 2;
+  state.upgrades.parkingLot = 2;
+  state.rearFacilities.driverRest = 1;
+  state.staff.attendant = 2;
+  state.staffOps.shiftMode = 'extended';
+  state.competitor.adBudgetLevel = 2;
+
+  const baseFinance = getFinanceSummary(state);
+  assert.ok(baseFinance.fuelIncomePerMin > 0);
+  assert.ok(baseFinance.shopIncomePerMin > 0);
+  assert.ok(baseFinance.parkingIncomePerMin > 0);
+  assert.ok(baseFinance.rearIncomePerMin > 0);
+  assert.equal(
+    baseFinance.grossIncomePerMin,
+    baseFinance.fuelIncomePerMin +
+      baseFinance.shopIncomePerMin +
+      baseFinance.parkingIncomePerMin +
+      baseFinance.rearIncomePerMin
+  );
+  assert.ok(baseFinance.staffWagePerMin > 0);
+  assert.ok(baseFinance.adSpendPerMin > 0);
+  assert.equal(baseFinance.loanPaymentPerMin, 0);
+  assert.equal(
+    baseFinance.netProfitPerMin,
+    baseFinance.grossIncomePerMin - baseFinance.totalExpensePerMin
+  );
+
+  // Invalid loan offer rejected
+  assert.equal(takeLoan(state, 'nonexistent_loan').ok, false);
+  assert.equal(repayLoanEarly(state).ok, false);
+
+  // Take starter_loan (₺150.000 principal, ₺168.000 totalRepay, ₺28.000/dk)
+  const cashBeforeLoan = state.cash;
+  const taken = takeLoan(state, 'starter_loan');
+  assert.equal(taken.ok, true);
+  assert.equal(state.cash, cashBeforeLoan + 150_000);
+  assert.equal(state.loan.active, true);
+  assert.equal(state.loan.remaining, 168_000);
+  assert.equal(state.loan.paymentPerMin, 28_000);
+  // Concurrent second loan rejected
+  assert.equal(takeLoan(state, 'growth_loan').ok, false);
+
+  const financeWithLoan = getFinanceSummary(state);
+  assert.equal(financeWithLoan.loanPaymentPerMin, 28_000);
+  assert.equal(financeWithLoan.totalExpensePerMin, baseFinance.totalExpensePerMin + 28_000);
+
+  // stepEconomy smoothly deducts loan payment over time
+  const remBeforeTick = state.loan.remaining;
+  stepEconomy(state, 0.25, () => 0.9);
+  assert.ok(state.loan.remaining < remBeforeTick, 'stepEconomy should reduce loan remaining');
+
+  // Auto-payoff when remaining drops <= 0.5
+  state.cash = 10_000;
+  state.loan.remaining = 20;
+  let paidOff = false;
+  for (let i = 0; i < 4; i++) {
+    const ev = stepEconomy(state, 0.25, () => 0.9);
+    if (ev.loanPaidOff) paidOff = true;
+  }
+  assert.equal(paidOff, true);
+  assert.equal(state.loan.active, false);
+  assert.equal(state.loan.remaining, 0);
+
+  // Early repayment: blocked if cash < remaining, succeeds when cash >= remaining
+  state.cash = 1000;
+  assert.equal(takeLoan(state, 'starter_loan').ok, true);
+  state.cash = 50_000;
+  assert.equal(repayLoanEarly(state).ok, false);
+  state.cash = 200_000;
+  const early = repayLoanEarly(state);
+  assert.equal(early.ok, true);
+  assert.equal(early.paid, 168_000);
+  assert.equal(state.cash, 32_000);
+  assert.equal(state.loan.active, false);
+
+  // Customer Reviews react dynamically to pricing, fuel stock, facilities, rear facilities, and office
+  const revState = createRuntimeState(createInitialSaveData('Yorum Test'), true);
+  revState.pricingPolicy = 'economic';
+  revState.fuels.benzin = 10;
+  const reviewsLow = getCustomerReviews(revState);
+  assert.equal(reviewsLow.length, 5);
+  assert.ok(reviewsLow.some((r) => r.id === 'rev_pricing_eco'));
+  assert.ok(reviewsLow.some((r) => r.id === 'rev_fuel_low'));
+  assert.ok(reviewsLow.some((r) => r.id === 'rev_no_shop'));
+  assert.ok(reviewsLow.some((r) => r.id === 'rev_no_parking'));
+
+  revState.pricingPolicy = 'premium';
+  revState.upgrades.fuelQuality = 4;
+  revState.fuels = { benzin: 300, dizel: 300, lpg: 300 };
+  revState.rearFacilities.fuelSilo = 1;
+  revState.rearFacilities.greenPark = 1;
+  revState.facilities.highwayCafe = 1;
+  revState.officeLevel = 4;
+  const reviewsHigh = getCustomerReviews(revState);
+  assert.equal(reviewsHigh.length, 5);
+  assert.ok(reviewsHigh.some((r) => r.id === 'rev_pricing_prem' && r.stars === 4));
+  assert.ok(reviewsHigh.some((r) => r.id === 'rev_fuel_silo'));
+  assert.ok(reviewsHigh.some((r) => r.id === 'rev_cafe'));
+  assert.ok(reviewsHigh.some((r) => r.id === 'rev_greenpark'));
+  assert.ok(reviewsHigh.some((r) => r.id === 'rev_office_hq'));
+
+  // PATCH_NOTES contains v17.0 with zero Unicode emojis
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  const v17Note = PATCH_NOTES.find((p) => p.version === 'v17.0');
+  assert.ok(v17Note, 'PATCH_NOTES must include v17.0');
+  assert.ok(v17Note.items.length >= 4);
+  for (const note of PATCH_NOTES) {
+    assert.equal(emojiRegex.test(note.title), false);
+    for (const item of note.items) {
+      assert.equal(emojiRegex.test(item), false);
+    }
+  }
+});
+
+test('v17.0 Legacy save migration (inferLegacyOfficeLevel, EV -> rearLandUnlocked) and POT6 v17 round-trip', () => {
+  // inferLegacyOfficeLevel rules
+  assert.equal(inferLegacyOfficeLevel({}), 1);
+  assert.equal(inferLegacyOfficeLevel({ upgrades: { pumps: 3 } }), 2);
+  assert.equal(inferLegacyOfficeLevel({ upgrades: { autoTanker: 1 } }), 2);
+  assert.equal(inferLegacyOfficeLevel({ stationExpansion: 3 }), 3);
+  assert.equal(inferLegacyOfficeLevel({ facilities: { evCharger: 1 } }), 3);
+  assert.equal(inferLegacyOfficeLevel({ investments: { smartAutomation: 1 } }), 3);
+  assert.equal(inferLegacyOfficeLevel({ investments: { dualSideFueling: 1 } }), 4);
+  assert.equal(inferLegacyOfficeLevel({ upgrades: { pumps: 6 } }), 5);
+  assert.equal(inferLegacyOfficeLevel({ investments: { solarFarm: 1 } }), 5);
+  assert.equal(inferLegacyOfficeLevel({ rearFacilities: { fuelSilo: 4 } }), 4);
+  assert.equal(inferLegacyOfficeLevel({ rearFacilities: { greenPark: 5 } }), 5);
+
+  // Legacy v5 save with evCharger >= 1 auto-unlocks rearLandUnlocked and infers officeLevel >= 3
+  const base = createInitialSaveData('Eski EV İstasyonu');
+  const {
+    investments: _inv,
+    officeLevel: _office,
+    rearLandUnlocked: _rearUnlock,
+    rearFacilities: _rearFac,
+    loan: _loan,
+    ...restBase
+  } = base;
+  void _inv;
+  void _office;
+  void _rearUnlock;
+  void _rearFac;
+  void _loan;
+  const legacyV5WithEv: SaveDataV5 = {
+    ...restBase,
+    version: 5,
+    stationExpansion: 2,
+    facilities: { ...base.facilities, evCharger: 2 },
+    investments: {
+      smartAutomation: 0,
+      vipLounge: 0,
+      megaReserve: 0,
+      solarFarm: 0,
+      corporateFleet: 0,
+      prestigeCanopy: 0,
+    },
+  };
+  const v5Env = makeEnvelope(legacyV5WithEv as unknown as Record<string, unknown>);
+  const v5Code = `${LEGACY_V5_SAVE_CODE_PREFIX}${Buffer.from(v5Env, 'utf8').toString('base64')}`;
+  const importedV5 = importSaveCode(v5Code);
+  assert.equal(importedV5.ok, true);
+  if (importedV5.ok) {
+    assert.equal(importedV5.data.rearLandUnlocked, true);
+    assert.ok(importedV5.data.officeLevel >= 3);
+  }
+
+  // Pre-v17 v6 save missing officeLevel/rearLandUnlocked/rearFacilities/loan migrates cleanly
+  const preV17 = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+  delete preV17.officeLevel;
+  delete preV17.rearLandUnlocked;
+  delete preV17.rearFacilities;
+  delete preV17.loan;
+  (preV17.facilities as Record<string, number>).evCharger = 1;
+  (preV17.investments as Record<string, number>).dualSideFueling = 1;
+  const importedPreV17 = importSaveCode(makeEnvelope(preV17));
+  assert.equal(importedPreV17.ok, true);
+  if (importedPreV17.ok) {
+    assert.equal(importedPreV17.data.officeLevel, 4);
+    assert.equal(importedPreV17.data.rearLandUnlocked, true);
+    assert.deepEqual(importedPreV17.data.rearFacilities, {
+      fuelSilo: 0,
+      driverRest: 0,
+      detailGarage: 0,
+      greenPark: 0,
+    });
+    assert.equal(importedPreV17.data.loan.active, false);
+  }
+
+  // POT6 & atomic storage round-trip preserves v17 officeLevel, rearLandUnlocked, rearFacilities, and active loan
+  const rt = createRuntimeState(createInitialSaveData('v17 Kompleks'), true);
+  rt.officeLevel = 4;
+  rt.rearLandUnlocked = true;
+  rt.rearFacilities = { fuelSilo: 3, driverRest: 2, detailGarage: 1, greenPark: 4 };
+  assert.equal(takeLoan(rt, 'growth_loan').ok, true);
+  rt.loan.remaining = 612_500;
+  rt.fuels = { benzin: 1400, dizel: 1300, lpg: 1200 };
+
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(rt), storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.data.officeLevel, 4);
+  assert.equal(loaded.data.rearLandUnlocked, true);
+  assert.deepEqual(loaded.data.rearFacilities, { fuelSilo: 3, driverRest: 2, detailGarage: 1, greenPark: 4 });
+  assert.equal(loaded.data.loan.active, true);
+  assert.equal(loaded.data.loan.offerId, 'growth_loan');
+  assert.equal(loaded.data.loan.remaining, 612_500);
+  assert.equal(loaded.data.fuels.benzin, 1400);
+
+  const pot6 = exportSaveCode(extractSaveData(rt));
+  const importedPot6 = importSaveCode(pot6);
+  assert.equal(importedPot6.ok, true);
+  if (importedPot6.ok) {
+    assert.equal(importedPot6.data.officeLevel, 4);
+    assert.equal(importedPot6.data.rearLandUnlocked, true);
+    assert.deepEqual(importedPot6.data.rearFacilities, { fuelSilo: 3, driverRest: 2, detailGarage: 1, greenPark: 4 });
+    assert.equal(importedPot6.data.loan.active, true);
+    assert.equal(importedPot6.data.loan.remaining, 612_500);
   }
 });
 
