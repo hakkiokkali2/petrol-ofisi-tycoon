@@ -10,6 +10,7 @@ import {
   FACILITY_ID_LIST,
   FACILITY_PRICE_POLICIES,
   FACILITY_UPGRADES,
+  FLAG_STYLES,
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
@@ -59,6 +60,7 @@ import {
   getAirWaterReputationBonus,
   getAvailableContracts,
   getBranchMultiplier,
+  getCurrentSeason,
   getCustomerReviews,
   getEffectiveStarRating,
   getFacilityIncomePerMinute,
@@ -89,6 +91,7 @@ import {
   getUpgradeCost,
   getUrgentTankTarget,
   isDualSideFuelingUnlocked,
+  isGodMode,
   isHeavyTruckBayUnlocked,
   launchCampaign,
   repayLoanEarly,
@@ -120,6 +123,7 @@ import type {
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
+  FlagStyle,
   FontSizeMode,
   FpsMode,
   FuelType,
@@ -370,7 +374,10 @@ export class UIManager {
 
       <div class="hud-center">
         <div class="hud-money-group">
-          <div class="hud-cash" data-testid="hud-cash" data-bind="cash"></div>
+          <div class="hud-cash-row">
+            <div class="hud-cash" data-testid="hud-cash" data-bind="cash"></div>
+            <span class="god-mode-badge" data-bind="god-badge" hidden>GOD</span>
+          </div>
           <div class="hud-rate">
             ${iconSvg('sparkle', 12)}
             <span data-bind="passive-rate"></span>
@@ -1028,10 +1035,16 @@ export class UIManager {
           this.bus.emit('state:changed');
         }
       } else if (action === 'buy-office') {
+        const prevLevel = this.state.officeLevel ?? 1;
         const res = buyOfficeUpgrade(this.state);
         if (res.ok) {
+          const shouldReveal = !this.state.settings.giftOnlyOnUnlock || prevLevel === 0;
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic([12, 20, 12]);
+          if (shouldReveal) {
+            this.bus.emit('scene:giftReveal', { kind: 'office' });
+            this.closeModal();
+          }
           this.bus.emit('office:upgraded', { level: res.level });
           this.bus.emit('state:changed');
           this.showToast(
@@ -1061,9 +1074,10 @@ export class UIManager {
         const prevLevel = this.state.rearFacilities?.[id] ?? 0;
         const res = buyRearFacilityUpgrade(this.state, id);
         if (res.ok) {
+          const shouldReveal = !this.state.settings.giftOnlyOnUnlock || prevLevel === 0;
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
-          if (prevLevel === 0 && res.level === 1) {
+          if (shouldReveal) {
             this.bus.emit('scene:giftReveal', { kind: 'rearFacility', id });
             this.closeModal();
           }
@@ -1162,15 +1176,16 @@ export class UIManager {
         const prevLevel = this.state.upgrades[id] ?? 0;
         const res = buyStationUpgrade(this.state, id);
         if (res.ok) {
+          const shouldReveal = !this.state.settings.giftOnlyOnUnlock || prevLevel === 0;
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
-          if (id === 'pumps' && res.level > prevLevel) {
+          if (id === 'pumps' && shouldReveal && res.level > prevLevel) {
             this.bus.emit('scene:giftReveal', { kind: 'pump', pumpIndex: res.level - 1 });
             this.closeModal();
-          } else if (id === 'parkingLot' && prevLevel === 0 && res.level === 1) {
+          } else if (id === 'parkingLot' && shouldReveal && res.level > prevLevel) {
             this.bus.emit('scene:giftReveal', { kind: 'parkingLot' });
             this.closeModal();
-          } else if (id === 'airWater' && prevLevel === 0 && res.level === 1) {
+          } else if (id === 'airWater' && shouldReveal && res.level > prevLevel) {
             this.bus.emit('scene:giftReveal', { kind: 'airWater' });
             this.closeModal();
           }
@@ -1195,9 +1210,10 @@ export class UIManager {
         const prevLevel = this.state.facilities[id] ?? 0;
         const res = buyFacilityUpgrade(this.state, id);
         if (res.ok) {
+          const shouldReveal = !this.state.settings.giftOnlyOnUnlock || prevLevel === 0;
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
-          if (prevLevel === 0 && res.level === 1) {
+          if (shouldReveal) {
             this.bus.emit('scene:giftReveal', { kind: 'facility', id });
             this.closeModal();
           }
@@ -1464,6 +1480,58 @@ export class UIManager {
           tone === 'cool' ? 'Soğuk LED gece aydınlatması seçildi' : 'Sıcak Sarı gece aydınlatması seçildi',
           'info'
         );
+      } else if (action === 'toggle-god-mode') {
+        const nextEnabled = !this.state.settings.godMode;
+        this.state.settings.godMode = nextEnabled;
+        if (nextEnabled) {
+          const cap = getMaxFuelCapacity(this.state);
+          for (const ft of FUEL_TYPE_LIST) {
+            this.state.fuels[ft] = cap;
+          }
+        }
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(nextEnabled ? [10, 18, 10] : 10);
+        this.bus.emit('godMode:changed', { enabled: nextEnabled });
+        this.bus.emit('settings:changed');
+        this.bus.emit('state:changed');
+        this.callbacks.onManualSave();
+        this.renderTopHud();
+        this.renderActiveTab(true);
+        this.showToast(
+          nextEnabled
+            ? 'God Mode açıldı! Tüm yükseltmeler ve yakıtlar sınırsız.'
+            : 'God Mode kapatıldı. Normal ekonomi aktif.',
+          nextEnabled ? 'gold' : 'info'
+        );
+      } else if (action === 'set-gift-mode') {
+        const onlyOnUnlock = btn.dataset.val === 'unlock';
+        if (this.state.settings.giftOnlyOnUnlock !== onlyOnUnlock) {
+          this.state.settings.giftOnlyOnUnlock = onlyOnUnlock;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('settings:changed');
+          this.callbacks.onManualSave();
+          this.renderActiveTab(true);
+          this.showToast(
+            onlyOnUnlock
+              ? 'Hediye paketi sadece ilk açılışta gösterilecek.'
+              : 'Hediye paketi her seviye yükseltmesinde gösterilecek.',
+            'info'
+          );
+        }
+      } else if (action === 'set-flag-style') {
+        const raw = btn.dataset.val as FlagStyle | undefined;
+        const found = FLAG_STYLES.find((f) => f.id === raw);
+        if (found) {
+          this.state.settings.flagStyle = found.id;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('flag:changed', { flagStyle: found.id });
+          this.bus.emit('settings:changed');
+          this.callbacks.onManualSave();
+          this.renderActiveTab(true);
+          this.showToast(`Bayrak stili: ${found.label}`, 'success');
+        }
       } else if (action === 'set-weather') {
         this.state.settings.weatherMode = btn.dataset.val as WeatherMode;
         soundEngine.playUiClick();
@@ -1753,10 +1821,11 @@ export class UIManager {
     const targetShort = urgentTarget === 'all' ? 'Tümü' : FUEL_TYPES[urgentTarget].short;
     const targetFull = urgentTarget === 'all' ? 'Tüm depolar' : FUEL_TYPES[urgentTarget].label;
 
-    let tankerLabel = 'Dolu';
-    let tankerAria = 'Tüm yakıt depoları dolu';
+    const god = isGodMode(this.state);
+    let tankerLabel = god ? '₺0' : 'Dolu';
+    let tankerAria = god ? 'God Mode: Yakıt depoları sınırsız ve ücretsiz (₺0)' : 'Tüm yakıt depoları dolu';
     let tankerDisabled = true;
-    let tankerClass = 'tanker-btn';
+    let tankerClass = god ? 'tanker-btn is-god' : 'tanker-btn';
     if (this.state.tankerActive) {
       tankerLabel = this.state.tankerStage === 'refilling' ? 'Doluyor' : 'Yolda';
       tankerAria = this.state.tankerStage === 'refilling' ? 'Tanker dolum yapıyor' : 'Tanker yolda';
@@ -1764,17 +1833,20 @@ export class UIManager {
       tankerClass = 'tanker-btn is-active';
     } else if (quote.affordableLiters > 0) {
       tankerDisabled = false;
-      if (quote.isEmergencyFree) {
+      if (god) {
+        tankerLabel = `${targetShort} ₺0`;
+        tankerAria = `${targetFull} tankeri çağır (God Mode: ₺0)`;
+      } else if (quote.isEmergencyFree) {
         tankerLabel = `Acil ${targetShort}`;
         tankerAria = `Acil ücretsiz ${targetFull} tankeri çağır`;
       } else {
         tankerLabel = `${targetShort} ${formatTL(quote.actualCost)}`;
         tankerAria = `${targetFull} tankeri çağır (${formatTL(quote.actualCost)})`;
       }
-      if (anyLow || anyCheap || this.state.activeEvent?.id === 'tanker_discount') {
+      if (!god && (anyLow || anyCheap || this.state.activeEvent?.id === 'tanker_discount')) {
         tankerClass = 'tanker-btn is-highlight';
       }
-    } else if (quote.missingLiters >= 15) {
+    } else if (!god && quote.missingLiters >= 15) {
       tankerLabel = `${targetShort} ${formatTL(quote.fullCost)}`;
       tankerAria = `${targetFull} tankeri için yetersiz bakiye (${formatTL(quote.fullCost)})`;
       tankerDisabled = true;
@@ -1825,18 +1897,26 @@ export class UIManager {
       starPillEl.setAttribute('aria-label', label);
     }
     const cashEl = q('cash');
-    if (cashEl) cashEl.textContent = formatTL(this.state.cash);
+    if (cashEl) {
+      cashEl.textContent = god ? '∞' : formatTL(this.state.cash);
+      cashEl.classList.toggle('is-god', god);
+      cashEl.title = god ? 'God Mode: Sınırsız Bakiye' : '';
+    }
+    const godBadgeEl = q('god-badge');
+    if (godBadgeEl) godBadgeEl.hidden = !god;
     const rateEl = q('passive-rate');
     if (rateEl) rateEl.textContent = formatRateTL(passive);
 
     for (const ft of FUEL_TYPE_LIST) {
-      const stock = this.state.fuels[ft];
-      const pct = Math.max(0, Math.min(100, (stock / maxFuel) * 100));
-      const isLow = pct < 22;
+      const stock = god ? maxFuel : this.state.fuels[ft];
+      const pct = god ? 100 : Math.max(0, Math.min(100, (stock / maxFuel) * 100));
+      const isLow = !god && pct < 22;
       const miniEl = q(`fuel-mini-${ft}`);
       if (miniEl) {
         miniEl.classList.toggle('is-low', isLow);
-        const label = `${FUEL_TYPES[ft].label}: ${formatLiters(stock)} / ${maxFuel} L`;
+        const label = god
+          ? `${FUEL_TYPES[ft].label}: Sınırsız (God Mode)`
+          : `${FUEL_TYPES[ft].label}: ${formatLiters(stock)} / ${maxFuel} L`;
         miniEl.title = label;
         miniEl.setAttribute('aria-label', label);
         miniEl.setAttribute('aria-valuenow', String(Math.round(pct)));
@@ -1885,8 +1965,9 @@ export class UIManager {
       const el = q('weather-icon');
       if (el) el.innerHTML = iconSvg(weatherIcon, 14);
     }
+    const season = getCurrentSeason(this.state);
     const cwEl = q('clock-weather');
-    if (cwEl) cwEl.textContent = `${formatClock(this.state.dayTimeHours)} • ${weatherLabel}`;
+    if (cwEl) cwEl.textContent = `${season.label} • ${formatClock(this.state.dayTimeHours)} • ${weatherLabel}`;
 
     const marketSummaryParts: string[] = [];
     for (const ft of FUEL_TYPE_LIST) {
@@ -2224,6 +2305,8 @@ export class UIManager {
 
   private computeTabSignature(): string {
     const s = this.state;
+    const god = isGodMode(s);
+    const godSig = god ? 'G1' : 'G0';
     const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(s.officeLevel ?? 1)));
     if (s.activeTab === 'station') {
       const officeCheck = canBuyOfficeUpgrade(s);
@@ -2283,7 +2366,7 @@ export class UIManager {
       const expPctBucket = expCheck.next
         ? Math.min(20, Math.floor((s.cash / Math.max(1, expCheck.next.cost)) * 20))
         : 20;
-      return `st|sub:${this.stationSubTab}|off:${officeLvl}:${officeAff}:${officePctBucket}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
+      return `st|${godSig}|sub:${this.stationSubTab}|off:${officeLvl}:${officeAff}:${officePctBucket}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
@@ -2305,7 +2388,7 @@ export class UIManager {
       const rotCost = getInstantRotationCost(s);
       const canRot = s.cash >= rotCost ? '1' : '0';
       const resting = s.staffOps.restingSec > 0 ? '1' : '0';
-      return `sf|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}`;
+      return `sf|${godSig}|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}`;
     }
     if (s.activeTab === 'facilities') {
       const afford = FACILITY_UPGRADES.map((u) => {
@@ -2370,7 +2453,7 @@ export class UIManager {
                 : '0';
         return `${check.level}${stateTag}`;
       }).join(',');
-      return `fc|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|${Object.values(s.facilities).join(',')}`;
+      return `fc|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(getEffectiveStarRating(s) * 10);
@@ -2395,7 +2478,8 @@ export class UIManager {
       if (unlockedBrands.includes(id) || def.cost <= 0) return 'U';
       return s.cash >= def.cost ? '1' : '0';
     }).join('');
-    return `set|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
+    const seasonId = getCurrentSeason(s).id;
+    return `set|${godSig}|sn:${seasonId}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -2721,6 +2805,7 @@ export class UIManager {
   }
 
   private buildStationGrowthSubTab(): string {
+    const god = isGodMode(this.state);
     const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
     const officeDef = getOfficeLevelDef(officeLevel);
     const officeCheck = canBuyOfficeUpgrade(this.state);
@@ -2728,7 +2813,9 @@ export class UIManager {
     const officeCost = getOfficeUpgradeCost(officeLevel);
     const officePct =
       nextOfficeDef && officeCost > 0
-        ? Math.max(0, Math.min(100, (this.state.cash / officeCost) * 100))
+        ? god
+          ? 100
+          : Math.max(0, Math.min(100, (this.state.cash / officeCost) * 100))
         : 100;
 
     const officeStepperHtml = OFFICE_LEVEL_DEFS.map((lvlDef) => {
@@ -2833,8 +2920,12 @@ export class UIManager {
     const expReqOffice = nextExp
       ? (expCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForExpansion(nextExp.tier))
       : 1;
-    const expOfficeLocked = Boolean(nextExp && (expCheck.officeLocked || officeLevel < expReqOffice));
-    const expPct = nextExp ? Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100)) : 100;
+    const expOfficeLocked = !god && Boolean(nextExp && (expCheck.officeLocked || officeLevel < expReqOffice));
+    const expPct = nextExp
+      ? god
+        ? 100
+        : Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100))
+      : 100;
     const curTrafficBonusPct = Math.round((curExp.trafficMult - 1) * 100);
     const curProfitBonusPct = Math.round((curExp.profitMult - 1) * 100);
     const expStepperHtml = STATION_EXPANSIONS.map((tierDef) => {
@@ -2951,11 +3042,11 @@ export class UIManager {
         def.id === 'pumps'
           ? getRequiredOfficeLevelForPump(nextLevel)
           : getRequiredOfficeLevelForStationUpgrade(def.id, nextLevel);
-      const officeLocked = !maxed && officeLevel < reqOffice;
-      const cappedByExpansion = def.id === 'pumps' && !maxed && !officeLocked && lvl >= expMaxPumps;
+      const officeLocked = !god && !maxed && officeLevel < reqOffice;
+      const cappedByExpansion = !god && def.id === 'pumps' && !maxed && !officeLocked && lvl >= expMaxPumps;
       const requiredTier = nextLevel <= 4 ? 1 : nextLevel === 5 ? 2 : 3;
       const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && !officeLocked && !cappedByExpansion && this.state.cash >= cost;
+      const canBuy = !maxed && (god || (!officeLocked && !cappedByExpansion && this.state.cash >= cost));
       const effectLabel =
         def.id === 'pumps'
           ? `${lvl} / ${def.maxLevel} Pompa Adası${dualSideUnlocked ? ` (${lvl * 2} Dolum Şeridi)` : ''}`
@@ -3004,8 +3095,8 @@ export class UIManager {
       const maxed = lvl >= def.maxLevel;
       const invCheck = canBuyInvestment(this.state, def.id);
       const reqOffice = invCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForInvestment(def.id);
-      const officeLocked = !maxed && officeLevel < reqOffice;
-      const tierLocked = !maxed && !officeLocked && invCheck.requiredTier !== undefined;
+      const officeLocked = !god && !maxed && officeLevel < reqOffice;
+      const tierLocked = !god && !maxed && !officeLocked && invCheck.requiredTier !== undefined;
       const cost = invCheck.cost;
       const canBuy = !maxed && invCheck.ok;
       const isFeatured =
@@ -3119,7 +3210,7 @@ export class UIManager {
       : `
         <div class="campaigns-grid">
           ${CAMPAIGN_LIST.map((cp) => {
-            const canLaunch = this.state.cash >= cp.cost;
+            const canLaunch = isGodMode(this.state) || this.state.cash >= cp.cost;
             const trafficPct = Math.round((cp.trafficMult - 1) * 100);
             const discPct = Math.round((1 - cp.discountMult) * 100);
             const effectBits = [
@@ -3151,10 +3242,11 @@ export class UIManager {
         </div>
       `;
 
+    const god = isGodMode(this.state);
     const loyaltyIdx = Math.max(0, Math.min(LOYALTY_TIERS.length - 1, Math.floor(this.state.loyalty.tier)));
     const curLoyalty = LOYALTY_TIERS[loyaltyIdx];
     const nextLoyalty = LOYALTY_TIERS[loyaltyIdx + 1] ?? null;
-    const canUpgradeLoyalty = nextLoyalty !== null && this.state.cash >= nextLoyalty.upgradeCost;
+    const canUpgradeLoyalty = nextLoyalty !== null && (god || this.state.cash >= nextLoyalty.upgradeCost);
 
     return `
       <div id="competitor-section" class="panel-section">
@@ -3261,7 +3353,7 @@ export class UIManager {
     const statusTone = resting ? 'is-resting' : fatigue >= 70 ? 'is-tired' : fatigue >= 35 ? 'is-normal' : 'is-fresh';
     const barTone = resting ? 'tone-ok' : fatigue >= 70 ? 'tone-danger' : fatigue >= 35 ? 'tone-warn' : 'tone-ok';
     const rotCost = getInstantRotationCost(this.state);
-    const canPaidRot = this.state.cash >= rotCost && fatigue > 0;
+    const canPaidRot = (isGodMode(this.state) || this.state.cash >= rotCost) && fatigue > 0;
 
     const shiftModesHtml = (['standard', 'extended', 'double'] as ShiftMode[])
       .map((modeId) => {
@@ -3287,12 +3379,13 @@ export class UIManager {
       })
       .join('');
 
+    const god = isGodMode(this.state);
     const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
     const cardsHtml = STAFF_UPGRADES.map((def) => {
       const lvl = this.state.staff[def.id];
-      const effectiveMax = Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
+      const effectiveMax = god ? def.maxLevel : Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
       const maxed = lvl >= def.maxLevel;
-      const cappedByExpansion = !maxed && lvl >= effectiveMax;
+      const cappedByExpansion = !god && !maxed && lvl >= effectiveMax;
       const reqTier = cappedByExpansion ? getRequiredExpansionTierForStaff(def.id, lvl + 1) : null;
       const needsHigherOffice =
         cappedByExpansion &&
@@ -3300,12 +3393,12 @@ export class UIManager {
         officeLvl < OFFICE_MAX_LEVEL;
       const nextOfficeForStaff = Math.min(OFFICE_MAX_LEVEL, officeLvl + 1);
       const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
+      const canBuy = !maxed && (god || (!cappedByExpansion && this.state.cash >= cost));
 
       const trainLvl = ops.training[def.id] ?? 0;
       const trainMaxed = trainLvl >= STAFF_TRAINING_MAX_LEVEL;
       const trainCost = getStaffTrainingCost(def.id, trainLvl);
-      const canTrain = lvl >= 1 && !trainMaxed && this.state.cash >= trainCost;
+      const canTrain = lvl >= 1 && !trainMaxed && (god || this.state.cash >= trainCost);
 
       return `
         <article class="upgrade-card staff-upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="staff-${def.id}">
@@ -3437,7 +3530,7 @@ export class UIManager {
     const lvl = Math.max(0, Math.min(def.maxLevel, Math.floor(this.state.upgrades.parkingLot ?? 0)));
     const maxed = lvl >= def.maxLevel;
     const cost = getUpgradeCost(def, lvl);
-    const canBuy = !maxed && this.state.cash >= cost;
+    const canBuy = !maxed && (isGodMode(this.state) || this.state.cash >= cost);
     const isNew = lvl === 0;
 
     const curCap = getParkingCapacity(lvl);
@@ -3512,7 +3605,7 @@ export class UIManager {
     const lvl = Math.max(0, Math.min(def.maxLevel, Math.floor(this.state.upgrades.airWater ?? 0)));
     const maxed = lvl >= def.maxLevel;
     const cost = getUpgradeCost(def, lvl);
-    const canBuy = !maxed && this.state.cash >= cost;
+    const canBuy = !maxed && (isGodMode(this.state) || this.state.cash >= cost);
     const isNew = lvl === 0;
 
     const curFee = getAirWaterFee(this.state);
@@ -3593,15 +3686,16 @@ export class UIManager {
 
     const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
 
+    const god = isGodMode(this.state);
     const cardsHtml = FACILITY_UPGRADES.map((def) => {
       const lvl = Math.max(0, Math.floor(this.state.facilities[def.id] ?? 0));
       const maxed = lvl >= def.maxLevel;
       const cost = getUpgradeCost(def, lvl);
       const isNew = lvl === 0;
-      const rearLandLocked = def.id === 'evCharger' && isNew && !this.state.rearLandUnlocked;
+      const rearLandLocked = !god && def.id === 'evCharger' && isNew && !this.state.rearLandUnlocked;
       const reqOffice = !maxed ? getRequiredOfficeLevelForFacilityLevel(lvl + 1) : 1;
-      const officeLocked = !maxed && !rearLandLocked && officeLevel < reqOffice;
-      const canBuy = !maxed && !rearLandLocked && !officeLocked && this.state.cash >= cost;
+      const officeLocked = !god && !maxed && !rearLandLocked && officeLevel < reqOffice;
+      const canBuy = !maxed && (god || (!rearLandLocked && !officeLocked && this.state.cash >= cost));
 
       if (isNew) {
         return `
@@ -3716,8 +3810,8 @@ export class UIManager {
     let rearLandSectionContentHtml = '';
     if (!this.state.rearLandUnlocked) {
       const rearCheck = canBuyRearLand(this.state);
-      const rearOfficeLocked = officeLevel < REAR_LAND_REQUIRED_OFFICE;
-      const rearPct = Math.max(0, Math.min(100, (this.state.cash / Math.max(1, REAR_LAND_COST)) * 100));
+      const rearOfficeLocked = !god && officeLevel < REAR_LAND_REQUIRED_OFFICE;
+      const rearPct = god ? 100 : Math.max(0, Math.min(100, (this.state.cash / Math.max(1, REAR_LAND_COST)) * 100));
       rearLandSectionContentHtml = `
         <article class="rear-land-banner ${rearCheck.ok ? 'is-ready' : ''} ${rearOfficeLocked ? 'is-office-locked' : ''}" data-card-id="rear-land-unlock">
           <div class="rear-land-head">
@@ -3775,7 +3869,7 @@ export class UIManager {
         const lvl = check.level;
         const maxed = lvl >= def.maxLevel;
         const reqOffice = !maxed ? getRequiredOfficeLevelForRearFacilityLevel(lvl + 1) : 3;
-        const officeLocked = !maxed && officeLevel < reqOffice;
+        const officeLocked = !god && !maxed && officeLevel < reqOffice;
         const cost = getRearFacilityCost(rid, lvl);
         const canBuy = check.ok;
         const iconName = rearIconMap[rid] ?? 'building';
@@ -3842,13 +3936,14 @@ export class UIManager {
       return this.buildFacilitiesTab();
     }
 
+    const god = isGodMode(this.state);
     const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
     const lvl = Math.max(1, Math.min(def.maxLevel, Math.floor(this.state.facilities[facilityId] ?? 1)));
     const maxed = lvl >= def.maxLevel;
     const cost = getUpgradeCost(def, lvl);
     const reqOffice = !maxed ? getRequiredOfficeLevelForFacilityLevel(lvl + 1) : 1;
-    const officeLocked = !maxed && officeLevel < reqOffice;
-    const canBuy = !maxed && !officeLocked && this.state.cash >= cost;
+    const officeLocked = !god && !maxed && officeLevel < reqOffice;
+    const canBuy = !maxed && (god || (!officeLocked && this.state.cash >= cost));
 
     const perMin = getFacilityIncomePerMinute(this.state, facilityId);
     const stats = this.state.facilityStats?.[facilityId] ?? { revenue: 0, customers: 0, combos: 0 };
@@ -3886,7 +3981,7 @@ export class UIManager {
         const subLvl = Math.max(0, Math.min(sub.maxLevel, Math.floor(this.state.facilitySubUpgrades?.[sub.id] ?? 0)));
         const subMaxed = subLvl >= sub.maxLevel;
         const subCost = getFacilitySubUpgradeCost(sub.id, subLvl);
-        const subCanBuy = !subMaxed && this.state.cash >= subCost;
+        const subCanBuy = !subMaxed && (god || this.state.cash >= subCost);
         return `
           <article class="sub-upgrade-card ${subLvl > 0 ? 'is-built' : ''}" data-card-id="sub-${sub.id}">
             <div class="sub-upgrade-head">
@@ -4104,7 +4199,7 @@ export class UIManager {
             0,
             Math.min(100, ((loan.totalRepay - loan.remaining) / Math.max(1, loan.totalRepay)) * 100)
           );
-          const canRepay = this.state.cash >= remainingCeil;
+          const canRepay = isGodMode(this.state) || this.state.cash >= remainingCeil;
           return `
             <div class="loan-active-box">
               <div class="loan-active-head">
@@ -4314,8 +4409,24 @@ export class UIManager {
     `;
   }
 
+  private renderFlagPreviewSvg(style: FlagStyle, colorHex: string): string {
+    const inner =
+      style === 'star'
+        ? `<rect x="4" y="2" width="22" height="13" rx="1.5" fill="${colorHex}"/><path d="M15 4.2l1.2 2.5 2.7.4-2 1.9.5 2.7-2.4-1.3-2.4 1.3.5-2.7-2-1.9 2.7-.4z" fill="#ffffff"/>`
+        : style === 'wave'
+          ? `<rect x="4" y="2" width="22" height="13" rx="1.5" fill="${colorHex}"/><path d="M4 7.5c4-2.5 7 2.5 11 0s7 2.5 11 0v3c-4 2.5-7-2.5-11 0s-7-2.5-11 0z" fill="#ffffff" fill-opacity="0.9"/>`
+          : style === 'diamond'
+            ? `<rect x="4" y="2" width="22" height="13" rx="1.5" fill="${colorHex}"/><polygon points="15,4 20,8.5 15,13 10,8.5" fill="#ffffff"/><polygon points="15,6 17.5,8.5 15,11 12.5,8.5" fill="${colorHex}"/>`
+            : `<rect x="4" y="2" width="22" height="13" rx="1.5" fill="${colorHex}"/><rect x="4" y="6.8" width="22" height="3.4" fill="#ffffff"/><rect x="4" y="10.2" width="22" height="1.4" fill="#fbbf24"/>`;
+    return `<svg class="flag-style-svg" viewBox="0 0 28 18" width="28" height="18" aria-hidden="true"><rect x="2" y="1.5" width="2" height="15" rx="1" fill="currentColor" fill-opacity="0.55"/>${inner}</svg>`;
+  }
+
   private buildSettingsTab(): string {
     const st = this.state.settings;
+    const god = isGodMode(this.state);
+    const season = getCurrentSeason(this.state);
+    const brandHex = getBrandColorTheme(this.state.brandColor).primaryHex;
+    const activeFlagStyle: FlagStyle = st.flagStyle ?? 'classic';
     const volPct = Math.round(st.soundVolume * 100);
     const ambPct = Math.round(st.ambientVolume * 100);
     const osSchemeLabel = this.darkMediaQuery?.matches ? 'Karanlık' : 'Açık';
@@ -4372,6 +4483,39 @@ export class UIManager {
 
     return `
       <div class="panel-section settings-list">
+        <div class="setting-row god-mode-card ${god ? 'is-active' : ''}" data-card-id="settings-god-mode">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">
+              ${iconSvg('crown', 17)}
+              <span>God Mode (Test Modu)</span>
+              ${god ? '<span class="god-mode-inline-pill">AKTİF</span>' : ''}
+            </h3>
+            <p>Sınırsız para, sınırsız yakıt ve tüm Ofis/Arka Arazi kilitlerini açar. Kapatınca normal ekonomi devam eder.</p>
+          </div>
+          <button type="button" class="toggle-btn god-toggle-btn ${god ? 'is-on' : ''}" data-action="toggle-god-mode" aria-pressed="${god ? 'true' : 'false'}">
+            ${god ? 'Açık' : 'Kapalı'}
+          </button>
+        </div>
+
+        <div class="setting-row setting-col" data-card-id="settings-gift-mode">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('sparkles', 17)}<span>Hediye Paketi Sıklığı</span></h3>
+            <p>İnşaat ve seviye yükseltmelerinde kurdeleli hediye kutusu açılışı</p>
+          </div>
+          ${seg('set-gift-mode', st.giftOnlyOnUnlock ? 'unlock' : 'all', [
+            { val: 'all', label: 'Her Seviyede' },
+            { val: 'unlock', label: 'Sadece Açılışta' },
+          ])}
+        </div>
+
+        <div class="setting-row season-info-row" data-card-id="settings-season-info">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('sun', 17)}<span>Aktif Mevsim</span></h3>
+            <p>Gün döngüsüyle otomatik değişir; trafik ve kafe/market talebini etkiler</p>
+          </div>
+          <span class="season-status-pill">${escapeHtml(season.label)}</span>
+        </div>
+
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('contrast', 17)}<span>Tema (Görünüm)</span></h3>
@@ -4391,6 +4535,32 @@ export class UIManager {
           </div>
           <div class="brand-color-grid" role="group" aria-label="İstasyon Marka Rengi">
             ${brandColorButtonsHtml}
+          </div>
+        </div>
+
+        <div class="setting-row setting-col" data-card-id="settings-flag-style">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('target', 17)}<span>Bayrak &amp; Logo Stili</span></h3>
+            <p>İstasyon direk bayrakları ve kurumsal desen tercihini seç</p>
+          </div>
+          <div class="flag-style-grid" role="group" aria-label="Bayrak ve Logo Stili">
+            ${FLAG_STYLES.map((f) => {
+              const isActive = activeFlagStyle === f.id;
+              return `
+                <button
+                  type="button"
+                  class="flag-style-btn ${isActive ? 'is-active' : ''}"
+                  data-action="set-flag-style"
+                  data-val="${f.id}"
+                  aria-pressed="${isActive ? 'true' : 'false'}"
+                  title="${escapeHtml(f.desc)}"
+                  style="--flag-accent:${brandHex}"
+                >
+                  ${this.renderFlagPreviewSvg(f.id, brandHex)}
+                  <span class="flag-style-label">${escapeHtml(f.label)}</span>
+                </button>
+              `;
+            }).join('')}
           </div>
         </div>
 

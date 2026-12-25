@@ -105,11 +105,14 @@ export interface StationLayout {
   officePlot: OfficePlot;
   rearLandRect: RectBox;
   rearRoadY: number;
+  rearMidStripY: number;
+  rearUpperRoadY: number;
   rearEntryX: number;
   rearExitX: number;
   rearEvRect: RectBox;
   rearSolarRect: RectBox;
   rearFacilityPlots: RearFacilityPlot[];
+  rearFacilityServiceSlots: Record<RearFacilityId, Vec2>;
   facilityPlots: FacilityPlot[];
   facilityServiceSlots: FacilityServiceSlotMap;
   landscapingTrees: Vec2[];
@@ -510,35 +513,37 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     ...makeFrontSlotGeometry(idx + 1),
   }));
 
-  // Rear Land geometry above the front row (y < plotTopY - 22)
+  // Expanded Rear Land geometry above the front row (y < plotTopY - 22, 380px tall)
   const rearLandRect: RectBox = {
     x: spec.forecourtBounds.x,
-    y: spec.plotTopY - 252,
+    y: spec.plotTopY - 402,
     w: spec.forecourtBounds.w,
-    h: 230,
+    h: 380,
   };
-  const rearRoadY = spec.plotTopY - 34;
+  const rearRoadY = spec.plotTopY - 38;
+  const rearMidStripY = spec.plotTopY - 170;
+  const rearUpperRoadY = spec.plotTopY - 208;
   const rearEntryX = spec.forecourtBounds.x + 18;
   const rearExitX = spec.forecourtBounds.x + spec.forecourtBounds.w - 18;
   const rearEvRect: RectBox = {
-    x: spec.forecourtBounds.x + 44,
-    y: spec.plotTopY - 122,
+    x: spec.forecourtBounds.x + 48,
+    y: spec.plotTopY - 146,
     w: Math.round(spec.forecourtBounds.w * 0.48),
-    h: 76,
+    h: 92,
   };
-  const rearSolarX = rearEvRect.x + rearEvRect.w + 20;
+  const rearSolarX = rearEvRect.x + rearEvRect.w + 24;
   const rearSolarRect: RectBox = {
     x: rearSolarX,
-    y: spec.plotTopY - 118,
-    w: spec.forecourtBounds.x + spec.forecourtBounds.w - 44 - rearSolarX,
-    h: 68,
+    y: spec.plotTopY - 140,
+    w: spec.forecourtBounds.x + spec.forecourtBounds.w - 48 - rearSolarX,
+    h: 82,
   };
 
-  const rearTopY = spec.plotTopY - 226;
-  const rearPlotH = 82;
-  const rearInnerPad = 44;
+  const rearTopY = spec.plotTopY - 368;
+  const rearPlotH = 112;
+  const rearInnerPad = 48;
   const rearInnerW = spec.forecourtBounds.w - rearInnerPad * 2;
-  const rearPlotGap = 28 + (spec.tier - 1) * 10;
+  const rearPlotGap = 32 + (spec.tier - 1) * 12;
   const rearPlotW = Math.min(
     220,
     Math.floor((rearInnerW - (REAR_FACILITY_META.length - 1) * rearPlotGap) / REAR_FACILITY_META.length)
@@ -564,6 +569,13 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
       },
     };
   });
+
+  const rearFacilityServiceSlots: Record<RearFacilityId, Vec2> = {
+    fuelSilo: { x: rearFacilityPlots[0].x, y: rearTopY + rearPlotH - 12 },
+    driverRest: { x: rearFacilityPlots[1].x, y: rearTopY + rearPlotH - 12 },
+    detailGarage: { x: rearFacilityPlots[2].x, y: rearTopY + rearPlotH - 12 },
+    greenPark: { x: rearFacilityPlots[3].x, y: rearTopY + rearPlotH - 12 },
+  };
 
   // Relocated EV Hızlı Şarj plot inside Rear Land (lower-left)
   const evPlot: FacilityPlot = {
@@ -678,11 +690,14 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     officePlot,
     rearLandRect,
     rearRoadY,
+    rearMidStripY,
+    rearUpperRoadY,
     rearEntryX,
     rearExitX,
     rearEvRect,
     rearSolarRect,
     rearFacilityPlots,
+    rearFacilityServiceSlots,
     facilityPlots,
     facilityServiceSlots,
     landscapingTrees,
@@ -1036,6 +1051,44 @@ export function getEvExitPathForLayout(layout: StationLayout, slotIndex = 0): Sa
       { x: slot.x, y: slot.y },
       { x: slot.x, y: layout.rearRoadY },
       { x: layout.rearExitX, y: layout.rearRoadY },
+      { x: layout.rearExitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.highwayEastY },
+      { x: layout.worldW + 90, y: layout.highwayEastY },
+    ],
+    16
+  );
+}
+
+export function getRearFacilityEntryPathForLayout(
+  layout: StationLayout,
+  id: RearFacilityId
+): SampledPath {
+  const slot = layout.rearFacilityServiceSlots[id];
+  return buildSmoothPath(
+    [
+      { x: -70, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.rearUpperRoadY },
+      { x: slot.x, y: layout.rearUpperRoadY },
+      { x: slot.x, y: slot.y },
+    ],
+    16
+  );
+}
+
+export function getRearFacilityExitPathForLayout(
+  layout: StationLayout,
+  id: RearFacilityId
+): SampledPath {
+  const slot = layout.rearFacilityServiceSlots[id];
+  return buildSmoothPath(
+    [
+      { x: slot.x, y: slot.y },
+      { x: slot.x, y: layout.rearUpperRoadY },
+      { x: layout.rearExitX, y: layout.rearUpperRoadY },
       { x: layout.rearExitX, y: layout.upperExitY },
       { x: layout.exitX, y: layout.upperExitY },
       { x: layout.exitX, y: layout.highwayEastY },

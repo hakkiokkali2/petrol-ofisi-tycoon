@@ -13,7 +13,9 @@ import {
   FACILITY_PRICE_POLICIES,
   FACILITY_SUB_UPGRADES,
   FACILITY_SUB_UPGRADE_IDS,
+  FLAG_STYLES,
   FUEL_MARKET_TIERS,
+  FUEL_THEFT_BASE_REWARD,
   FUEL_TYPE_LIST,
   INVESTMENT_UPGRADES,
   LOAN_OFFERS,
@@ -26,6 +28,8 @@ import {
   REAR_FACILITY_UPGRADES,
   REAR_LAND_COST,
   REAR_LAND_REQUIRED_OFFICE,
+  SEASON_DEFS,
+  SEASON_ORDER,
   STAFF_EXPANSION_CAPS,
   STAFF_TRAINING_BASE_COST,
   STAFF_UPGRADES,
@@ -46,6 +50,7 @@ import {
   addCash,
   adjustMarketShare,
   adjustStarRating,
+  awardFuelTheftCaught,
   buildStatsExportCsv,
   buildStatsExportJson,
   buildStatsSummaryText,
@@ -63,6 +68,7 @@ import {
   canBuyRearLand,
   canExpandStation,
   canExpandToNextBranch,
+  computeFuelTheftReward,
   expandStation,
   expandToNextBranch,
   getAirWaterFee,
@@ -71,6 +77,7 @@ import {
   getBaseFillRatePerSec,
   getBreakdownIntervalMultiplier,
   getCarWashPayout,
+  getCurrentSeason,
   getCustomerReviews,
   getEffectiveStarRating,
   getEvChargePayout,
@@ -99,6 +106,7 @@ import {
   getParkingMarketBonus,
   getPedestrianShopPayout,
   getRearFacilityCost,
+  getRearFacilityServiceReward,
   getRearParkTrafficMultiplier,
   getRepairBonus,
   getRequiredExpansionTierForStaff,
@@ -123,6 +131,7 @@ import {
   getValetTurnoverMultiplier,
   handleSpecialCustomerServed,
   isDualSideFuelingUnlocked,
+  isGodMode,
   isHeavyTruckBayUnlocked,
   isNightTime,
   launchCampaign,
@@ -139,6 +148,7 @@ import {
   setFacilityPriceTier,
   setPricingPolicy,
   setShiftMode,
+  spendCash,
   stepEconomy,
   takeLoan,
   trainStaffRole,
@@ -196,6 +206,8 @@ import {
   getParkingEntryPathForLayout,
   getParkingExitPathForLayout,
   getParkingFromPointPathForLayout,
+  getRearFacilityEntryPathForLayout,
+  getRearFacilityExitPathForLayout,
   getStationLayout,
   getTankerEntryPath,
   getTankerEntryPathForLayout,
@@ -371,14 +383,16 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     }
     minFacilityGaps.push(minGap);
 
-    // Rear Land geometry (above front row, y < plotTopY - 22)
+    // Expanded Rear Land geometry (above front row, y < plotTopY - 22, 380px tall)
     const plotTopY = layout.officePlot.bounds.y;
     assert.equal(layout.rearLandRect.x, layout.forecourtBounds.x);
     assert.equal(layout.rearLandRect.w, layout.forecourtBounds.w);
-    assert.equal(layout.rearLandRect.y, plotTopY - 252);
-    assert.equal(layout.rearLandRect.h, 230);
+    assert.equal(layout.rearLandRect.y, plotTopY - 402);
+    assert.equal(layout.rearLandRect.h, 380);
     assert.equal(layout.rearLandRect.y + layout.rearLandRect.h, plotTopY - 22);
-    assert.equal(layout.rearRoadY, plotTopY - 34);
+    assert.equal(layout.rearRoadY, plotTopY - 38);
+    assert.equal(layout.rearMidStripY, plotTopY - 170);
+    assert.equal(layout.rearUpperRoadY, plotTopY - 208);
     assert.equal(layout.rearEntryX, layout.forecourtBounds.x + 18);
     assert.equal(layout.rearExitX, layout.forecourtBounds.x + layout.forecourtBounds.w - 18);
     assert.ok(
@@ -410,14 +424,20 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     );
     for (let i = 0; i < layout.rearFacilityPlots.length; i++) {
       const rp = layout.rearFacilityPlots[i];
-      assert.equal(rp.bounds.y, plotTopY - 226);
-      assert.equal(rp.bounds.h, 82);
+      assert.equal(rp.bounds.y, plotTopY - 368);
+      assert.equal(rp.bounds.h, 112);
       assert.ok(rp.bounds.w >= 154 && rp.bounds.w <= 220, `Tier ${tier} rear plot width ${rp.bounds.w} out of 154..220`);
       assert.ok(rp.bounds.x >= layout.rearLandRect.x + 20);
       assert.ok(rp.bounds.x + rp.bounds.w <= layout.rearLandRect.x + layout.rearLandRect.w - 20);
       assert.ok(
-        rp.bounds.y + rp.bounds.h < layout.rearEvRect.y && rp.bounds.y + rp.bounds.h < layout.rearSolarRect.y,
-        `Tier ${tier} rear plot ${rp.id} must stay cleanly above rearEvRect and rearSolarRect`
+        rp.bounds.y + rp.bounds.h < layout.rearUpperRoadY - 30,
+        `Tier ${tier} rear plot ${rp.id} must leave generous apron above rearUpperRoadY`
+      );
+      assert.ok(
+        layout.rearUpperRoadY < layout.rearMidStripY &&
+          layout.rearMidStripY < layout.rearEvRect.y &&
+          layout.rearMidStripY < layout.rearSolarRect.y,
+        `Tier ${tier} rearUpperRoadY & rearMidStripY must cleanly separate upper and lower rows`
       );
       if (i > 0) {
         const prev = layout.rearFacilityPlots[i - 1];
@@ -4173,7 +4193,273 @@ test('v17.0 Legacy save migration (inferLegacyOfficeLevel, EV -> rearLandUnlocke
   }
 });
 
+test('v18.0 God Mode: bypasses cash & locks, keeps cash finite, respects maxLevel, tops off fuel & skips expenses', () => {
+  const rt = createRuntimeState(createInitialSaveData('God Mode Test'), true);
+  rt.started = true;
+  rt.cash = 100;
+  rt.officeLevel = 1;
+  rt.stationExpansion = 1;
+  rt.rearLandUnlocked = false;
+  assert.equal(isGodMode(rt), false);
+  assert.equal(canBuyRearLand(rt).ok, false);
+  assert.equal(canBuyInvestment(rt, 'heavyTruckBay').ok, false);
+  assert.equal(canExpandStation(rt).canExpand, false);
 
+  // Enable God Mode
+  rt.settings.godMode = true;
+  assert.equal(isGodMode(rt), true);
 
+  // spendCash does not deduct in God Mode
+  spendCash(rt, 999_999);
+  assert.equal(rt.cash, 100);
+  assert.equal(Number.isFinite(rt.cash), true);
 
+  // Buy expensive locked items without deducting cash
+  assert.equal(canBuyOfficeUpgrade(rt).ok, true);
+  assert.equal(buyOfficeUpgrade(rt).ok, true);
+  assert.equal(rt.officeLevel, 2);
+  assert.equal(rt.cash, 100);
 
+  // Reset officeLevel to 1 to verify lock bypass on expansion, rear land, rear facilities, heavyTruckBay, evCharger
+  rt.officeLevel = 1;
+  assert.equal(canExpandStation(rt).canExpand, true);
+  assert.equal(expandStation(rt).ok, true);
+  assert.equal(rt.stationExpansion, 2);
+  assert.equal(buyInvestmentUpgrade(rt, 'heavyTruckBay').ok, true);
+  assert.equal(rt.investments.heavyTruckBay, 1);
+  assert.equal(buyRearFacilityUpgrade(rt, 'detailGarage').ok, true);
+  assert.equal(rt.rearFacilities.detailGarage, 1);
+  assert.equal(buyRearLand(rt).ok, true);
+  assert.equal(rt.rearLandUnlocked, true);
+  assert.equal(buyFacilityUpgrade(rt, 'evCharger').ok, true);
+  assert.equal(rt.facilities.evCharger, 1);
+  assert.equal(buyStationUpgrade(rt, 'pumps').ok, true);
+  assert.equal(buyStaffUpgrade(rt, 'attendant').ok, true);
+  assert.equal(selectOrBuyBrandColor(rt, 'amber').ok, true);
+  assert.equal(buyFacilitySubUpgrade(rt, 'market_sandwich').ok, true);
+  assert.equal(launchCampaign(rt, 'local_radio').ok, true);
+  assert.equal(upgradeLoyaltyTier(rt).ok, true);
+  assert.equal(trainStaffRole(rt, 'attendant').ok, true);
+  assert.equal(triggerStaffBreak(rt, true).ok, true);
+  assert.equal(rt.cash, 100);
+  assert.equal(Number.isFinite(rt.cash), true);
+
+  // Max level is still respected in God Mode
+  rt.rearFacilities.detailGarage = 5;
+  assert.equal(canBuyRearFacilityUpgrade(rt, 'detailGarage').ok, false);
+  assert.equal(buyRearFacilityUpgrade(rt, 'detailGarage').ok, false);
+  rt.officeLevel = OFFICE_MAX_LEVEL;
+  assert.equal(canBuyOfficeUpgrade(rt).isMax, true);
+  assert.equal(canBuyOfficeUpgrade(rt).ok, false);
+
+  // stepEconomy tops off fuel tanks, skips loan & wage drain, and keeps cash finite
+  rt.fuels = { benzin: 10, dizel: 20, lpg: 30 };
+  rt.staff.attendant = 2;
+  rt.staffOps.shiftMode = 'double';
+  rt.competitor.adBudgetLevel = 4;
+  rt.loan = {
+    active: true,
+    offerId: 'growth_loan',
+    principal: 750_000,
+    totalRepay: 855_000,
+    remaining: 500_000,
+    paymentPerMin: 114_000,
+  };
+  const cashBeforeTick = rt.cash;
+  stepEconomy(rt, 0.25);
+  const cap = getMaxFuelCapacity(rt);
+  assert.equal(rt.fuels.benzin, cap);
+  assert.equal(rt.fuels.dizel, cap);
+  assert.equal(rt.fuels.lpg, cap);
+  assert.equal(rt.loan.remaining, 500_000);
+  assert.ok(rt.cash >= cashBeforeTick);
+  assert.equal(Number.isFinite(rt.cash), true);
+
+  // Tanker quote in God Mode has actualCost === 0
+  rt.fuels.benzin = 0;
+  const gmQuote = getTankerRefillQuote(rt, 'benzin');
+  assert.equal(gmQuote.actualCost, 0);
+  assert.ok(gmQuote.affordableLiters > 0);
+
+  // Toggling God Mode off restores normal cash deduction and gate checks
+  rt.settings.godMode = false;
+  rt.cash = 50;
+  rt.rearLandUnlocked = false;
+  rt.officeLevel = 1;
+  assert.equal(canBuyRearLand(rt).ok, false);
+  assert.equal(buyStationUpgrade(rt, 'turboNozzle').ok, false);
+  assert.equal(rt.cash, 50);
+  spendCash(rt, 20);
+  assert.equal(rt.cash, 30);
+});
+
+test('v18.0 Seasons, giftOnlyOnUnlock, flagStyle, save round-trip, and backward migration', () => {
+  const initial = createInitialSaveData('Mevsim Test');
+  assert.equal(initial.settings.godMode, false);
+  assert.equal(initial.settings.giftOnlyOnUnlock, false);
+  assert.equal(initial.settings.flagStyle, 'classic');
+  assert.equal(initial.dayCount, 0);
+  assert.equal(initial.stats.theftCaught, 0);
+  assert.deepEqual(SEASON_ORDER, ['spring', 'summer', 'autumn', 'winter']);
+  assert.equal(SEASON_DEFS.winter.snow, true);
+  assert.equal(SEASON_DEFS.summer.snow, false);
+  assert.equal(FLAG_STYLES.length, 4);
+
+  const rt = createRuntimeState(initial, true);
+  rt.started = true;
+  rt.facilities.market = 2;
+  rt.facilities.highwayCafe = 2;
+
+  // Seasons cycle every 2 game days
+  rt.dayCount = 0;
+  assert.equal(getCurrentSeason(rt).id, 'spring');
+  const springSpawn = getSpawnIntervalSec(rt);
+  const springCafe = getPedestrianShopPayout(rt, 'highwayCafe');
+
+  rt.dayCount = 2;
+  assert.equal(getCurrentSeason(rt).id, 'summer');
+  const summerSpawn = getSpawnIntervalSec(rt);
+  const summerCafe = getPedestrianShopPayout(rt, 'highwayCafe');
+  assert.ok(summerSpawn < springSpawn, 'Summer trafficMult (1.15) should yield faster spawn than spring (1.04)');
+  assert.ok(summerCafe > springCafe, 'Summer cafeMarketMult (1.20) should yield higher payout than spring (1.05)');
+
+  rt.dayCount = 4;
+  assert.equal(getCurrentSeason(rt).id, 'autumn');
+  rt.dayCount = 6;
+  assert.equal(getCurrentSeason(rt).id, 'winter');
+  assert.equal(getCurrentSeason(rt).snow, true);
+  rt.dayCount = 8;
+  assert.equal(getCurrentSeason(rt).id, 'spring');
+
+  // stepEconomy increments dayCount on midnight wrap and reports seasonChanged
+  rt.dayCount = 1;
+  rt.dayTimeHours = 23.99;
+  rt.settings.timeLock = 'auto';
+  const tick = stepEconomy(rt, 0.25);
+  assert.equal(rt.dayCount, 2);
+  assert.equal(tick.seasonChanged, 'summer');
+
+  // POT6 & atomic storage round-trip for v18.0 fields
+  rt.settings.giftOnlyOnUnlock = true;
+  rt.settings.flagStyle = 'diamond';
+  rt.settings.godMode = true;
+  rt.dayCount = 7;
+  rt.stats.theftCaught = 5;
+
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(rt), storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.data.settings.giftOnlyOnUnlock, true);
+  assert.equal(loaded.data.settings.flagStyle, 'diamond');
+  assert.equal(loaded.data.settings.godMode, true);
+  assert.equal(loaded.data.dayCount, 7);
+  assert.equal(loaded.data.stats.theftCaught, 5);
+
+  const pot6 = exportSaveCode(extractSaveData(rt));
+  const imported = importSaveCode(pot6);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.data.settings.giftOnlyOnUnlock, true);
+    assert.equal(imported.data.settings.flagStyle, 'diamond');
+    assert.equal(imported.data.settings.godMode, true);
+    assert.equal(imported.data.dayCount, 7);
+    assert.equal(imported.data.stats.theftCaught, 5);
+  }
+
+  // Backward-compatible migration: pre-v18 save missing new fields & invalid flagStyle falls back to 'classic'
+  const preV18 = JSON.parse(JSON.stringify(initial)) as Record<string, unknown>;
+  delete preV18.dayCount;
+  delete (preV18.stats as Record<string, unknown>).theftCaught;
+  delete (preV18.settings as Record<string, unknown>).godMode;
+  delete (preV18.settings as Record<string, unknown>).giftOnlyOnUnlock;
+  (preV18.settings as Record<string, unknown>).flagStyle = 'invalid_flag';
+  const importedPre = importSaveCode(makeEnvelope(preV18));
+  assert.equal(importedPre.ok, true);
+  if (importedPre.ok) {
+    assert.equal(importedPre.data.dayCount, 0);
+    assert.equal(importedPre.data.stats.theftCaught, 0);
+    assert.equal(importedPre.data.settings.godMode, false);
+    assert.equal(importedPre.data.settings.giftOnlyOnUnlock, false);
+    assert.equal(importedPre.data.settings.flagStyle, 'classic');
+  }
+});
+
+test('v18.0 Expanded Rear Land paths, fuel theft rewards, rear service bonuses, PATCH_NOTES v18.0 & EventBus', () => {
+  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
+  for (const tier of tiers) {
+    const layout = getStationLayout(tier);
+    assert.ok(layout.rearLandRect.h >= 370, `Tier ${tier} rearLandRect.h must be >= 370`);
+    assert.ok(layout.rearUpperRoadY < layout.rearMidStripY);
+    assert.ok(layout.rearMidStripY < layout.rearEvRect.y);
+
+    for (const id of REAR_FACILITY_IDS) {
+      const slot = layout.rearFacilityServiceSlots[id];
+      const plot = layout.rearFacilityPlots.find((p) => p.id === id)!;
+      assert.ok(slot, `Tier ${tier} missing rearFacilityServiceSlot for ${id}`);
+      assert.equal(slot.x, plot.x);
+      assert.equal(pointInRect(slot.x, slot.y, plot.bounds, 0), true);
+
+      const entry = getRearFacilityEntryPathForLayout(layout, id);
+      const exit = getRearFacilityExitPathForLayout(layout, id);
+      assert.ok(entry.totalLength > 200);
+      assert.ok(exit.totalLength > 200);
+      const entryEnd = samplePathAtDistance(entry, entry.totalLength);
+      assert.ok(Math.hypot(entryEnd.x - slot.x, entryEnd.y - slot.y) < 1);
+      const exitEnd = samplePathAtDistance(exit, exit.totalLength);
+      assert.ok(Math.abs(exitEnd.x - (layout.worldW + 90)) < 1);
+
+      // Verify paths never clip EV rect, Solar rect, officePlot, or front facilities
+      for (const path of [entry, exit]) {
+        for (let i = 0; i <= 100; i++) {
+          const p = samplePathAtDistance(path, (path.totalLength * i) / 100);
+          assert.equal(pointInRect(p.x, p.y, layout.rearEvRect, 6), false);
+          assert.equal(pointInRect(p.x, p.y, layout.rearSolarRect, 6), false);
+          assert.equal(pointInRect(p.x, p.y, layout.officePlot.bounds, 6), false);
+        }
+      }
+    }
+  }
+
+  // Fuel theft reward & award
+  const rt = createRuntimeState(createInitialSaveData('Güvenlik Test'), true);
+  assert.equal(computeFuelTheftReward(rt), FUEL_THEFT_BASE_REWARD + 1 * 120 + 1 * 85);
+  const beforeCash = rt.cash;
+  const reward = awardFuelTheftCaught(rt);
+  assert.equal(reward, computeFuelTheftReward(rt));
+  assert.equal(rt.cash, beforeCash + reward);
+  assert.equal(rt.stats.theftCaught, 1);
+
+  // Rear facility live service reward helper
+  assert.equal(getRearFacilityServiceReward(rt, 'detailGarage'), 0);
+  rt.rearFacilities = { fuelSilo: 1, driverRest: 2, detailGarage: 3, greenPark: 1 };
+  assert.ok(getRearFacilityServiceReward(rt, 'detailGarage') > getRearFacilityServiceReward(rt, 'driverRest'));
+  assert.ok(getRearFacilityServiceReward(rt, 'driverRest') > getRearFacilityServiceReward(rt, 'fuelSilo'));
+  assert.ok(getRearFacilityServiceReward(rt, 'greenPark') > 0);
+
+  // PATCH_NOTES v18.0 exists and contains zero emojis
+  assert.equal(PATCH_NOTES[0].version, 'v18.0');
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  assert.equal(emojiRegex.test(PATCH_NOTES[0].title), false);
+  for (const item of PATCH_NOTES[0].items) {
+    assert.equal(emojiRegex.test(item), false);
+  }
+
+  // EventBus v18.0 events
+  const bus = new EventBus();
+  const seen: string[] = [];
+  bus.on('security:theftCaught', (p) => seen.push(`theft:${p.amount}:${p.autoCaught}`));
+  bus.on('season:changed', (p) => seen.push(`season:${p.season}:${p.label}`));
+  bus.on('flag:changed', (p) => seen.push(`flag:${p.flagStyle}`));
+  bus.on('godMode:changed', (p) => seen.push(`god:${p.enabled}`));
+  bus.emit('security:theftCaught', { amount: 385, autoCaught: true });
+  bus.emit('season:changed', { season: 'winter', label: 'Kış' });
+  bus.emit('flag:changed', { flagStyle: 'star' });
+  bus.emit('godMode:changed', { enabled: true });
+  assert.deepEqual(seen, [
+    'theft:385:true',
+    'season:winter:Kış',
+    'flag:star',
+    'god:true',
+  ]);
+});

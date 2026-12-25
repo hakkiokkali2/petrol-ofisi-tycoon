@@ -39,6 +39,8 @@ import { generateStationTextures } from '../assets/textureGenerator';
 import { soundEngine } from '../core/audio';
 import {
   DYNAMIC_EVENTS,
+  FUEL_THEFT_MAX_INTERVAL_SEC,
+  FUEL_THEFT_MIN_INTERVAL_SEC,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
   VEHICLE_SPECS,
@@ -47,10 +49,12 @@ import {
 import {
   addCash,
   adjustStarRating,
+  awardFuelTheftCaught,
   getAirWaterFee,
   getBaseFillRatePerSec,
   getBreakdownIntervalMultiplier,
   getCarWashPayout,
+  getCurrentSeason,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
   getFacilityFlowMultiplier,
@@ -62,6 +66,7 @@ import {
   getParkingCapacity,
   getParkingFee,
   getPedestrianShopPayout,
+  getRearFacilityServiceReward,
   getRearParkTrafficMultiplier,
   getRepairBonus,
   getSecurityNightBonus,
@@ -76,6 +81,7 @@ import {
   getValetTurnoverMultiplier,
   handleSpecialCustomerServed,
   isDualSideFuelingUnlocked,
+  isGodMode,
   isHeavyTruckBayUnlocked,
   isPriorityVehicle,
   isSpecialCustomer,
@@ -88,7 +94,14 @@ import {
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
 import { formatTL } from '../core/format';
-import type { FacilityId, FuelType, RearFacilityId, RuntimeGameState, VehicleKind } from '../core/types';
+import type {
+  FacilityId,
+  FuelType,
+  RearFacilityId,
+  RuntimeGameState,
+  SeasonId,
+  VehicleKind,
+} from '../core/types';
 import { BIOMES, getBiomeByIndex, type BiomePalette } from './biomes';
 import {
   buildFacilityEntryPathForLayout,
@@ -102,6 +115,8 @@ import {
   getParkingEntryPathForLayout,
   getParkingExitPathForLayout,
   getParkingFromPointPathForLayout,
+  getRearFacilityEntryPathForLayout,
+  getRearFacilityExitPathForLayout,
   getStationLayout,
   getTankerEntryPathForLayout,
   getTankerExitPathForLayout,
@@ -224,6 +239,9 @@ interface CustomerVehicle {
   y: number;
   angle: number;
   popScale: number;
+  isFuelThief: boolean;
+  theftElapsedSec: number;
+  theftPill: Phaser.GameObjects.Container | null;
 }
 
 interface FacilityVehicle {
@@ -443,6 +461,70 @@ interface ConfettiPiece {
   maxLife: number;
 }
 
+interface RearFacilityVehicle {
+  id: number;
+  facilityId: 'fuelSilo' | 'driverRest' | 'detailGarage';
+  stage: 'entering' | 'servicing' | 'exiting';
+  path: SampledPath;
+  dist: number;
+  speed: number;
+  waitTimer: number;
+  stuckSec: number;
+  progress: number;
+  serviceDuration: number;
+  baseScale: number;
+  physicalLen: number;
+  sprite: Phaser.GameObjects.Image;
+  headlight: Phaser.GameObjects.Image;
+  barBg: Phaser.GameObjects.Rectangle;
+  barFill: Phaser.GameObjects.Rectangle;
+  driverPed?: Phaser.GameObjects.Image;
+  driverPhase?: number;
+  x: number;
+  y: number;
+  angle: number;
+  polishPlayed?: boolean;
+}
+
+interface RearFacilityPedestrian {
+  id: number;
+  stage: 'entering' | 'resting' | 'returning';
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  restTimer: number;
+  bobPhase: number;
+  sprite: Phaser.GameObjects.Image;
+  x: number;
+  y: number;
+  alpha: number;
+}
+
+interface SecurityCameraProp {
+  x: number;
+  y: number;
+  led: Phaser.GameObjects.Arc;
+  phase: number;
+}
+
+interface FlagPoleProp {
+  x: number;
+  y: number;
+  topY: number;
+  phase: number;
+  dir: 1 | -1;
+}
+
+interface SnowFlake {
+  x: number;
+  y: number;
+  r: number;
+  speedY: number;
+  driftAmp: number;
+  driftPhase: number;
+}
+
 export class StationScene extends Phaser.Scene {
   private state!: RuntimeGameState;
   private bus!: EventBus;
@@ -467,6 +549,8 @@ export class StationScene extends Phaser.Scene {
 
   private vehicles: CustomerVehicle[] = [];
   private facilityVehicles: FacilityVehicle[] = [];
+  private rearFacilityVehicles: RearFacilityVehicle[] = [];
+  private rearFacilityPedestrians: RearFacilityPedestrian[] = [];
   private parkingVehicles: ParkingVehicle[] = [];
   private occupiedParkingSlots = new Map<number, number>();
   private pedestrians: PedestrianEntity[] = [];
@@ -478,6 +562,7 @@ export class StationScene extends Phaser.Scene {
   private spills: OilSpillEntity[] = [];
   private particles: FloatingParticle[] = [];
   private rainDrops: RainDrop[] = [];
+  private snowFlakes: SnowFlake[] = [];
   private oilSpillCandidates: { x: number; y: number }[] = [];
 
   private tanker!: TankerEntity;
@@ -526,6 +611,7 @@ export class StationScene extends Phaser.Scene {
   private airWaterUnlocked = false;
   private airWaterServiceTimer = 12.5;
   private hiddenForReveal = new Set<string>();
+  private hiddenRevealPrevLevel = new Map<string, number>();
   private activeGiftBoxes: ActiveGiftBox[] = [];
   private confettiPieces: ConfettiPiece[] = [];
   private parkingOverlayGfx!: Phaser.GameObjects.Graphics;
@@ -535,11 +621,18 @@ export class StationScene extends Phaser.Scene {
   private valetMarkerGroup!: Phaser.GameObjects.Container;
   private staticShortcutZones: Phaser.GameObjects.Zone[] = [];
   private renderedBiomeIndex = -1;
+  private renderedSeasonId: SeasonId | '' = '';
+  private securityCameraGfx?: Phaser.GameObjects.Graphics;
+  private securityCameras: SecurityCameraProp[] = [];
+  private flagPoleBaseGfx?: Phaser.GameObjects.Graphics;
+  private flagGfx?: Phaser.GameObjects.Graphics;
+  private flagPoles: FlagPoleProp[] = [];
 
   private reflectionGfx!: Phaser.GameObjects.Graphics;
   private dynamicGfx!: Phaser.GameObjects.Graphics;
   private overdriveGfx!: Phaser.GameObjects.Graphics;
   private rainGfx!: Phaser.GameObjects.Graphics;
+  private snowGfx?: Phaser.GameObjects.Graphics;
   private ambientOverlay!: Phaser.GameObjects.Rectangle;
   private solarGroup!: Phaser.GameObjects.Container;
   private totemNameText!: Phaser.GameObjects.Text;
@@ -555,6 +648,8 @@ export class StationScene extends Phaser.Scene {
 
   private nextVehicleId = 1;
   private nextFacilityVehicleId = 1;
+  private nextRearVehicleId = 1;
+  private nextRearPedId = 1;
   private nextParkingVehicleId = 1;
   private nextPedestrianId = 1;
   private nextSpillId = 1;
@@ -567,6 +662,13 @@ export class StationScene extends Phaser.Scene {
   private carWashSpawnTimer = 2.6;
   private tireSpawnTimer = 3.4;
   private evSpawnTimer = 2.8;
+  private rearFacilitySpawnTimers: Record<RearFacilityId, number> = {
+    fuelSilo: 3.4,
+    driverRest: 2.2,
+    detailGarage: 1.2,
+    greenPark: 1.4,
+  };
+  private fuelTheftTimer = FUEL_THEFT_MIN_INTERVAL_SEC + Math.random() * (FUEL_THEFT_MAX_INTERVAL_SEC - FUEL_THEFT_MIN_INTERVAL_SEC);
   private ambientSpawnTimer = 0.8;
   private breakdownTimer = 42;
   private spillSpawnTimer = 26;
@@ -612,6 +714,8 @@ export class StationScene extends Phaser.Scene {
     this.pumps = [];
     this.vehicles = [];
     this.facilityVehicles = [];
+    this.rearFacilityVehicles = [];
+    this.rearFacilityPedestrians = [];
     this.parkingVehicles = [];
     this.occupiedParkingSlots.clear();
     this.pedestrians = [];
@@ -623,11 +727,16 @@ export class StationScene extends Phaser.Scene {
     this.spills = [];
     this.particles = [];
     this.rainDrops = [];
+    this.snowFlakes = [];
     this.perimeterTrees = [];
     this.perimeterTreeMeta = [];
     this.streetLampGlows = [];
     this.streetLampBulbs = [];
+    this.securityCameras = [];
+    this.flagPoles = [];
     this.staticShortcutZones = [];
+    this.hiddenRevealPrevLevel.clear();
+    this.renderedSeasonId = '';
     this.renderedBiomeIndex = -1;
     this.renderedExpansionTier = 0;
     this.renderedRearLandUnlocked = Boolean(this.state?.rearLandUnlocked);
@@ -646,6 +755,7 @@ export class StationScene extends Phaser.Scene {
     this.maxOverlapEver = 0;
     this.lastMinVehicleGap = 999;
     this.hiddenForReveal.clear();
+    this.hiddenRevealPrevLevel.clear();
     this.unsubscribers = [];
 
     generateStationTextures(this);
@@ -684,6 +794,13 @@ export class StationScene extends Phaser.Scene {
       }),
       this.bus.on('station:brandColorChanged', () => {
         this.applyBrandColorTheme();
+        this.updateFlagPoles();
+      }),
+      this.bus.on('season:changed', () => {
+        this.applySeasonVisuals();
+      }),
+      this.bus.on('flag:changed', () => {
+        this.updateFlagPoles();
       }),
       this.bus.on('station:expanded', () => {
         this.handleStationExpanded();
@@ -789,6 +906,7 @@ export class StationScene extends Phaser.Scene {
     this.events.once('shutdown', () => {
       this.scale.off('resize', this.handleResize, this);
       this.hiddenForReveal.clear();
+      this.hiddenRevealPrevLevel.clear();
       this.clearGiftBoxesAndConfetti();
       if (this.mediaMotionQuery && this.mediaMotionListener) {
         this.mediaMotionQuery.removeEventListener?.('change', this.mediaMotionListener);
@@ -989,7 +1107,7 @@ export class StationScene extends Phaser.Scene {
     if (!this.layout) {
       return { minY: 0, maxY: 680, totalH: 680, centerY: 340 };
     }
-    const minY = this.state?.rearLandUnlocked ? this.layout.rearLandRect.y - 34 : 0;
+    const minY = this.state?.rearLandUnlocked ? this.layout.rearLandRect.y - 38 : 0;
     const maxY = this.layout.worldH;
     const totalH = maxY - minY;
     return { minY, maxY, totalH, centerY: (minY + maxY) / 2 };
@@ -1165,7 +1283,28 @@ export class StationScene extends Phaser.Scene {
     this.valetMarkerGroup?.destroy();
 
     this.hiddenForReveal.clear();
+    this.hiddenRevealPrevLevel.clear();
     this.clearGiftBoxesAndConfetti();
+
+    for (const rv of this.rearFacilityVehicles) this.destroyRearFacilityVehicle(rv);
+    this.rearFacilityVehicles = [];
+
+    for (const rp of this.rearFacilityPedestrians) rp.sprite.destroy();
+    this.rearFacilityPedestrians = [];
+
+    this.securityCameraGfx?.destroy();
+    this.securityCameraGfx = undefined;
+    for (const cam of this.securityCameras) cam.led.destroy();
+    this.securityCameras = [];
+
+    this.flagPoleBaseGfx?.destroy();
+    this.flagPoleBaseGfx = undefined;
+    this.flagGfx?.destroy();
+    this.flagGfx = undefined;
+    this.flagPoles = [];
+
+    this.snowGfx?.destroy();
+    this.snowGfx = undefined;
 
     for (const z of this.staticShortcutZones) z.destroy();
     this.staticShortcutZones = [];
@@ -1190,6 +1329,9 @@ export class StationScene extends Phaser.Scene {
     this.createFacilities();
     this.createPumpsAndCanopy();
     this.createRoadsideSigns();
+    this.createSecurityCameras();
+    this.createFlagPoles();
+    this.snowGfx = this.add.graphics().setDepth(29.5);
     this.initRainPool();
 
     if (this.ambientOverlay) {
@@ -2273,6 +2415,19 @@ export class StationScene extends Phaser.Scene {
     }
     this.renderedBiomeIndex = biome.index;
     this.updateRearLandVisuals();
+    this.applySeasonVisuals();
+  }
+
+  private applySeasonVisuals(): void {
+    const season = getCurrentSeason(this.state);
+    this.renderedSeasonId = season.id;
+    const tint = season.foliageTint;
+    for (const tree of this.perimeterTrees) {
+      tree.setTint(tint);
+    }
+    if (this.state?.rearLandUnlocked && this.rearLandGfx) {
+      this.drawRearLandBase();
+    }
   }
 
   private getOfficeLevelScale(level: number): number {
@@ -2283,7 +2438,7 @@ export class StationScene extends Phaser.Scene {
 
   private getRearFacilityLevelScale(baseScale: number, level: number): number {
     if (level <= 0) return baseScale;
-    const factors = [0.86, 0.91, 0.96, 1.00, 1.05];
+    const factors = [0.88, 0.92, 0.96, 1.00, 1.05];
     const idx = Math.max(0, Math.min(factors.length - 1, Math.round(level) - 1));
     return baseScale * factors[idx];
   }
@@ -2429,7 +2584,7 @@ export class StationScene extends Phaser.Scene {
 
     // 5. 4 New Leveled Rear Facilities (L.rearFacilityPlots)
     for (const rfPlot of L.rearFacilityPlots) {
-      const baseScale = Math.min((rfPlot.w + 2) / REAR_FAC_TEX_W, (rfPlot.h + 4) / REAR_FAC_TEX_H);
+      const baseScale = Math.min((rfPlot.w + 8) / REAR_FAC_TEX_W, (rfPlot.h + 10) / REAR_FAC_TEX_H);
 
       const sprite = this.add
         .image(rfPlot.x, rfPlot.y, 'rear_locked_pad')
@@ -2507,6 +2662,7 @@ export class StationScene extends Phaser.Scene {
 
     const L = this.layout;
     const biome = getBiomeByIndex(this.renderedBiomeIndex >= 0 ? this.renderedBiomeIndex : this.state.branchIndex);
+    const season = getCurrentSeason(this.state);
     const toHex = (c: string) => Phaser.Display.Color.HexStringToColor(c).color;
     const curbColor = toHex(biome.curbOuter);
     const plazaColor = toHex(biome.plazaBg);
@@ -2518,8 +2674,10 @@ export class StationScene extends Phaser.Scene {
     const rampW = 26;
     const rampHalfW = rampW * 0.5;
     const roadH = 24;
-    const roadTop = L.rearRoadY - roadH * 0.5;
-    const roadBottom = L.rearRoadY + roadH * 0.5;
+    const lowerRoadTop = L.rearRoadY - roadH * 0.5;
+    const lowerRoadBottom = L.rearRoadY + roadH * 0.5;
+    const upperRoadTop = L.rearUpperRoadY - roadH * 0.5;
+    const upperRoadBottom = L.rearUpperRoadY + roadH * 0.5;
 
     // 1. Rear Land outer concrete perimeter curb joining seamlessly down to front-row plaza top
     const totalPadH = plotTop + 4 - (rl.y - 4);
@@ -2531,41 +2689,54 @@ export class StationScene extends Phaser.Scene {
     g.fillRoundedRect(rl.x, rl.y, rl.w, plotTop + 2 - rl.y, 12);
 
     // Subtle concrete yard expansion joints
-    g.lineStyle(1, 0x64748b, 0.16);
+    g.lineStyle(1, 0x64748b, 0.14);
     for (let gx = rl.x + 56; gx < rl.x + rl.w - 20; gx += 64) {
       g.beginPath();
       g.moveTo(gx, rl.y + 4);
-      g.lineTo(gx, roadTop - 2);
+      g.lineTo(gx, lowerRoadTop - 2);
       g.strokePath();
     }
-    const midYardY = Math.round((rl.y + L.rearEvRect.y) * 0.5);
+    const upperYardLineY = Math.round((rl.y + upperRoadTop) * 0.5);
     g.beginPath();
-    g.moveTo(rl.x + 8, midYardY);
-    g.lineTo(rl.x + rl.w - 8, midYardY);
+    g.moveTo(rl.x + 8, upperYardLineY);
+    g.lineTo(rl.x + rl.w - 8, upperYardLineY);
     g.strokePath();
 
-    // 3. Left & Right Vertical Asphalt Access Ramps connecting upperExitY up to rearRoadY
+    // 3. Left & Right Vertical Asphalt Access Ramps connecting upperExitY ALL THE WAY to upperRoadTop
     for (const rampCx of [L.rearEntryX, L.rearExitX]) {
       const rx = rampCx - rampHalfW;
-      const ry = roadTop;
+      const ry = upperRoadTop;
       const rh = L.upperExitY + 12 - ry;
 
       g.fillStyle(asphaltColor, 1);
       g.fillRect(rx, ry, rampW, rh);
 
-      // Clean concrete curb shoulders along ramp edges through front plaza/walkway zone
+      // Outer concrete shoulder curb along the far side of each vertical ramp
+      const isLeftRamp = rampCx === L.rearEntryX;
+      const outerX = isLeftRamp ? rx : rx + rampW;
+      const innerX = isLeftRamp ? rx + rampW : rx;
       const curbEndY = L.walkwayY + 7;
       g.lineStyle(2, sidewalkBorderColor, 0.95);
       g.beginPath();
-      g.moveTo(rx, roadBottom);
-      g.lineTo(rx, curbEndY);
-      g.moveTo(rx + rampW, roadBottom);
-      g.lineTo(rx + rampW, curbEndY);
+      g.moveTo(outerX, upperRoadTop);
+      g.lineTo(outerX, curbEndY);
+      // Inner curb between upper road bottom and lower road top
+      g.moveTo(innerX, upperRoadBottom);
+      g.lineTo(innerX, lowerRoadTop);
+      // Inner curb below lower road through front plaza/walkway zone
+      g.moveTo(innerX, lowerRoadBottom);
+      g.lineTo(innerX, curbEndY);
       g.strokePath();
 
-      // Subtle dashed lane centerline on ramp
+      // Subtle dashed lane centerline along vertical ramps
       g.lineStyle(1.4, 0xf8fafc, 0.36);
-      for (let dy = roadBottom + 8; dy < L.upperExitY - 8; dy += 20) {
+      for (let dy = upperRoadBottom + 8; dy < lowerRoadTop - 8; dy += 20) {
+        g.beginPath();
+        g.moveTo(rampCx, dy);
+        g.lineTo(rampCx, Math.min(lowerRoadTop - 6, dy + 10));
+        g.strokePath();
+      }
+      for (let dy = lowerRoadBottom + 8; dy < L.upperExitY - 8; dy += 20) {
         g.beginPath();
         g.moveTo(rampCx, dy);
         g.lineTo(rampCx, Math.min(L.upperExitY - 6, dy + 10));
@@ -2573,11 +2744,11 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // 4. Horizontal Rear Access Road along L.rearRoadY
+    // 4. Lower Horizontal Rear Asphalt Road along L.rearRoadY
     const roadLeft = L.rearEntryX - rampHalfW;
     const roadRight = L.rearExitX + rampHalfW;
     g.fillStyle(asphaltColor, 1);
-    g.fillRect(roadLeft, roadTop, roadRight - roadLeft, roadH);
+    g.fillRect(roadLeft, lowerRoadTop, roadRight - roadLeft, roadH);
 
     // Subtle matte white dashed centerline along rearRoadY
     g.lineStyle(1.4, 0xf8fafc, 0.42);
@@ -2591,22 +2762,175 @@ export class StationScene extends Phaser.Scene {
     // Asphalt apron connector between rearRoadY and EV Fast Charger stalls
     const ev = L.rearEvRect;
     const evApronY = ev.y + ev.h - 4;
-    if (roadTop > evApronY) {
+    if (lowerRoadTop > evApronY) {
       g.fillStyle(asphaltColor, 1);
-      g.fillRect(ev.x + 6, evApronY, ev.w - 12, roadTop - evApronY + 2);
+      g.fillRect(ev.x + 6, evApronY, ev.w - 12, lowerRoadTop - evApronY + 2);
     }
 
-    // Clean curb edges bordering horizontal rear road (open at EV stalls and left/right ramps)
+    // Clean curb edges bordering lower horizontal rear road (open at EV stalls and left/right ramps)
     g.lineStyle(1.6, sidewalkBorderColor, 0.9);
     g.beginPath();
-    // Top curb left of EV & right of EV
-    g.moveTo(L.rearEntryX + rampHalfW, roadTop);
-    g.lineTo(ev.x + 6, roadTop);
-    g.moveTo(ev.x + ev.w - 6, roadTop);
-    g.lineTo(L.rearExitX - rampHalfW, roadTop);
-    // Bottom curb between left & right ramps
-    g.moveTo(L.rearEntryX + rampHalfW, roadBottom);
-    g.lineTo(L.rearExitX - rampHalfW, roadBottom);
+    g.moveTo(L.rearEntryX + rampHalfW, lowerRoadTop);
+    g.lineTo(ev.x + 6, lowerRoadTop);
+    g.moveTo(ev.x + ev.w - 6, lowerRoadTop);
+    g.lineTo(L.rearExitX - rampHalfW, lowerRoadTop);
+    g.moveTo(L.rearEntryX + rampHalfW, lowerRoadBottom);
+    g.lineTo(L.rearExitX - rampHalfW, lowerRoadBottom);
+    g.strokePath();
+
+    // 5. Landscaped Green Median Strip along L.rearMidStripY separating lower row from upper road
+    const stripLeft = L.rearEntryX + rampHalfW + 10;
+    const stripRight = L.rearExitX - rampHalfW - 10;
+    const stripW = Math.max(80, stripRight - stripLeft);
+    const stripH = 22;
+    const stripTop = Math.round(L.rearMidStripY - stripH * 0.5);
+    const medianGrassBase =
+      season.id === 'autumn'
+        ? 0x6b7c3f
+        : season.id === 'winter'
+          ? 0x64787d
+          : season.id === 'summer'
+            ? 0x3f7036
+            : 0x487a3d;
+    const medianBushDark =
+      season.id === 'autumn'
+        ? 0x8f5f2b
+        : season.id === 'winter'
+          ? 0x526b6e
+          : 0x2f5e2c;
+    const medianBushLight =
+      season.id === 'autumn'
+        ? 0xc48b47
+        : season.id === 'winter'
+          ? 0x94a3b8
+          : 0x5b944f;
+
+    // Concrete planter curb + muted matte turf fill
+    g.fillStyle(sidewalkBorderColor, 0.95);
+    g.fillRoundedRect(stripLeft - 2, stripTop - 2, stripW + 4, stripH + 4, 8);
+    g.fillStyle(medianGrassBase, 1);
+    g.fillRoundedRect(stripLeft, stripTop, stripW, stripH, 6);
+    g.fillStyle(0xffffff, 0.08);
+    g.fillRoundedRect(stripLeft + 2, stripTop + 2, stripW - 4, 4, 3);
+
+    // Subtle low rounded planter bushes along the median strip
+    for (let bx = stripLeft + 24; bx <= stripRight - 24; bx += 54) {
+      g.fillStyle(0x0f172a, 0.16);
+      g.fillEllipse(bx + 1.5, L.rearMidStripY + 3, 18, 10);
+      g.fillStyle(medianBushDark, 1);
+      g.fillEllipse(bx, L.rearMidStripY, 16, 10);
+      g.fillStyle(medianBushLight, 0.9);
+      g.fillEllipse(bx - 2, L.rearMidStripY - 1.5, 9, 5.5);
+    }
+
+    // 6. Upper Horizontal Rear Asphalt Road along L.rearUpperRoadY
+    g.fillStyle(asphaltColor, 1);
+    g.fillRect(roadLeft, upperRoadTop, roadRight - roadLeft, roadH);
+
+    // Subtle matte white dashed centerline along rearUpperRoadY
+    g.lineStyle(1.4, 0xf8fafc, 0.42);
+    for (let dx = L.rearEntryX + 16; dx < L.rearExitX - 18; dx += 28) {
+      g.beginPath();
+      g.moveTo(dx, L.rearUpperRoadY);
+      g.lineTo(Math.min(L.rearExitX - 14, dx + 14), L.rearUpperRoadY);
+      g.strokePath();
+    }
+
+    // Bottom curb of upper road (open at west & east vertical ramps)
+    g.lineStyle(1.6, sidewalkBorderColor, 0.9);
+    g.beginPath();
+    g.moveTo(L.rearEntryX + rampHalfW, upperRoadBottom);
+    g.lineTo(L.rearExitX - rampHalfW, upperRoadBottom);
+    g.strokePath();
+
+    // 7. Cut-through Asphalt Driveways / Service Aprons & Green Park Walkway into ALL 4 Upper Rear Facilities
+    const curbOpenings: Array<{ left: number; right: number }> = [];
+    for (const rfPlot of L.rearFacilityPlots) {
+      const slot = L.rearFacilityServiceSlots[rfPlot.id];
+      const apronBottom = upperRoadTop + 2;
+      const apronTop = Math.min(rfPlot.bounds.y + rfPlot.bounds.h - 4, slot.y - 10);
+      const apronH = Math.max(20, apronBottom - apronTop);
+
+      if (rfPlot.id === 'greenPark') {
+        // Paved stone pedestrian walkway + tiny crosswalk dashes
+        const walkW = 34;
+        const walkLeft = Math.round(slot.x - walkW * 0.5);
+        const walkRight = walkLeft + walkW;
+        curbOpenings.push({ left: walkLeft, right: walkRight });
+
+        g.fillStyle(0xcbd5e1, 0.96);
+        g.fillRect(walkLeft, apronTop, walkW, apronH);
+        g.lineStyle(1, 0x64748b, 0.45);
+        for (let py = apronTop + 8; py < apronBottom - 2; py += 10) {
+          g.beginPath();
+          g.moveTo(walkLeft + 2, py);
+          g.lineTo(walkRight - 2, py);
+          g.strokePath();
+        }
+        // Subtle flanking curb edging
+        g.lineStyle(1.6, sidewalkBorderColor, 0.92);
+        g.beginPath();
+        g.moveTo(walkLeft, apronTop);
+        g.lineTo(walkLeft, upperRoadTop);
+        g.moveTo(walkRight, apronTop);
+        g.lineTo(walkRight, upperRoadTop);
+        g.strokePath();
+        // Tiny crosswalk dashes on the road entrance
+        g.fillStyle(0xf8fafc, 0.72);
+        for (let cx = walkLeft + 4; cx <= walkRight - 6; cx += 8) {
+          g.fillRect(cx, upperRoadTop + 2, 4, 8);
+        }
+      } else {
+        // Cut-through dark asphalt driveway apron (no white curb trapping vehicles!)
+        const drvW = rfPlot.id === 'driverRest' ? 60 : 54;
+        const clampedW = Math.min(drvW, rfPlot.w - 22);
+        const drvLeft = Math.round(slot.x - clampedW * 0.5);
+        const drvRight = drvLeft + clampedW;
+        curbOpenings.push({ left: drvLeft, right: drvRight });
+
+        g.fillStyle(asphaltColor, 1);
+        g.fillRect(drvLeft, apronTop, clampedW, apronH);
+        // Subtle asphalt curb flare triangles at road junction
+        g.fillTriangle(drvLeft - 6, upperRoadTop, drvLeft, upperRoadTop, drvLeft, upperRoadTop - 6);
+        g.fillTriangle(drvRight + 6, upperRoadTop, drvRight, upperRoadTop, drvRight, upperRoadTop - 6);
+
+        // Side concrete curb edges stopping cleanly at plot front
+        g.lineStyle(1.6, sidewalkBorderColor, 0.92);
+        g.beginPath();
+        g.moveTo(drvLeft, apronTop);
+        g.lineTo(drvLeft, upperRoadTop - 6);
+        g.lineTo(drvLeft - 6, upperRoadTop);
+        g.moveTo(drvRight, apronTop);
+        g.lineTo(drvRight, upperRoadTop - 6);
+        g.lineTo(drvRight + 6, upperRoadTop);
+        g.strokePath();
+
+        // Subtle stop bar line at driveway threshold
+        g.lineStyle(1.4, 0xf8fafc, 0.35);
+        g.beginPath();
+        g.moveTo(drvLeft + 6, upperRoadTop - 3);
+        g.lineTo(drvRight - 6, upperRoadTop - 3);
+        g.strokePath();
+      }
+    }
+
+    // Top curb of upper horizontal road, broken cleanly at ALL 4 cut-through driveways/walkway
+    curbOpenings.sort((a, b) => a.left - b.left);
+    g.lineStyle(1.6, sidewalkBorderColor, 0.9);
+    g.beginPath();
+    let curX = L.rearEntryX + rampHalfW;
+    const endX = L.rearExitX - rampHalfW;
+    for (const op of curbOpenings) {
+      if (op.left > curX + 2) {
+        g.moveTo(curX, upperRoadTop);
+        g.lineTo(op.left - 4, upperRoadTop);
+      }
+      curX = Math.max(curX, op.right + 4);
+    }
+    if (endX > curX + 2) {
+      g.moveTo(curX, upperRoadTop);
+      g.lineTo(endX, upperRoadTop);
+    }
     g.strokePath();
 
     // Low concrete divider strip along old fence line between left & right ramps (replaces old fence)
@@ -2617,7 +2941,7 @@ export class StationScene extends Phaser.Scene {
     g.fillStyle(0xcbd5e1, 0.7);
     g.fillRect(divLeft, plotTop - 2, divRight - divLeft, 1.2);
 
-    // 5. New Dark-Gray Steel Perimeter Fence along TOP edge of Rear Land (y = rl.y)
+    // 8. Dark-Gray Steel Perimeter Fence along TOP edge of Rear Land (y = rl.y)
     const fenceX = rl.x;
     const fenceW = rl.w;
     const fenceY = rl.y;
@@ -2772,9 +3096,12 @@ export class StationScene extends Phaser.Scene {
       const vis = this.rearFacilityVisuals.get(rfPlot.id);
       if (!vis) continue;
 
-      const isHidden = this.hiddenForReveal.has(`rearFacility:${rfPlot.id}`);
+      const revealKey = `rearFacility:${rfPlot.id}`;
+      const isHidden = this.hiddenForReveal.has(revealKey);
       const rawLvl = this.state.rearFacilities?.[rfPlot.id] ?? 0;
-      const lvl = isHidden ? 0 : rawLvl;
+      const lvl = isHidden
+        ? (this.hiddenRevealPrevLevel.get(revealKey) ?? Math.max(0, rawLvl - 1))
+        : rawLvl;
       const wasUnlocked = vis.unlocked;
 
       if (isHidden) {
@@ -3529,6 +3856,17 @@ export class StationScene extends Phaser.Scene {
         speed: 440 + Math.random() * 210,
       });
     }
+    this.snowFlakes = [];
+    for (let i = 0; i < 68; i++) {
+      this.snowFlakes.push({
+        x: -160 + Math.random() * (L.worldW + 320),
+        y: topY + Math.random() * spanH,
+        r: 1.4 + Math.random() * 1.4,
+        speedY: 28 + Math.random() * 24,
+        driftAmp: 10 + Math.random() * 14,
+        driftPhase: Math.random() * Math.PI * 2,
+      });
+    }
   }
 
   private seedAmbientTraffic(): void {
@@ -3711,9 +4049,12 @@ export class StationScene extends Phaser.Scene {
       const vis = this.facilities.get(plot.id);
       if (!vis) continue;
       const isEv = plot.id === 'evCharger';
-      const isHidden = this.hiddenForReveal.has(`facility:${plot.id}`);
+      const revealKey = `facility:${plot.id}`;
+      const isHidden = this.hiddenForReveal.has(revealKey);
       const rawLvl = this.state.facilities[plot.id];
-      const lvl = isHidden ? 0 : rawLvl;
+      const lvl = isHidden
+        ? (this.hiddenRevealPrevLevel.get(revealKey) ?? Math.max(0, rawLvl - 1))
+        : rawLvl;
       const wasUnlocked = vis.unlocked;
 
       if (isHidden) {
@@ -3946,7 +4287,10 @@ export class StationScene extends Phaser.Scene {
     g.clear();
 
     const isHidden = this.hiddenForReveal.has('parkingLot');
-    const lvl = isHidden ? 0 : (this.state.upgrades.parkingLot ?? 0);
+    const rawLvl = this.state.upgrades.parkingLot ?? 0;
+    const lvl = isHidden
+      ? (this.hiddenRevealPrevLevel.get('parkingLot') ?? Math.max(0, rawLvl - 1))
+      : rawLvl;
     const capacity = getParkingCapacity(lvl);
     const maxSlots = Math.min(capacity, L.parkingSlots.length);
     const rect = L.parkingAreaRect;
@@ -4119,12 +4463,22 @@ export class StationScene extends Phaser.Scene {
     car.fuelBadge.destroy();
     car.priorityBadge?.destroy();
     car.priorityRing?.destroy();
+    car.theftPill?.destroy();
+    car.theftPill = null;
     car.headlight.destroy();
     car.barBg.destroy();
     car.barFill.destroy();
     car.patBarBg.destroy();
     car.patBarFill.destroy();
     car.hitZone.destroy();
+  }
+
+  private destroyRearFacilityVehicle(rv: RearFacilityVehicle): void {
+    rv.sprite.destroy();
+    rv.headlight.destroy();
+    rv.barBg.destroy();
+    rv.barFill.destroy();
+    rv.driverPed?.destroy();
   }
 
   private destroyFacilityVehicle(fv: FacilityVehicle): void {
@@ -4208,8 +4562,26 @@ export class StationScene extends Phaser.Scene {
     this.reflectionGfx?.setVisible(false);
     this.carWashBrushGfx?.clear();
     this.serviceEffectGfx?.clear();
+    for (const rv of this.rearFacilityVehicles) {
+      this.destroyRearFacilityVehicle(rv);
+    }
+    this.rearFacilityVehicles = [];
+    for (const rp of this.rearFacilityPedestrians) {
+      rp.sprite.destroy();
+    }
+    this.rearFacilityPedestrians = [];
+    this.rearFacilitySpawnTimers = {
+      fuelSilo: 3.4,
+      driverRest: 2.2,
+      detailGarage: 1.2,
+      greenPark: 1.4,
+    };
+    this.fuelTheftTimer =
+      FUEL_THEFT_MIN_INTERVAL_SEC +
+      Math.random() * (FUEL_THEFT_MAX_INTERVAL_SEC - FUEL_THEFT_MIN_INTERVAL_SEC);
     this.airWaterServiceTimer = 11 + Math.random() * 4;
     this.hiddenForReveal.clear();
+    this.hiddenRevealPrevLevel.clear();
     this.clearGiftBoxesAndConfetti();
     this.updateParkingVisuals();
     this.updateShopperDoorCounters();
@@ -4652,10 +5024,19 @@ export class StationScene extends Phaser.Scene {
       y: startPose.y,
       angle: startPose.angle,
       popScale: 0,
+      isFuelThief: false,
+      theftElapsedSec: 0,
+      theftPill: null,
     };
 
     hitZone.on('pointerdown', () => {
       soundEngine.unlock();
+      if (car.isFuelThief) {
+        if (!this.isAnyModalOpen()) {
+          this.catchFuelThief(car);
+        }
+        return;
+      }
       if (car.stage === 'fueling') {
         this.tapFuelingVehicle(car);
       }
@@ -5215,6 +5596,11 @@ export class StationScene extends Phaser.Scene {
       this.applyActiveBiome();
     }
 
+    const activeSeason = getCurrentSeason(this.state);
+    if (activeSeason.id !== this.renderedSeasonId) {
+      this.applySeasonVisuals();
+    }
+
     if (Boolean(this.state.rearLandUnlocked) !== this.renderedRearLandUnlocked) {
       this.updateRearLandVisuals();
       this.updateFacilityVisuals(false);
@@ -5227,11 +5613,16 @@ export class StationScene extends Phaser.Scene {
     const isRain = this.state.activeWeather === 'rain';
     const lightsOn = nightFactor > 0.25 || isRain;
 
+    if (this.state.started && !isGodMode(this.state)) {
+      this.fuelTheftTimer = Math.max(0, this.fuelTheftTimer - simDt);
+    }
+
     this.updateAmbientTraffic(simDt, lightsOn);
     this.updateCustomerSpawning(simDt);
     this.updateCustomerVehicles(simDt, lightsOn, nightFactor);
     this.updateFacilityVehicleSpawning(simDt);
     this.updateFacilityVehicles(simDt, lightsOn);
+    this.updateRearFacilityTraffic(simDt, lightsOn);
     this.updateParkingSpawning(simDt);
     this.updateParkingVehicles(simDt, lightsOn);
     this.updateWalkInPedestrians(simDt);
@@ -5243,6 +5634,8 @@ export class StationScene extends Phaser.Scene {
     this.updateBreakdowns(simDt);
     this.updateOilSpills(simDt);
     this.updateAirWaterService(simDt);
+    this.updateSecurityCameras();
+    this.updateFlagPoles();
     this.updateDynamicOverlayArt(simDt, nightFactor, isRain);
     this.updateParticles(dt);
     this.updateConfetti(dt);
@@ -5293,6 +5686,19 @@ export class StationScene extends Phaser.Scene {
         stage: pv.stage,
         waitTimer: pv.waitTimer,
         stuckSec: pv.stuckSec,
+      });
+    }
+    for (const rv of this.rearFacilityVehicles) {
+      list.push({
+        uid: `rf_${rv.id}`,
+        x: rv.x,
+        y: rv.y,
+        angle: rv.angle,
+        length: rv.physicalLen,
+        moving: rv.stage !== 'servicing',
+        stage: rv.stage,
+        waitTimer: rv.waitTimer,
+        stuckSec: rv.stuckSec,
       });
     }
     if (this.tanker && this.tanker.stage !== 'idle') {
@@ -6020,8 +6426,28 @@ export class StationScene extends Phaser.Scene {
               continue;
             }
           }
+
+          // Occasional fuel theft event on departing standard customer cars
+          if (
+            this.state.started &&
+            !isGodMode(this.state) &&
+            this.fuelTheftTimer <= 0 &&
+            !car.isTirBay &&
+            !isPriorityVehicle(car.kind) &&
+            !isSpecialCustomer(car.kind) &&
+            car.kind !== 'truck' &&
+            car.kind !== 'bus'
+          ) {
+            this.markCarAsFuelThief(car);
+          }
         }
       } else if (car.stage === 'exiting') {
+        if (car.isFuelThief) {
+          car.theftElapsedSec += simDt;
+          if (this.state.staff.security >= 1 && car.theftElapsedSec >= 1.2) {
+            this.catchFuelThief(car, true);
+          }
+        }
         if (car.deadlockBypassTimer > 0) {
           car.deadlockBypassTimer = Math.max(0, car.deadlockBypassTimer - simDt);
         }
@@ -6051,7 +6477,8 @@ export class StationScene extends Phaser.Scene {
         } else {
           car.waitTimer = 0;
           car.stuckSec = 0;
-          car.dist += car.speed * 1.08 * simDt;
+          const speedMult = car.isFuelThief ? 1.24 : 1.08;
+          car.dist += car.speed * speedMult * simDt;
         }
 
         const pose = samplePathAtDistance(car.path, car.dist);
@@ -6074,6 +6501,9 @@ export class StationScene extends Phaser.Scene {
         }
 
         if (car.dist >= car.path.totalLength) {
+          if (car.isFuelThief) {
+            this.bus.emit('toast', { text: 'Kaçak araç uzaklaştı', tone: 'warn' });
+          }
           this.destroyCustomerVehicle(car);
           this.vehicles.splice(i, 1);
           continue;
@@ -6088,6 +6518,13 @@ export class StationScene extends Phaser.Scene {
       car.sprite.setRotation(car.angle);
       car.sprite.setScale(s * (1 + car.popScale), s * (1 - car.popScale * 0.55));
       car.hitZone.setPosition(car.x, car.y);
+      if (car.theftPill) {
+        car.theftPill.setPosition(car.x, car.y - 30);
+        if (!this.isReduceMotion()) {
+          const pulse = 1 + Math.sin(this.clockSec * 8) * 0.04;
+          car.theftPill.setScale(pulse);
+        }
+      }
 
       // Update priority vehicle badge & <= 1.8Hz gentle pulse ring (static when reduceMotion is active)
       if (car.priorityBadge && car.priorityRing) {
@@ -6183,6 +6620,9 @@ export class StationScene extends Phaser.Scene {
           }
           if (fv.liftShadow) {
             fv.liftShadow.setVisible(true);
+          }
+          if (fv.facility === 'evCharger' && this.state.started) {
+            soundEngine.playEvPlugIn();
           }
         }
       } else if (fv.stage === 'servicing') {
@@ -7702,6 +8142,52 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
+    // 4b. Rear Facility Service Effects (VIP Detay polish sparkle sweep & Fuel Silo hose transfer line)
+    for (const rv of this.rearFacilityVehicles) {
+      if (rv.stage !== 'servicing') continue;
+      if (rv.facilityId === 'detailGarage') {
+        const sweepT = reduceMotion ? 0.5 : (this.clockSec * 1.15) % 1;
+        const ox = (sweepT - 0.5) * 32;
+        fxGfx.lineStyle(2.2, 0xfef08a, 0.72);
+        fxGfx.beginPath();
+        fxGfx.moveTo(rv.x + ox - 8, rv.y - 12);
+        fxGfx.lineTo(rv.x + ox + 8, rv.y + 12);
+        fxGfx.strokePath();
+        fxGfx.fillStyle(0xf8fafc, 0.85);
+        fxGfx.fillCircle(rv.x + ox, rv.y, 2.2);
+      } else if (rv.facilityId === 'fuelSilo') {
+        const siloPlot = L.rearFacilityPlots.find((p) => p.id === 'fuelSilo');
+        if (siloPlot) {
+          const x0 = siloPlot.x - 10;
+          const y0 = siloPlot.y + 6;
+          const x2 = rv.x - 4;
+          const y2 = rv.y - 8;
+          const cx = Math.min(x0, x2) - 8;
+          const cy = (y0 + y2) * 0.5;
+          fxGfx.lineStyle(2.2, 0x1e293b, 0.94);
+          fxGfx.beginPath();
+          const steps = 10;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const omt = 1 - t;
+            const px = omt * omt * x0 + 2 * omt * t * cx + t * t * x2;
+            const py = omt * omt * y0 + 2 * omt * t * cy + t * t * y2;
+            if (s === 0) fxGfx.moveTo(px, py);
+            else fxGfx.lineTo(px, py);
+          }
+          fxGfx.strokePath();
+          const ptT = reduceMotion ? 0.45 : (this.clockSec * 0.85) % 1;
+          const omt = 1 - ptT;
+          const px = omt * omt * x0 + 2 * omt * ptT * cx + ptT * ptT * x2;
+          const py = omt * omt * y0 + 2 * omt * ptT * cy + ptT * ptT * y2;
+          fxGfx.fillStyle(0x22c55e, 0.34);
+          fxGfx.fillCircle(px, py, 3.6);
+          fxGfx.fillStyle(0x4ade80, 0.96);
+          fxGfx.fillCircle(px, py, 2.0);
+        }
+      }
+    }
+
     // 5. Overdrive subtle warm golden forecourt accent lines on ground (no harsh red/yellow box)
     const odGfx = this.overdriveGfx;
     if (this.state.overdriveTimerSec > 0) {
@@ -7853,30 +8339,51 @@ export class StationScene extends Phaser.Scene {
 
     const rg = this.rainGfx;
     rg.clear();
-    if (!isRain) return;
+    if (isRain) {
+      const activeCount =
+        this.state.settings.quality === 'high'
+          ? this.rainDrops.length
+          : this.state.settings.quality === 'balanced'
+            ? 52
+            : 24;
 
-    const activeCount =
-      this.state.settings.quality === 'high'
-        ? this.rainDrops.length
-        : this.state.settings.quality === 'balanced'
-          ? 52
-          : 24;
-
-    rg.lineStyle(1.4, 0xbae6fd, 0.42);
-    rg.beginPath();
-    const rainRespawnTop = this.state.rearLandUnlocked ? L.rearLandRect.y - 80 : -120;
-    for (let i = 0; i < activeCount; i++) {
-      const drop = this.rainDrops[i];
-      drop.x -= drop.speed * 0.22 * dt;
-      drop.y += drop.speed * dt;
-      if (drop.y > L.worldH + 120 || drop.x < -220) {
-        drop.x = -100 + Math.random() * (L.worldW + 320);
-        drop.y = rainRespawnTop - Math.random() * 60;
+      rg.lineStyle(1.4, 0xbae6fd, 0.42);
+      rg.beginPath();
+      const rainRespawnTop = this.state.rearLandUnlocked ? L.rearLandRect.y - 80 : -120;
+      for (let i = 0; i < activeCount; i++) {
+        const drop = this.rainDrops[i];
+        drop.x -= drop.speed * 0.22 * dt;
+        drop.y += drop.speed * dt;
+        if (drop.y > L.worldH + 120 || drop.x < -220) {
+          drop.x = -100 + Math.random() * (L.worldW + 320);
+          drop.y = rainRespawnTop - Math.random() * 60;
+        }
+        rg.moveTo(drop.x, drop.y);
+        rg.lineTo(drop.x - drop.len * 0.22, drop.y + drop.len);
       }
-      rg.moveTo(drop.x, drop.y);
-      rg.lineTo(drop.x - drop.len * 0.22, drop.y + drop.len);
+      rg.strokePath();
     }
-    rg.strokePath();
+
+    const sg = this.snowGfx;
+    if (sg) {
+      sg.clear();
+      const season = getCurrentSeason(this.state);
+      if (season.snow && !this.isReduceMotion() && this.state.settings.quality !== 'battery') {
+        const snowCount = this.state.settings.quality === 'high' ? this.snowFlakes.length : 42;
+        const snowTop = this.state.rearLandUnlocked ? L.rearLandRect.y - 60 : -100;
+        sg.fillStyle(0xf1f5f9, 0.62);
+        for (let i = 0; i < snowCount; i++) {
+          const f = this.snowFlakes[i];
+          f.y += f.speedY * dt;
+          f.x += Math.sin(this.clockSec * 1.1 + f.driftPhase) * f.driftAmp * dt;
+          if (f.y > L.worldH + 80) {
+            f.y = snowTop - Math.random() * 40;
+            f.x = -120 + Math.random() * (L.worldW + 240);
+          }
+          sg.fillCircle(f.x, f.y, f.r);
+        }
+      }
+    }
   }
 
   private burstParticles(x: number, y: number, key: 'p_spark' | 'p_smoke' | 'p_foam', count: number): void {
@@ -8036,7 +8543,11 @@ export class StationScene extends Phaser.Scene {
 
   private updateAirWaterVisuals(animateNew = false): void {
     const isHidden = this.hiddenForReveal.has('airWater');
-    const unlocked = !isHidden && (this.state.upgrades.airWater ?? 0) >= 1;
+    const rawLvl = this.state.upgrades.airWater ?? 0;
+    const displayLvl = isHidden
+      ? (this.hiddenRevealPrevLevel.get('airWater') ?? Math.max(0, rawLvl - 1))
+      : rawLvl;
+    const unlocked = displayLvl >= 1;
     const wasUnlocked = this.airWaterUnlocked;
     this.airWaterUnlocked = unlocked;
     if (this.airWaterSprite) {
@@ -8191,6 +8702,21 @@ export class StationScene extends Phaser.Scene {
     if (!pos) return;
 
     const key = this.getGiftRevealKey(payload);
+    if (!this.hiddenRevealPrevLevel.has(key)) {
+      if (payload.kind === 'facility' && payload.id) {
+        const cur = this.state.facilities[payload.id as FacilityId] ?? 0;
+        this.hiddenRevealPrevLevel.set(key, Math.max(0, cur - 1));
+      } else if (payload.kind === 'rearFacility' && payload.id) {
+        const cur = this.state.rearFacilities?.[payload.id as RearFacilityId] ?? 0;
+        this.hiddenRevealPrevLevel.set(key, Math.max(0, cur - 1));
+      } else if (payload.kind === 'office') {
+        this.hiddenRevealPrevLevel.set(key, Math.max(1, (this.state.officeLevel ?? 1) - 1));
+      } else if (payload.kind === 'parkingLot') {
+        this.hiddenRevealPrevLevel.set(key, Math.max(0, (this.state.upgrades.parkingLot ?? 0) - 1));
+      } else if (payload.kind === 'airWater') {
+        this.hiddenRevealPrevLevel.set(key, Math.max(0, (this.state.upgrades.airWater ?? 0) - 1));
+      }
+    }
     this.hiddenForReveal.add(key);
     this.refreshVisualForReveal(payload);
 
@@ -8279,6 +8805,7 @@ export class StationScene extends Phaser.Scene {
 
     // Reveal the hidden entity right now and play elastic pop-in on its sprite(s)
     this.hiddenForReveal.delete(entry.key);
+    this.hiddenRevealPrevLevel.delete(entry.key);
     this.refreshVisualForReveal(entry.payload);
     if (entry.payload.kind === 'facility' && entry.payload.id) {
       const vis = this.facilities.get(entry.payload.id as FacilityId);
@@ -8330,7 +8857,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     soundEngine.unlock();
-    soundEngine.playCampaignFanfare();
+    soundEngine.playGiftUnwrap();
     soundEngine.triggerHaptic([14, 28, 18]);
 
     const { x, y, baseScale } = entry;
@@ -8539,7 +9066,672 @@ export class StationScene extends Phaser.Scene {
       parkingCapacity: getParkingCapacity(this.state.upgrades.parkingLot ?? 0),
       activeGiftBoxCount: this.activeGiftBoxes.length,
       hiddenRevealCount: this.hiddenForReveal.size,
+      rearFacilityVehicles: this.rearFacilityVehicles.length,
+      season: getCurrentSeason(this.state).id,
+      activeTheftCount: this.vehicles.filter((v) => v.isFuelThief).length,
       pumpOrientation: 'horizontal-stacked' as const,
     };
+  }
+
+  private createSecurityCameras(): void {
+    if (!this.layout) return;
+    const L = this.layout;
+    const { x, y, w, h } = L.canopyRect;
+    const corners: Array<{ px: number; py: number; dx: number; dy: number }> = [
+      { px: x - 10, py: y - 8, dx: 1, dy: 1 },
+      { px: x + w + 10, py: y - 8, dx: -1, dy: 1 },
+      { px: x - 10, py: y + h + 6, dx: 1, dy: -1 },
+      { px: x + w + 10, py: y + h + 6, dx: -1, dy: -1 },
+    ];
+
+    const g = this.add.graphics().setDepth(14.5);
+    this.securityCameraGfx = g;
+    this.securityCameras = [];
+
+    for (let i = 0; i < corners.length; i++) {
+      const c = corners[i];
+      // Shadow + concrete base plinth
+      g.fillStyle(0x0f172a, 0.2);
+      g.fillEllipse(c.px + 2, c.py + 2, 10, 6);
+      g.fillStyle(0x64748b, 1);
+      g.fillCircle(c.px, c.py, 4);
+      // Dark steel pole
+      g.lineStyle(2.6, 0x334155, 0.98);
+      g.beginPath();
+      g.moveTo(c.px, c.py);
+      g.lineTo(c.px, c.py - 18);
+      g.strokePath();
+      // Subtle metallic highlight
+      g.lineStyle(1, 0x94a3b8, 0.7);
+      g.beginPath();
+      g.moveTo(c.px - 0.6, c.py);
+      g.lineTo(c.px - 0.6, c.py - 18);
+      g.strokePath();
+
+      // Angled CCTV camera housing pointing inward toward pumps
+      const headX = c.px + c.dx * 4;
+      const headY = c.py - 19 + c.dy * 2;
+      g.fillStyle(0xe2e8f0, 0.98);
+      g.fillRoundedRect(headX - 4, headY - 2.5, 8, 5, 1.5);
+      g.fillStyle(0x1e293b, 1);
+      g.fillCircle(headX + c.dx * 3, headY + c.dy * 1.2, 1.8);
+
+      const led = this.add
+        .circle(headX + c.dx * 1.5, headY - 1.5, 1.5, 0xef4444, 0.85)
+        .setDepth(15);
+      this.securityCameras.push({
+        x: c.px,
+        y: c.py,
+        led,
+        phase: i * 1.35,
+      });
+    }
+  }
+
+  private updateSecurityCameras(): void {
+    const hasSecurity = (this.state.staff?.security ?? 0) >= 1;
+    const reduceMotion = this.isReduceMotion();
+    for (const cam of this.securityCameras) {
+      if (reduceMotion) {
+        cam.led.setAlpha(hasSecurity ? 0.92 : 0.65);
+        cam.led.setScale(hasSecurity ? 1.2 : 1.0);
+      } else {
+        const wave = Math.sin(this.clockSec * (hasSecurity ? 4.2 : 2.6) + cam.phase);
+        const on = wave > 0;
+        cam.led.setAlpha(on ? (hasSecurity ? 0.98 : 0.8) : 0.16);
+        cam.led.setScale(hasSecurity && on ? 1.35 : 1.0);
+      }
+    }
+  }
+
+  private createFlagPoles(): void {
+    if (!this.layout) return;
+    const L = this.layout;
+    const baseY = Math.round(L.highwayTopY - 6);
+    const leftX = Math.round(Math.min(L.entryX + 42, (L.entryX + L.canopyRect.x) * 0.5));
+    const rightX = Math.round(
+      Math.max(
+        L.canopyRect.x + L.canopyRect.w + 26,
+        Math.min(L.parkingApproachX - 30, L.exitX - 58)
+      )
+    );
+
+    const baseGfx = this.add.graphics().setDepth(18.4);
+    this.flagPoleBaseGfx = baseGfx;
+    this.flagGfx = this.add.graphics().setDepth(18.6);
+    this.flagPoles = [];
+
+    const specs: Array<{ x: number; dir: 1 | -1; phase: number }> = [
+      { x: leftX, dir: 1, phase: 0 },
+      { x: rightX, dir: 1, phase: 1.7 },
+    ];
+
+    for (const spec of specs) {
+      const topY = baseY - 52;
+      // Ground shadow + stone plinth
+      baseGfx.fillStyle(0x0f172a, 0.2);
+      baseGfx.fillEllipse(spec.x + 2, baseY + 2, 12, 6);
+      baseGfx.fillStyle(0x94a3b8, 1);
+      baseGfx.fillCircle(spec.x, baseY, 4.2);
+      baseGfx.fillStyle(0x475569, 1);
+      baseGfx.fillCircle(spec.x, baseY, 2.2);
+
+      // Tapered metallic flagpole mast
+      baseGfx.lineStyle(3, 0x334155, 0.98);
+      baseGfx.beginPath();
+      baseGfx.moveTo(spec.x, baseY);
+      baseGfx.lineTo(spec.x, topY);
+      baseGfx.strokePath();
+      baseGfx.lineStyle(1.2, 0xe2e8f0, 0.92);
+      baseGfx.beginPath();
+      baseGfx.moveTo(spec.x - 0.5, baseY);
+      baseGfx.lineTo(spec.x - 0.5, topY);
+      baseGfx.strokePath();
+
+      // Golden finial sphere
+      baseGfx.fillStyle(0xd97706, 1);
+      baseGfx.fillCircle(spec.x, topY - 2, 2.6);
+      baseGfx.fillStyle(0xfef08a, 0.92);
+      baseGfx.fillCircle(spec.x - 0.6, topY - 2.6, 1.0);
+
+      this.flagPoles.push({
+        x: spec.x,
+        y: baseY,
+        topY,
+        phase: spec.phase,
+        dir: spec.dir,
+      });
+    }
+    this.updateFlagPoles();
+  }
+
+  private updateFlagPoles(): void {
+    const g = this.flagGfx;
+    if (!g || this.flagPoles.length === 0) return;
+    g.clear();
+
+    const theme = getBrandColorTheme(this.state.brandColor);
+    const style = this.state.settings?.flagStyle ?? 'classic';
+    const reduceMotion = this.isReduceMotion();
+    const now = this.time.now;
+    const flagW = 28;
+    const flagH = 16;
+
+    for (const pole of this.flagPoles) {
+      const waveA = reduceMotion ? 0 : Math.sin(now * 0.004 + pole.phase) * 2.1;
+      const waveB = reduceMotion ? 0 : Math.sin(now * 0.004 + pole.phase + 1.4) * 3.0;
+      const x0 = pole.x + pole.dir * 1.2;
+      const xMid = x0 + pole.dir * (flagW * 0.5);
+      const xEnd = x0 + pole.dir * flagW;
+      const yTop = pole.topY + 1;
+      const yBot = yTop + flagH;
+
+      // Primary waving fabric body
+      g.fillStyle(theme.primaryNum, 0.96);
+      g.beginPath();
+      g.moveTo(x0, yTop);
+      g.lineTo(xMid, yTop + waveA);
+      g.lineTo(xEnd, yTop + waveB);
+      g.lineTo(xEnd, yBot + waveB);
+      g.lineTo(xMid, yBot + waveA);
+      g.lineTo(x0, yBot);
+      g.closePath();
+      g.fillPath();
+
+      // Style-specific crisp geometric emblem (zero emoji, zero neon)
+      const cyMid = (yTop + yBot) * 0.5 + waveA * 0.65;
+      if (style === 'classic') {
+        g.fillStyle(0xf8fafc, 0.92);
+        g.fillRect(x0 + 1, yTop + 4 + waveA * 0.25, flagW - 2, 2.5);
+        g.fillStyle(theme.accentNum, 0.95);
+        g.fillRect(x0 + 1, yTop + 9.5 + waveA * 0.45, flagW - 2, 2.5);
+      } else if (style === 'star') {
+        g.fillStyle(0xfef08a, 0.96);
+        const cx = xMid;
+        const outerR = 4.2;
+        const innerR = 1.9;
+        g.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const r = k % 2 === 0 ? outerR : innerR;
+          const a = -Math.PI / 2 + (k * Math.PI) / 5;
+          const px = cx + Math.cos(a) * r;
+          const py = cyMid + Math.sin(a) * r;
+          if (k === 0) g.moveTo(px, py);
+          else g.lineTo(px, py);
+        }
+        g.closePath();
+        g.fillPath();
+      } else if (style === 'wave') {
+        g.lineStyle(2.4, 0xf8fafc, 0.92);
+        g.beginPath();
+        g.moveTo(x0 + 1, yTop + 6);
+        g.lineTo(xMid, yTop + 3.5 + waveA);
+        g.lineTo(xEnd - 1, yTop + 7 + waveB);
+        g.strokePath();
+        g.lineStyle(2.0, theme.accentNum, 0.95);
+        g.beginPath();
+        g.moveTo(x0 + 1, yTop + 11.5);
+        g.lineTo(xMid, yTop + 9 + waveA);
+        g.lineTo(xEnd - 1, yTop + 12.5 + waveB);
+        g.strokePath();
+      } else {
+        // diamond
+        g.fillStyle(0xf8fafc, 0.95);
+        g.beginPath();
+        g.moveTo(xMid, cyMid - 4.8);
+        g.lineTo(xMid + 5.6, cyMid);
+        g.lineTo(xMid, cyMid + 4.8);
+        g.lineTo(xMid - 5.6, cyMid);
+        g.closePath();
+        g.fillPath();
+        g.fillStyle(theme.accentNum, 0.95);
+        g.fillCircle(xMid, cyMid, 1.8);
+      }
+
+      // Subtle fabric outline
+      g.lineStyle(0.9, 0x0f172a, 0.25);
+      g.beginPath();
+      g.moveTo(x0, yTop);
+      g.lineTo(xMid, yTop + waveA);
+      g.lineTo(xEnd, yTop + waveB);
+      g.lineTo(xEnd, yBot + waveB);
+      g.lineTo(xMid, yBot + waveA);
+      g.lineTo(x0, yBot);
+      g.closePath();
+      g.strokePath();
+    }
+  }
+
+  private markCarAsFuelThief(car: CustomerVehicle): void {
+    car.isFuelThief = true;
+    car.theftElapsedSec = 0;
+    this.fuelTheftTimer =
+      FUEL_THEFT_MIN_INTERVAL_SEC +
+      Math.random() * (FUEL_THEFT_MAX_INTERVAL_SEC - FUEL_THEFT_MIN_INTERVAL_SEC);
+    soundEngine.playAlertHorn();
+
+    const label = this.add
+      .text(0, 0, 'KAÇAK! YAKALA', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '11px',
+        fontStyle: '800',
+        color: '#fef2f2',
+        strokeThickness: 0,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5);
+    const pillW = Math.max(96, Math.round(label.width + 16));
+    const pillH = 22;
+    const bg = this.add
+      .rectangle(0, 0, pillW, pillH, 0x991b1b, 0.96)
+      .setStrokeStyle(1.4, 0xfca5a5, 0.95);
+    const pill = this.add.container(car.x, car.y - 30, [bg, label]).setDepth(36);
+    pill.setSize(pillW + 10, pillH + 10);
+    pill.setInteractive({ useHandCursor: true });
+    pill.on(
+      'pointerdown',
+      (_p: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
+        event?.stopPropagation();
+        if (!this.isAnyModalOpen()) {
+          this.catchFuelThief(car, false);
+        }
+      }
+    );
+    car.theftPill = pill;
+  }
+
+  private catchFuelThief(car: CustomerVehicle, autoCaught = false): void {
+    if (!car.isFuelThief) return;
+    car.isFuelThief = false;
+    car.theftElapsedSec = 0;
+    car.theftPill?.destroy();
+    car.theftPill = null;
+
+    const amount = awardFuelTheftCaught(this.state);
+    soundEngine.playCatchCulprit();
+    this.burstParticles(car.x, car.y - 8, 'p_spark', 12);
+    this.spawnFloatingText(
+      car.x,
+      car.y - 32,
+      `+${formatTL(amount)} Yakalandı!`,
+      '#fde047',
+      { pill: true, pillColor: 0x0f766e, fontSize: '12px' }
+    );
+    this.bus.emit('security:theftCaught', { amount, autoCaught });
+    this.bus.emit('state:changed');
+  }
+
+  private isRearRampBusy(entryLimitY: number): boolean {
+    const L = this.layout;
+    if (this.tanker && this.tanker.stage === 'leaving') return true;
+    if (
+      this.tanker &&
+      this.tanker.stage !== 'idle' &&
+      this.tanker.stage !== 'refilling' &&
+      this.tanker.y < L.upperExitY + 55
+    ) {
+      return true;
+    }
+    const evEntering = this.facilityVehicles.some(
+      (fv) =>
+        fv.facility === 'evCharger' &&
+        fv.stage === 'entering' &&
+        fv.y > entryLimitY + 12 &&
+        fv.dist < 250
+    );
+    if (evEntering) return true;
+    return this.rearFacilityVehicles.some(
+      (rv) => rv.stage === 'entering' && rv.y > entryLimitY + 12 && rv.dist < 240
+    );
+  }
+
+  private updateRearFacilityTraffic(simDt: number, lightsOn: boolean): void {
+    if (!this.layout || !this.state.rearLandUnlocked) return;
+    const L = this.layout;
+    const isBattery = this.state.settings.quality === 'battery';
+
+    // 1. Spawning for vehicle-serviced rear facilities (max 1 active vehicle per facility slot)
+    const vehicleIds: Array<'fuelSilo' | 'driverRest' | 'detailGarage'> = [
+      'fuelSilo',
+      'driverRest',
+      'detailGarage',
+    ];
+    for (const fid of vehicleIds) {
+      const lvl = this.state.rearFacilities?.[fid] ?? 0;
+      if (lvl < 1 || this.hiddenForReveal.has(`rearFacility:${fid}`)) continue;
+      this.rearFacilitySpawnTimers[fid] -= simDt;
+      if (this.rearFacilitySpawnTimers[fid] > 0) continue;
+
+      const occupied = this.rearFacilityVehicles.some((rv) => rv.facilityId === fid);
+      if (occupied) {
+        this.rearFacilitySpawnTimers[fid] = 1.5;
+        continue;
+      }
+      if (!this.isEntranceClear(54) || this.isRearRampBusy(L.rearUpperRoadY)) {
+        this.rearFacilitySpawnTimers[fid] = 0.85;
+        continue;
+      }
+      this.spawnRearFacilityVehicle(fid, lvl);
+      const baseInt = fid === 'detailGarage' ? 7.0 : fid === 'driverRest' ? 8.2 : 9.5;
+      const lvlSpeedup = Math.max(0.58, 1 - (lvl - 1) * 0.08);
+      this.rearFacilitySpawnTimers[fid] =
+        (baseInt + Math.random() * 3.5) * lvlSpeedup * (isBattery ? 1.3 : 1.0);
+    }
+
+    // 2. Spawning strolling pedestrians for greenPark (max 2 active)
+    const parkLvl = this.state.rearFacilities?.greenPark ?? 0;
+    if (parkLvl >= 1 && !this.hiddenForReveal.has('rearFacility:greenPark')) {
+      this.rearFacilitySpawnTimers.greenPark -= simDt;
+      if (this.rearFacilitySpawnTimers.greenPark <= 0) {
+        if (this.rearFacilityPedestrians.length < 2) {
+          this.spawnGreenParkPedestrian();
+        }
+        this.rearFacilitySpawnTimers.greenPark = (6.5 + Math.random() * 4.5) * (isBattery ? 1.3 : 1.0);
+      }
+    }
+
+    // 3. Update active rear facility vehicles
+    for (let i = this.rearFacilityVehicles.length - 1; i >= 0; i--) {
+      const rv = this.rearFacilityVehicles[i];
+      if (rv.stage === 'entering') {
+        const occupants = this.collectRoadOccupants();
+        const blocked = this.isPathBlockedAhead(
+          `rf_${rv.id}`,
+          rv.x,
+          rv.y,
+          rv.angle,
+          rv.physicalLen,
+          'entering',
+          rv.waitTimer,
+          occupants,
+          rv.stuckSec
+        );
+        if (blocked) {
+          rv.waitTimer += simDt;
+          rv.stuckSec += simDt;
+          if (rv.stuckSec >= 2.8) {
+            rv.stuckSec = 0;
+            rv.waitTimer = 0;
+          }
+        } else {
+          rv.waitTimer = 0;
+          rv.stuckSec = 0;
+          rv.dist += rv.speed * simDt;
+        }
+        const pose = samplePathAtDistance(rv.path, rv.dist);
+        rv.x = pose.x;
+        rv.y = pose.y;
+        rv.angle = pose.angle;
+
+        if (rv.dist >= rv.path.totalLength) {
+          rv.stage = 'servicing';
+          rv.waitTimer = 0;
+          rv.stuckSec = 0;
+          rv.angle = -Math.PI / 2;
+          rv.barBg.setVisible(true);
+          rv.barFill.setVisible(true);
+          if (rv.facilityId === 'detailGarage' && !rv.polishPlayed && this.state.started) {
+            rv.polishPlayed = true;
+            soundEngine.playVipPolish();
+          }
+          if (rv.facilityId === 'driverRest') {
+            const pedKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+            rv.driverPed = this.add.image(rv.x + 14, rv.y, pedKey).setScale(0.42).setDepth(14.2);
+            rv.driverPhase = 0;
+          }
+        }
+      } else if (rv.stage === 'servicing') {
+        rv.progress = Math.min(1, rv.progress + simDt / Math.max(2, rv.serviceDuration));
+        const barOffsetY = 22;
+        const innerBarW = 28;
+        rv.barBg.setPosition(rv.x, rv.y - barOffsetY);
+        rv.barFill.setPosition(rv.x - innerBarW * 0.5, rv.y - barOffsetY);
+        rv.barFill.width = Math.round(innerBarW * rv.progress);
+
+        if (rv.driverPed) {
+          rv.driverPhase = (rv.driverPhase ?? 0) + simDt;
+          const p = rv.progress;
+          const walkOut = p < 0.25 ? p / 0.25 : p > 0.75 ? (1 - p) / 0.25 : 1;
+          const bob = this.isReduceMotion() ? 0 : Math.sin(rv.driverPhase * 8) * 1.1;
+          rv.driverPed.setPosition(rv.x + 14 + walkOut * 10, rv.y - walkOut * 14 + bob);
+          rv.driverPed.setAlpha(walkOut > 0.08 ? 1 : 0.4);
+        }
+
+        if (rv.progress >= 1) {
+          rv.stage = 'exiting';
+          rv.waitTimer = 0;
+          rv.stuckSec = 0;
+          rv.barBg.setVisible(false);
+          rv.barFill.setVisible(false);
+          rv.driverPed?.destroy();
+          rv.driverPed = undefined;
+          rv.dist = 0;
+          rv.path = getRearFacilityExitPathForLayout(L, rv.facilityId);
+
+          if (this.state.started) {
+            const reward = getRearFacilityServiceReward(this.state, rv.facilityId);
+            if (reward > 0) {
+              addCash(this.state, reward);
+              if (rv.facilityId === 'detailGarage') {
+                soundEngine.playCashRegister(true);
+                this.burstParticles(rv.x, rv.y - 8, 'p_spark', isBattery ? 4 : 8);
+                this.spawnFloatingText(rv.x, rv.y - 28, `+${formatTL(reward)} VIP Detay`, '#fde047');
+              } else if (rv.facilityId === 'driverRest') {
+                soundEngine.playCashRegister(false);
+                this.spawnFloatingText(rv.x, rv.y - 28, `+${formatTL(reward)} Şoför Dinlenme`, '#38bdf8');
+              } else {
+                soundEngine.playCashRegister(false);
+                this.burstParticles(rv.x, rv.y - 6, 'p_spark', isBattery ? 3 : 6);
+                this.spawnFloatingText(rv.x, rv.y - 28, `+${formatTL(reward)} Silo İkmal`, '#4ade80');
+              }
+              this.bus.emit('state:changed');
+            }
+          }
+        }
+      } else if (rv.stage === 'exiting') {
+        const occupants = this.collectRoadOccupants();
+        const blocked = this.isPathBlockedAhead(
+          `rf_${rv.id}`,
+          rv.x,
+          rv.y,
+          rv.angle,
+          rv.physicalLen,
+          'exiting',
+          rv.waitTimer,
+          occupants,
+          rv.stuckSec
+        );
+        if (blocked) {
+          rv.waitTimer += simDt;
+          rv.stuckSec += simDt;
+          if (rv.stuckSec >= 2.8) {
+            rv.stuckSec = 0;
+            rv.waitTimer = 0;
+          }
+        } else {
+          rv.waitTimer = 0;
+          rv.stuckSec = 0;
+          rv.dist += rv.speed * 1.1 * simDt;
+        }
+        const pose = samplePathAtDistance(rv.path, rv.dist);
+        rv.x = pose.x;
+        rv.y = pose.y;
+        rv.angle = pose.angle;
+
+        if (rv.dist >= rv.path.totalLength) {
+          this.destroyRearFacilityVehicle(rv);
+          this.rearFacilityVehicles.splice(i, 1);
+          continue;
+        }
+      }
+
+      rv.sprite.setPosition(rv.x, rv.y).setRotation(rv.angle);
+      const hx = rv.x + Math.cos(rv.angle) * 20;
+      const hy = rv.y + Math.sin(rv.angle) * 20;
+      rv.headlight.setPosition(hx, hy).setRotation(rv.angle).setAlpha(lightsOn ? 0.28 : 0);
+    }
+
+    // 4. Update greenPark strolling pedestrians
+    const reduceMotion = this.isReduceMotion();
+    for (let i = this.rearFacilityPedestrians.length - 1; i >= 0; i--) {
+      const rp = this.rearFacilityPedestrians[i];
+      rp.bobPhase += simDt;
+      const walkSpeed = 24;
+      if (rp.stage === 'entering') {
+        const dx = rp.targetX - rp.x;
+        const dy = rp.targetY - rp.y;
+        const d = Math.hypot(dx, dy);
+        if (d <= walkSpeed * simDt + 1.5) {
+          rp.x = rp.targetX;
+          rp.y = rp.targetY;
+          rp.stage = 'resting';
+          rp.restTimer = 4.0 + Math.random() * 2.5;
+        } else {
+          rp.x += (dx / d) * walkSpeed * simDt;
+          rp.y += (dy / d) * walkSpeed * simDt;
+        }
+      } else if (rp.stage === 'resting') {
+        rp.restTimer -= simDt;
+        if (rp.restTimer <= 0) {
+          rp.stage = 'returning';
+          if (this.state.started) {
+            const reward = getRearFacilityServiceReward(this.state, 'greenPark');
+            if (reward > 0 && Math.random() < 0.72) {
+              addCash(this.state, reward);
+              this.spawnFloatingText(rp.x, rp.y - 20, `+${formatTL(reward)} Park`, '#86efac');
+              this.bus.emit('state:changed');
+            } else {
+              adjustStarRating(this.state, 0.005);
+              this.spawnFloatingText(rp.x, rp.y - 20, '+Memnuniyet', '#86efac');
+            }
+          }
+        }
+      } else {
+        const dx = rp.startX - rp.x;
+        const dy = rp.startY - rp.y;
+        const d = Math.hypot(dx, dy);
+        if (d <= walkSpeed * simDt + 2) {
+          rp.sprite.destroy();
+          this.rearFacilityPedestrians.splice(i, 1);
+          continue;
+        }
+        rp.x += (dx / d) * walkSpeed * simDt;
+        rp.y += (dy / d) * walkSpeed * simDt;
+        if (d < 14) {
+          rp.alpha = Math.max(0, d / 14);
+        }
+      }
+      const bob = rp.stage === 'resting' || reduceMotion ? 0 : Math.sin(rp.bobPhase * 9) * 1.1;
+      rp.sprite.setPosition(rp.x, rp.y + bob).setAlpha(rp.alpha);
+    }
+  }
+
+  private spawnRearFacilityVehicle(
+    facilityId: 'fuelSilo' | 'driverRest' | 'detailGarage',
+    level: number
+  ): void {
+    const L = this.layout;
+    const path = getRearFacilityEntryPathForLayout(L, facilityId);
+    const startPose = samplePathAtDistance(path, 0);
+
+    let texKey = 'car_van';
+    let baseScale = 0.36;
+    let speed = 108;
+    let serviceDuration = Math.max(4.8, 7.6 - level * 0.45);
+    let physicalLen = 52;
+    let barColor = 0x22c55e;
+
+    if (facilityId === 'detailGarage') {
+      const choices = ['car_vip', 'car_vip', 'car_suv_0', 'car_sedan_2'];
+      texKey = choices[Math.floor(Math.random() * choices.length)];
+      baseScale = 0.36;
+      speed = 118;
+      serviceDuration = Math.max(4.5, 7.0 - level * 0.4);
+      barColor = 0xf59e0b;
+      physicalLen = 48;
+    } else if (facilityId === 'driverRest') {
+      const choices = ['car_truck', 'car_van', 'car_minibus_0'];
+      texKey = choices[Math.floor(Math.random() * choices.length)];
+      baseScale = texKey === 'car_truck' ? 0.34 : 0.37;
+      speed = 104;
+      serviceDuration = Math.max(5.5, 8.8 - level * 0.45);
+      barColor = 0x38bdf8;
+      physicalLen = texKey === 'car_truck' ? 62 : 50;
+    }
+
+    const headlight = this.add
+      .image(startPose.x, startPose.y, 'headlight_cone')
+      .setOrigin(0, 0.5)
+      .setScale(0.75, 0.45)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(29);
+    const sprite = this.add
+      .image(startPose.x, startPose.y, texKey)
+      .setScale(baseScale)
+      .setRotation(startPose.angle)
+      .setDepth(13.6);
+    const barW = 30;
+    const barBg = this.add
+      .rectangle(startPose.x, startPose.y - 22, barW, 5, 0x0b1426, 0.9)
+      .setStrokeStyle(1, 0x475569, 0.9)
+      .setVisible(false)
+      .setDepth(27);
+    const barFill = this.add
+      .rectangle(startPose.x - (barW - 2) * 0.5, startPose.y - 22, 0, 3, barColor, 1)
+      .setOrigin(0, 0.5)
+      .setVisible(false)
+      .setDepth(27);
+
+    this.rearFacilityVehicles.push({
+      id: this.nextRearVehicleId++,
+      facilityId,
+      stage: 'entering',
+      path,
+      dist: 0,
+      speed,
+      waitTimer: 0,
+      stuckSec: 0,
+      progress: 0,
+      serviceDuration,
+      baseScale,
+      physicalLen,
+      sprite,
+      headlight,
+      barBg,
+      barFill,
+      x: startPose.x,
+      y: startPose.y,
+      angle: startPose.angle,
+    });
+  }
+
+  private spawnGreenParkPedestrian(): void {
+    const L = this.layout;
+    const slot = L.rearFacilityServiceSlots.greenPark;
+    const startX = slot.x + (Math.random() - 0.5) * 14;
+    const startY = L.rearUpperRoadY - 8;
+    const targetX = slot.x + (Math.random() - 0.5) * 28;
+    const targetY = slot.y - 20 - Math.random() * 14;
+    const pedKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+    const sprite = this.add
+      .image(startX, startY, pedKey)
+      .setScale(0.45)
+      .setDepth(14.3);
+
+    this.rearFacilityPedestrians.push({
+      id: this.nextRearPedId++,
+      stage: 'entering',
+      startX,
+      startY,
+      targetX,
+      targetY,
+      restTimer: 0,
+      bobPhase: Math.random() * Math.PI * 2,
+      sprite,
+      x: startX,
+      y: startY,
+      alpha: 1,
+    });
   }
 }

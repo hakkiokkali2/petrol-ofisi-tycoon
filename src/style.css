@@ -5781,6 +5781,174 @@ body.reduce-motion .shop-perf-bar-fill {
   }
 }
 
+/* ==========================================================================
+   V18.0: GOD MODE, SEASON STATUS & FLAG STYLE PICKER
+   ========================================================================== */
+.hud-cash-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hud-cash.is-god {
+  color: var(--amber-text);
+  font-size: clamp(1.08rem, 2.8vw, 1.38rem);
+  line-height: 1;
+}
+
+.god-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.56rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tanker-btn.is-god:disabled {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+  opacity: 0.92;
+}
+
+.god-mode-card {
+  gap: 10px;
+  border-color: var(--border-strong);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.god-mode-card.is-active {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+}
+
+.god-mode-card .setting-heading-icon {
+  flex-wrap: wrap;
+}
+
+.god-mode-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: var(--on-amber);
+  font-size: 0.58rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  line-height: 1.3;
+}
+
+.god-toggle-btn {
+  min-block-size: 38px;
+  min-inline-size: 74px;
+  flex-shrink: 0;
+}
+
+.god-toggle-btn.is-on {
+  background: var(--amber);
+  border-color: var(--amber-dark);
+  color: var(--on-amber);
+}
+
+.season-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 30px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.flag-style-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.flag-style-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-block-size: 46px;
+  min-width: 0;
+  width: 100%;
+  padding: 6px 4px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.flag-style-btn.is-active {
+  background: var(--bg-surface);
+  border-color: var(--flag-accent, var(--crimson));
+  box-shadow: 0 0 0 1px var(--flag-accent, var(--crimson));
+  color: var(--text-main);
+}
+
+.flag-style-svg {
+  display: block;
+  width: 28px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.flag-style-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+@media (max-width: 540px) {
+  .god-mode-badge {
+    font-size: 0.52rem;
+    padding: 1px 4px;
+  }
+
+  .flag-style-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .flag-style-btn {
+    flex-direction: row;
+    gap: 7px;
+    min-block-size: 40px;
+    padding: 6px 8px;
+  }
+
+  .flag-style-label {
+    font-size: 0.72rem;
+  }
+}
+
 @media (forced-colors: active) {
   .top-hud,
   .left-dock,
@@ -5802,6 +5970,8 @@ body.reduce-motion .shop-perf-bar-fill {
   .export-stats-card,
   .stat-box,
   .setting-row,
+  .god-mode-card,
+  .flag-style-btn,
   .start-card,
   .dialog-card,
   .shop-detail-header,

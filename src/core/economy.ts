@@ -12,6 +12,7 @@ import {
   FACILITY_SUB_UPGRADES,
   FACILITY_UPGRADES,
   FUEL_MARKET_TIERS,
+  FUEL_THEFT_BASE_REWARD,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
   INVESTMENT_UPGRADES,
@@ -23,6 +24,8 @@ import {
   REAR_FACILITY_UPGRADES,
   REAR_LAND_COST,
   REAR_LAND_REQUIRED_OFFICE,
+  SEASON_DEFS,
+  SEASON_ORDER,
   SHIFT_MODES,
   STAFF_EXPANSION_CAPS,
   STAFF_ID_LIST,
@@ -65,6 +68,8 @@ import type {
   PricingPolicy,
   RearFacilityId,
   RuntimeGameState,
+  SeasonDef,
+  SeasonId,
   ShiftMode,
   StaffId,
   StationExpansionDef,
@@ -76,6 +81,53 @@ import type {
 } from './types';
 
 export { getOfficeLevelDef, getParkingCapacity, isPriorityVehicle, isSpecialCustomer };
+
+export function isGodMode(state: RuntimeGameState): boolean {
+  return Boolean(state.settings?.godMode);
+}
+
+export function spendCash(state: RuntimeGameState, amount: number): void {
+  if (isGodMode(state) || !Number.isFinite(amount) || amount <= 0) return;
+  state.cash = Math.max(0, state.cash - amount);
+}
+
+export function getCurrentSeason(state: RuntimeGameState): SeasonDef {
+  const dayCount = Number.isFinite(state.dayCount) ? Math.max(0, Math.floor(state.dayCount)) : 0;
+  const idx = Math.floor(dayCount / 2) % SEASON_ORDER.length;
+  return SEASON_DEFS[SEASON_ORDER[idx]];
+}
+
+export function computeFuelTheftReward(state: RuntimeGameState): number {
+  const expansion = Number.isFinite(state.stationExpansion) ? Math.max(1, state.stationExpansion) : 1;
+  const office = Number.isFinite(state.officeLevel) ? Math.max(1, state.officeLevel) : 1;
+  return Math.round(FUEL_THEFT_BASE_REWARD + expansion * 120 + office * 85);
+}
+
+export function awardFuelTheftCaught(state: RuntimeGameState): number {
+  const reward = computeFuelTheftReward(state);
+  addCash(state, reward);
+  state.stats.theftCaught = Math.max(0, Math.floor(state.stats.theftCaught ?? 0)) + 1;
+  return reward;
+}
+
+export function getRearFacilityServiceReward(
+  state: RuntimeGameState,
+  id: RearFacilityId
+): number {
+  const lvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.[id] ?? 0)));
+  if (lvl <= 0) return 0;
+  const mult = getGlobalProfitMultiplier(state);
+  switch (id) {
+    case 'detailGarage':
+      return Math.round((240 + lvl * 140) * mult);
+    case 'driverRest':
+      return Math.round((180 + lvl * 110) * mult);
+    case 'fuelSilo':
+      return Math.round((150 + lvl * 95) * mult);
+    case 'greenPark':
+      return Math.round((90 + lvl * 55) * mult);
+  }
+}
 
 export function getUpgradeCost<T extends string>(def: UpgradeDef<T>, currentLevel: number): number {
   const effectiveIdx = def.id === 'pumps' ? Math.max(0, currentLevel - 1) : currentLevel;
@@ -164,7 +216,7 @@ export function canBuyOfficeUpgrade(state: RuntimeGameState): {
   }
   const next = getOfficeLevelDef(current.level + 1);
   const cost = next.cost;
-  if (state.cash < cost) {
+  if (!isGodMode(state) && state.cash < cost) {
     return {
       ok: false,
       isMax: false,
@@ -199,7 +251,7 @@ export function buyOfficeUpgrade(state: RuntimeGameState): {
       reason: check.reason,
     };
   }
-  state.cash = Math.max(0, state.cash - check.cost);
+  spendCash(state, check.cost);
   state.officeLevel = check.next.level;
   adjustStarRating(state, 0.15);
   adjustMarketShare(state, 1.5);
@@ -318,11 +370,12 @@ export function canExpandStation(state: RuntimeGameState): {
       progressPct: 100,
     };
   }
+  const god = isGodMode(state);
   const requiredOfficeLevel = getRequiredOfficeLevelForExpansion(next.tier);
-  const officeLocked = (state.officeLevel ?? 1) < requiredOfficeLevel;
-  const canExpand = !officeLocked && state.cash >= next.cost;
+  const officeLocked = !god && (state.officeLevel ?? 1) < requiredOfficeLevel;
+  const canExpand = !officeLocked && (god || state.cash >= next.cost);
   const ratio = next.cost > 0 ? Math.min(1, Math.max(0, state.cash / next.cost)) : 1;
-  const progressPct = state.cash >= next.cost ? 100 : Math.min(99, Math.floor(ratio * 100));
+  const progressPct = god || state.cash >= next.cost ? 100 : Math.min(99, Math.floor(ratio * 100));
   return {
     canExpand,
     isMax: false,
@@ -349,7 +402,7 @@ export function expandStation(
       requiredOfficeLevel: check.officeLocked ? check.requiredOfficeLevel : undefined,
     };
   }
-  state.cash = Math.max(0, state.cash - check.next.cost);
+  spendCash(state, check.next.cost);
   state.stationExpansion = check.next.tier;
   adjustStarRating(state, 0.25);
   adjustMarketShare(state, 3.5);
@@ -364,13 +417,14 @@ export function canBuyRearLand(state: RuntimeGameState): { ok: boolean; reason?:
   if (state.rearLandUnlocked) {
     return { ok: false, reason: 'Arka arazi zaten satın alındı.' };
   }
-  if ((state.officeLevel ?? 1) < REAR_LAND_REQUIRED_OFFICE) {
+  const god = isGodMode(state);
+  if (!god && (state.officeLevel ?? 1) < REAR_LAND_REQUIRED_OFFICE) {
     return {
       ok: false,
       reason: `Arka arazi için Yönetim Ofisi Sv.${REAR_LAND_REQUIRED_OFFICE} gerekli.`,
     };
   }
-  if (state.cash < REAR_LAND_COST) {
+  if (!god && state.cash < REAR_LAND_COST) {
     return { ok: false, reason: 'Yetersiz bakiye.' };
   }
   return { ok: true };
@@ -379,7 +433,7 @@ export function canBuyRearLand(state: RuntimeGameState): { ok: boolean; reason?:
 export function buyRearLand(state: RuntimeGameState): { ok: boolean; reason?: string } {
   const check = canBuyRearLand(state);
   if (!check.ok) return check;
-  state.cash = Math.max(0, state.cash - REAR_LAND_COST);
+  spendCash(state, REAR_LAND_COST);
   state.rearLandUnlocked = true;
   adjustStarRating(state, 0.2);
   adjustMarketShare(state, 2.5);
@@ -409,7 +463,8 @@ export function canBuyRearFacilityUpgrade(
     return { ok: false, cost: 0, level: 0, maxLevel: 0, reason: 'Geçersiz arka tesis.' };
   }
   const current = Math.max(0, Math.floor(state.rearFacilities?.[id] ?? 0));
-  if (!state.rearLandUnlocked) {
+  const god = isGodMode(state);
+  if (!god && !state.rearLandUnlocked) {
     return {
       ok: false,
       cost: getRearFacilityCost(id, current),
@@ -430,7 +485,7 @@ export function canBuyRearFacilityUpgrade(
   const nextLevel = current + 1;
   const cost = getRearFacilityCost(id, current);
   const requiredOfficeLevel = getRequiredOfficeLevelForRearFacilityLevel(nextLevel);
-  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+  if (!god && (state.officeLevel ?? 1) < requiredOfficeLevel) {
     return {
       ok: false,
       cost,
@@ -440,7 +495,7 @@ export function canBuyRearFacilityUpgrade(
       reason: `Yönetim Ofisi Sv.${requiredOfficeLevel} gerekli.`,
     };
   }
-  if (state.cash < cost) {
+  if (!god && state.cash < cost) {
     return {
       ok: false,
       cost,
@@ -475,7 +530,7 @@ export function buyRearFacilityUpgrade(
   if (!state.rearFacilities) {
     state.rearFacilities = createInitialRearFacilities();
   }
-  state.cash = Math.max(0, state.cash - check.cost);
+  spendCash(state, check.cost);
   state.rearFacilities[id] = check.level + 1;
   if (id === 'fuelSilo') {
     const cap = getMaxFuelCapacity(state);
@@ -517,11 +572,11 @@ export function selectOrBuyBrandColor(
     return { ok: true, purchased: false };
   }
 
-  if (state.cash < theme.cost) {
+  if (!isGodMode(state) && state.cash < theme.cost) {
     return { ok: false, purchased: false };
   }
 
-  state.cash = Math.max(0, state.cash - theme.cost);
+  spendCash(state, theme.cost);
   state.unlockedBrandColors.push(colorId);
   state.brandColor = colorId;
   return { ok: true, purchased: true };
@@ -703,17 +758,18 @@ export function buyFacilitySubUpgrade(
     state.facilitySubUpgrades = createInitialFacilitySubUpgrades();
   }
   const current = Math.max(0, Math.floor(state.facilitySubUpgrades[id] ?? 0));
-  if ((state.facilities[def.facilityId] ?? 0) < 1) {
+  const god = isGodMode(state);
+  if (!god && (state.facilities[def.facilityId] ?? 0) < 1) {
     return { ok: false, level: current, cost: getFacilitySubUpgradeCost(id, current) };
   }
   if (current >= def.maxLevel) {
     return { ok: false, level: current, cost: 0 };
   }
   const cost = getFacilitySubUpgradeCost(id, current);
-  if (state.cash < cost) {
+  if (!god && state.cash < cost) {
     return { ok: false, level: current, cost };
   }
-  state.cash -= cost;
+  spendCash(state, cost);
   state.facilitySubUpgrades[id] = current + 1;
   return { ok: true, level: state.facilitySubUpgrades[id], cost };
 }
@@ -793,12 +849,13 @@ export function recordFacilityTransaction(
 
 export function getPassiveIncomePerSec(state: RuntimeGameState): number {
   const parkingMarketMult = getParkingMarketBonus(state);
+  const seasonCafeMult = getCurrentSeason(state).cafeMarketMult;
   const facilityBase =
-    state.facilities.market * 11 * parkingMarketMult * getFacilityRevenueMultiplier(state, 'market') +
+    state.facilities.market * 11 * parkingMarketMult * seasonCafeMult * getFacilityRevenueMultiplier(state, 'market') +
     state.facilities.carWash * 22 * getFacilityRevenueMultiplier(state, 'carWash') +
     state.facilities.tireService * 38 * getFacilityRevenueMultiplier(state, 'tireService') +
     state.facilities.evCharger * 64 * getFacilityRevenueMultiplier(state, 'evCharger') +
-    state.facilities.highwayCafe * 105 * parkingMarketMult * getFacilityRevenueMultiplier(state, 'highwayCafe');
+    state.facilities.highwayCafe * 105 * parkingMarketMult * seasonCafeMult * getFacilityRevenueMultiplier(state, 'highwayCafe');
 
   const staffEff = getStaffEfficiencyMultiplier(state);
   const cashierTrainingMult = 1 + state.staffOps.training.cashier * 0.12;
@@ -910,10 +967,11 @@ export function getPedestrianShopPayout(
   const base = facility === 'market' ? 24 + level * 14 : 68 + level * 36;
   const baristaMult = 1 + state.staff.barista * 0.18;
   const parkingMult = getParkingMarketBonus(state, occupiedParkingCount);
+  const seasonCafeMult = getCurrentSeason(state).cafeMarketMult;
   const facilityRevMult = getFacilityRevenueMultiplier(state, facility);
   return Math.max(
     10,
-    Math.round(base * baristaMult * parkingMult * facilityRevMult * getGlobalProfitMultiplier(state))
+    Math.round(base * baristaMult * parkingMult * seasonCafeMult * facilityRevMult * getGlobalProfitMultiplier(state))
   );
 }
 
@@ -923,6 +981,7 @@ export function getFacilityIncomePerMinute(state: RuntimeGameState, facilityId: 
 
   const globalMult = getGlobalProfitMultiplier(state);
   const parkingMarketMult = getParkingMarketBonus(state);
+  const seasonCafeMult = getCurrentSeason(state).cafeMarketMult;
   const revMult = getFacilityRevenueMultiplier(state, facilityId);
   const flowMult = getFacilityFlowMultiplier(state, facilityId);
   const expansionDef = getStationExpansionDef(state.stationExpansion);
@@ -932,7 +991,7 @@ export function getFacilityIncomePerMinute(state: RuntimeGameState, facilityId: 
   let activePerMin = 0;
   switch (facilityId) {
     case 'market':
-      passivePerSec = level * 11 * parkingMarketMult * revMult * globalMult;
+      passivePerSec = level * 11 * parkingMarketMult * seasonCafeMult * revMult * globalMult;
       activePerMin = getPedestrianShopPayout(state, 'market') * (2.6 * expansionDef.trafficMult * flowMult);
       break;
     case 'carWash':
@@ -951,7 +1010,7 @@ export function getFacilityIncomePerMinute(state: RuntimeGameState, facilityId: 
         getEvChargePayout(state) * (1.4 * expansionDef.evSlotCount * serviceSpeedMult * flowMult);
       break;
     case 'highwayCafe':
-      passivePerSec = level * 105 * parkingMarketMult * revMult * globalMult;
+      passivePerSec = level * 105 * parkingMarketMult * seasonCafeMult * revMult * globalMult;
       activePerMin =
         getPedestrianShopPayout(state, 'highwayCafe') * (2.0 * expansionDef.trafficMult * flowMult);
       break;
@@ -1113,7 +1172,7 @@ export function getTankerRefillQuote(state: RuntimeGameState, target: FuelType |
     };
   }
 
-  if (state.cash >= fullCost) {
+  if (isGodMode(state) || state.cash >= fullCost) {
     const deliveries: Partial<Record<FuelType, number>> = {};
     for (const ft of targets) {
       if (missingByFuel[ft] > 0) deliveries[ft] = missingByFuel[ft];
@@ -1123,7 +1182,7 @@ export function getTankerRefillQuote(state: RuntimeGameState, target: FuelType |
       missingLiters,
       fullCost,
       affordableLiters: missingLiters,
-      actualCost: fullCost,
+      actualCost: isGodMode(state) ? 0 : fullCost,
       isEmergencyFree: false,
       deliveries,
     };
@@ -1225,10 +1284,12 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const starMult = getStarRatingModifiers(state).spawnRateMult;
   const shareMult = getMarketShareModifiers(state).spawnMult;
   const adTier = AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
-  const adTrafficMult = adTier.costPerSec <= 0 || state.cash >= adTier.costPerSec ? adTier.trafficMult : 1.0;
+  const adTrafficMult =
+    adTier.costPerSec <= 0 || isGodMode(state) || state.cash >= adTier.costPerSec ? adTier.trafficMult : 1.0;
   const campaignTrafficMult = state.competitor.activeCampaign?.trafficMult ?? 1.0;
   const loyaltyTrafficMult = getLoyaltyModifiers(state).trafficMult;
   const rearParkTrafficMult = getRearParkTrafficMultiplier(state);
+  const seasonTrafficMult = getCurrentSeason(state).trafficMult;
   const baseSec = 4.2;
   return Math.max(
     0.55,
@@ -1245,7 +1306,8 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
         adTrafficMult *
         campaignTrafficMult *
         loyaltyTrafficMult *
-        rearParkTrafficMult)
+        rearParkTrafficMult *
+        seasonTrafficMult)
   );
 }
 
@@ -1334,15 +1396,16 @@ export function buyStationUpgrade(
   if (current >= def.maxLevel) return { ok: false, cost: 0, level: current };
   const nextLevel = current + 1;
   const cost = getUpgradeCost(def, current);
+  const god = isGodMode(state);
   const requiredOfficeLevel = getRequiredOfficeLevelForStationUpgrade(id, nextLevel);
-  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+  if (!god && (state.officeLevel ?? 1) < requiredOfficeLevel) {
     return { ok: false, cost, level: current, requiredOfficeLevel };
   }
-  const effectiveMax = id === 'pumps' ? Math.min(def.maxLevel, getMaxPumpsAllowed(state)) : def.maxLevel;
+  const effectiveMax = id === 'pumps' && !god ? Math.min(def.maxLevel, getMaxPumpsAllowed(state)) : def.maxLevel;
   if (current >= effectiveMax) return { ok: false, cost: 0, level: current };
-  if (state.cash < cost) return { ok: false, cost, level: current };
+  if (!god && state.cash < cost) return { ok: false, cost, level: current };
 
-  state.cash -= cost;
+  spendCash(state, cost);
   state.upgrades[id] = nextLevel;
   if (id === 'tankCapacity') {
     const cap = getMaxFuelCapacity(state);
@@ -1360,12 +1423,13 @@ export function buyStaffUpgrade(
   const def = STAFF_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.staff[id];
-  const effectiveMax = Math.min(def.maxLevel, getMaxStaffAllowed(state, id));
+  const god = isGodMode(state);
+  const effectiveMax = god ? def.maxLevel : Math.min(def.maxLevel, getMaxStaffAllowed(state, id));
   if (current >= effectiveMax) return { ok: false, cost: 0, level: current };
   const cost = getUpgradeCost(def, current);
-  if (state.cash < cost) return { ok: false, cost, level: current };
+  if (!god && state.cash < cost) return { ok: false, cost, level: current };
 
-  state.cash -= cost;
+  spendCash(state, cost);
   state.staff[id] = current + 1;
   return { ok: true, cost, level: state.staff[id] };
 }
@@ -1386,16 +1450,17 @@ export function buyFacilityUpgrade(
   if (current >= def.maxLevel) return { ok: false, cost: 0, level: current };
   const nextLevel = current + 1;
   const cost = getUpgradeCost(def, current);
-  if (id === 'evCharger' && current === 0 && !state.rearLandUnlocked) {
+  const god = isGodMode(state);
+  if (!god && id === 'evCharger' && current === 0 && !state.rearLandUnlocked) {
     return { ok: false, cost, level: current, requiresRearLand: true };
   }
   const requiredOfficeLevel = getRequiredOfficeLevelForFacilityLevel(nextLevel);
-  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+  if (!god && (state.officeLevel ?? 1) < requiredOfficeLevel) {
     return { ok: false, cost, level: current, requiredOfficeLevel };
   }
-  if (state.cash < cost) return { ok: false, cost, level: current };
+  if (!god && state.cash < cost) return { ok: false, cost, level: current };
 
-  state.cash -= cost;
+  spendCash(state, cost);
   state.facilities[id] = nextLevel;
   return { ok: true, cost, level: state.facilities[id] };
 }
@@ -1414,8 +1479,9 @@ export function canBuyInvestment(
   const current = state.investments[id] ?? 0;
   if (current >= def.maxLevel) return { ok: false, cost: 0 };
   const cost = getUpgradeCost(def, current);
+  const god = isGodMode(state);
   const requiredOfficeLevel = getRequiredOfficeLevelForInvestment(id);
-  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+  if (!god && (state.officeLevel ?? 1) < requiredOfficeLevel) {
     return {
       ok: false,
       cost,
@@ -1423,10 +1489,10 @@ export function canBuyInvestment(
       requiredTier: id === 'heavyTruckBay' && state.stationExpansion < 3 ? 3 : undefined,
     };
   }
-  if (id === 'heavyTruckBay' && state.stationExpansion < 3) {
+  if (!god && id === 'heavyTruckBay' && state.stationExpansion < 3) {
     return { ok: false, cost, requiredTier: 3 };
   }
-  if (state.cash < cost) {
+  if (!god && state.cash < cost) {
     return { ok: false, cost };
   }
   return { ok: true, cost };
@@ -1456,7 +1522,7 @@ export function buyInvestmentUpgrade(
     };
   }
 
-  state.cash -= check.cost;
+  spendCash(state, check.cost);
   state.investments[id] = current + 1;
   if (id === 'megaReserve') {
     const cap = getMaxFuelCapacity(state);
@@ -1749,7 +1815,7 @@ export function resolveDecision(
     case 'spot_fuel_offer': {
       if (optionId === 'buy') {
         const cost = scaled(DECISION_BASE_CASH.spotFuelCost);
-        if (state.cash < cost) {
+        if (!isGodMode(state) && state.cash < cost) {
           return { ok: false, toast: 'Yetersiz bakiye! Teklifi geçerek komisyon alabilirsin.' };
         }
         const cap = getMaxFuelCapacity(state);
@@ -1758,7 +1824,7 @@ export function resolveDecision(
           return { ok: false, toast: 'Dizel deposu zaten dolu! Teklifi geçebilirsin.' };
         }
         const added = Math.min(120, space);
-        state.cash -= cost;
+        spendCash(state, cost);
         state.fuels.dizel = Math.min(cap, state.fuels.dizel + added);
         toast = `Spot Dizel alındı: +${Math.round(added)} L Dizel (-${formatTL(cost)}).`;
       } else if (optionId === 'pass') {
@@ -1773,10 +1839,10 @@ export function resolveDecision(
     case 'night_inspection': {
       if (optionId === 'inspect') {
         const cost = scaled(DECISION_BASE_CASH.inspectionCost);
-        if (state.cash < cost) {
+        if (!isGodMode(state) && state.cash < cost) {
           return { ok: false, toast: 'Yetersiz bakiye! Evrak onayını seçebilirsin.' };
         }
-        state.cash -= cost;
+        spendCash(state, cost);
         adjustStarRating(state, 0.3);
         toast = `Kalite denetimi tam not aldı! +0.30★ (-${formatTL(cost)}).`;
       } else if (optionId === 'skip') {
@@ -2084,11 +2150,11 @@ export function launchCampaign(
   if (state.competitor.activeCampaign !== null) {
     return { ok: false, cost: def.cost, campaign: null, reason: 'Zaten aktif bir kampanya sürüyor.' };
   }
-  if (state.cash < def.cost) {
+  if (!isGodMode(state) && state.cash < def.cost) {
     return { ok: false, cost: def.cost, campaign: null, reason: 'Kampanya başlatmak için yeterli bakiye yok.' };
   }
 
-  state.cash -= def.cost;
+  spendCash(state, def.cost);
   const campaign: ActiveCampaignState = {
     id: def.id,
     title: def.title,
@@ -2116,10 +2182,10 @@ export function upgradeLoyaltyTier(
     return { ok: false, tier: current, cost: 0, label: LOYALTY_TIERS[current].label };
   }
   const nextDef = LOYALTY_TIERS[next];
-  if (state.cash < nextDef.upgradeCost) {
+  if (!isGodMode(state) && state.cash < nextDef.upgradeCost) {
     return { ok: false, tier: current, cost: nextDef.upgradeCost, label: nextDef.label };
   }
-  state.cash -= nextDef.upgradeCost;
+  spendCash(state, nextDef.upgradeCost);
   state.loyalty.tier = next;
   if (state.loyalty.members < 5) {
     state.loyalty.members = 5;
@@ -2176,7 +2242,7 @@ export function triggerStaffBreak(
 ): { ok: boolean; cost: number; mode: 'free_break' | 'instant_rotation'; toast: string } {
   if (instantPaid) {
     const cost = getInstantRotationCost(state);
-    if (state.cash < cost) {
+    if (!isGodMode(state) && state.cash < cost) {
       return {
         ok: false,
         cost,
@@ -2184,7 +2250,7 @@ export function triggerStaffBreak(
         toast: 'Anında vardiya değişimi için yeterli bakiye yok.',
       };
     }
-    state.cash -= cost;
+    spendCash(state, cost);
     state.staffOps.fatigue = 0;
     state.staffOps.restingSec = 0;
     return {
@@ -2230,10 +2296,10 @@ export function trainStaffRole(
     return { ok: false, cost: 0, level: current };
   }
   const cost = getStaffTrainingCost(id, current);
-  if (state.cash < cost) {
+  if (!isGodMode(state) && state.cash < cost) {
     return { ok: false, cost, level: current };
   }
-  state.cash -= cost;
+  spendCash(state, cost);
   state.staffOps.training[id] = current + 1;
   return { ok: true, cost, level: state.staffOps.training[id] };
 }
@@ -2270,10 +2336,10 @@ export function repayLoanEarly(state: RuntimeGameState): {
     return { ok: false, paid: 0, reason: 'Aktif kredi borcu yok.' };
   }
   const paid = Math.ceil(state.loan.remaining);
-  if (state.cash < paid) {
+  if (!isGodMode(state) && state.cash < paid) {
     return { ok: false, paid, reason: 'Erken kapama için yeterli bakiye yok.' };
   }
-  state.cash = Math.max(0, state.cash - paid);
+  spendCash(state, paid);
   state.loan = createInitialLoanState();
   return { ok: true, paid };
 }
@@ -2559,6 +2625,7 @@ export interface TickEvents {
   rivalPolicyChanged: boolean;
   staffBreakEnded: boolean;
   loanPaidOff: boolean;
+  seasonChanged: SeasonId | null;
 }
 
 export type EconomyTickResult = TickEvents;
@@ -2581,17 +2648,30 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     rivalPolicyChanged: false,
     staffBreakEnded: false,
     loanPaidOff: false,
+    seasonChanged: null,
   };
 
   const simDt = Math.min(0.25, Math.max(0, dtSec)) * state.settings.gameSpeed;
+  const god = isGodMode(state);
 
-  // Time of day progression (1 full 24h day = ~180 real seconds at 1x)
+  // Time of day & season progression (1 full 24h day = ~180 real seconds at 1x)
   if (state.settings.timeLock === 'day') {
     state.dayTimeHours = 13.0;
   } else if (state.settings.timeLock === 'night') {
     state.dayTimeHours = 22.5;
   } else {
-    state.dayTimeHours = (state.dayTimeHours + simDt * (24 / 180)) % 24;
+    const prevSeason = getCurrentSeason(state).id;
+    const nextHours = state.dayTimeHours + simDt * (24 / 180);
+    if (nextHours >= 24) {
+      state.dayCount = Math.max(0, Math.floor(state.dayCount ?? 0)) + Math.floor(nextHours / 24);
+      state.dayTimeHours = nextHours % 24;
+      const nextSeason = getCurrentSeason(state).id;
+      if (nextSeason !== prevSeason) {
+        out.seasonChanged = nextSeason;
+      }
+    } else {
+      state.dayTimeHours = nextHours;
+    }
   }
 
   // Weather progression
@@ -2622,6 +2702,14 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   }
 
   state.stats.playTimeSec += dtSec;
+
+  // God Mode keeps all 3 fuel tanks topped off to max capacity (cash stays finite)
+  if (god) {
+    const cap = getMaxFuelCapacity(state);
+    for (const ft of FUEL_TYPE_LIST) {
+      state.fuels[ft] = cap;
+    }
+  }
 
   // Buff & overdrive timers
   if (state.contractBuffSec > 0) {
@@ -2728,10 +2816,14 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   const adTier = AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
   let adBoostActive = false;
   if (adTier.costPerSec > 0) {
-    const adCost = adTier.costPerSec * simDt;
-    if (state.cash >= adCost) {
-      state.cash = Math.max(0, state.cash - adCost);
+    if (god) {
       adBoostActive = true;
+    } else {
+      const adCost = adTier.costPerSec * simDt;
+      if (state.cash >= adCost) {
+        state.cash = Math.max(0, state.cash - adCost);
+        adBoostActive = true;
+      }
     }
   }
 
@@ -2838,7 +2930,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
         100,
         state.staffOps.fatigue + shiftDef.fatiguePerSec * trainingDamp * simDt
       );
-      if (shiftDef.wagePerSec > 0 && state.cash > 0) {
+      if (!god && shiftDef.wagePerSec > 0 && state.cash > 0) {
         const wage = shiftDef.wagePerSec * simDt;
         state.cash = Math.max(0, state.cash - Math.min(state.cash, wage));
       }
@@ -2846,7 +2938,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   }
 
   // Active investment loan smooth deduction
-  if (state.loan?.active && state.loan.remaining > 0) {
+  if (!god && state.loan?.active && state.loan.remaining > 0) {
     const due = Math.min(state.loan.remaining, (state.loan.paymentPerMin / 60) * simDt);
     const pay = Math.min(state.cash, due);
     if (pay > 0) {

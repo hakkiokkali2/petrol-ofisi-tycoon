@@ -4,6 +4,7 @@ import {
   CAMPAIGN_DEFS,
   FACILITY_ID_LIST,
   FACILITY_SUB_UPGRADE_IDS,
+  FLAG_STYLE_IDS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
   LOAN_OFFERS,
@@ -33,6 +34,7 @@ import type {
   FacilityPriceTier,
   FacilityStatRecord,
   FacilitySubUpgradeId,
+  FlagStyle,
   FleetContractState,
   FpsMode,
   FontSizeMode,
@@ -142,6 +144,13 @@ function normalizeFpsMode(val: unknown): FpsMode {
 
 function normalizeNightLightTone(val: unknown): NightLightTone {
   return val === 'cool' ? 'cool' : 'warm';
+}
+
+function normalizeFlagStyle(val: unknown): FlagStyle {
+  if (typeof val === 'string' && FLAG_STYLE_IDS.includes(val as FlagStyle)) {
+    return val as FlagStyle;
+  }
+  return 'classic';
 }
 
 function normalizeShiftMode(val: unknown): ShiftMode {
@@ -610,9 +619,17 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     facilitySubUpgrades: createInitialFacilitySubUpgrades(),
     facilityPricing: createInitialFacilityPricing(),
     facilityStats: createInitialFacilityStats(),
+    dayCount: clampInt(d.dayCount, 0, 0, 1e9),
+    stats: {
+      ...asRecord(d.stats),
+      theftCaught: clampInt(asRecord(d.stats).theftCaught, 0, 0, 1e9),
+    },
     settings: {
       ...settings,
       nightLightTone: normalizeNightLightTone(settings.nightLightTone),
+      godMode: Boolean(settings.godMode),
+      giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
+      flagStyle: normalizeFlagStyle(settings.flagStyle),
     },
   };
 }
@@ -671,6 +688,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     },
     marketTimerSec: clampFinite(state.marketTimerSec, 30, 1, 120),
     dayTimeHours: clampFinite(state.dayTimeHours, 10.5, 0, 24),
+    dayCount: clampInt(state.dayCount, 0, 0, 1e9),
     activeWeather: state.activeWeather === 'rain' ? 'rain' : 'sunny',
     weatherTimerSec: clampFinite(state.weatherTimerSec, 60, 1, 240),
     starRating: clampFinite(state.starRating, 3.5, 1.0, 5.0),
@@ -739,6 +757,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       specialServed: clampInt(state.stats.specialServed, 0, 0, 1e9),
       influencersServed: clampInt(state.stats.influencersServed, 0, 0, 1e9),
       emergencyServed: clampInt(state.stats.emergencyServed, 0, 0, 1e9),
+      theftCaught: clampInt(state.stats.theftCaught, 0, 0, 1e9),
     },
     settings: {
       soundEnabled: Boolean(state.settings.soundEnabled),
@@ -766,6 +785,9 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       ftueCompleted: Boolean(state.settings.ftueCompleted),
       ftueStep: clampInt(state.settings.ftueStep, 0, 0, 3),
       nightLightTone: normalizeNightLightTone(state.settings.nightLightTone),
+      godMode: Boolean(state.settings.godMode),
+      giftOnlyOnUnlock: Boolean(state.settings.giftOnlyOnUnlock),
+      flagStyle: normalizeFlagStyle(state.settings.flagStyle),
     },
   };
 }
@@ -874,6 +896,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     marketHistory,
     marketTimerSec: clampFinite(record.marketTimerSec, defaults.marketTimerSec, 1, 120),
     dayTimeHours: clampFinite(record.dayTimeHours, defaults.dayTimeHours, 0, 24),
+    dayCount: clampInt(record.dayCount, 0, 0, 1e9),
     activeWeather: record.activeWeather === 'rain' ? 'rain' : 'sunny',
     weatherTimerSec: clampFinite(record.weatherTimerSec, defaults.weatherTimerSec, 1, 240),
     starRating: clampFinite(record.starRating, defaults.starRating, 1.0, 5.0),
@@ -943,6 +966,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       specialServed: clampInt(stats.specialServed, 0, 0, 1e9),
       influencersServed: clampInt(stats.influencersServed, 0, 0, 1e9),
       emergencyServed: clampInt(stats.emergencyServed, 0, 0, 1e9),
+      theftCaught: clampInt(stats.theftCaught, 0, 0, 1e9),
     },
     settings: {
       soundEnabled: settings.soundEnabled !== false,
@@ -966,6 +990,9 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       ftueCompleted: Boolean(settings.ftueCompleted),
       ftueStep: clampInt(settings.ftueStep, 0, 0, 3),
       nightLightTone: normalizeNightLightTone(settings.nightLightTone),
+      godMode: Boolean(settings.godMode),
+      giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
+      flagStyle: normalizeFlagStyle(settings.flagStyle),
     },
   };
 
@@ -1020,7 +1047,14 @@ export function saveGameAtomic(
       'rearFacilities' in data &&
       'loan' in data &&
       'nightLightTone' in data.settings &&
-      (data.settings.nightLightTone === 'warm' || data.settings.nightLightTone === 'cool')
+      (data.settings.nightLightTone === 'warm' || data.settings.nightLightTone === 'cool') &&
+      'godMode' in data.settings &&
+      'giftOnlyOnUnlock' in data.settings &&
+      'flagStyle' in data.settings &&
+      FLAG_STYLE_IDS.includes(data.settings.flagStyle) &&
+      typeof data.dayCount === 'number' &&
+      Number.isFinite(data.dayCount) &&
+      typeof data.stats.theftCaught === 'number'
     ) {
       payloadData = data;
     } else {

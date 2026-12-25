@@ -13,7 +13,19 @@ export type FontSizeMode = 'normal' | 'large';
 export type FpsMode = 'auto' | '60' | '120';
 export type ShiftMode = 'standard' | 'extended' | 'double';
 export type BrandColorId = 'crimson' | 'navy' | 'emerald' | 'amber';
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
+export type FlagStyle = 'classic' | 'star' | 'wave' | 'diamond';
 export type TabId = 'station' | 'staff' | 'facilities' | 'stats' | 'settings';
+
+export interface SeasonDef {
+  id: SeasonId;
+  label: string;
+  trafficMult: number;
+  cafeMarketMult: number;
+  foliageTint: number;
+  snow: boolean;
+  skyTint: string;
+}
 
 export interface BrandColorThemeDef {
   id: BrandColorId;
@@ -366,6 +378,9 @@ export interface GameSettings extends GameSettingsV2 {
   ftueCompleted: boolean;
   ftueStep: number; // 0..3
   nightLightTone: NightLightTone;
+  godMode: boolean;
+  giftOnlyOnUnlock: boolean;
+  flagStyle: FlagStyle;
 }
 
 export interface GameStatsV1 {
@@ -394,6 +409,7 @@ export interface GameStats extends GameStatsV2 {
   specialServed: number;
   influencersServed: number;
   emergencyServed: number;
+  theftCaught?: number;
 }
 
 export interface SaveDataV1 {
@@ -500,11 +516,13 @@ export interface SaveDataV6
   facilitySubUpgrades: Record<FacilitySubUpgradeId, number>;
   facilityPricing: Record<FacilityId, FacilityPriceTier>;
   facilityStats: Record<FacilityId, FacilityStatRecord>;
+  dayCount?: number;
 }
 
 export type SaveData = SaveDataV6;
 
 export interface RuntimeGameState extends SaveDataV6 {
+  dayCount: number;
   started: boolean;
   activeTab: TabId;
   activeEvent: ActiveDynamicEvent | null;

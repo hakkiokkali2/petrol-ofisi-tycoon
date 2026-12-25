@@ -4,10 +4,12 @@ import type {
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
+  FlagStyle,
   FuelType,
   InvestmentId,
   PricingPolicy,
   RearFacilityId,
+  SeasonId,
   StaffId,
   StationExpansionTier,
   StationUpgradeId,
@@ -80,6 +82,10 @@ export interface GameEvents {
   'game:branchExpanded': number;
   'game:reset': void;
   'settings:changed': void;
+  'security:theftCaught': { amount: number; autoCaught: boolean };
+  'season:changed': { season: SeasonId; label: string };
+  'flag:changed': { flagStyle: FlagStyle };
+  'godMode:changed': { enabled: boolean };
 }
 
 type Handler<T> = (payload: T) => void;

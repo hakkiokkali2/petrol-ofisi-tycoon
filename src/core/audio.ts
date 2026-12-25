@@ -367,6 +367,42 @@ export class SoundEngine {
     this.playTone('ui', 1046.5, 0.22, 'sine', 0.19, 0.18);
   }
 
+  public playEvPlugIn(): void {
+    // Soft emerald dual chime for EV cable plug-in
+    const jitter = 0.98 + Math.random() * 0.04;
+    this.playTone('sfx', 523.25 * jitter, 0.14, 'sine', 0.16, 0, 659.25 * jitter);
+    this.playTone('sfx', 783.99 * jitter, 0.2, 'sine', 0.14, 0.075, 1046.5 * jitter);
+  }
+
+  public playVipPolish(): void {
+    // Gentle airy shimmer sweep for VIP detail garage finish
+    const jitter = 0.97 + Math.random() * 0.06;
+    this.playTone('sfx', 880 * jitter, 0.22, 'sine', 0.12, 0, 1760 * jitter);
+    this.playTone('sfx', 1174.66 * jitter, 0.26, 'triangle', 0.1, 0.06, 2093 * jitter);
+  }
+
+  public playGiftUnwrap(): void {
+    // Celebratory ascending 4-note arpeggio for gift box reveal
+    this.playTone('ui', 523.25, 0.12, 'triangle', 0.17, 0);
+    this.playTone('ui', 659.25, 0.13, 'triangle', 0.18, 0.065);
+    this.playTone('ui', 783.99, 0.15, 'sine', 0.19, 0.13);
+    this.playTone('ui', 1046.5, 0.28, 'sine', 0.21, 0.195);
+  }
+
+  public playAlertHorn(): void {
+    // Crisp double-tap alert for fuel-theft event
+    this.playTone('sfx', 440, 0.11, 'triangle', 0.2, 0, 370);
+    this.playTone('sfx', 440, 0.13, 'triangle', 0.2, 0.16, 370);
+  }
+
+  public playCatchCulprit(): void {
+    // Upbeat cash-reward confirmation chime for catching fuel thief
+    const jitter = 0.98 + Math.random() * 0.04;
+    this.playTone('sfx', 587.33 * jitter, 0.1, 'triangle', 0.19, 0);
+    this.playTone('sfx', 880 * jitter, 0.14, 'sine', 0.2, 0.06);
+    this.playTone('sfx', 1174.66 * jitter, 0.24, 'sine', 0.22, 0.12);
+  }
+
   public playError(): void {
     this.playTone('ui', 220, 0.11, 'sine', 0.16, 0, 185);
   }

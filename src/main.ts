@@ -3,6 +3,7 @@ import { soundEngine } from './core/audio';
 import {
   DYNAMIC_EVENTS,
   FUEL_TYPES,
+  SEASON_DEFS,
   createInitialSaveData,
   createRuntimeState,
 } from './core/config';
@@ -11,6 +12,7 @@ import {
   computeOfflineEarnings,
   getTankerRefillQuote,
   recordIncomeSecondSample,
+  spendCash,
   stepEconomy,
 } from './core/economy';
 import { EventBus } from './core/eventBus';
@@ -89,9 +91,7 @@ function bootstrap(): void {
       return;
     }
 
-    if (quote.actualCost > 0) {
-      state.cash = Math.max(0, state.cash - quote.actualCost);
-    }
+    spendCash(state, quote.actualCost);
     state.tankerFuelTarget = target;
     bus.emit('tanker:dispatch', {
       target,
@@ -206,6 +206,15 @@ function bootstrap(): void {
     }
   });
 
+  bus.on('security:theftCaught', ({ amount, autoCaught }) => {
+    bus.emit('toast', {
+      text: autoCaught
+        ? `Güvenlik kaçak aracı yakaladı! +${formatTL(amount)}`
+        : `Kaçak araç yakalandı! +${formatTL(amount)}`,
+      tone: 'success',
+    });
+  });
+
   if (loaded.recoveredFromBackup) {
     ui.showToast('Kayıt yedeğinden başarıyla kurtarıldı.', 'warn');
   } else if (loaded.refusedNewerVersion) {
@@ -296,6 +305,15 @@ function bootstrap(): void {
       bus.emit('toast', {
         text: 'Personel molası bitti, ekip dinç şekilde iş başında!',
         tone: 'success',
+      });
+    }
+
+    if (events.seasonChanged) {
+      const seasonLabel = SEASON_DEFS[events.seasonChanged].label;
+      bus.emit('season:changed', { season: events.seasonChanged, label: seasonLabel });
+      bus.emit('toast', {
+        text: `Mevsim değişti: ${seasonLabel}!`,
+        tone: 'info',
       });
     }
 

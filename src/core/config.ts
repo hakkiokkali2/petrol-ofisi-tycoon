@@ -14,6 +14,7 @@ import type {
   FacilityStatRecord,
   FacilitySubUpgradeDef,
   FacilitySubUpgradeId,
+  FlagStyle,
   FuelMarketTier,
   FuelType,
   InvestmentId,
@@ -33,6 +34,8 @@ import type {
   SaveDataV4,
   SaveDataV5,
   SaveDataV6,
+  SeasonDef,
+  SeasonId,
   ShiftMode,
   ShiftModeDef,
   StaffId,
@@ -49,6 +52,60 @@ export const SAVE_VERSION = 6 as const;
 export const BASE_FUEL_PRICE_PER_LITER = 44.5; // ₺ display price for totem
 export const BASE_REVENUE_PER_LITER = 2.85; // Balanced gameplay cash/liter
 export const BASE_WHOLESALE_COST_PER_LITER = 0.55; // Tanker refill cost/liter
+
+export const SEASON_ORDER: SeasonId[] = ['spring', 'summer', 'autumn', 'winter'];
+
+export const SEASON_DEFS: Record<SeasonId, SeasonDef> = {
+  spring: {
+    id: 'spring',
+    label: 'İlkbahar',
+    trafficMult: 1.04,
+    cafeMarketMult: 1.05,
+    foliageTint: 0xffffff,
+    snow: false,
+    skyTint: '#dbeafe',
+  },
+  summer: {
+    id: 'summer',
+    label: 'Yaz',
+    trafficMult: 1.15,
+    cafeMarketMult: 1.2,
+    foliageTint: 0xeef8d8,
+    snow: false,
+    skyTint: '#fef3c7',
+  },
+  autumn: {
+    id: 'autumn',
+    label: 'Sonbahar',
+    trafficMult: 0.98,
+    cafeMarketMult: 1.04,
+    foliageTint: 0xf2be78,
+    snow: false,
+    skyTint: '#fed7aa',
+  },
+  winter: {
+    id: 'winter',
+    label: 'Kış',
+    trafficMult: 0.95,
+    cafeMarketMult: 1.15,
+    foliageTint: 0xcbd8df,
+    snow: true,
+    skyTint: '#e2e8f0',
+  },
+};
+
+export const FLAG_STYLE_IDS: readonly FlagStyle[] = ['classic', 'star', 'wave', 'diamond'];
+
+export const FLAG_STYLES: Array<{ id: FlagStyle; label: string; desc: string }> = [
+  { id: 'classic', label: 'Klasik', desc: 'Çift şeritli geleneksel kurumsal bayrak tasarımı.' },
+  { id: 'star', label: 'Yıldız', desc: 'Merkezinde parlak yıldız amblemli prestij bayrağı.' },
+  { id: 'wave', label: 'Dalga', desc: 'Akışkan yatay şeritlerle dinamik otoyol bayrağı.' },
+  { id: 'diamond', label: 'Elmas', desc: 'Geometrik elmas desenli modern istasyon bayrağı.' },
+];
+
+export const FUEL_THEFT_BASE_REWARD = 180;
+export const FUEL_THEFT_MIN_INTERVAL_SEC = 55;
+export const FUEL_THEFT_MAX_INTERVAL_SEC = 105;
 
 export const BRAND_COLOR_IDS: readonly BrandColorId[] = ['crimson', 'navy', 'emerald', 'amber'];
 
@@ -361,6 +418,19 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 ];
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'v18.0',
+    date: '25 Aralık 2026',
+    title: 'Geniş Arka Arazi, God Mode, Mevsimler & Güvenlik',
+    items: [
+      'Arka arazi yukarı doğru büyütüldü (380px); iki sıra arasına geniş asfalt iç yol ve VIP garaj, şoför dinlenme ile yakıt silosu için gerçek araç giriş/çıkış cepleri eklendi.',
+      'Ayarlar sekmesine God Mode (sınırsız para, yakıt ve kilit bypass) eklendi.',
+      'Sürpriz hediye paketi ve kurdele açılışı artık tüm seviye atlamalarda çalışıyor (Ayarlardan yalnızca yeni açılışta gösterilebilir).',
+      'Güvenlik kameraları ve kaçak yakıt olayı eklendi; kaçak aracı yakalayarak veya güvenlik personeliyle ek ödül kazanılır.',
+      '4 mevsim döngüsü (İlkbahar, Yaz, Sonbahar, Kış), kışın hafif kar yağışı ve mevsimsel trafik/kafe bonusları eklendi.',
+      'Kişiselleştirilebilir kurumsal bayrak stilleri ve yeni sentezlenmiş ses efektleri eklendi.',
+    ],
+  },
   {
     version: 'v17.0',
     date: '25 Aralık 2026',
@@ -2195,6 +2265,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     marketHistory: createSeededMarketHistory(),
     marketTimerSec: 32,
     dayTimeHours: 10.5, // Start in bright late morning
+    dayCount: 0,
     activeWeather: 'sunny',
     weatherTimerSec: 75,
     starRating: 3.5,
@@ -2259,6 +2330,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       specialServed: 0,
       influencersServed: 0,
       emergencyServed: 0,
+      theftCaught: 0,
     },
     settings: {
       soundEnabled: true,
@@ -2279,6 +2351,9 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       ftueCompleted: false,
       ftueStep: 0,
       nightLightTone: 'warm',
+      godMode: false,
+      giftOnlyOnUnlock: false,
+      flagStyle: 'classic',
     },
   };
 }
@@ -2388,6 +2463,25 @@ export function createRuntimeState(
         }
       : createInitialLoanState();
 
+  const rawDayCount = Number(maybeV5.dayCount ?? 0);
+  const dayCount = Number.isFinite(rawDayCount) ? Math.max(0, Math.floor(rawDayCount)) : 0;
+  const rawSettings = (save.settings ?? {}) as {
+    nightLightTone?: unknown;
+    godMode?: unknown;
+    giftOnlyOnUnlock?: unknown;
+    flagStyle?: unknown;
+  };
+  const flagStyle: FlagStyle =
+    typeof rawSettings.flagStyle === 'string' &&
+    FLAG_STYLE_IDS.includes(rawSettings.flagStyle as FlagStyle)
+      ? (rawSettings.flagStyle as FlagStyle)
+      : 'classic';
+
+  const rawTheftCaught = Number(
+    (save.stats as { theftCaught?: unknown } | undefined)?.theftCaught ?? 0
+  );
+  const theftCaught = Number.isFinite(rawTheftCaught) ? Math.max(0, Math.floor(rawTheftCaught)) : 0;
+
   return {
     ...save,
     version: SAVE_VERSION,
@@ -2407,17 +2501,19 @@ export function createRuntimeState(
     facilitySubUpgrades,
     facilityPricing,
     facilityStats,
+    dayCount,
     stats: {
       ...defaults.stats,
       ...save.stats,
+      theftCaught,
     },
     settings: {
       ...defaults.settings,
       ...save.settings,
-      nightLightTone:
-        (save.settings as { nightLightTone?: unknown } | undefined)?.nightLightTone === 'cool'
-          ? 'cool'
-          : 'warm',
+      nightLightTone: rawSettings.nightLightTone === 'cool' ? 'cool' : 'warm',
+      godMode: Boolean(rawSettings.godMode),
+      giftOnlyOnUnlock: Boolean(rawSettings.giftOnlyOnUnlock),
+      flagStyle,
     },
     started: false,
     activeTab: 'station',
