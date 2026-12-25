@@ -161,10 +161,18 @@ function bootstrap(): void {
       });
     },
     onHardReset: () => {
+      const preservedSettings = { ...state.settings };
       clearSavedGame();
       const fresh = createInitialSaveData('Yıldız Petrol');
+      fresh.settings = {
+        ...fresh.settings,
+        ...preservedSettings,
+        ftueStep: 0,
+        ftueCompleted: false,
+      };
       Object.assign(state, createRuntimeState(fresh, false));
-      syncOrientation(false);
+      performSave();
+      syncOrientation(true);
       soundEngine.configure(
         state.settings.soundEnabled,
         state.settings.soundVolume,
@@ -172,6 +180,7 @@ function bootstrap(): void {
         state.settings.hapticsEnabled
       );
       bus.emit('game:reset');
+      bus.emit('settings:changed');
       bus.emit('toast', { text: 'Kayıt sıfırlandı. Yeni bir başlangıç hazır!', tone: 'info' });
     },
   });

@@ -1013,18 +1013,18 @@ export class UIManager {
         if (res.ok) {
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
+          if (id === 'pumps' && res.level > prevLevel) {
+            this.bus.emit('scene:giftReveal', { kind: 'pump', pumpIndex: res.level - 1 });
+            this.closeModal();
+          } else if (id === 'parkingLot' && prevLevel === 0 && res.level === 1) {
+            this.bus.emit('scene:giftReveal', { kind: 'parkingLot' });
+            this.closeModal();
+          } else if (id === 'airWater' && prevLevel === 0 && res.level === 1) {
+            this.bus.emit('scene:giftReveal', { kind: 'airWater' });
+            this.closeModal();
+          }
           this.bus.emit('upgrade:bought', { category: 'station', id, level: res.level });
           this.bus.emit('state:changed');
-          if (id === 'pumps' && res.level > prevLevel) {
-            this.closeModal();
-            this.bus.emit('scene:giftReveal', { kind: 'pump', pumpIndex: res.level - 1 });
-          } else if (id === 'parkingLot' && prevLevel === 0 && res.level === 1) {
-            this.closeModal();
-            this.bus.emit('scene:giftReveal', { kind: 'parkingLot' });
-          } else if (id === 'airWater' && prevLevel === 0 && res.level === 1) {
-            this.closeModal();
-            this.bus.emit('scene:giftReveal', { kind: 'airWater' });
-          }
         } else {
           soundEngine.playError();
         }
@@ -1046,12 +1046,12 @@ export class UIManager {
         if (res.ok) {
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);
+          if (prevLevel === 0 && res.level === 1) {
+            this.bus.emit('scene:giftReveal', { kind: 'facility', id });
+            this.closeModal();
+          }
           this.bus.emit('upgrade:bought', { category: 'facility', id, level: res.level });
           this.bus.emit('state:changed');
-          if (prevLevel === 0 && res.level === 1) {
-            this.closeModal();
-            this.bus.emit('scene:giftReveal', { kind: 'facility', id });
-          }
         } else {
           soundEngine.playError();
         }

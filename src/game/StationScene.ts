@@ -1317,36 +1317,7 @@ export class StationScene extends Phaser.Scene {
     ctx.lineTo(ox + fb.x + fb.w - 2, oy + L.walkwayY + 7);
     ctx.stroke();
 
-    // Forecourt lane guidance lines (clean white road paint for horizontal flow)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    // Left vertical entry lane going UP along L.entryX
-    ctx.moveTo(ox + L.entryX, oy + L.lowerRoadY);
-    ctx.lineTo(ox + L.entryX, oy + L.upperExitY);
-    // Right vertical exit lane going DOWN along L.exitX
-    ctx.moveTo(ox + L.exitX, oy + L.upperExitY);
-    ctx.lineTo(ox + L.exitX, oy + L.lowerRoadY);
-    // Upper horizontal corridor for facility vehicles & tanker
-    ctx.moveTo(ox + L.tankerLaneX, oy + L.upperExitY);
-    ctx.lineTo(ox + L.exitX, oy + L.upperExitY);
-    ctx.stroke();
-
-    // Subtle dashed live entry queue lane markings along L.queueEntrySlots
-    if (L.queueEntrySlots.length > 0) {
-      const qx = L.queueEntrySlots[0].x;
-      const qTopY = L.queueEntrySlots[0].y - 18;
-      const qBotY = L.lowerRoadY;
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([7, 6]);
-      ctx.beginPath();
-      ctx.moveTo(ox + qx, oy + qBotY);
-      ctx.lineTo(ox + qx, oy + qTopY);
-      ctx.stroke();
-      ctx.restore();
-    }
+    // Open asphalt forecourt — no tram-like internal guide lines so vehicles flow naturally
 
     // Horizontal pump bay parking boxes: Side A (Top) & Side B (Bottom)
     ctx.font = '800 11px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -1450,33 +1421,6 @@ export class StationScene extends Phaser.Scene {
       ctx.stroke();
     }
 
-    // Clean white entry, exit & upper corridor directional road arrows
-    const drawArrow = (ax: number, ay: number, dirY: number, color: string, size = 1) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay + dirY * 10 * size);
-      ctx.lineTo(ax - 8 * size, ay - dirY * 6 * size);
-      ctx.lineTo(ax + 8 * size, ay - dirY * 6 * size);
-      ctx.closePath();
-      ctx.fill();
-    };
-    const drawArrowRight = (ax: number, ay: number, color: string, size = 0.8) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(ax + 10 * size, ay);
-      ctx.lineTo(ax - 6 * size, ay - 7 * size);
-      ctx.lineTo(ax - 6 * size, ay + 7 * size);
-      ctx.closePath();
-      ctx.fill();
-    };
-    drawArrow(ox + L.entryX, oy + L.lowerRoadY, -1, 'rgba(255, 255, 255, 0.88)');
-    drawArrow(ox + L.exitX, oy + L.lowerRoadY, 1, 'rgba(255, 255, 255, 0.88)');
-
-    // Subtle mid-lane directional arrows along entry, exit & upper service corridor
-    const midLaneY = Math.round((L.upperExitY + L.lowerRoadY) * 0.5);
-    drawArrow(ox + L.entryX, oy + midLaneY, -1, 'rgba(255, 255, 255, 0.32)', 0.72);
-    drawArrow(ox + L.exitX, oy + midLaneY, 1, 'rgba(255, 255, 255, 0.32)', 0.72);
-    drawArrowRight(ox + Math.round((L.entryX + L.exitX) * 0.5), oy + L.upperExitY, 'rgba(255, 255, 255, 0.34)', 0.72);
 
     // Dual-lane highway harmonized with realistic daytime asphalt
     ctx.fillStyle = biome.asphaltMain;
@@ -2661,7 +2605,7 @@ export class StationScene extends Phaser.Scene {
       if (lvl <= 0) {
         vis.nightOverlay.setAlpha(0);
       }
-      vis.levelText.setText(lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
+      vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
       vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
       vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
 
@@ -6265,10 +6209,10 @@ export class StationScene extends Phaser.Scene {
   }
 
   private getGiftBoxScale(kind: GiftRevealPayload['kind']): number {
-    if (kind === 'facility') return 1.08;
-    if (kind === 'pump') return 0.95;
-    if (kind === 'parkingLot') return 1.12;
-    if (kind === 'airWater') return 0.88;
+    if (kind === 'facility') return 1.22;
+    if (kind === 'pump') return 1.08;
+    if (kind === 'parkingLot') return 1.25;
+    if (kind === 'airWater') return 0.96;
     return GIFT_BOX_SCALE;
   }
 
