@@ -712,13 +712,29 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
+  private isAnyModalOpen(): boolean {
+    const ids = ['management-modal', 'menu-modal', 'confirm-modal', 'import-modal', 'start-overlay'];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (!el || el.hidden) continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.pointerEvents !== 'none') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private setupCameraControls(): void {
-    this.input.addPointer(2);
+    const touchTarget =
+      document.getElementById('game-container') ??
+      this.game?.canvas ??
+      (document.querySelector('#game-container canvas') as HTMLElement | null);
 
     this.input.on(
       'wheel',
       (_pointer: Phaser.Input.Pointer, _gos: Phaser.GameObjects.GameObject[], _dx: number, dy: number) => {
-        if (!this.state.started) return;
+        if (!this.state.started || this.isAnyModalOpen()) return;
         const prevZoom = this.userZoomFactor;
         const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * (dy > 0 ? 0.92 : 1.09), 1.0, 2.4);
         this.userZoomFactor = dy > 0 && nextZoom < 1.02 ? 1.0 : nextZoom;
@@ -733,44 +749,65 @@ export class StationScene extends Phaser.Scene {
       }
     );
 
-    const getActiveDownPointers = (): Phaser.Input.Pointer[] =>
-      this.input.manager.pointers.filter((p) => p.isDown);
+    if (!touchTarget) return;
 
-    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      const down = getActiveDownPointers();
-      if (down.length >= 2) {
-        const [p1, p2] = down;
-        const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-        if (!this.pinchActive || this.pinchStartDist <= 10) {
-          this.pinchActive = true;
-          this.pinchStartDist = dist;
-          this.pinchStartZoom = this.userZoomFactor;
-          this.isDraggingCamera = false;
-        }
+    const getTouchDist = (t1: Touch, t2: Touch): number =>
+      Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (!this.state.started || this.isAnyModalOpen()) {
+        this.pinchActive = false;
+        this.pinchStartDist = 0;
+        this.isDraggingCamera = false;
         return;
       }
-      if (this.userZoomFactor > 1.02) {
-        this.isDraggingCamera = true;
-        this.lastDragScreenX = pointer.x;
-        this.lastDragScreenY = pointer.y;
+      if (e.touches.length >= 2) {
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        this.pinchActive = true;
+        this.pinchStartDist = Math.max(10, dist);
+        this.pinchStartZoom = this.userZoomFactor;
+        this.isDraggingCamera = false;
+        if (e.cancelable) e.preventDefault();
+        return;
       }
-    });
+      if (e.touches.length === 1) {
+        this.pinchActive = false;
+        this.pinchStartDist = 0;
+        if (this.userZoomFactor > 1.02) {
+          this.isDraggingCamera = true;
+          this.lastDragScreenX = e.touches[0].clientX;
+          this.lastDragScreenY = e.touches[0].clientY;
+        } else {
+          this.isDraggingCamera = false;
+        }
+      }
+    };
 
-    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      const down = getActiveDownPointers();
-      if (down.length >= 2) {
-        const [p1, p2] = down;
-        const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+    const onTouchMove = (e: TouchEvent) => {
+      if (!this.state.started || this.isAnyModalOpen()) {
+        this.pinchActive = false;
+        this.pinchStartDist = 0;
+        this.isDraggingCamera = false;
+        return;
+      }
+      // Genuine 2-finger pinch zoom only!
+      if (e.touches.length >= 2) {
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
         if (!this.pinchActive || this.pinchStartDist <= 10) {
           this.pinchActive = true;
-          this.pinchStartDist = dist;
+          this.pinchStartDist = Math.max(10, dist);
           this.pinchStartZoom = this.userZoomFactor;
           this.isDraggingCamera = false;
+          if (e.cancelable) e.preventDefault();
           return;
         }
         if (dist > 10) {
           const prevZoom = this.userZoomFactor;
-          const targetZoom = Phaser.Math.Clamp(this.pinchStartZoom * (dist / this.pinchStartDist), 1.0, 2.4);
+          const targetZoom = Phaser.Math.Clamp(
+            this.pinchStartZoom * (dist / this.pinchStartDist),
+            1.0,
+            2.4
+          );
           this.userZoomFactor = targetZoom;
           if (this.userZoomFactor <= 1.005) {
             this.camOffsetX = 0;
@@ -781,32 +818,33 @@ export class StationScene extends Phaser.Scene {
             this.emitZoomChanged();
           }
         }
+        if (e.cancelable) e.preventDefault();
         return;
       }
 
-      if (this.isDraggingCamera && pointer.isDown && this.userZoomFactor > 1.02) {
+      // Single-finger pan only when zoomed in (NEVER zooms!)
+      this.pinchActive = false;
+      this.pinchStartDist = 0;
+      if (e.touches.length === 1 && this.isDraggingCamera && this.userZoomFactor > 1.02) {
         const cam = this.cameras?.main;
         const effZoom = Math.max(0.2, cam?.zoom ?? 1);
-        const dx = (pointer.x - this.lastDragScreenX) / effZoom;
-        const dy = (pointer.y - this.lastDragScreenY) / effZoom;
-        this.lastDragScreenX = pointer.x;
-        this.lastDragScreenY = pointer.y;
+        const dx = (e.touches[0].clientX - this.lastDragScreenX) / effZoom;
+        const dy = (e.touches[0].clientY - this.lastDragScreenY) / effZoom;
+        this.lastDragScreenX = e.touches[0].clientX;
+        this.lastDragScreenY = e.touches[0].clientY;
         this.camOffsetX -= dx;
         this.camOffsetY -= dy;
         this.clampCameraOffsets();
         this.applyCameraFit(this.scale.width, this.scale.height);
+        if (e.cancelable) e.preventDefault();
       }
-    });
+    };
 
-    const handlePointerRelease = () => {
-      const down = getActiveDownPointers();
-      const downCount = down.length;
-
-      if (downCount < 2) {
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
         this.pinchActive = false;
         this.pinchStartDist = 0;
       }
-
       if (this.userZoomFactor < 1.02 && this.userZoomFactor !== 1.0) {
         this.userZoomFactor = 1.0;
         this.camOffsetX = 0;
@@ -814,20 +852,26 @@ export class StationScene extends Phaser.Scene {
         this.applyCameraFit(this.scale.width, this.scale.height);
         this.emitZoomChanged();
       }
-
-      if (downCount === 1 && this.userZoomFactor > 1.02) {
-        const activePointer = down[0];
+      if (e.touches.length === 1 && this.userZoomFactor > 1.02) {
         this.isDraggingCamera = true;
-        this.lastDragScreenX = activePointer.x;
-        this.lastDragScreenY = activePointer.y;
+        this.lastDragScreenX = e.touches[0].clientX;
+        this.lastDragScreenY = e.touches[0].clientY;
       } else {
         this.isDraggingCamera = false;
       }
     };
 
-    this.input.on('pointerup', handlePointerRelease);
-    this.input.on('pointerupoutside', handlePointerRelease);
-    this.input.on('gameout', handlePointerRelease);
+    touchTarget.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
+    touchTarget.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+    touchTarget.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
+    touchTarget.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
+
+    this.events.once('shutdown', () => {
+      touchTarget.removeEventListener('touchstart', onTouchStart, true);
+      touchTarget.removeEventListener('touchmove', onTouchMove, true);
+      touchTarget.removeEventListener('touchend', onTouchEnd, true);
+      touchTarget.removeEventListener('touchcancel', onTouchEnd, true);
+    });
   }
 
   public resetCameraView(): void {
@@ -1121,7 +1165,7 @@ export class StationScene extends Phaser.Scene {
       .setDepth(depth);
     zone.on('pointerdown', () => {
       soundEngine.unlock();
-      if (!this.state.started) return;
+      if (!this.state.started || this.isAnyModalOpen()) return;
       soundEngine.playUiClick();
       if (facilityId && (this.state.facilities[facilityId] ?? 0) > 0) {
         this.bus.emit('scene:focusUpgrade', { tab, selector, openShopId: facilityId });
