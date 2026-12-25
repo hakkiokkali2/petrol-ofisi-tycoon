@@ -75,14 +75,12 @@ import { formatTL } from '../core/format';
 import type { FacilityId, FuelType, RuntimeGameState, VehicleKind } from '../core/types';
 import { BIOMES, getBiomeByIndex, type BiomePalette } from './biomes';
 import {
+  buildFacilityEntryPathForLayout,
+  buildFacilityExitPathForLayout,
   buildSmoothPath,
   getBayEntryFromQueuePathForLayout,
   getBayEntryPathForLayout,
   getBayExitPathForLayout,
-  getCarWashEntryPathForLayout,
-  getCarWashExitPathForLayout,
-  getEvEntryPathForLayout,
-  getEvExitPathForLayout,
   getParkingEntryPathForLayout,
   getParkingExitPathForLayout,
   getParkingFromPointPathForLayout,
@@ -91,8 +89,6 @@ import {
   getTankerExitPathForLayout,
   getTirBayEntryPathForLayout,
   getTirBayExitPathForLayout,
-  getTireServiceEntryPathForLayout,
-  getTireServiceExitPathForLayout,
   samplePathAtDistance,
   type PumpSide,
   type SampledPath,
@@ -105,8 +101,8 @@ type ServiceFacilityKind = 'carWash' | 'tireService' | 'evCharger';
 const PUMP_HORIZ_SCALE = 0.48;
 const TIR_BAY_SCALE = 0.48;
 const TANK_PAD_DISPLAY_SCALE = 0.44;
-const TOTEM_DISPLAY_SCALE = 0.56;
-const COMFORT_SIGN_SCALE = 0.55;
+const TOTEM_DISPLAY_SCALE = 0.62;
+const COMFORT_SIGN_SCALE = 0.62;
 const AIR_WATER_SCALE = 0.58;
 const GIFT_BOX_SCALE = 0.82;
 
@@ -226,6 +222,10 @@ interface FacilityVehicle {
   serviceTimer: number;
   fxTimer: number;
   baseScale: number;
+  bayY: number;
+  pedestalY: number;
+  bayW: number;
+  laneW: number;
   sprite: Phaser.GameObjects.Image;
   liftShadow: Phaser.GameObjects.Ellipse | null;
   mudOverlay: Phaser.GameObjects.Image | null;
@@ -262,6 +262,7 @@ interface ParkingVehicle {
   y: number;
   angle: number;
   slotReleased: boolean;
+  shoppingPedestrianId?: number;
   releasePumpBay?: {
     bayIndex: number;
     side: PumpSide;
@@ -274,6 +275,7 @@ interface PedestrianEntity {
   id: number;
   destination: 'market' | 'highwayCafe';
   sourceVehicleId: number;
+  sourceParkingVehicleId?: number;
   sourceX: number;
   sourceY: number;
   stage: 'to_shop' | 'shopping' | 'returning' | 'fading';
@@ -360,6 +362,8 @@ interface FacilityVisual {
   nightOverlay: Phaser.GameObjects.Image;
   levelBadgeBg: Phaser.GameObjects.Rectangle;
   levelText: Phaser.GameObjects.Text;
+  shopperBadgeBg?: Phaser.GameObjects.Rectangle;
+  shopperBadgeText?: Phaser.GameObjects.Text;
   glow: Phaser.GameObjects.Image;
   shortcutZone: Phaser.GameObjects.Zone;
   baseScale: number;
@@ -422,12 +426,6 @@ export class StationScene extends Phaser.Scene {
   private bayExitPathsBottom: SampledPath[] = [];
   private tirEntryPath: SampledPath | null = null;
   private tirExitPath: SampledPath | null = null;
-  private carWashEntryPaths: SampledPath[] = [];
-  private carWashExitPaths: SampledPath[] = [];
-  private tireEntryPaths: SampledPath[] = [];
-  private tireExitPaths: SampledPath[] = [];
-  private evEntryPaths: SampledPath[] = [];
-  private evExitPaths: SampledPath[] = [];
 
   private tirBaySprite: Phaser.GameObjects.Image | null = null;
   private tirBayNightOverlay: Phaser.GameObjects.Image | null = null;
@@ -513,7 +511,8 @@ export class StationScene extends Phaser.Scene {
   private nextSpillId = 1;
   private spawnTimer = 1.4;
   private tirSpawnTimer = 6.5;
-  private parkingSpawnTimer = 5.5;
+  private parkingSpawnTimer = 3.2;
+  private walkInPedSpawnTimer = 2.8;
   private pendingBonusBuses = 0;
   private bonusBusSpawnTimer = 0;
   private carWashSpawnTimer = 2.6;
@@ -586,7 +585,8 @@ export class StationScene extends Phaser.Scene {
     this.bonusBusSpawnTimer = 0;
     this.tirBayReservedVehicleId = null;
     this.tirSpawnTimer = 6.5;
-    this.parkingSpawnTimer = 5.5;
+    this.parkingSpawnTimer = 3.2;
+    this.walkInPedSpawnTimer = 2.8;
     this.spillSpawnTimer = 26;
     this.userZoomFactor = 1;
     this.camOffsetX = 0;
@@ -722,7 +722,7 @@ export class StationScene extends Phaser.Scene {
 
   private getTextResolution(): number {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    return Math.max(2, Math.min(dpr, 2) * 1.5);
+    return Math.max(2.5, Math.min(dpr, 2) * 2);
   }
 
   private emitZoomChanged(): void {
@@ -925,12 +925,6 @@ export class StationScene extends Phaser.Scene {
     this.bayExitPathsBottom = L.pumpBays.map((b) => getBayExitPathForLayout(L, b.index, 'bottom'));
     this.tirEntryPath = L.tirBay ? getTirBayEntryPathForLayout(L) : null;
     this.tirExitPath = L.tirBay ? getTirBayExitPathForLayout(L) : null;
-    this.carWashEntryPaths = L.facilityServiceSlots.carWash.map((_, i) => getCarWashEntryPathForLayout(L, i));
-    this.carWashExitPaths = L.facilityServiceSlots.carWash.map((_, i) => getCarWashExitPathForLayout(L, i));
-    this.tireEntryPaths = L.facilityServiceSlots.tireService.map((_, i) => getTireServiceEntryPathForLayout(L, i));
-    this.tireExitPaths = L.facilityServiceSlots.tireService.map((_, i) => getTireServiceExitPathForLayout(L, i));
-    this.evEntryPaths = L.facilityServiceSlots.evSlots.map((_, i) => getEvEntryPathForLayout(L, i));
-    this.evExitPaths = L.facilityServiceSlots.evSlots.map((_, i) => getEvExitPathForLayout(L, i));
     this.tankerEntryPath = getTankerEntryPathForLayout(L);
     this.tankerExitPath = getTankerExitPathForLayout(L);
 
@@ -971,6 +965,8 @@ export class StationScene extends Phaser.Scene {
       vis.nightOverlay.destroy();
       vis.levelBadgeBg.destroy();
       vis.levelText.destroy();
+      vis.shopperBadgeBg?.destroy();
+      vis.shopperBadgeText?.destroy();
       vis.glow.destroy();
       vis.shortcutZone.destroy();
     }
@@ -1194,6 +1190,53 @@ export class StationScene extends Phaser.Scene {
     cam.setViewport(0, 0, viewW, viewH);
     cam.setZoom(this.baseCameraZoom * this.userZoomFactor);
     cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, this.layout.worldH / 2 + this.camOffsetY);
+    this.updateBadgeScalesForZoom();
+  }
+
+  private getBadgeZoomBoost(): number {
+    const z = this.cameras?.main?.zoom ?? 1;
+    if (z >= 0.92) return 1.0;
+    if (z <= 0.62) return 1.18;
+    return 1.0 + ((0.92 - z) / 0.30) * 0.18;
+  }
+
+  private applyFacilityBadgeLayout(vis: FacilityVisual, plot: { id: FacilityId; x: number; w: number; bounds: { x: number; y: number; w: number } }): void {
+    const boost = this.getBadgeZoomBoost();
+    const badgeW = Math.min(plot.w + 14, 162);
+    const hasShopperPill = plot.id === 'market' || plot.id === 'highwayCafe';
+    const availW = badgeW - (hasShopperPill ? 16 : 12);
+
+    vis.levelBadgeBg.setScale(boost);
+    vis.levelText.setScale(1, 1);
+    const textFit = vis.levelText.width > availW ? availW / vis.levelText.width : 1;
+    vis.levelText.setScale(textFit * boost, boost);
+
+    if (vis.shopperBadgeBg && vis.shopperBadgeText) {
+      const badgeY = plot.bounds.y - 12;
+      const pillEdgeX = plot.x + (badgeW * 0.5 - 2) * boost;
+      const pillEdgeY = badgeY - 10 * boost;
+      vis.shopperBadgeBg.setPosition(pillEdgeX, pillEdgeY).setScale(boost);
+      vis.shopperBadgeText.setPosition(pillEdgeX, pillEdgeY).setScale(boost);
+    }
+  }
+
+  private updateBadgeScalesForZoom(): void {
+    if (!this.layout) return;
+    const boost = this.getBadgeZoomBoost();
+
+    for (const plot of this.layout.facilityPlots) {
+      const vis = this.facilities.get(plot.id);
+      if (vis) {
+        this.applyFacilityBadgeLayout(vis, plot);
+      }
+    }
+
+    this.parkingHeaderBg?.setScale(boost);
+    this.parkingHeaderText?.setScale(boost);
+
+    for (const p of this.pumps) {
+      p.sideBLockBadge?.setScale(boost);
+    }
   }
 
   private addFocusShortcutZone(
@@ -1326,24 +1369,7 @@ export class StationScene extends Phaser.Scene {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
     ctx.fillRect(ox + fb.x + 2, oy + apronTop, fb.w - 4, apronH);
 
-    // Clean matte white/light-gray service bay markings centered on L.facilityServiceSlots (well below sidewalk)
-    const drawApronBox = (cx: number, cy: number, bw: number, bh: number) => {
-      ctx.save();
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.10)';
-      rrect(ox + cx - bw / 2, oy + cy - bh / 2, bw, bh, 5);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.68)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 3]);
-      ctx.stroke();
-      ctx.restore();
-    };
-    for (const slot of L.facilityServiceSlots.market) {
-      drawApronBox(slot.x, slot.y, 40, 24);
-    }
-    for (const slot of L.facilityServiceSlots.highwayCafe) {
-      drawApronBox(slot.x, slot.y, 40, 24);
-    }
+    // Apron strip directly beneath Car Wash, Tire Service & EV Charger (unused Market/Cafe front boxes removed)
 
     // Upper facility plaza paving (spacious sunlit promenade behind sidewalk)
     ctx.fillStyle = biome.plazaBg;
@@ -1459,6 +1485,95 @@ export class StationScene extends Phaser.Scene {
       ctx.moveTo(ox + driveX + driveW, oy + L.walkwayY - 7);
       ctx.lineTo(ox + driveX + driveW, oy + L.walkwayY + 7);
       ctx.stroke();
+    }
+
+    // Sidewalk street-furniture flanks in front of Market & Highway Cafe (keeps door center path 100% open)
+    const detailY = oy + L.walkwayY + 6;
+    for (const plot of L.facilityPlots) {
+      if (plot.id !== 'market' && plot.id !== 'highwayCafe') continue;
+
+      // Left flank: top-down wooden-slat bench (22x7px, warm cedar #92400e slats + dark steel frame)
+      const benchCx = ox + plot.x - 36;
+      const benchW = 22;
+      const benchH = 7;
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+      rrect(benchCx - benchW / 2 + 1, detailY - benchH / 2 + 1.6, benchW, benchH, 1.8);
+      ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      rrect(benchCx - benchW / 2, detailY - benchH / 2, benchW, benchH, 1.5);
+      ctx.fill();
+      // 3 warm cedar wooden slats
+      const slatX = benchCx - benchW / 2 + 1.6;
+      const slatW = benchW - 3.2;
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(slatX, detailY - 2.6, slatW, 1.45);
+      ctx.fillRect(slatX, detailY - 0.72, slatW, 1.45);
+      ctx.fillRect(slatX, detailY + 1.15, slatW, 1.45);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(slatX, detailY - 2.6, slatW, 0.65);
+      // Dark steel armrest end-caps
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(benchCx - benchW / 2, detailY - benchH / 2, 1.8, benchH);
+      ctx.fillRect(benchCx + benchW / 2 - 1.8, detailY - benchH / 2, 1.8, benchH);
+      ctx.restore();
+
+      // Right flank: cylindrical steel trash bin (r = 3.6px, charcoal #334155 + rim highlight) + tiny potted shrub
+      const binCx = ox + plot.x + 36;
+      const binR = 3.6;
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+      ctx.beginPath();
+      ctx.arc(binCx + 1.1, detailY + 1.4, binR + 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.arc(binCx, detailY, binR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(binCx, detailY, binR - 0.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(binCx, detailY, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+      ctx.beginPath();
+      ctx.arc(binCx - 1.2, detailY - 1.2, 0.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Tiny potted shrub beside trash bin
+      const potCx = ox + plot.x + 48;
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.beginPath();
+      ctx.arc(potCx + 1.0, detailY + 1.3, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.arc(potCx, detailY, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7c2d12';
+      ctx.beginPath();
+      ctx.arc(potCx, detailY, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#254b27';
+      ctx.beginPath();
+      ctx.arc(potCx, detailY, 2.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#356934';
+      ctx.beginPath();
+      ctx.arc(potCx - 0.9, detailY - 0.5, 2.0, 0, Math.PI * 2);
+      ctx.arc(potCx + 1.0, detailY + 0.5, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4e8b48';
+      ctx.beginPath();
+      ctx.arc(potCx - 0.9, detailY - 0.9, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     // Open asphalt forecourt — no tram-like internal guide lines so vehicles flow naturally
@@ -2015,25 +2130,47 @@ export class StationScene extends Phaser.Scene {
         .setAlpha(0)
         .setDepth(28.4);
 
-      const badgeY = plot.bounds.y - 11;
-      const badgeW = Math.min(plot.w + 8, 148);
+      const badgeY = plot.bounds.y - 12;
+      const badgeW = Math.min(plot.w + 14, 162);
       const levelBadgeBg = this.add
-        .rectangle(plot.x, badgeY, badgeW, 22, 0x0f172a, 0.92)
-        .setStrokeStyle(1.4, 0x64748b, 1)
+        .rectangle(plot.x, badgeY, badgeW, 26, 0x0b1220, 0.94)
+        .setStrokeStyle(1.5, 0x64748b, 1)
         .setDepth(8);
 
       const levelText = this.add
         .text(plot.x, badgeY, plot.label, {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '13px',
+          fontSize: '15px',
           fontStyle: '800',
           color: '#f8fafc',
-          stroke: '#0f172a',
-          strokeThickness: 3,
+          strokeThickness: 0,
           resolution: this.getTextResolution(),
         })
         .setOrigin(0.5)
         .setDepth(9);
+
+      let shopperBadgeBg: Phaser.GameObjects.Rectangle | undefined;
+      let shopperBadgeText: Phaser.GameObjects.Text | undefined;
+      if (plot.id === 'market' || plot.id === 'highwayCafe') {
+        const pillEdgeX = plot.x + badgeW * 0.5 - 6;
+        shopperBadgeBg = this.add
+          .rectangle(pillEdgeX, badgeY, 20, 18, 0x10b981, 0.98)
+          .setStrokeStyle(1.4, 0x0b1220, 1)
+          .setVisible(false)
+          .setDepth(9.5);
+        shopperBadgeText = this.add
+          .text(pillEdgeX, badgeY, '0', {
+            fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+            fontSize: '12px',
+            fontStyle: '800',
+            color: '#ffffff',
+            strokeThickness: 0,
+            resolution: this.getTextResolution(),
+          })
+          .setOrigin(0.5)
+          .setVisible(false)
+          .setDepth(9.6);
+      }
 
       const shortcutZone = this.addFocusShortcutZone(
         plot.x,
@@ -2052,6 +2189,8 @@ export class StationScene extends Phaser.Scene {
         nightOverlay,
         levelBadgeBg,
         levelText,
+        shopperBadgeBg,
+        shopperBadgeText,
         glow,
         shortcutZone,
         baseScale,
@@ -2139,16 +2278,15 @@ export class StationScene extends Phaser.Scene {
 
       // Subtle matte lock indicator on Side B (Bottom) until dualSideFueling investment is unlocked
       const lockPillBg = this.add
-        .rectangle(0, 0, 104, 18, 0x0f172a, 0.88)
+        .rectangle(0, 0, 122, 22, 0x0b1220, 0.92)
         .setStrokeStyle(1.2, 0x94a3b8, 0.9);
       const lockPillText = this.add
         .text(0, 0, '2. TARAF KİLİTLİ', {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '10px',
+          fontSize: '12px',
           fontStyle: '800',
-          color: '#f1f5f9',
-          stroke: '#0f172a',
-          strokeThickness: 2,
+          color: '#f8fafc',
+          strokeThickness: 0,
           letterSpacing: 0.4,
           resolution: this.getTextResolution(),
         })
@@ -2226,16 +2364,15 @@ export class StationScene extends Phaser.Scene {
         .setDepth(3.2);
 
       const lockBg = this.add
-        .rectangle(0, 0, 184, 24, 0x0f172a, 0.9)
+        .rectangle(0, 0, 210, 26, 0x0b1220, 0.92)
         .setStrokeStyle(1.5, 0xf59e0b, 0.95);
       const lockTxt = this.add
         .text(0, 0, 'TIR HIZLI DİZEL • KİLİTLİ', {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '11px',
+          fontSize: '13px',
           fontStyle: '800',
           color: '#fde68a',
-          stroke: '#0f172a',
-          strokeThickness: 2.5,
+          strokeThickness: 0,
           letterSpacing: 0.5,
           resolution: this.getTextResolution(),
         })
@@ -2289,16 +2426,15 @@ export class StationScene extends Phaser.Scene {
     // Subtle Staff Break ("Mola") indicator near station building sidewalk (no emoji)
     this.staffRestBanner = this.add.container(L.tankerLaneX + 24, L.walkwayY - 14).setDepth(26).setVisible(false);
     const restBg = this.add
-      .rectangle(0, 0, 66, 20, 0x0f172a, 0.92)
+      .rectangle(0, 0, 72, 22, 0x0b1220, 0.94)
       .setStrokeStyle(1.4, 0xf59e0b, 0.95);
     const restTxt = this.add
       .text(0, 0, 'MOLA', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '11px',
+        fontSize: '12px',
         fontStyle: '800',
         color: '#fde68a',
-        stroke: '#0f172a',
-        strokeThickness: 2,
+        strokeThickness: 0,
         letterSpacing: 0.8,
         resolution: this.getTextResolution(),
       })
@@ -2308,16 +2444,15 @@ export class StationScene extends Phaser.Scene {
     // Low / Empty Fuel Alert Banner
     this.lowFuelBanner = this.add.container(x + w / 2, y + h / 2).setDepth(35).setVisible(false);
     const lfBg = this.add
-      .rectangle(0, 0, 286, 38, 0xdc2626, 0.96)
+      .rectangle(0, 0, 304, 40, 0xdc2626, 0.96)
       .setStrokeStyle(2, 0xffffff, 0.9);
     this.lowFuelBannerText = this.add
       .text(0, 0, 'DÜŞÜK YAKIT • TANKER ÇAĞIR', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '14px',
+        fontSize: '15px',
         fontStyle: '800',
         color: '#ffffff',
-        stroke: '#0f172a',
-        strokeThickness: 3,
+        strokeThickness: 0,
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5);
@@ -2339,33 +2474,32 @@ export class StationScene extends Phaser.Scene {
       .setDepth(28.45);
 
     this.totemBrandHeader = this.add
-      .rectangle(L.totemPos.x, L.totemPos.y - 26, 100, 25, 0xb91c1c, 0)
+      .rectangle(L.totemPos.x, L.totemPos.y - 28.8, 110, 27, 0xb91c1c, 0)
       .setDepth(18.5);
 
     this.totemBrandDropGfx = this.add.graphics().setDepth(18.6).setVisible(false);
-    const dropCx = L.totemPos.x - 40;
-    const dropCy = L.totemPos.y - 26;
+    const dropCx = L.totemPos.x - 44;
+    const dropCy = L.totemPos.y - 28.8;
     this.totemBrandDropGfx.lineStyle(1, 0xffffff, 0.36);
-    this.totemBrandDropGfx.strokeCircle(dropCx, dropCy, 6.2);
+    this.totemBrandDropGfx.strokeCircle(dropCx, dropCy, 6.6);
     this.totemBrandDropGfx.fillStyle(0xffffff, 0.96);
     this.totemBrandDropGfx.fillTriangle(
       dropCx,
-      dropCy - 4.4,
-      dropCx - 3.1,
-      dropCy + 1.2,
-      dropCx + 3.1,
-      dropCy + 1.2
+      dropCy - 4.7,
+      dropCx - 3.3,
+      dropCy + 1.3,
+      dropCx + 3.3,
+      dropCy + 1.3
     );
-    this.totemBrandDropGfx.fillCircle(dropCx, dropCy + 1.6, 3.1);
+    this.totemBrandDropGfx.fillCircle(dropCx, dropCy + 1.7, 3.3);
 
     this.totemNameText = this.add
-      .text(L.totemPos.x + 10, L.totemPos.y - 26, this.state.stationName.toLocaleUpperCase('tr-TR'), {
+      .text(L.totemPos.x + 10, L.totemPos.y - 28.8, this.state.stationName.toLocaleUpperCase('tr-TR'), {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '11px',
+        fontSize: '13px',
         fontStyle: '800',
         color: '#ffffff',
-        stroke: '#0f172a',
-        strokeThickness: 2.5,
+        strokeThickness: 0,
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
@@ -2375,20 +2509,19 @@ export class StationScene extends Phaser.Scene {
       this.add
         .text(L.totemPos.x + 6, L.totemPos.y + yOff, '', {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '10.5px',
+          fontSize: '12.5px',
           fontStyle: '800',
           color,
-          stroke: '#0f172a',
-          strokeThickness: 2.5,
+          strokeThickness: 0,
           resolution: this.getTextResolution(),
         })
         .setOrigin(0.5)
         .setDepth(19);
 
     this.totemFuelTexts = {
-      benzin: makeFuelLine(-2.4, '#86efac'),
-      dizel: makeFuelLine(11.8, '#fcd34d'),
-      lpg: makeFuelLine(26.0, '#7dd3fc'),
+      benzin: makeFuelLine(-2.6, '#86efac'),
+      dizel: makeFuelLine(13.0, '#fcd34d'),
+      lpg: makeFuelLine(28.6, '#7dd3fc'),
     };
 
     // 2. Bottom-Right Welcome Sign ("KONFORLU PETROL OFİSİ", natural matte day / subtle night)
@@ -2403,17 +2536,16 @@ export class StationScene extends Phaser.Scene {
       .setAlpha(0)
       .setDepth(28.45);
     this.comfortSignBrandTrim = this.add
-      .rectangle(L.ledSignPos.x, L.ledSignPos.y - 17.5, 103, 3.5, 0xdc2626, 0.94)
+      .rectangle(L.ledSignPos.x, L.ledSignPos.y - 19.5, 116, 3.8, 0xdc2626, 0.94)
       .setDepth(18.5);
 
     this.ledBillboardText = this.add
       .text(L.ledSignPos.x, L.ledSignPos.y - 2, 'KONFORLU\nPETROL OFİSİ', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '10.5px',
+        fontSize: '12.5px',
         fontStyle: '800',
         color: '#f8fafc',
-        stroke: '#0f172a',
-        strokeThickness: 2.5,
+        strokeThickness: 0,
         align: 'center',
         resolution: this.getTextResolution(),
       })
@@ -2421,13 +2553,12 @@ export class StationScene extends Phaser.Scene {
       .setDepth(19);
 
     this.ledSignLevelText = this.add
-      .text(L.ledSignPos.x, L.ledSignPos.y + 15, '', {
+      .text(L.ledSignPos.x, L.ledSignPos.y + 17, '', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '9px',
+        fontSize: '10.5px',
         fontStyle: '800',
         color: '#fde68a',
-        stroke: '#0f172a',
-        strokeThickness: 2,
+        strokeThickness: 0,
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
@@ -2439,16 +2570,15 @@ export class StationScene extends Phaser.Scene {
     this.parkingOverlayGfx = this.add.graphics().setDepth(4.5);
 
     const pLockBg = this.add
-      .rectangle(0, 0, Math.min(pRect.w - 6, 86), 34, 0x0f172a, 0.9)
+      .rectangle(0, 0, Math.min(pRect.w + 14, 108), 40, 0x0b1220, 0.92)
       .setStrokeStyle(1.4, 0x94a3b8, 0.9);
     const pLockTxt = this.add
       .text(0, 0, 'OTOPARK\nKİLİTLİ', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '10px',
+        fontSize: '11.5px',
         fontStyle: '800',
-        color: '#e2e8f0',
-        stroke: '#0f172a',
-        strokeThickness: 2,
+        color: '#f8fafc',
+        strokeThickness: 0,
         align: 'center',
         resolution: this.getTextResolution(),
       })
@@ -2458,18 +2588,17 @@ export class StationScene extends Phaser.Scene {
       .setDepth(13);
 
     this.parkingHeaderBg = this.add
-      .rectangle(pRect.x + pRect.w * 0.5, pRect.y - 10, Math.min(pRect.w + 4, 96), 18, 0x0f172a, 0.92)
+      .rectangle(pRect.x + pRect.w * 0.5, pRect.y - 11, Math.min(pRect.w + 14, 108), 22, 0x0b1220, 0.94)
       .setStrokeStyle(1.2, 0x94a3b8, 0.85)
       .setDepth(13)
       .setVisible(false);
     this.parkingHeaderText = this.add
-      .text(pRect.x + pRect.w * 0.5, pRect.y - 10, 'OTOPARK 0/2', {
+      .text(pRect.x + pRect.w * 0.5, pRect.y - 11, 'OTOPARK 0/2', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '9.5px',
+        fontSize: '11.5px',
         fontStyle: '800',
         color: '#f8fafc',
-        stroke: '#0f172a',
-        strokeThickness: 2,
+        strokeThickness: 0,
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
@@ -2720,9 +2849,80 @@ export class StationScene extends Phaser.Scene {
 
   private getFacilityLevelScale(baseScale: number, level: number): number {
     if (level <= 0) return baseScale;
-    const factors = [0.72, 0.77, 0.82, 0.87, 0.92, 0.97, 1.01, 1.06];
+    const factors = [0.82, 0.86, 0.90, 0.94, 0.97, 1.00, 1.03, 1.06];
     const idx = Math.max(0, Math.min(factors.length - 1, Math.floor(level) - 1));
     return baseScale * factors[idx];
+  }
+
+  private getFittedFacilityBaySlot(
+    facility: ServiceFacilityKind,
+    serviceSlot: number
+  ): { x: number; y: number; carScale: number; texScale: number; pedestalY: number; bayW: number; laneW: number; bayH: number } {
+    const L = this.layout;
+    const vis = this.facilities.get(facility);
+    const plot = L.facilityPlots.find((p) => p.id === facility);
+    const expDef = getStationExpansionDef(this.state.stationExpansion);
+    const baseSlots =
+      facility === 'carWash'
+        ? L.facilityServiceSlots.carWash
+        : facility === 'tireService'
+          ? L.facilityServiceSlots.tireService
+          : L.facilityServiceSlots.evSlots;
+    const rawSlotCount =
+      facility === 'carWash'
+        ? expDef.carWashSlotCount
+        : facility === 'tireService'
+          ? expDef.tireSlotCount
+          : expDef.evSlotCount;
+    const slotCount = Math.max(1, Math.min(baseSlots.length, rawSlotCount));
+    const idx = Math.max(0, Math.min(slotCount - 1, serviceSlot));
+
+    if (!vis || !plot) {
+      const fallback = baseSlots[idx] ?? { x: 0, y: 0 };
+      return {
+        x: fallback.x,
+        y: fallback.y,
+        carScale: 0.36,
+        texScale: 0.3,
+        pedestalY: fallback.y - 24,
+        bayW: 60,
+        laneW: 30,
+        bayH: 38,
+      };
+    }
+
+    const level = Math.max(1, vis.level || this.state.facilities[facility] || 1);
+    const texScale = this.getFacilityLevelScale(vis.baseScale, level);
+
+    let bayHalfTexW = 104;
+    let bayTexY = 196;
+    let bayTexH = 140;
+    let pedestalTexY = 110;
+    if (facility === 'tireService') {
+      bayHalfTexW = 106;
+      bayTexY = 198;
+      bayTexH = 128;
+      pedestalTexY = 112;
+    } else if (facility === 'evCharger') {
+      bayHalfTexW = 128;
+      bayTexY = 198;
+      bayTexH = 124;
+      pedestalTexY = 114;
+    }
+
+    const bayW = bayHalfTexW * 2 * texScale;
+    const bayH = bayTexH * texScale;
+    const bayCenterY = plot.y + (bayTexY - FACILITY_TEX_H * 0.5) * texScale;
+    const pedestalY = plot.y + (pedestalTexY - FACILITY_TEX_H * 0.5) * texScale;
+
+    const laneW = bayW / slotCount;
+    const x = slotCount === 1 ? plot.x : plot.x - bayW * 0.5 + laneW * (idx + 0.5);
+
+    const maxByWidth = (laneW - 4) / 68;
+    const maxByHeight = (bayH - 4) / 116;
+    const carScale = Phaser.Math.Clamp(Math.min(0.45, maxByWidth, maxByHeight), 0.24, 0.45);
+
+    return { x, y: bayCenterY, carScale, texScale, pedestalY, bayW, laneW, bayH };
   }
 
   private updateFacilityVisuals(animateNew = false, justBoughtFacility?: FacilityId): void {
@@ -2748,6 +2948,28 @@ export class StationScene extends Phaser.Scene {
         vis.sprite.setTexture(dayKey).setScale(targetScale);
         vis.nightOverlay.setTexture(nightKey).setScale(targetScale).setVisible(true);
 
+        // Keep any active drive-in vehicle synced cleanly to the upgraded building's bay geometry
+        if (plot.id === 'carWash' || plot.id === 'tireService' || plot.id === 'evCharger') {
+          for (const fv of this.facilityVehicles) {
+            if (fv.facility !== plot.id || fv.stage === 'exiting') continue;
+            const fit = this.getFittedFacilityBaySlot(plot.id, fv.serviceSlot);
+            const isVan = fv.sprite.texture.key === 'car_van';
+            fv.baseScale = isVan
+              ? Phaser.Math.Clamp(Math.min(0.45, (fit.laneW - 4) / 72, (fit.bayH - 4) / 128), 0.22, 0.45)
+              : fit.carScale;
+            fv.bayY = fit.y;
+            fv.pedestalY = fit.pedestalY;
+            fv.bayW = fit.bayW;
+            fv.laneW = fit.laneW;
+            if (fv.stage === 'servicing') {
+              fv.x = fit.x;
+              fv.y = fit.y;
+            } else if (fv.stage === 'entering') {
+              fv.path = buildFacilityEntryPathForLayout(L, { x: fit.x, y: fit.y });
+            }
+          }
+        }
+
         if (animateNew && !isHidden && justBoughtFacility === plot.id) {
           this.popObject(vis.sprite, targetScale, targetScale);
           this.popObject(vis.nightOverlay, targetScale, targetScale);
@@ -2757,11 +2979,14 @@ export class StationScene extends Phaser.Scene {
       } else {
         vis.sprite.setTexture('fac_locked').setScale(vis.baseScale);
         vis.nightOverlay.setVisible(false).setAlpha(0);
+        vis.shopperBadgeBg?.setVisible(false);
+        vis.shopperBadgeText?.setVisible(false);
       }
 
       vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
       vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
       vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
+      this.applyFacilityBadgeLayout(vis, plot);
     }
   }
 
@@ -2869,14 +3094,15 @@ export class StationScene extends Phaser.Scene {
     this.updateParkingVisuals();
     this.updateAirWaterVisuals(animateNew);
     this.applyBrandColorTheme();
+    this.updateBadgeScalesForZoom();
   }
 
   private updateTotemSign(): void {
     if (this.totemNameText) {
       const displayName = this.state.stationName.toLocaleUpperCase('tr-TR');
       this.totemNameText.setText(displayName).setScale(1, 1);
-      if (this.totemNameText.width > 84) {
-        this.totemNameText.setScale(84 / this.totemNameText.width, 1);
+      if (this.totemNameText.width > 94) {
+        this.totemNameText.setScale(94 / this.totemNameText.width, 1);
       }
     }
 
@@ -3158,7 +3384,8 @@ export class StationScene extends Phaser.Scene {
     this.state.tankerStage = 'idle';
     this.spawnTimer = 1.1;
     this.tirSpawnTimer = 6.5;
-    this.parkingSpawnTimer = 5.5;
+    this.parkingSpawnTimer = 3.2;
+    this.walkInPedSpawnTimer = 2.8;
     this.pendingBonusBuses = 0;
     this.bonusBusSpawnTimer = 0;
     this.carWashSpawnTimer = 2.6;
@@ -3178,6 +3405,7 @@ export class StationScene extends Phaser.Scene {
     this.hiddenForReveal.clear();
     this.clearGiftBoxesAndConfetti();
     this.updateParkingVisuals();
+    this.updateShopperDoorCounters();
   }
 
   private resetEntitiesForBranchChange(): void {
@@ -3764,52 +3992,50 @@ export class StationScene extends Phaser.Scene {
   private spawnFacilityVehicle(facility: ServiceFacilityKind, serviceSlot = 0): void {
     if (!this.isEntranceClear(58)) return;
 
-    let path: SampledPath;
+    const fit = this.getFittedFacilityBaySlot(facility, serviceSlot);
+    const path = buildFacilityEntryPathForLayout(this.layout, { x: fit.x, y: fit.y });
     let texKey: string;
     let speed = 116;
-    let duration = 4.2;
+    let duration = 10.5;
     let barColor = 0x38bdf8;
     let mudOverlay: Phaser.GameObjects.Image | null = null;
     let liftShadow: Phaser.GameObjects.Ellipse | null = null;
     let pctText: Phaser.GameObjects.Text | null = null;
 
     if (facility === 'carWash') {
-      const idx = Math.max(0, Math.min(this.carWashEntryPaths.length - 1, serviceSlot));
-      path = this.carWashEntryPaths[idx];
       texKey = this.pickServicePassengerTexture();
       speed = 114;
-      duration = Math.max(2.8, 4.4 - this.state.facilities.carWash * 0.16);
+      duration = Math.max(7.5, 11.5 - this.state.facilities.carWash * 0.4);
       barColor = 0x38bdf8;
     } else if (facility === 'tireService') {
-      const idx = Math.max(0, Math.min(this.tireEntryPaths.length - 1, serviceSlot));
-      path = this.tireEntryPaths[idx];
       texKey = this.pickServicePassengerTexture();
       speed = 112;
-      duration = Math.max(3.0, 4.8 - this.state.facilities.tireService * 0.18);
+      duration = Math.max(8.5, 13.0 - this.state.facilities.tireService * 0.45);
       barColor = 0xf59e0b;
     } else {
-      const idx = Math.max(0, Math.min(this.evEntryPaths.length - 1, serviceSlot));
-      path = this.evEntryPaths[idx];
       texKey = `car_ev_${Math.floor(Math.random() * 2)}`;
       speed = 122;
-      duration = Math.max(3.2, 5.1 - this.state.facilities.evCharger * 0.2);
+      duration = Math.max(11.5, 17.5 - this.state.facilities.evCharger * 0.55);
       barColor = 0x22c55e;
     }
 
-    const baseScale = texKey === 'car_van' ? 0.475 : 0.48;
+    const baseScale =
+      texKey === 'car_van'
+        ? Phaser.Math.Clamp(Math.min(0.45, (fit.laneW - 4) / 72, (fit.bayH - 4) / 128), 0.22, 0.45)
+        : fit.carScale;
     const startPose = samplePathAtDistance(path, 0);
 
     const headlight = this.add
       .image(startPose.x, startPose.y, 'headlight_cone')
       .setOrigin(0, 0.5)
-      .setScale(0.58, 0.48)
+      .setScale(Math.max(0.32, 1.2 * baseScale), Math.max(0.26, baseScale))
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
       .setDepth(29);
 
     if (facility === 'tireService') {
       liftShadow = this.add
-        .ellipse(startPose.x, startPose.y, 52, 28, 0x0f172a, 0.32)
+        .ellipse(startPose.x, startPose.y, Math.round(112 * baseScale), Math.round(60 * baseScale), 0x0f172a, 0.32)
         .setRotation(startPose.angle)
         .setVisible(false)
         .setDepth(13.2);
@@ -3830,23 +4056,24 @@ export class StationScene extends Phaser.Scene {
         .setDepth(13.9);
     }
 
+    const barW = Math.max(18, Math.min(38, Math.round(fit.laneW - 3)));
     const barBg = this.add
-      .rectangle(startPose.x, startPose.y - 30, 38, 6, 0x0b1426, 0.9)
+      .rectangle(startPose.x, startPose.y - 24, barW, 5.5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.9)
       .setVisible(false)
       .setDepth(27);
 
     const barFill = this.add
-      .rectangle(startPose.x - 18, startPose.y - 30, 0, 4, barColor, 1)
+      .rectangle(startPose.x - (barW - 2) * 0.5, startPose.y - 24, 0, 3.5, barColor, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
       .setDepth(27);
 
     if (facility === 'evCharger') {
       pctText = this.add
-        .text(startPose.x, startPose.y - 40, '%0', {
+        .text(startPose.x, startPose.y - 34, '%0', {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '9.5px',
+          fontSize: '11.5px',
           fontStyle: '800',
           color: '#86efac',
           stroke: '#0f172a',
@@ -3859,7 +4086,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     const hitZone = this.add
-      .zone(startPose.x, startPose.y, 44, 52)
+      .zone(startPose.x, startPose.y, Math.max(18, Math.min(44, Math.round(fit.laneW))), Math.max(34, Math.round(116 * baseScale)))
       .setInteractive({ useHandCursor: true })
       .setDepth(35);
 
@@ -3877,6 +4104,10 @@ export class StationScene extends Phaser.Scene {
       serviceTimer: duration,
       fxTimer: 0,
       baseScale,
+      bayY: fit.y,
+      pedestalY: fit.pedestalY,
+      bayW: fit.bayW,
+      laneW: fit.laneW,
       sprite,
       liftShadow,
       mudOverlay,
@@ -3901,10 +4132,22 @@ export class StationScene extends Phaser.Scene {
     this.facilityVehicles.push(fv);
   }
 
+  private pickOpenShopDestination(): 'market' | 'highwayCafe' | null {
+    const marketOpen = this.state.facilities.market >= 1;
+    const cafeOpen = this.state.facilities.highwayCafe >= 1;
+    if (!marketOpen && !cafeOpen) return null;
+    if (marketOpen && cafeOpen) {
+      const marketFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'market'));
+      const cafeFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'highwayCafe'));
+      return Math.random() * (marketFlow + cafeFlow) < marketFlow ? 'market' : 'highwayCafe';
+    }
+    return marketOpen ? 'market' : 'highwayCafe';
+  }
+
   private maybeSpawnPedestrianFromCar(car: CustomerVehicle): void {
     const L = this.layout;
     const baristaLvl = this.state.staff.barista;
-    const maxPedestrians = 6 + Math.min(4, baristaLvl);
+    const maxPedestrians = 16 + Math.min(6, baristaLvl);
     if (this.pedestrians.length >= maxPedestrians) return;
     const marketOpen = this.state.facilities.market >= 1;
     const cafeOpen = this.state.facilities.highwayCafe >= 1;
@@ -3914,16 +4157,11 @@ export class StationScene extends Phaser.Scene {
     const cafeFlow = cafeOpen ? Math.max(0.5, getFacilityFlowMultiplier(this.state, 'highwayCafe')) : 0;
     const openCount = (marketOpen ? 1 : 0) + (cafeOpen ? 1 : 0);
     const avgFlow = (marketFlow + cafeFlow) / Math.max(1, openCount);
-    const spawnProb = Math.min(0.96, (0.55 + baristaLvl * 0.08) * avgFlow);
+    const spawnProb = Math.min(0.98, (0.78 + baristaLvl * 0.06) * avgFlow);
     if (Math.random() > spawnProb) return;
 
-    let destination: 'market' | 'highwayCafe';
-    if (marketOpen && cafeOpen) {
-      const totalWeight = marketFlow + cafeFlow;
-      destination = Math.random() * totalWeight < marketFlow ? 'market' : 'highwayCafe';
-    } else {
-      destination = marketOpen ? 'market' : 'highwayCafe';
-    }
+    const destination = this.pickOpenShopDestination();
+    if (!destination) return;
     const destPlot = L.facilityPlots.find((p) => p.id === destination);
     const destX = destPlot ? destPlot.x : destination === 'market' ? L.facilityPlots[0].x : L.facilityPlots[4].x;
 
@@ -3948,7 +4186,95 @@ export class StationScene extends Phaser.Scene {
         { x: destX, y: L.walkwayY },
       ],
       waypointIdx: 0,
-      pauseTimer: 1.4,
+      pauseTimer: 2.2 + Math.random() * 1.4,
+      bobPhase: Math.random() * Math.PI * 2,
+      sprite,
+      x: startX,
+      y: startY,
+      alpha: 1,
+    });
+  }
+
+  private spawnParkingShopperPedestrian(pv: ParkingVehicle): void {
+    const L = this.layout;
+    const maxPedestrians = 16 + Math.min(6, this.state.staff.barista);
+    if (this.pedestrians.length >= maxPedestrians + 4) return;
+    const destination = this.pickOpenShopDestination();
+    if (!destination) return;
+
+    const destPlot = L.facilityPlots.find((p) => p.id === destination);
+    const destX = destPlot ? destPlot.x : destination === 'market' ? L.facilityPlots[0].x : L.facilityPlots[4].x;
+    const startX = pv.x - 14;
+    const startY = pv.y;
+    const laneX = Math.min(pv.x - 16, L.parkingAreaRect.x - 12);
+    const texKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+
+    const sprite = this.add
+      .image(startX, startY, texKey)
+      .setScale(0.56)
+      .setDepth(21.5);
+
+    const pedId = this.nextPedestrianId++;
+    pv.shoppingPedestrianId = pedId;
+
+    this.pedestrians.push({
+      id: pedId,
+      destination,
+      sourceVehicleId: -1,
+      sourceParkingVehicleId: pv.id,
+      sourceX: startX,
+      sourceY: startY,
+      stage: 'to_shop',
+      waypoints: [
+        { x: laneX, y: startY },
+        { x: laneX, y: L.walkwayY },
+        { x: destX, y: L.walkwayY },
+      ],
+      waypointIdx: 0,
+      pauseTimer: 3.4 + Math.random() * 1.8,
+      bobPhase: Math.random() * Math.PI * 2,
+      sprite,
+      x: startX,
+      y: startY,
+      alpha: 1,
+    });
+  }
+
+  private updateWalkInPedestrians(simDt: number): void {
+    if (!this.state.started || !this.layout) return;
+    const maxPedestrians = 16 + Math.min(6, this.state.staff.barista);
+    const destination = this.pickOpenShopDestination();
+    if (!destination) return;
+
+    this.walkInPedSpawnTimer -= simDt;
+    if (this.walkInPedSpawnTimer > 0) return;
+    this.walkInPedSpawnTimer = 2.6 + Math.random() * 1.8;
+
+    if (this.pedestrians.length >= maxPedestrians) return;
+
+    const L = this.layout;
+    const destPlot = L.facilityPlots.find((p) => p.id === destination);
+    const destX = destPlot ? destPlot.x : destination === 'market' ? L.facilityPlots[0].x : L.facilityPlots[4].x;
+    const fromLeft = Math.random() < 0.5;
+    const startX = fromLeft ? L.forecourtBounds.x + 8 : L.forecourtBounds.x + L.forecourtBounds.w - 8;
+    const startY = L.walkwayY;
+    const texKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+
+    const sprite = this.add
+      .image(startX, startY, texKey)
+      .setScale(0.56)
+      .setDepth(21.5);
+
+    this.pedestrians.push({
+      id: this.nextPedestrianId++,
+      destination,
+      sourceVehicleId: -1,
+      sourceX: startX,
+      sourceY: startY,
+      stage: 'to_shop',
+      waypoints: [{ x: destX, y: L.walkwayY }],
+      waypointIdx: 0,
+      pauseTimer: 3.0 + Math.random() * 1.8,
       bobPhase: Math.random() * Math.PI * 2,
       sprite,
       x: startX,
@@ -4073,6 +4399,7 @@ export class StationScene extends Phaser.Scene {
     this.updateFacilityVehicles(simDt, lightsOn);
     this.updateParkingSpawning(simDt);
     this.updateParkingVehicles(simDt, lightsOn);
+    this.updateWalkInPedestrians(simDt);
     this.updatePedestrians(simDt);
     this.updateTanker(simDt, lightsOn);
     this.measureVehicleSeparation();
@@ -4113,7 +4440,7 @@ export class StationScene extends Phaser.Scene {
         x: fv.x,
         y: fv.y,
         angle: fv.angle,
-        length: 56,
+        length: fv.stage === 'servicing' ? Math.max(30, Math.round(116 * fv.baseScale)) : 56,
         moving: fv.stage !== 'servicing',
         stage: fv.stage,
         waitTimer: fv.waitTimer,
@@ -4183,6 +4510,16 @@ export class StationScene extends Phaser.Scene {
 
       // Parallel-lane separation: never treat a car on the parallel lane (|dx| > 26px) as blocking head-on
       if (selfVertical && otherVertical && Math.abs(dx) > 26) {
+        continue;
+      }
+      // Parallel drive-in facility stalls (e.g. Tier 4 4-slot EV charger, |dx| >= 14px) never block each other
+      if (
+        selfUid.startsWith('f_') &&
+        other.uid.startsWith('f_') &&
+        selfVertical &&
+        otherVertical &&
+        Math.abs(dx) >= 14
+      ) {
         continue;
       }
 
@@ -4273,6 +4610,16 @@ export class StationScene extends Phaser.Scene {
         const b = occ[j];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
+        // Parallel vertical drive-in facility stalls (e.g. Tier 4 4-slot EV) sit intentionally side-by-side
+        if (
+          a.uid.startsWith('f_') &&
+          b.uid.startsWith('f_') &&
+          Math.abs(Math.sin(a.angle)) > 0.8 &&
+          Math.abs(Math.sin(b.angle)) > 0.8 &&
+          Math.abs(dx) >= 14
+        ) {
+          continue;
+        }
         const d = Math.hypot(dx, dy);
         // Project onto both vehicle axes to check physical box overlap accurately
         const ax = Math.cos(a.angle);
@@ -4407,7 +4754,7 @@ export class StationScene extends Phaser.Scene {
           this.spawnFacilityVehicle('carWash', freeSlot);
         }
         const carWashFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'carWash'));
-        this.carWashSpawnTimer = ((3.4 + Math.random() * 2.4) * intervalMult) / carWashFlow;
+        this.carWashSpawnTimer = ((2.2 + Math.random() * 1.8) * intervalMult) / carWashFlow;
       }
     }
 
@@ -4420,7 +4767,7 @@ export class StationScene extends Phaser.Scene {
           this.spawnFacilityVehicle('tireService', freeSlot);
         }
         const tireFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'tireService'));
-        this.tireSpawnTimer = ((4.2 + Math.random() * 2.6) * intervalMult) / tireFlow;
+        this.tireSpawnTimer = ((2.6 + Math.random() * 2.0) * intervalMult) / tireFlow;
       }
     }
 
@@ -4433,7 +4780,7 @@ export class StationScene extends Phaser.Scene {
           this.spawnFacilityVehicle('evCharger', freeSlot);
         }
         const evFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'evCharger'));
-        this.evSpawnTimer = ((3.6 + Math.random() * 2.4) * intervalMult) / evFlow;
+        this.evSpawnTimer = ((2.1 + Math.random() * 1.7) * intervalMult) / evFlow;
       }
     }
   }
@@ -4810,7 +5157,7 @@ export class StationScene extends Phaser.Scene {
             }
           }
 
-          // ~35% of non-TIR passenger cars route into the Right-Side Otopark if unlocked & a bay is free
+          // ~50% of non-TIR passenger cars route into the Right-Side Otopark if unlocked & a bay is free
           const canPark =
             !car.isTirBay &&
             car.kind !== 'truck' &&
@@ -4818,7 +5165,7 @@ export class StationScene extends Phaser.Scene {
             car.kind !== 'ambulance' &&
             car.kind !== 'police' &&
             (this.state.upgrades.parkingLot ?? 0) >= 1 &&
-            Math.random() < 0.35;
+            Math.random() < 0.50;
           if (canPark) {
             const freeParkSlot = this.findFreeParkingSlot();
             if (freeParkSlot !== null) {
@@ -4984,8 +5331,9 @@ export class StationScene extends Phaser.Scene {
           fv.angle = -Math.PI / 2;
           fv.barBg.setVisible(true);
           fv.barFill.setVisible(true);
+          const barOffsetY = Math.max(18, Math.round(62 * fv.baseScale));
           if (fv.pctText) {
-            fv.pctText.setText('%0').setPosition(fv.x, fv.y - 40).setVisible(true);
+            fv.pctText.setText('%0').setPosition(fv.x, fv.y - barOffsetY - 10).setVisible(true);
           }
           if (fv.liftShadow) {
             fv.liftShadow.setVisible(true);
@@ -5000,11 +5348,12 @@ export class StationScene extends Phaser.Scene {
           fv.mudOverlay.setAlpha(Math.max(0, 0.92 * (1 - fv.progress)));
         }
 
+        const sweepAmp = 32 * fv.baseScale;
         if (fv.facility === 'carWash' && !isBattery) {
           fv.fxTimer -= simDt;
           if (fv.fxTimer <= 0) {
-            const sweepY = fv.y + (reduceMotion ? 0 : Math.sin(this.time.now * 0.0045 + fv.serviceSlot) * 14);
-            const sideOffset = (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 7);
+            const sweepY = fv.y + (reduceMotion ? 0 : Math.sin(this.time.now * 0.0045 + fv.serviceSlot) * sweepAmp);
+            const sideOffset = (Math.random() < 0.5 ? -1 : 1) * (18 + Math.random() * 14) * fv.baseScale;
             this.burstParticles(fv.x + sideOffset, sweepY, 'p_foam', 2);
             fv.fxTimer = 0.24;
           }
@@ -5013,19 +5362,22 @@ export class StationScene extends Phaser.Scene {
           if (liftT > 0.8) {
             fv.fxTimer -= simDt;
             if (fv.fxTimer <= 0) {
-              const wheelX = fv.x + (Math.random() < 0.5 ? -13 : 13);
-              const wheelY = fv.y + (Math.random() < 0.5 ? -13 : 13);
+              const wheelX = fv.x + (Math.random() < 0.5 ? -1 : 1) * 28 * fv.baseScale;
+              const wheelY = fv.y + (Math.random() < 0.5 ? -1 : 1) * 28 * fv.baseScale;
               this.burstParticles(wheelX, wheelY, 'p_foam', 1);
               fv.fxTimer = 0.52 + Math.random() * 0.34;
             }
           }
         }
 
-        fv.barBg.setPosition(fv.x, fv.y - 31);
-        fv.barFill.setPosition(fv.x - 18, fv.y - 31);
-        fv.barFill.width = Math.round(36 * fv.progress);
+        const barOffsetY = Math.max(18, Math.round(62 * fv.baseScale));
+        const innerBarW = Math.max(16, Math.min(36, Math.round(fv.laneW - 5)));
+        fv.barBg.setPosition(fv.x, fv.y - barOffsetY);
+        fv.barBg.width = innerBarW + 2;
+        fv.barFill.setPosition(fv.x - innerBarW * 0.5, fv.y - barOffsetY);
+        fv.barFill.width = Math.round(innerBarW * fv.progress);
         if (fv.pctText) {
-          fv.pctText.setPosition(fv.x, fv.y - 40).setText(`%${Math.round(fv.progress * 100)}`);
+          fv.pctText.setPosition(fv.x, fv.y - barOffsetY - 10).setText(`%${Math.round(fv.progress * 100)}`);
         }
 
         if (fv.progress >= 1) {
@@ -5038,10 +5390,9 @@ export class StationScene extends Phaser.Scene {
           fv.liftShadow?.setVisible(false);
           if (fv.mudOverlay) fv.mudOverlay.setAlpha(0);
           fv.dist = 0;
+          fv.path = buildFacilityExitPathForLayout(this.layout, { x: fv.x, y: fv.y });
 
           if (fv.facility === 'carWash') {
-            const idx = Math.max(0, Math.min(this.carWashExitPaths.length - 1, fv.serviceSlot));
-            fv.path = this.carWashExitPaths[idx];
             // Crisp white sparkle + rinse burst on wash completion
             this.burstParticles(fv.x, fv.y - 4, 'p_foam', isBattery ? 4 : 10);
             this.burstParticles(fv.x, fv.y - 6, 'p_spark', isBattery ? 3 : 8);
@@ -5069,8 +5420,6 @@ export class StationScene extends Phaser.Scene {
               this.bus.emit('state:changed');
             }
           } else if (fv.facility === 'tireService') {
-            const idx = Math.max(0, Math.min(this.tireExitPaths.length - 1, fv.serviceSlot));
-            fv.path = this.tireExitPaths[idx];
             if (this.state.started) {
               const payout = getTireServicePayout(this.state);
               addCash(this.state, payout);
@@ -5088,8 +5437,6 @@ export class StationScene extends Phaser.Scene {
               this.bus.emit('state:changed');
             }
           } else {
-            const idx = Math.max(0, Math.min(this.evExitPaths.length - 1, fv.serviceSlot));
-            fv.path = this.evExitPaths[idx];
             if (this.state.started) {
               const payout = getEvChargePayout(this.state);
               addCash(this.state, payout);
@@ -5176,8 +5523,9 @@ export class StationScene extends Phaser.Scene {
       }
       fv.hitZone.setPosition(fv.x, fv.y);
 
+      const hOffset = Math.max(12, 46 * fv.baseScale);
       fv.headlight
-        .setPosition(fv.x + Math.cos(fv.angle) * 22, spriteY + Math.sin(fv.angle) * 22)
+        .setPosition(fv.x + Math.cos(fv.angle) * hOffset, spriteY + Math.sin(fv.angle) * hOffset)
         .setRotation(fv.angle)
         .setAlpha(lightsOn ? (fv.stage === 'servicing' ? 0.25 : 0.65) : 0);
     }
@@ -5200,6 +5548,14 @@ export class StationScene extends Phaser.Scene {
     pv.headlight.destroy();
     pv.barBg.destroy();
     pv.barFill.destroy();
+  }
+
+  private computeParkingDuration(): number {
+    const valetEase = Math.max(
+      0.75,
+      Math.min(1.25, 1 + (getValetTurnoverMultiplier(this.state) - 1) * 0.25)
+    );
+    return Math.max(18, (22 + Math.random() * 10) / valetEase);
   }
 
   private findFreeParkingSlot(): number | null {
@@ -5254,13 +5610,13 @@ export class StationScene extends Phaser.Scene {
       .setDepth(19);
 
     const barBg = this.add
-      .rectangle(car.x, car.y - 22, 34, 5, 0x0b1426, 0.88)
+      .rectangle(car.x, car.y - 22, 34, 4.5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.85)
       .setVisible(false)
       .setDepth(27);
 
     const barFill = this.add
-      .rectangle(car.x - 16, car.y - 22, 0, 3, 0x22c55e, 1)
+      .rectangle(car.x - 16, car.y - 22, 0, 2.5, 0x22c55e, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
       .setDepth(27);
@@ -5277,7 +5633,7 @@ export class StationScene extends Phaser.Scene {
       stuckSec: 0,
       deadlockBypassTimer: 0,
       parkTimer: 0,
-      parkDuration: 6.5 / Math.max(0.5, getValetTurnoverMultiplier(this.state)),
+      parkDuration: this.computeParkingDuration(),
       baseScale,
       sprite,
       headlight,
@@ -5324,13 +5680,13 @@ export class StationScene extends Phaser.Scene {
       .setDepth(19);
 
     const barBg = this.add
-      .rectangle(startPose.x, startPose.y - 22, 34, 5, 0x0b1426, 0.88)
+      .rectangle(startPose.x, startPose.y - 22, 34, 4.5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.85)
       .setVisible(false)
       .setDepth(27);
 
     const barFill = this.add
-      .rectangle(startPose.x - 16, startPose.y - 22, 0, 3, 0x22c55e, 1)
+      .rectangle(startPose.x - 16, startPose.y - 22, 0, 2.5, 0x22c55e, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
       .setDepth(27);
@@ -5347,7 +5703,7 @@ export class StationScene extends Phaser.Scene {
       stuckSec: 0,
       deadlockBypassTimer: 0,
       parkTimer: 0,
-      parkDuration: 6.5 / Math.max(0.5, getValetTurnoverMultiplier(this.state)),
+      parkDuration: this.computeParkingDuration(),
       baseScale,
       sprite,
       headlight,
@@ -5381,7 +5737,7 @@ export class StationScene extends Phaser.Scene {
     if (this.parkingSpawnTimer <= 0) {
       this.spawnDirectParkingVehicle();
       const valetMult = Math.max(1, getValetTurnoverMultiplier(this.state));
-      this.parkingSpawnTimer = (6.2 + Math.random() * 4.2) / valetMult;
+      this.parkingSpawnTimer = (3.6 + Math.random() * 2.4) / valetMult;
     }
   }
 
@@ -5445,19 +5801,29 @@ export class StationScene extends Phaser.Scene {
           pv.deadlockBypassTimer = 0;
           pv.angle = 0;
           pv.parkTimer = 0;
-          pv.parkDuration = 6.5 / Math.max(0.5, getValetTurnoverMultiplier(this.state));
+          pv.parkDuration = this.computeParkingDuration();
           pv.barBg.setVisible(true);
           pv.barFill.setVisible(true);
+          this.spawnParkingShopperPedestrian(pv);
           this.updateParkingVisuals();
         }
       } else if (pv.stage === 'parked') {
         pv.parkTimer += simDt;
         const progress = Math.min(1, pv.parkTimer / Math.max(1.2, pv.parkDuration));
+        const barColor =
+          progress > 0.85
+            ? 0x38bdf8 // crisp sky: about to depart
+            : pv.parkDuration >= 26
+              ? 0xf59e0b // warm amber: long stay
+              : 0x22c55e; // crisp emerald: short stay
         pv.barBg.setPosition(pv.x, pv.y - 22);
         pv.barFill.setPosition(pv.x - 16, pv.y - 22);
+        pv.barFill.setFillStyle(barColor, 1);
         pv.barFill.width = Math.round(32 * progress);
 
-        if (pv.parkTimer >= pv.parkDuration && this.isExitClearForParking(pv)) {
+        const shopperCleared = !pv.shoppingPedestrianId || pv.parkTimer >= pv.parkDuration + 18;
+        if (pv.parkTimer >= pv.parkDuration && shopperCleared && this.isExitClearForParking(pv)) {
+          pv.shoppingPedestrianId = undefined;
           const fee = getParkingFee(this.state);
           if (this.state.started && fee > 0) {
             addCash(this.state, fee);
@@ -5577,10 +5943,19 @@ export class StationScene extends Phaser.Scene {
           }
 
           ped.stage = 'returning';
-          ped.waypoints = [
-            { x: ped.sourceX, y: walkwayY },
-            { x: ped.sourceX, y: ped.sourceY },
-          ];
+          if (ped.sourceParkingVehicleId !== undefined) {
+            const laneX = Math.min(ped.sourceX - 2, this.layout.parkingAreaRect.x - 12);
+            ped.waypoints = [
+              { x: laneX, y: walkwayY },
+              { x: laneX, y: ped.sourceY },
+              { x: ped.sourceX, y: ped.sourceY },
+            ];
+          } else {
+            ped.waypoints = [
+              { x: ped.sourceX, y: walkwayY },
+              { x: ped.sourceX, y: ped.sourceY },
+            ];
+          }
           ped.waypointIdx = 0;
         }
         continue;
@@ -5605,17 +5980,32 @@ export class StationScene extends Phaser.Scene {
             ped.stage = 'shopping';
             ped.sprite.setRotation(-Math.PI / 2);
           } else {
-            // Returning: disappear cleanly if back at car, or fade out gently if car already left
+            if (ped.sourceParkingVehicleId !== undefined) {
+              const pv = this.parkingVehicles.find((p) => p.id === ped.sourceParkingVehicleId);
+              if (pv && pv.shoppingPedestrianId === ped.id) {
+                pv.shoppingPedestrianId = undefined;
+              }
+            }
+            // Returning: disappear cleanly back at car or sidewalk edge
             ped.sprite.destroy();
             this.pedestrians.splice(i, 1);
             continue;
           }
         } else if (ped.stage === 'returning') {
-          const carStillHere = this.vehicles.some(
-            (v) => v.id === ped.sourceVehicleId && v.stage === 'fueling'
-          );
-          if (!carStillHere) {
-            ped.stage = 'fading';
+          if (ped.sourceParkingVehicleId !== undefined) {
+            const pvStillParked = this.parkingVehicles.some(
+              (p) => p.id === ped.sourceParkingVehicleId && p.stage === 'parked'
+            );
+            if (!pvStillParked) {
+              ped.stage = 'fading';
+            }
+          } else if (ped.sourceVehicleId > 0) {
+            const carStillHere = this.vehicles.some(
+              (v) => v.id === ped.sourceVehicleId && v.stage === 'fueling'
+            );
+            if (!carStillHere) {
+              ped.stage = 'fading';
+            }
           }
         }
       } else {
@@ -5628,6 +6018,33 @@ export class StationScene extends Phaser.Scene {
       }
 
       ped.sprite.setPosition(ped.x, ped.y);
+    }
+
+    this.updateShopperDoorCounters();
+  }
+
+  private updateShopperDoorCounters(): void {
+    for (const id of ['market', 'highwayCafe'] as const) {
+      const vis = this.facilities.get(id);
+      if (!vis?.shopperBadgeBg || !vis.shopperBadgeText) continue;
+      if (!vis.unlocked) {
+        vis.shopperBadgeBg.setVisible(false);
+        vis.shopperBadgeText.setVisible(false);
+        continue;
+      }
+      let count = 0;
+      for (const ped of this.pedestrians) {
+        if (ped.destination === id && (ped.stage === 'shopping' || ped.stage === 'to_shop')) {
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        vis.shopperBadgeBg.setVisible(true);
+        vis.shopperBadgeText.setText(String(count)).setVisible(true);
+      } else {
+        vis.shopperBadgeBg.setVisible(false);
+        vis.shopperBadgeText.setVisible(false);
+      }
     }
   }
 
@@ -6310,16 +6727,16 @@ export class StationScene extends Phaser.Scene {
     fxGfx.clear();
 
     const evPlot = L.facilityPlots.find((p) => p.id === 'evCharger');
-    const isMultiWash = L.facilityServiceSlots.carWash.length > 1;
-    const brushRadius = isMultiWash ? 5.6 : 6.2;
-    const brushSpreadX = isMultiWash ? 13.8 : 15.2;
-    const gantryHalfW = isMultiWash ? 20.5 : 22.5;
 
     for (const fv of this.facilityVehicles) {
       if (fv.stage !== 'servicing') continue;
 
       if (fv.facility === 'carWash') {
-        const sweepY = fv.y + (reduceMotion ? 0 : Math.sin(this.time.now * 0.0045 + fv.serviceSlot) * 14);
+        const brushRadius = Math.max(3.6, 12.5 * fv.baseScale);
+        const brushSpreadX = 32 * fv.baseScale;
+        const gantryHalfW = 44 * fv.baseScale;
+        const sweepAmp = 32 * fv.baseScale;
+        const sweepY = fv.y + (reduceMotion ? 0 : Math.sin(this.time.now * 0.0045 + fv.serviceSlot) * sweepAmp);
         const rot = reduceMotion ? 0 : this.time.now * 0.015 + fv.serviceSlot * 1.7;
 
         // Rotating blue-and-white cylindrical bristle brushes scrubbing left & right sides of the car
@@ -6338,52 +6755,55 @@ export class StationScene extends Phaser.Scene {
           for (let k = 0; k < 6; k++) {
             const a = spinAngle + (k * Math.PI) / 3;
             const spokeColor = k % 2 === 0 ? 0xf8fafc : 0x7dd3fc;
-            cwGfx.lineStyle(1.7, spokeColor, 0.92);
+            cwGfx.lineStyle(Math.max(1.1, 3.6 * fv.baseScale), spokeColor, 0.92);
             cwGfx.beginPath();
             cwGfx.moveTo(bx, by);
-            cwGfx.lineTo(bx + Math.cos(a) * (brushRadius - 0.6), by + Math.sin(a) * (brushRadius - 0.6));
+            cwGfx.lineTo(bx + Math.cos(a) * (brushRadius - 0.5), by + Math.sin(a) * (brushRadius - 0.5));
             cwGfx.strokePath();
           }
 
-          cwGfx.lineStyle(1.1, 0xe0f2fe, 0.78);
+          cwGfx.lineStyle(1.0, 0xe0f2fe, 0.78);
           cwGfx.strokeCircle(bx, by, brushRadius);
           cwGfx.fillStyle(0x334155, 1);
-          cwGfx.fillCircle(bx, by, 2.1);
+          cwGfx.fillCircle(bx, by, Math.max(1.3, 4.4 * fv.baseScale));
           cwGfx.fillStyle(0xe2e8f0, 0.9);
-          cwGfx.fillCircle(bx - 0.4, by - 0.4, 0.9);
+          cwGfx.fillCircle(bx - 0.3, by - 0.3, Math.max(0.6, 1.9 * fv.baseScale));
         }
 
         // Realistic blue-and-steel sliding overhead gantry arch spanning the car
+        const beamH = Math.max(4.4, 15 * fv.baseScale);
         cwGfx.fillStyle(0x0f172a, 0.25);
-        cwGfx.fillRoundedRect(fv.x - gantryHalfW + 1, sweepY - 2, gantryHalfW * 2, 7.5, 2.5);
+        cwGfx.fillRoundedRect(fv.x - gantryHalfW + 1, sweepY - beamH * 0.35, gantryHalfW * 2, beamH + 0.5, 2.2);
 
         // Side steel rail carriages
+        const railW = Math.max(3.2, 10.5 * fv.baseScale);
+        const railH = Math.max(7, 23 * fv.baseScale);
         cwGfx.fillStyle(0x334155, 0.98);
-        cwGfx.fillRoundedRect(fv.x - gantryHalfW - 1.5, sweepY - 5.5, 5, 11, 1.5);
-        cwGfx.fillRoundedRect(fv.x + gantryHalfW - 3.5, sweepY - 5.5, 5, 11, 1.5);
+        cwGfx.fillRoundedRect(fv.x - gantryHalfW - railW * 0.3, sweepY - railH * 0.5, railW, railH, 1.4);
+        cwGfx.fillRoundedRect(fv.x + gantryHalfW - railW * 0.7, sweepY - railH * 0.5, railW, railH, 1.4);
         cwGfx.fillStyle(0x94a3b8, 0.9);
-        cwGfx.fillRect(fv.x - gantryHalfW - 0.5, sweepY - 4, 2.2, 8);
-        cwGfx.fillRect(fv.x + gantryHalfW - 1.7, sweepY - 4, 2.2, 8);
+        cwGfx.fillRect(fv.x - gantryHalfW - 0.4, sweepY - railH * 0.36, railW * 0.44, railH * 0.72);
+        cwGfx.fillRect(fv.x + gantryHalfW - railW * 0.36, sweepY - railH * 0.36, railW * 0.44, railH * 0.72);
 
         // Brushed-steel crossbar + royal blue gantry shroud
         cwGfx.fillStyle(0x475569, 0.98);
-        cwGfx.fillRoundedRect(fv.x - gantryHalfW, sweepY - 3.6, gantryHalfW * 2, 7.2, 2.2);
+        cwGfx.fillRoundedRect(fv.x - gantryHalfW, sweepY - beamH * 0.5, gantryHalfW * 2, beamH, 2.0);
         cwGfx.fillStyle(0xcbd5e1, 0.85);
-        cwGfx.fillRect(fv.x - gantryHalfW + 2, sweepY - 2.8, gantryHalfW * 2 - 4, 1.8);
+        cwGfx.fillRect(fv.x - gantryHalfW + 2, sweepY - beamH * 0.38, gantryHalfW * 2 - 4, Math.max(1.0, beamH * 0.25));
 
         const shroudW = Math.round(gantryHalfW * 1.24);
         cwGfx.fillStyle(0x0369a1, 0.98);
-        cwGfx.fillRoundedRect(fv.x - shroudW / 2, sweepY - 3.2, shroudW, 6.4, 2);
+        cwGfx.fillRoundedRect(fv.x - shroudW / 2, sweepY - beamH * 0.44, shroudW, beamH * 0.88, 1.8);
         cwGfx.fillStyle(0x38bdf8, 0.9);
-        cwGfx.fillRect(fv.x - shroudW / 2 + 2.5, sweepY - 1.4, shroudW - 5, 1.7);
+        cwGfx.fillRect(fv.x - shroudW / 2 + 2, sweepY - beamH * 0.18, Math.max(2, shroudW - 4), Math.max(1.0, beamH * 0.24));
       } else if (fv.facility === 'evCharger' && evPlot) {
-        // Pedestal plug origin -> car charge port with smooth quadratic bezier dark rubber cable
-        const x0 = fv.x + 8;
-        const y0 = evPlot.bounds.y + evPlot.bounds.h * 0.36;
-        const x2 = fv.x + 5;
-        const y2 = fv.y - 4;
-        const cx = Math.max(x0, x2) + 9.5;
-        const cy = (y0 + y2) * 0.5 + 3;
+        // Pedestal plug origin (dynamically fitted to building scale) -> car charge port with curved rubber cable
+        const x0 = fv.x + Math.max(4, 16 * fv.baseScale);
+        const y0 = fv.pedestalY;
+        const x2 = fv.x + Math.max(3, 10 * fv.baseScale);
+        const y2 = fv.y - Math.max(3, 9 * fv.baseScale);
+        const cx = Math.max(x0, x2) + Math.max(4.5, 18 * fv.baseScale);
+        const cy = (y0 + y2) * 0.5 + 2.5;
 
         const evalQuad = (t: number) => {
           const omt = 1 - t;
@@ -6667,14 +7087,15 @@ export class StationScene extends Phaser.Scene {
     options?: { originX?: number; pill?: boolean; pillColor?: number; fontSize?: string }
   ): void {
     const originX = options?.originX ?? 0.5;
+    const isPill = Boolean(options?.pill);
     const txt = this.add
       .text(0, 0, label, {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: options?.fontSize ?? '14px',
+        fontSize: options?.fontSize ?? '16px',
         fontStyle: '800',
         color,
         stroke: '#0f172a',
-        strokeThickness: 3,
+        strokeThickness: isPill ? 0 : 3,
         resolution: this.getTextResolution(),
       })
       .setOrigin(originX, 0.5);
@@ -6904,11 +7325,10 @@ export class StationScene extends Phaser.Scene {
     const pillTxt = this.add
       .text(0, 0, 'Dokun ve Aç!', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '11px',
+        fontSize: '12px',
         fontStyle: '800',
         color: '#f8fafc',
-        stroke: '#0f172a',
-        strokeThickness: 2.5,
+        strokeThickness: 0,
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5);
@@ -6999,8 +7419,9 @@ export class StationScene extends Phaser.Scene {
         this.playRevealPopIn(pump.brandTrim, 1);
       }
     } else if (entry.payload.kind === 'parkingLot') {
-      if (this.parkingHeaderBg?.visible) this.playRevealPopIn(this.parkingHeaderBg, 1);
-      if (this.parkingHeaderText?.visible) this.playRevealPopIn(this.parkingHeaderText, 1);
+      const boost = this.getBadgeZoomBoost();
+      if (this.parkingHeaderBg?.visible) this.playRevealPopIn(this.parkingHeaderBg, boost);
+      if (this.parkingHeaderText?.visible) this.playRevealPopIn(this.parkingHeaderText, boost);
       if (this.valetMarkerGroup?.visible) this.playRevealPopIn(this.valetMarkerGroup, 1);
     } else if (entry.payload.kind === 'airWater') {
       if (this.airWaterSprite) this.playRevealPopIn(this.airWaterSprite, AIR_WATER_SCALE);

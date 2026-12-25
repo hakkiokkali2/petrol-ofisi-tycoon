@@ -380,12 +380,13 @@ export function getValetTurnoverMultiplier(state: RuntimeGameState): number {
 export function getParkingFee(state: RuntimeGameState): number {
   const level = Math.max(0, Math.min(5, Math.floor(state.upgrades.parkingLot ?? 0)));
   if (level <= 0) return 0;
-  const baseFee = 45 + level * 35; // Sv.1: 80 .. Sv.5: 220 before multipliers
+  // v16.0: Rebalanced ~2.5x upward for extended realistic 22-32s Otopark stay durations
+  const baseFee = 110 + level * 90; // Sv.1: 200 .. Sv.5: 560 before multipliers
   const valetCount = Math.max(0, Math.floor(state.staff.valet ?? 0));
   const valetTraining = Math.max(0, Math.floor(state.staffOps.training.valet ?? 0));
   const valetBonusMult = 1 + valetCount * 0.22 + valetTraining * 0.12;
   const raw = baseFee * valetBonusMult * getGlobalProfitMultiplier(state);
-  return Math.max(25, Math.round(raw));
+  return Math.max(60, Math.round(raw));
 }
 
 export function getFacilitySubUpgradeCost(id: FacilitySubUpgradeId, currentLevel: number): number {
