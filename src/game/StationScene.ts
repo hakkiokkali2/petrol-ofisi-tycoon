@@ -1,5 +1,10 @@
 import Phaser from 'phaser';
-import { FACILITY_TEX_H, FACILITY_TEX_W, generateFacilityTextures } from '../assets/facilityTextures';
+import {
+  FACILITY_TEX_H,
+  FACILITY_TEX_W,
+  ensureFacilityLevelTexture,
+  generateFacilityTextures,
+} from '../assets/facilityTextures';
 import {
   AIR_WATER_TEX_H,
   AIR_WATER_TEX_W,
@@ -33,6 +38,7 @@ import {
   getCarWashPayout,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
+  getFacilityFlowMultiplier,
   getFacilityServiceSpeedMultiplier,
   getFuelRetailPrice,
   getFuelRevenueForVehicle,
@@ -59,8 +65,10 @@ import {
   isSpecialCustomer,
   pickFuelVehicleAndType,
   recordContractProgress,
+  recordFacilityTransaction,
   recordLoyaltyVisit,
   registerComboTapWithOverdrive,
+  tryResolveCrossSellCombo,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
 import { formatTL } from '../core/format';
@@ -656,6 +664,25 @@ export class StationScene extends Phaser.Scene {
       }),
       this.bus.on('scene:giftReveal', (payload) => {
         this.spawnGiftBoxReveal(payload);
+      }),
+      this.bus.on('facility:subUpgradeBought', ({ facilityId }) => {
+        const vis = this.facilities.get(facilityId);
+        const plot = this.layout?.facilityPlots.find((p) => p.id === facilityId);
+        if (vis && vis.unlocked && plot) {
+          const targetScale = this.getFacilityLevelScale(vis.baseScale, vis.level);
+          this.popObject(vis.sprite, targetScale, targetScale);
+          this.popObject(vis.nightOverlay, targetScale, targetScale);
+          this.burstParticles(plot.x, plot.y - 6, 'p_spark', 6);
+        }
+      }),
+      this.bus.on('facility:priceChanged', ({ facilityId, tier }) => {
+        const vis = this.facilities.get(facilityId);
+        const plot = this.layout?.facilityPlots.find((p) => p.id === facilityId);
+        if (vis && vis.unlocked && plot) {
+          const label = tier === 'budget' ? 'Uygun Fiyat' : tier === 'premium' ? 'Lüks Fiyat' : 'Normal Fiyat';
+          const color = tier === 'budget' ? '#86efac' : tier === 'premium' ? '#fde68a' : '#e2e8f0';
+          this.spawnFloatingText(plot.x, plot.y - 24, label, color);
+        }
       })
     );
 
@@ -1085,7 +1112,8 @@ export class StationScene extends Phaser.Scene {
     h: number,
     depth: number,
     tab: 'station' | 'staff' | 'facilities',
-    selector: string
+    selector: string,
+    facilityId?: FacilityId
   ): Phaser.GameObjects.Zone {
     const zone = this.add
       .zone(x, y, w, h)
@@ -1095,7 +1123,11 @@ export class StationScene extends Phaser.Scene {
       soundEngine.unlock();
       if (!this.state.started) return;
       soundEngine.playUiClick();
-      this.bus.emit('scene:focusUpgrade', { tab, selector });
+      if (facilityId && (this.state.facilities[facilityId] ?? 0) > 0) {
+        this.bus.emit('scene:focusUpgrade', { tab, selector, openShopId: facilityId });
+      } else {
+        this.bus.emit('scene:focusUpgrade', { tab, selector });
+      }
     });
     return zone;
   }
@@ -1898,7 +1930,8 @@ export class StationScene extends Phaser.Scene {
         plot.h,
         10,
         'facilities',
-        `[data-card-id="facility-${plot.id}"]`
+        `[data-card-id="facility-${plot.id}"]`,
+        plot.id
       );
 
       this.facilities.set(plot.id, {
@@ -2570,23 +2603,16 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
+  private getFacilityLevelScale(baseScale: number, level: number): number {
+    if (level <= 0) return baseScale;
+    const factors = [0.72, 0.77, 0.82, 0.87, 0.92, 0.97, 1.01, 1.06];
+    const idx = Math.max(0, Math.min(factors.length - 1, Math.floor(level) - 1));
+    return baseScale * factors[idx];
+  }
+
   private updateFacilityVisuals(animateNew = false, justBoughtFacility?: FacilityId): void {
     if (!this.layout) return;
     const L = this.layout;
-    const texMap: Record<FacilityId, string> = {
-      market: 'fac_market',
-      carWash: 'fac_carwash',
-      tireService: 'fac_tire',
-      evCharger: 'fac_ev',
-      highwayCafe: 'fac_cafe',
-    };
-    const nightTexMap: Record<FacilityId, string> = {
-      market: 'fac_market_night',
-      carWash: 'fac_carwash_night',
-      tireService: 'fac_tire_night',
-      evCharger: 'fac_ev_night',
-      highwayCafe: 'fac_cafe_night',
-    };
     for (const plot of L.facilityPlots) {
       const vis = this.facilities.get(plot.id);
       if (!vis) continue;
@@ -2596,24 +2622,31 @@ export class StationScene extends Phaser.Scene {
       const wasUnlocked = vis.unlocked;
       if (isHidden) {
         this.tweens.killTweensOf(vis.sprite);
+        this.tweens.killTweensOf(vis.nightOverlay);
       }
       vis.level = lvl;
       vis.unlocked = lvl > 0;
-      vis.sprite.setTexture(lvl > 0 ? texMap[plot.id] : 'fac_locked');
-      vis.sprite.setScale(vis.baseScale);
-      vis.nightOverlay.setTexture(nightTexMap[plot.id]).setScale(vis.baseScale).setVisible(lvl > 0);
-      if (lvl <= 0) {
-        vis.nightOverlay.setAlpha(0);
+
+      if (lvl > 0) {
+        const { dayKey, nightKey } = ensureFacilityLevelTexture(this, plot.id, lvl);
+        const targetScale = this.getFacilityLevelScale(vis.baseScale, lvl);
+        vis.sprite.setTexture(dayKey).setScale(targetScale);
+        vis.nightOverlay.setTexture(nightKey).setScale(targetScale).setVisible(true);
+
+        if (animateNew && !isHidden && justBoughtFacility === plot.id) {
+          this.popObject(vis.sprite, targetScale, targetScale);
+          this.popObject(vis.nightOverlay, targetScale, targetScale);
+          this.burstParticles(plot.x, plot.y, 'p_spark', wasUnlocked ? 10 : 18);
+          if (!wasUnlocked) this.addTrauma(0.28);
+        }
+      } else {
+        vis.sprite.setTexture('fac_locked').setScale(vis.baseScale);
+        vis.nightOverlay.setVisible(false).setAlpha(0);
       }
+
       vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
       vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
       vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
-
-      if (animateNew && !isHidden && justBoughtFacility === plot.id) {
-        this.popObject(vis.sprite, vis.baseScale, vis.baseScale);
-        this.burstParticles(plot.x, plot.y, 'p_spark', wasUnlocked ? 10 : 18);
-        if (!wasUnlocked) this.addTrauma(0.28);
-      }
     }
   }
 
@@ -3730,14 +3763,23 @@ export class StationScene extends Phaser.Scene {
     const marketOpen = this.state.facilities.market >= 1;
     const cafeOpen = this.state.facilities.highwayCafe >= 1;
     if (!marketOpen && !cafeOpen) return;
-    const spawnProb = Math.min(0.92, 0.55 + baristaLvl * 0.08);
+
+    const marketFlow = marketOpen ? Math.max(0.5, getFacilityFlowMultiplier(this.state, 'market')) : 0;
+    const cafeFlow = cafeOpen ? Math.max(0.5, getFacilityFlowMultiplier(this.state, 'highwayCafe')) : 0;
+    const openCount = (marketOpen ? 1 : 0) + (cafeOpen ? 1 : 0);
+    const avgFlow = (marketFlow + cafeFlow) / Math.max(1, openCount);
+    const spawnProb = Math.min(0.96, (0.55 + baristaLvl * 0.08) * avgFlow);
     if (Math.random() > spawnProb) return;
 
-    const options: ('market' | 'highwayCafe')[] = [];
-    if (marketOpen) options.push('market');
-    if (cafeOpen) options.push('highwayCafe');
-    const destination = options[Math.floor(Math.random() * options.length)];
-    const destX = destination === 'market' ? L.facilityPlots[0].x : L.facilityPlots[4].x;
+    let destination: 'market' | 'highwayCafe';
+    if (marketOpen && cafeOpen) {
+      const totalWeight = marketFlow + cafeFlow;
+      destination = Math.random() * totalWeight < marketFlow ? 'market' : 'highwayCafe';
+    } else {
+      destination = marketOpen ? 'market' : 'highwayCafe';
+    }
+    const destPlot = L.facilityPlots.find((p) => p.id === destination);
+    const destX = destPlot ? destPlot.x : destination === 'market' ? L.facilityPlots[0].x : L.facilityPlots[4].x;
 
     const startX = car.x + 12;
     const startY = car.y;
@@ -4196,7 +4238,8 @@ export class StationScene extends Phaser.Scene {
         if (freeSlot !== undefined) {
           this.spawnFacilityVehicle('carWash', freeSlot);
         }
-        this.carWashSpawnTimer = (3.4 + Math.random() * 2.4) * intervalMult;
+        const carWashFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'carWash'));
+        this.carWashSpawnTimer = ((3.4 + Math.random() * 2.4) * intervalMult) / carWashFlow;
       }
     }
 
@@ -4208,7 +4251,8 @@ export class StationScene extends Phaser.Scene {
         if (freeSlot !== undefined) {
           this.spawnFacilityVehicle('tireService', freeSlot);
         }
-        this.tireSpawnTimer = (4.2 + Math.random() * 2.6) * intervalMult;
+        const tireFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'tireService'));
+        this.tireSpawnTimer = ((4.2 + Math.random() * 2.6) * intervalMult) / tireFlow;
       }
     }
 
@@ -4220,7 +4264,8 @@ export class StationScene extends Phaser.Scene {
         if (freeSlot !== undefined) {
           this.spawnFacilityVehicle('evCharger', freeSlot);
         }
-        this.evSpawnTimer = (3.6 + Math.random() * 2.4) * intervalMult;
+        const evFlow = Math.max(0.5, getFacilityFlowMultiplier(this.state, 'evCharger'));
+        this.evSpawnTimer = ((3.6 + Math.random() * 2.4) * intervalMult) / evFlow;
       }
     }
   }
@@ -4789,6 +4834,7 @@ export class StationScene extends Phaser.Scene {
             if (this.state.started) {
               const payout = getCarWashPayout(this.state);
               addCash(this.state, payout);
+              recordFacilityTransaction(this.state, 'carWash', payout, false);
               this.state.stats.carsWashed += 1;
               soundEngine.playWashBubbles();
               this.burstParticles(fv.x, fv.y - 8, 'p_foam', isBattery ? 4 : 10);
@@ -4799,6 +4845,14 @@ export class StationScene extends Phaser.Scene {
                 fv.y - 32
               );
               this.bus.emit('facility:serviceComplete', { facility: 'carWash', amount: payout });
+              const combo = tryResolveCrossSellCombo(this.state, 'carWash');
+              if (combo?.triggered) {
+                const targetPlot = this.layout.facilityPlots.find((p) => p.id === combo.targetFacility);
+                const cx = targetPlot ? targetPlot.x : fv.x;
+                const cy = targetPlot ? targetPlot.y - 18 : fv.y - 50;
+                this.spawnFloatingText(cx, cy, `+${formatTL(combo.amount)} Kombo!`, '#fde68a');
+                this.burstParticles(cx, cy + 10, 'p_spark', isBattery ? 3 : 7);
+              }
               this.bus.emit('state:changed');
             }
           } else if (fv.facility === 'tireService') {
@@ -4807,6 +4861,7 @@ export class StationScene extends Phaser.Scene {
             if (this.state.started) {
               const payout = getTireServicePayout(this.state);
               addCash(this.state, payout);
+              recordFacilityTransaction(this.state, 'tireService', payout, false);
               this.state.stats.tiresServiced += 1;
               soundEngine.playCashRegister(false);
               this.burstParticles(fv.x, fv.y - 8, 'p_spark', isBattery ? 4 : 9);
@@ -4825,6 +4880,7 @@ export class StationScene extends Phaser.Scene {
             if (this.state.started) {
               const payout = getEvChargePayout(this.state);
               addCash(this.state, payout);
+              recordFacilityTransaction(this.state, 'evCharger', payout, false);
               this.state.stats.evCharged += 1;
               soundEngine.playEvChime();
               this.burstParticles(fv.x, fv.y - 8, 'p_spark', isBattery ? 4 : 10);
@@ -4835,6 +4891,14 @@ export class StationScene extends Phaser.Scene {
                 fv.y - 32
               );
               this.bus.emit('facility:serviceComplete', { facility: 'evCharger', amount: payout });
+              const combo = tryResolveCrossSellCombo(this.state, 'evCharger');
+              if (combo?.triggered) {
+                const targetPlot = this.layout.facilityPlots.find((p) => p.id === combo.targetFacility);
+                const cx = targetPlot ? targetPlot.x : fv.x;
+                const cy = targetPlot ? targetPlot.y - 18 : fv.y - 50;
+                this.spawnFloatingText(cx, cy, `+${formatTL(combo.amount)} Kombo!`, '#fde68a');
+                this.burstParticles(cx, cy + 10, 'p_spark', isBattery ? 3 : 7);
+              }
               this.bus.emit('state:changed');
             }
           }
@@ -5276,6 +5340,7 @@ export class StationScene extends Phaser.Scene {
               this.getOccupiedParkingCount()
             );
             addCash(this.state, payout);
+            recordFacilityTransaction(this.state, ped.destination, payout, false);
             const label = ped.destination === 'market' ? 'Market' : 'Kafe';
             const color = ped.destination === 'market' ? '#f87171' : '#fbbf24';
             this.spawnFloatingText(ped.x, ped.y - 20, `+${formatTL(payout)} ${label}`, color);
@@ -6380,9 +6445,10 @@ export class StationScene extends Phaser.Scene {
     if (entry.payload.kind === 'facility' && entry.payload.id) {
       const vis = this.facilities.get(entry.payload.id as FacilityId);
       if (vis) {
-        this.playRevealPopIn(vis.sprite, vis.baseScale);
+        const targetScale = this.getFacilityLevelScale(vis.baseScale, Math.max(1, vis.level));
+        this.playRevealPopIn(vis.sprite, targetScale);
         if (vis.nightOverlay.visible) {
-          this.playRevealPopIn(vis.nightOverlay, vis.baseScale);
+          this.playRevealPopIn(vis.nightOverlay, targetScale);
         }
       }
     } else if (entry.payload.kind === 'pump') {

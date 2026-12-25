@@ -7,6 +7,8 @@ import {
   BRAND_COLOR_THEMES,
   CAMPAIGN_LIST,
   DYNAMIC_EVENTS,
+  FACILITY_ID_LIST,
+  FACILITY_PRICE_POLICIES,
   FACILITY_UPGRADES,
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
@@ -20,12 +22,14 @@ import {
   STATION_EXPANSIONS,
   STATION_UPGRADES,
   getBrandColorTheme,
+  getFacilitySubUpgradesFor,
 } from '../core/config';
 import {
   acceptContract,
   buildStatsExportCsv,
   buildStatsExportJson,
   buildStatsSummaryText,
+  buyFacilitySubUpgrade,
   buyFacilityUpgrade,
   buyInvestmentUpgrade,
   buyStaffUpgrade,
@@ -41,6 +45,8 @@ import {
   getAvailableContracts,
   getBranchMultiplier,
   getEffectiveStarRating,
+  getFacilityIncomePerMinute,
+  getFacilitySubUpgradeCost,
   getFuelRetailPrice,
   getInstantRotationCost,
   getMaxFuelCapacity,
@@ -63,6 +69,7 @@ import {
   resolveDecision,
   selectOrBuyBrandColor,
   setAdBudgetLevel,
+  setFacilityPriceTier,
   setPricingPolicy,
   setShiftMode,
   trainStaffRole,
@@ -84,6 +91,8 @@ import type {
   BrandColorId,
   CampaignId,
   FacilityId,
+  FacilityPriceTier,
+  FacilitySubUpgradeId,
   FontSizeMode,
   FpsMode,
   FuelType,
@@ -165,6 +174,7 @@ export class UIManager {
   private lastComboIconName = '';
   private lastFtueStepRendered = -1;
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
+  private selectedShopId: FacilityId | null = null;
   private modalOpen = false;
 
   constructor(
@@ -622,10 +632,20 @@ export class UIManager {
       this.showToast(text, tone ?? 'info');
     });
 
-    this.bus.on('scene:focusUpgrade', ({ tab, selector }) => {
+    this.bus.on('scene:focusUpgrade', (payload) => {
+      const { tab, selector, openShopId } = payload;
       if (!this.state.started) return;
       soundEngine.playUiClick();
       soundEngine.triggerHaptic(10);
+      if (tab === 'facilities') {
+        if (openShopId && (this.state.facilities[openShopId] ?? 0) >= 1) {
+          this.selectedShopId = openShopId;
+        } else {
+          this.selectedShopId = null;
+        }
+      } else {
+        this.selectedShopId = null;
+      }
       if (tab === 'station') {
         if (
           selector.includes('policy-section') ||
@@ -1052,6 +1072,48 @@ export class UIManager {
           }
           this.bus.emit('upgrade:bought', { category: 'facility', id, level: res.level });
           this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+        }
+      } else if (action === 'open-shop-detail') {
+        const id = btn.dataset.id as FacilityId | undefined;
+        if (id && FACILITY_ID_LIST.includes(id) && (this.state.facilities[id] ?? 0) >= 1) {
+          this.selectedShopId = id;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(8);
+          this.tabContentEl.scrollTop = 0;
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'close-shop-detail') {
+        this.selectedShopId = null;
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(8);
+        this.tabContentEl.scrollTop = 0;
+        this.renderActiveTab(true);
+      } else if (action === 'set-facility-price') {
+        const facilityId = btn.dataset.facilityId as FacilityId | undefined;
+        const tier = btn.dataset.priceTier as FacilityPriceTier | undefined;
+        if (facilityId && tier && setFacilityPriceTier(this.state, facilityId, tier)) {
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('facility:priceChanged', { facilityId, tier });
+          this.bus.emit('state:changed');
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'buy-facility-sub') {
+        const subId = btn.dataset.subId as FacilitySubUpgradeId | undefined;
+        if (!subId) return;
+        const res = buyFacilitySubUpgrade(this.state, subId);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          const facilityId =
+            FACILITY_ID_LIST.find((fid) => getFacilitySubUpgradesFor(fid).some((u) => u.id === subId)) ??
+            this.selectedShopId ??
+            'market';
+          this.bus.emit('facility:subUpgradeBought', { facilityId, subId, level: res.level });
+          this.bus.emit('state:changed');
+          this.renderActiveTab(true);
         } else {
           soundEngine.playError();
         }
@@ -1972,6 +2034,9 @@ export class UIManager {
   }
 
   private openModal(tab: TabId): void {
+    if (tab !== 'facilities') {
+      this.selectedShopId = null;
+    }
     this.state.activeTab = tab;
     this.modalOpen = true;
     const tabMeta = TABS.find((t) => t.id === tab) ?? TABS[0];
@@ -1985,6 +2050,7 @@ export class UIManager {
   }
 
   private closeModal(): void {
+    this.selectedShopId = null;
     if (!this.modalOpen && this.mgmtModalEl.hidden) return;
     this.modalOpen = false;
     this.mgmtModalEl.hidden = true;
@@ -2092,6 +2158,28 @@ export class UIManager {
         const lvl = s.facilities[u.id];
         return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
+      const pricingSig = FACILITY_ID_LIST.map((id) => (s.facilityPricing?.[id] ?? 'normal')[0]).join('');
+      const subSig = FACILITY_ID_LIST.flatMap((fid) => getFacilitySubUpgradesFor(fid))
+        .map((sub) => {
+          const subLvl = Math.max(0, Math.floor(s.facilitySubUpgrades?.[sub.id] ?? 0));
+          const unlocked = (s.facilities[sub.facilityId] ?? 0) >= 1;
+          const aff = !unlocked
+            ? 'L'
+            : subLvl >= sub.maxLevel
+              ? 'M'
+              : s.cash >= getFacilitySubUpgradeCost(sub.id, subLvl)
+                ? '1'
+                : '0';
+          return `${subLvl}${aff}`;
+        })
+        .join('');
+      const perMinSig = FACILITY_ID_LIST.map((id) => Math.round(getFacilityIncomePerMinute(s, id))).join(',');
+      const detailStatsSig = this.selectedShopId
+        ? (() => {
+            const rec = s.facilityStats?.[this.selectedShopId];
+            return rec ? `${Math.round(rec.revenue)}:${rec.customers}:${rec.combos}` : '0:0:0';
+          })()
+        : '';
       const parkingDef = STATION_UPGRADES.find((u) => u.id === 'parkingLot');
       const parkingLvl = s.upgrades.parkingLot ?? 0;
       const parkingAff = !parkingDef
@@ -2110,12 +2198,17 @@ export class UIManager {
           : s.cash >= getUpgradeCost(airWaterDef, airWaterLvl)
             ? '1'
             : '0';
-      return `fc|${afford}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|${Object.values(s.facilities).join(',')}`;
+      return `fc|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(getEffectiveStarRating(s) * 10);
       const shareInt = Math.round(s.competitor.marketShare);
-      return `stat|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}`;
+      const facStatsSig = FACILITY_ID_LIST.map((id) => {
+        const rec = s.facilityStats?.[id];
+        return rec ? `${Math.round(rec.revenue)}:${rec.customers}:${rec.combos}` : '0:0:0';
+      }).join(',');
+      const facLvlsSig = FACILITY_ID_LIST.map((id) => s.facilities[id] ?? 0).join(',');
+      return `stat|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}`;
     }
     const unlockedBrands = Array.isArray(s.unlockedBrandColors) ? s.unlockedBrandColors : ['crimson'];
     const brandAff = BRAND_COLOR_IDS.map((id) => {
@@ -3164,36 +3257,96 @@ export class UIManager {
   }
 
   private buildFacilitiesTab(): string {
+    if (this.selectedShopId) {
+      if ((this.state.facilities[this.selectedShopId] ?? 0) >= 1) {
+        return this.buildShopDetailView(this.selectedShopId);
+      }
+      this.selectedShopId = null;
+    }
+
     const cardsHtml = FACILITY_UPGRADES.map((def) => {
-      const lvl = this.state.facilities[def.id];
+      const lvl = Math.max(0, Math.floor(this.state.facilities[def.id] ?? 0));
       const maxed = lvl >= def.maxLevel;
       const cost = getUpgradeCost(def, lvl);
       const canBuy = !maxed && this.state.cash >= cost;
       const isNew = lvl === 0;
-      return `
-        <article class="upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="facility-${def.id}">
-          <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 22)}</div>
-          <div class="card-info">
-            <div class="card-head">
-              <h3>${def.name}</h3>
-              <span class="level-tag">${isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`}</span>
+
+      if (isNew) {
+        return `
+          <article class="upgrade-card" data-card-id="facility-${def.id}">
+            <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 22)}</div>
+            <div class="card-info">
+              <div class="card-head">
+                <h3>${def.name}</h3>
+                <span class="level-tag">Kilitli</span>
+              </div>
+              <p class="card-desc">${def.description}</p>
+              <div class="card-effect">${def.effectText(lvl)}</div>
             </div>
-            <p class="card-desc">${def.description}</p>
-            <div class="card-effect">${def.effectText(lvl)}</div>
+            <button
+              type="button"
+              class="buy-btn buy-btn-stacked ${canBuy ? 'can-buy' : ''}"
+              data-action="buy-facility"
+              data-id="${def.id}"
+              ${!canBuy ? 'disabled' : ''}
+            >
+              <span class="buy-btn-label">İnşa Et</span><span class="buy-btn-cost">${formatTL(cost)}</span>
+            </button>
+          </article>
+        `;
+      }
+
+      const perMin = getFacilityIncomePerMinute(this.state, def.id);
+      const tier: FacilityPriceTier = this.state.facilityPricing?.[def.id] ?? 'normal';
+      const policy = FACILITY_PRICE_POLICIES[tier] ?? FACILITY_PRICE_POLICIES.normal;
+      const subDefs = getFacilitySubUpgradesFor(def.id);
+      const subTotal = subDefs.reduce(
+        (sum, sub) => sum + Math.max(0, Math.min(sub.maxLevel, Math.floor(this.state.facilitySubUpgrades?.[sub.id] ?? 0))),
+        0
+      );
+      const subMaxTotal = subDefs.reduce((sum, sub) => sum + sub.maxLevel, 0);
+
+      return `
+        <article class="upgrade-card facility-built-card is-built" data-card-id="facility-${def.id}">
+          <div class="facility-card-top">
+            <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 21)}</div>
+            <div class="card-info">
+              <div class="card-head">
+                <h3>${def.name}</h3>
+                <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+              </div>
+              <p class="card-desc">${def.description}</p>
+              <div class="facility-live-pills">
+                <span class="facility-pill is-income">${formatTL(perMin)}/dk</span>
+                <span class="facility-pill is-price-${tier}">${policy.label}</span>
+                <span class="facility-pill">Alt Ürün: ${subTotal}/${subMaxTotal}</span>
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            class="buy-btn buy-btn-stacked ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
-            data-action="buy-facility"
-            data-id="${def.id}"
-            ${!canBuy ? 'disabled' : ''}
-          >
-            ${
-              maxed
-                ? `${iconSvg('check', 16)} <span>MAKS</span>`
-                : `<span class="buy-btn-label">${isNew ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
-            }
-          </button>
+          <div class="facility-card-actions">
+            <button
+              type="button"
+              class="btn btn-secondary shop-manage-btn"
+              data-action="open-shop-detail"
+              data-id="${def.id}"
+            >
+              ${iconSvg('ops', 14)}
+              <span>Dükkanı Yönet</span>
+            </button>
+            <button
+              type="button"
+              class="buy-btn facility-quick-upgrade-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+              data-action="buy-facility"
+              data-id="${def.id}"
+              ${!canBuy ? 'disabled' : ''}
+            >
+              ${
+                maxed
+                  ? `${iconSvg('check', 15)} <span>MAKS</span>`
+                  : `<span>Yükselt (${formatTL(cost)})</span>`
+              }
+            </button>
+          </div>
         </article>
       `;
     }).join('');
@@ -3204,10 +3357,171 @@ export class UIManager {
     return `
       <div class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">Yan Tesisler & Kompleks</h2>
+          <h2 class="section-title">Yan Tesisler &amp; Kompleks</h2>
           <span class="section-hint">Açılan her tesis sahnede anında inşa edilir</span>
         </div>
         <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildShopDetailView(facilityId: FacilityId): string {
+    const def = FACILITY_UPGRADES.find((f) => f.id === facilityId);
+    if (!def) {
+      this.selectedShopId = null;
+      return this.buildFacilitiesTab();
+    }
+
+    const lvl = Math.max(1, Math.min(def.maxLevel, Math.floor(this.state.facilities[facilityId] ?? 1)));
+    const maxed = lvl >= def.maxLevel;
+    const cost = getUpgradeCost(def, lvl);
+    const canBuy = !maxed && this.state.cash >= cost;
+
+    const perMin = getFacilityIncomePerMinute(this.state, facilityId);
+    const stats = this.state.facilityStats?.[facilityId] ?? { revenue: 0, customers: 0, combos: 0 };
+    const activeTier: FacilityPriceTier = this.state.facilityPricing?.[facilityId] ?? 'normal';
+    const activePolicy = FACILITY_PRICE_POLICIES[activeTier] ?? FACILITY_PRICE_POLICIES.normal;
+
+    const priceButtonsHtml = (['budget', 'normal', 'premium'] as FacilityPriceTier[])
+      .map((tier) => {
+        const pol = FACILITY_PRICE_POLICIES[tier];
+        const isActive = activeTier === tier;
+        return `
+          <button
+            type="button"
+            class="shop-price-btn ${isActive ? 'is-active' : ''}"
+            data-action="set-facility-price"
+            data-facility-id="${facilityId}"
+            data-price-tier="${tier}"
+            aria-pressed="${isActive ? 'true' : 'false'}"
+          >
+            ${pol.label}
+          </button>
+        `;
+      })
+      .join('');
+
+    const subUpgrades = getFacilitySubUpgradesFor(facilityId);
+    const subTotal = subUpgrades.reduce(
+      (sum, sub) => sum + Math.max(0, Math.min(sub.maxLevel, Math.floor(this.state.facilitySubUpgrades?.[sub.id] ?? 0))),
+      0
+    );
+    const subMaxTotal = subUpgrades.reduce((sum, sub) => sum + sub.maxLevel, 0);
+
+    const subCardsHtml = subUpgrades
+      .map((sub) => {
+        const subLvl = Math.max(0, Math.min(sub.maxLevel, Math.floor(this.state.facilitySubUpgrades?.[sub.id] ?? 0)));
+        const subMaxed = subLvl >= sub.maxLevel;
+        const subCost = getFacilitySubUpgradeCost(sub.id, subLvl);
+        const subCanBuy = !subMaxed && this.state.cash >= subCost;
+        return `
+          <article class="sub-upgrade-card ${subLvl > 0 ? 'is-built' : ''}" data-card-id="sub-${sub.id}">
+            <div class="sub-upgrade-head">
+              <h3>${escapeHtml(sub.name)}</h3>
+              <span class="level-tag">Sv.${subLvl}/${sub.maxLevel}</span>
+            </div>
+            <p class="card-desc">${escapeHtml(sub.description)}</p>
+            <div class="sub-upgrade-footer">
+              <div class="card-effect">${escapeHtml(sub.effectText(subLvl))}</div>
+              <button
+                type="button"
+                class="buy-btn sub-upgrade-btn ${subMaxed ? 'is-maxed' : subCanBuy ? 'can-buy' : ''}"
+                data-action="buy-facility-sub"
+                data-sub-id="${sub.id}"
+                ${!subCanBuy ? 'disabled' : ''}
+              >
+                ${
+                  subMaxed
+                    ? `${iconSvg('check', 14)} <span>Maks</span>`
+                    : `<span>Geliştir (${formatTL(subCost)})</span>`
+                }
+              </button>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="shop-detail-view">
+        <div class="shop-detail-header">
+          <button type="button" class="shop-back-btn" data-action="close-shop-detail">
+            ← Geri
+          </button>
+          <div class="shop-detail-identity">
+            <div class="card-icon card-icon-cyan shop-detail-icon">${iconSvg(def.icon, 20)}</div>
+            <h2 class="shop-detail-title">${escapeHtml(def.name)}</h2>
+          </div>
+          <span class="level-tag shop-detail-level">Sv.${lvl}/${def.maxLevel}</span>
+        </div>
+
+        <div class="shop-stats-strip">
+          <div class="shop-stat-chip is-income">
+            <span>Tahmini Gelir: </span>
+            <strong>${formatTL(perMin)}/dk</strong>
+          </div>
+          <div class="shop-stat-chip">
+            <span>Toplam: </span>
+            <strong>${formatTL(stats.revenue)}</strong>
+          </div>
+          <div class="shop-stat-chip">
+            <span>Müşteri: </span>
+            <strong>${stats.customers}</strong>
+          </div>
+          ${
+            stats.combos > 0
+              ? `
+            <div class="shop-stat-chip is-combo">
+              <span>Kombo: </span>
+              <strong>${stats.combos}</strong>
+            </div>
+          `
+              : ''
+          }
+        </div>
+
+        <section class="shop-detail-card" data-card-id="facility-${facilityId}">
+          <div class="shop-card-head">
+            <h3 class="shop-card-title">${iconSvg('building', 15)} Bina Seviyesi &amp; Görünüm</h3>
+            <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+          </div>
+          <p class="card-desc">Her seviyede dükkan binası büyür ve yeni detaylar kazanır.</p>
+          <div class="shop-level-row">
+            <div class="card-effect">${escapeHtml(def.effectText(lvl))}</div>
+            <button
+              type="button"
+              class="buy-btn shop-level-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+              data-action="buy-facility"
+              data-id="${facilityId}"
+              ${!canBuy ? 'disabled' : ''}
+            >
+              ${
+                maxed
+                  ? `${iconSvg('check', 15)} <span>Maks</span>`
+                  : `<span>Yükselt (${formatTL(cost)})</span>`
+              }
+            </button>
+          </div>
+        </section>
+
+        <section class="shop-detail-card">
+          <div class="shop-card-head">
+            <h3 class="shop-card-title">${iconSvg('tag', 15)} Dükkan Fiyat Politikası</h3>
+            <span class="facility-pill is-price-${activeTier}">${activePolicy.label}</span>
+          </div>
+          <div class="shop-price-seg" role="group" aria-label="Dükkan fiyat politikası">
+            ${priceButtonsHtml}
+          </div>
+          <p class="shop-price-summary">${escapeHtml(activePolicy.summary)}</p>
+        </section>
+
+        <section class="shop-detail-card">
+          <div class="shop-card-head">
+            <h3 class="shop-card-title">${iconSvg('sparkles', 15)} Alt Ürünler &amp; Hizmet Paketleri</h3>
+            <span class="section-hint">${subTotal}/${subMaxTotal} • ${subUpgrades.length} Ürün</span>
+          </div>
+          <div class="sub-upgrade-list">${subCardsHtml}</div>
+        </section>
       </div>
     `;
   }
@@ -3238,6 +3552,60 @@ export class UIManager {
 
     const shareFormatted = `%${this.state.competitor.marketShare.toFixed(1).replace('.', ',')}`;
 
+    const shopPerfItems = FACILITY_ID_LIST.map((id) => {
+      const def = FACILITY_UPGRADES.find((f) => f.id === id);
+      const lvl = Math.max(0, Math.floor(this.state.facilities[id] ?? 0));
+      const rec = this.state.facilityStats?.[id] ?? { revenue: 0, customers: 0, combos: 0 };
+      return {
+        id,
+        name: def?.name ?? id,
+        icon: def?.icon ?? 'building',
+        lvl,
+        revenue: Math.max(0, rec.revenue ?? 0),
+        customers: Math.max(0, Math.floor(rec.customers ?? 0)),
+        combos: Math.max(0, Math.floor(rec.combos ?? 0)),
+      };
+    });
+    const totalShopRevenue = shopPerfItems.reduce((sum, item) => sum + item.revenue, 0);
+    let topShopId: FacilityId | null = null;
+    let topShopRevenue = 0;
+    for (const item of shopPerfItems) {
+      if (item.revenue > topShopRevenue) {
+        topShopRevenue = item.revenue;
+        topShopId = item.id;
+      }
+    }
+
+    const shopPerfHtml = shopPerfItems
+      .map((item) => {
+        const isTop = topShopId !== null && item.id === topShopId;
+        const sharePct = totalShopRevenue > 0 ? Math.min(100, Math.max(0, (item.revenue / totalShopRevenue) * 100)) : 0;
+        const avgBasket = item.customers > 0 ? formatTL(Math.round(item.revenue / item.customers)) : formatTL(0);
+        return `
+          <div class="shop-perf-row ${item.lvl < 1 ? 'is-locked' : ''} ${isTop ? 'is-top' : ''}">
+            <div class="shop-perf-head">
+              <div class="shop-perf-name-wrap">
+                <span class="shop-perf-icon">${iconSvg(item.icon, 15)}</span>
+                <strong class="shop-perf-name">${escapeHtml(item.name)}</strong>
+                <span class="level-tag">${item.lvl >= 1 ? `Sv.${item.lvl}` : 'Kilitli'}</span>
+                ${isTop ? `<span class="shop-top-badge">${iconSvg('trophy', 11)} En Kârlı</span>` : ''}
+              </div>
+              <span class="shop-perf-share">%${Math.round(sharePct)}</span>
+            </div>
+            <div class="shop-perf-bar" aria-hidden="true">
+              <div class="shop-perf-bar-fill ${isTop ? 'is-top' : ''}" style="width:${sharePct.toFixed(1)}%"></div>
+            </div>
+            <div class="shop-perf-metrics">
+              <span>Kazanç: <strong>${formatTL(item.revenue)}</strong></span>
+              <span>Müşteri: <strong>${item.customers}</strong></span>
+              <span>Ort. Sepet: <strong>${avgBasket}</strong></span>
+              ${item.combos > 0 ? `<span class="is-combo">Kombo: <strong>${item.combos}</strong></span>` : ''}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
     return `
       <div class="panel-section">
         ${renderIncomeChartSvg(this.state.stats.incomeHistory)}
@@ -3267,6 +3635,14 @@ export class UIManager {
           <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${getEffectiveStarRating(this.state).toFixed(1).replace('.', ',')}</strong></div>
           <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
         </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('building', 15)} Dükkan Performansı</h2>
+          <span class="section-hint">Toplam: ${formatTL(totalShopRevenue)}</span>
+        </div>
+        <div class="shop-perf-list">${shopPerfHtml}</div>
       </div>
 
       <div class="panel-section">
