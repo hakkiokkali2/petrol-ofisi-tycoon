@@ -6,7 +6,10 @@ import {
   FACILITY_SUB_UPGRADE_IDS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
+  LOAN_OFFERS,
   LOYALTY_TIERS,
+  OFFICE_MAX_LEVEL,
+  REAR_FACILITY_IDS,
   SAVE_VERSION,
   STAFF_TRAINING_MAX_LEVEL,
   createInitialCompetitorState,
@@ -14,7 +17,9 @@ import {
   createInitialFacilityStats,
   createInitialFacilitySubUpgrades,
   createInitialInvestments,
+  createInitialLoanState,
   createInitialLoyaltyState,
+  createInitialRearFacilities,
   createInitialSaveData,
   createInitialStaffOpsState,
   createSeededMarketHistory,
@@ -34,9 +39,11 @@ import type {
   FuelMarketTier,
   FuelType,
   InvestmentId,
+  LoanState,
   LoyaltyState,
   NightLightTone,
   PricingPolicy,
+  RearFacilityId,
   RuntimeGameState,
   SaveDataV2,
   SaveDataV3,
@@ -291,6 +298,107 @@ function normalizeFacilityStats(raw: unknown): Record<FacilityId, FacilityStatRe
   return out;
 }
 
+function normalizeRearFacilities(raw: unknown): Record<RearFacilityId, number> {
+  const r = asRecord(raw);
+  const out = createInitialRearFacilities();
+  for (const id of REAR_FACILITY_IDS) {
+    out[id] = clampInt(r[id], 0, 0, 5);
+  }
+  return out;
+}
+
+function normalizeLoan(raw: unknown): LoanState {
+  if (!raw || typeof raw !== 'object') return createInitialLoanState();
+  const r = asRecord(raw);
+  if (!r.active) return createInitialLoanState();
+  const offerId =
+    typeof r.offerId === 'string' && r.offerId.trim().length > 0
+      ? r.offerId.trim().slice(0, 40)
+      : LOAN_OFFERS[0].id;
+  const matchedOffer = LOAN_OFFERS.find((o) => o.id === offerId) ?? LOAN_OFFERS[0];
+  const principal = clampFinite(r.principal, matchedOffer.principal, 0, 1e9);
+  const totalRepay = clampFinite(r.totalRepay, matchedOffer.totalRepay, 0, 1e9);
+  const remaining = clampFinite(r.remaining, totalRepay, 0, Math.max(totalRepay, 1e9));
+  const paymentPerMin = clampFinite(r.paymentPerMin, matchedOffer.paymentPerMin, 0, 1e9);
+  if (remaining <= 0.5 || paymentPerMin <= 0) {
+    return createInitialLoanState();
+  }
+  return {
+    active: true,
+    offerId,
+    principal,
+    totalRepay,
+    remaining: Math.round(remaining * 100) / 100,
+    paymentPerMin,
+  };
+}
+
+export function inferLegacyOfficeLevel(save: Record<string, unknown>): number {
+  let inferred = 1;
+  const expTier = clampInt(save.stationExpansion, 1, 1, 4);
+  if (expTier >= 2) {
+    inferred = Math.max(inferred, expTier);
+  }
+
+  const upg = asRecord(save.upgrades);
+  const pumps = clampInt(upg.pumps, 1, 1, 6);
+  if (pumps >= 6) inferred = Math.max(inferred, 5);
+  else if (pumps >= 5) inferred = Math.max(inferred, 4);
+  else if (pumps >= 4) inferred = Math.max(inferred, 3);
+  else if (pumps >= 3) inferred = Math.max(inferred, 2);
+
+  if (clampInt(upg.autoTanker, 0, 0, 3) >= 1) {
+    inferred = Math.max(inferred, 2);
+  }
+
+  const fac = asRecord(save.facilities);
+  const maxFacilityLevel = Math.max(
+    clampInt(fac.market, 0, 0, 8),
+    clampInt(fac.carWash, 0, 0, 8),
+    clampInt(fac.tireService, 0, 0, 8),
+    clampInt(fac.evCharger, 0, 0, 8),
+    clampInt(fac.highwayCafe, 0, 0, 8)
+  );
+  if (maxFacilityLevel >= 8) inferred = Math.max(inferred, 5);
+  else if (maxFacilityLevel >= 6) inferred = Math.max(inferred, 4);
+  else if (maxFacilityLevel >= 5) inferred = Math.max(inferred, 3);
+  else if (maxFacilityLevel >= 3) inferred = Math.max(inferred, 2);
+
+  if (clampInt(fac.evCharger, 0, 0, 8) >= 1) {
+    inferred = Math.max(inferred, 3);
+  }
+
+  const inv = asRecord(save.investments);
+  if (clampInt(inv.solarFarm, 0, 0, 4) >= 1 || clampInt(inv.prestigeCanopy, 0, 0, 3) >= 1) {
+    inferred = Math.max(inferred, 5);
+  } else if (
+    clampInt(inv.dualSideFueling, 0, 0, 1) >= 1 ||
+    clampInt(inv.heavyTruckBay, 0, 0, 1) >= 1
+  ) {
+    inferred = Math.max(inferred, 4);
+  } else if (
+    clampInt(inv.smartAutomation, 0, 0, 5) >= 1 ||
+    clampInt(inv.vipLounge, 0, 0, 4) >= 1 ||
+    clampInt(inv.megaReserve, 0, 0, 4) >= 1 ||
+    clampInt(inv.corporateFleet, 0, 0, 3) >= 1
+  ) {
+    inferred = Math.max(inferred, 3);
+  }
+
+  const rear = asRecord(save.rearFacilities);
+  const maxRear = Math.max(
+    clampInt(rear.fuelSilo, 0, 0, 5),
+    clampInt(rear.driverRest, 0, 0, 5),
+    clampInt(rear.detailGarage, 0, 0, 5),
+    clampInt(rear.greenPark, 0, 0, 5)
+  );
+  if (maxRear >= 5) inferred = Math.max(inferred, 5);
+  else if (maxRear >= 4) inferred = Math.max(inferred, 4);
+  else if (maxRear >= 1) inferred = Math.max(inferred, 3);
+
+  return Math.max(1, Math.min(OFFICE_MAX_LEVEL, inferred));
+}
+
 function normalizeContract(raw: unknown): FleetContractState | null {
   if (!raw || typeof raw !== 'object') return null;
   const c = raw as Record<string, unknown>;
@@ -456,12 +564,25 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
   const inv = asRecord(d.investments);
   const upg = asRecord(d.upgrades);
   const stf = asRecord(d.staff);
+  const fac = asRecord(d.facilities);
   const staffOps = asRecord(d.staffOps);
   const tr = asRecord(staffOps.training);
   const settings = asRecord(d.settings);
+  const rearFacilities = normalizeRearFacilities(d.rearFacilities);
+  const hasEvOrRear =
+    clampInt(fac.evCharger, 0, 0, 8) >= 1 ||
+    REAR_FACILITY_IDS.some((id) => rearFacilities[id] >= 1);
   return {
     ...d,
     version: 6,
+    officeLevel:
+      d.officeLevel !== undefined && d.officeLevel !== null
+        ? clampInt(d.officeLevel, 1, 1, OFFICE_MAX_LEVEL)
+        : inferLegacyOfficeLevel(d),
+    rearLandUnlocked:
+      typeof d.rearLandUnlocked === 'boolean' ? d.rearLandUnlocked || hasEvOrRear : hasEvOrRear,
+    rearFacilities,
+    loan: normalizeLoan(d.loan),
     upgrades: {
       ...upg,
       parkingLot: clampInt(upg.parkingLot, 0, 0, 5),
@@ -507,9 +628,13 @@ export const MIGRATIONS: Record<number, MigrationFn> = {
 export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
   const investments = normalizeInvestments(state.investments);
+  const rearFacilities = normalizeRearFacilities(state.rearFacilities);
+  const loan = normalizeLoan(state.loan);
   const unlockedBrandColors = normalizeUnlockedBrandColors(state.unlockedBrandColors);
   const brandColor = normalizeBrandColor(state.brandColor, unlockedBrandColors);
-  const maxCap = 300 + tankCapLvl * 150 + investments.megaReserve * 600;
+  const maxCap =
+    300 + tankCapLvl * 150 + investments.megaReserve * 600 + rearFacilities.fuelSilo * 450;
+  const anyRearBuilt = REAR_FACILITY_IDS.some((id) => rearFacilities[id] >= 1);
 
   return {
     version: SAVE_VERSION,
@@ -517,6 +642,10 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     stationName: (state.stationName || 'Yıldız Petrol').trim().slice(0, 24) || 'Yıldız Petrol',
     branchIndex: clampInt(state.branchIndex, 0, 0, 4),
     stationExpansion: clampInt(state.stationExpansion, 1, 1, 4) as StationExpansionTier,
+    officeLevel: clampInt(state.officeLevel, 1, 1, OFFICE_MAX_LEVEL),
+    rearLandUnlocked: Boolean(state.rearLandUnlocked) || state.facilities.evCharger >= 1 || anyRearBuilt,
+    rearFacilities,
+    loan,
     cash: clampFinite(state.cash, 350, 0),
     fuels: {
       benzin: clampFinite(state.fuels.benzin, 250, 0, maxCap),
@@ -688,9 +817,22 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
 
   const tankCapLvl = clampInt(upg.tankCapacity, 0, 0, 8);
   const investments = normalizeInvestments(record.investments);
+  const rearFacilities = normalizeRearFacilities(record.rearFacilities);
+  const loan = normalizeLoan(record.loan);
   const unlockedBrandColors = normalizeUnlockedBrandColors(record.unlockedBrandColors);
   const brandColor = normalizeBrandColor(record.brandColor, unlockedBrandColors);
-  const maxCap = 300 + tankCapLvl * 150 + investments.megaReserve * 600;
+  const maxCap =
+    300 + tankCapLvl * 150 + investments.megaReserve * 600 + rearFacilities.fuelSilo * 450;
+  const evChargerLvl = clampInt(fac.evCharger, 0, 0, 8);
+  const anyRearBuilt = REAR_FACILITY_IDS.some((id) => rearFacilities[id] >= 1);
+  const officeLevel =
+    record.officeLevel !== undefined && record.officeLevel !== null
+      ? clampInt(record.officeLevel, 1, 1, OFFICE_MAX_LEVEL)
+      : inferLegacyOfficeLevel(record);
+  const rearLandUnlocked =
+    typeof record.rearLandUnlocked === 'boolean'
+      ? record.rearLandUnlocked || evChargerLvl >= 1 || anyRearBuilt
+      : evChargerLvl >= 1 || anyRearBuilt;
 
   const marketHistory: Record<FuelType, number[]> = {
     benzin: defaults.marketHistory.benzin,
@@ -713,6 +855,10 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
         : defaults.stationName,
     branchIndex: clampInt(record.branchIndex, 0, 0, 4),
     stationExpansion: clampInt(record.stationExpansion, 1, 1, 4) as StationExpansionTier,
+    officeLevel,
+    rearLandUnlocked,
+    rearFacilities,
+    loan,
     cash: clampFinite(record.cash, defaults.cash, 0),
     fuels: {
       benzin: clampFinite(fuelsRaw.benzin, defaults.fuels.benzin, 0, maxCap),
@@ -869,6 +1015,10 @@ export function saveGameAtomic(
       'facilitySubUpgrades' in data &&
       'facilityPricing' in data &&
       'facilityStats' in data &&
+      'officeLevel' in data &&
+      'rearLandUnlocked' in data &&
+      'rearFacilities' in data &&
+      'loan' in data &&
       'nightLightTone' in data.settings &&
       (data.settings.nightLightTone === 'warm' || data.settings.nightLightTone === 'cool')
     ) {

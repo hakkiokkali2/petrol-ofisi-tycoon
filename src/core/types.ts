@@ -92,6 +92,68 @@ export type FacilityId =
   | 'evCharger'
   | 'highwayCafe';
 
+export type RearFacilityId = 'fuelSilo' | 'driverRest' | 'detailGarage' | 'greenPark';
+
+export interface OfficeLevelDef {
+  level: number;
+  name: string;
+  description: string;
+  cost: number;
+  maxExpansionTier: StationExpansionTier;
+  maxPumps: number;
+  maxFacilityLevel: number;
+  staffCapMult: number;
+  unlocks: string[];
+}
+
+export interface LoanOfferDef {
+  id: string;
+  name: string;
+  principal: number;
+  interestRate: number;
+  totalRepay: number;
+  paymentPerMin: number;
+  description: string;
+}
+
+export interface LoanState {
+  active: boolean;
+  offerId: string;
+  principal: number;
+  totalRepay: number;
+  remaining: number;
+  paymentPerMin: number;
+}
+
+export interface FinanceSummary {
+  fuelIncomePerMin: number;
+  shopIncomePerMin: number;
+  parkingIncomePerMin: number;
+  rearIncomePerMin: number;
+  grossIncomePerMin: number;
+  staffWagePerMin: number;
+  adSpendPerMin: number;
+  loanPaymentPerMin: number;
+  totalExpensePerMin: number;
+  netProfitPerMin: number;
+  marginPct: number;
+}
+
+export interface CustomerReviewItem {
+  id: string;
+  author: string;
+  stars: number;
+  text: string;
+  tag: string;
+}
+
+export interface PatchNoteEntry {
+  version: string;
+  date: string;
+  title: string;
+  items: string[];
+}
+
 export type FacilityPriceTier = 'budget' | 'normal' | 'premium';
 
 export type FacilitySubUpgradeId =
@@ -425,6 +487,10 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version' | 'staff' | 'staf
 export interface SaveDataV6
   extends Omit<SaveDataV5, 'version' | 'upgrades' | 'staff' | 'staffOps' | 'investments'> {
   version: 6;
+  officeLevel: number;
+  rearLandUnlocked: boolean;
+  rearFacilities: Record<RearFacilityId, number>;
+  loan: LoanState;
   upgrades: Record<StationUpgradeId, number>;
   staff: Record<StaffId, number>;
   staffOps: StaffOpsState;

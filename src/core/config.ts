@@ -17,11 +17,16 @@ import type {
   FuelMarketTier,
   FuelType,
   InvestmentId,
+  LoanOfferDef,
+  LoanState,
   LoyaltyState,
   LoyaltyTierDef,
   ManagerDecisionOption,
   MissionDef,
+  OfficeLevelDef,
+  PatchNoteEntry,
   PricingPolicy,
+  RearFacilityId,
   RuntimeGameState,
   SaveDataV2,
   SaveDataV3,
@@ -171,6 +176,211 @@ export const STATION_EXPANSIONS: readonly StationExpansionDef[] = [
       '+%100 araç girişi ve +%50 gelir',
       '4 EV hızlı şarj + geniş VIP/TIR şeritleri',
       'Çift yönlü geniş otoyol giriş bulvarı',
+    ],
+  },
+];
+
+export const OFFICE_MAX_LEVEL = 5;
+
+export const OFFICE_LEVEL_DEFS: readonly OfficeLevelDef[] = [
+  {
+    level: 1,
+    name: 'Yönetim Kulübesi',
+    description: 'Temel saha operasyonlarını yöneten başlangıç kulübesi.',
+    cost: 0,
+    maxExpansionTier: 1,
+    maxPumps: 2,
+    maxFacilityLevel: 2,
+    staffCapMult: 1.0,
+    unlocks: ['Temel İstasyon Yönetimi', 'En fazla 2 Pompa', 'Dükkanlar Sv.2'],
+  },
+  {
+    level: 2,
+    name: 'Saha Yönetim Ofisi',
+    description: 'Saha genişletme, 3. pompa ve otomatik tanker sevkini yöneten modern ofis.',
+    cost: 28_000,
+    maxExpansionTier: 2,
+    maxPumps: 3,
+    maxFacilityLevel: 4,
+    staffCapMult: 1.25,
+    unlocks: [
+      'Saha Büyütme Seviye 2',
+      '3. Pompa & Otomatik Tanker',
+      'Dükkanlar Sv.4',
+      'Personel Limiti x1.25',
+    ],
+  },
+  {
+    level: 3,
+    name: '2 Katlı İstasyon Ofisi',
+    description: 'Arka arazi yatırımını ve bölgesel tesis büyümesini açan iki katlı yönetim binası.',
+    cost: 145_000,
+    maxExpansionTier: 3,
+    maxPumps: 4,
+    maxFacilityLevel: 5,
+    staffCapMult: 1.5,
+    unlocks: [
+      'Arka Arazi Satın Alma Kilidi',
+      'Saha Büyütme Seviye 3',
+      '4. Pompa & Dükkanlar Sv.5',
+      'Personel Limiti x1.5',
+    ],
+  },
+  {
+    level: 4,
+    name: '3 Katlı Bölge Merkezi',
+    description: 'Çift taraflı pompa ve TIR dizel peronu gibi büyük yatırımları koordine eden bölge merkezi.',
+    cost: 680_000,
+    maxExpansionTier: 4,
+    maxPumps: 5,
+    maxFacilityLevel: 7,
+    staffCapMult: 1.75,
+    unlocks: [
+      'Saha Büyütme Seviye 4',
+      'Çift Taraflı Pompa & TIR Peronu',
+      '5. Pompa & Dükkanlar Sv.7',
+      'Arka Tesisler Sv.4',
+    ],
+  },
+  {
+    level: 5,
+    name: '4 Katlı Genel Merkez Kulesi',
+    description: 'Tüm tesislerde ve personel kadrosunda zirve kapasiteyi açan genel merkez kulesi.',
+    cost: 2_400_000,
+    maxExpansionTier: 4,
+    maxPumps: 6,
+    maxFacilityLevel: 8,
+    staffCapMult: 2.0,
+    unlocks: [
+      '6. Pompa & Tüm Dükkanlar Sv.8',
+      'Tüm Arka Arazi Tesisleri Sv.5',
+      'Maksimum Personel Limiti x2',
+    ],
+  },
+];
+
+export function getOfficeLevelDef(level: number): OfficeLevelDef {
+  const safe = Number.isFinite(level) ? Math.floor(level) : 1;
+  const clamped = Math.max(1, Math.min(OFFICE_MAX_LEVEL, safe));
+  return OFFICE_LEVEL_DEFS[clamped - 1];
+}
+
+export const REAR_LAND_COST = 2_500_000;
+export const REAR_LAND_REQUIRED_OFFICE = 3;
+
+export const REAR_FACILITY_IDS: readonly RearFacilityId[] = [
+  'fuelSilo',
+  'driverRest',
+  'detailGarage',
+  'greenPark',
+];
+
+export const REAR_FACILITY_UPGRADES: UpgradeDef<RearFacilityId>[] = [
+  {
+    id: 'fuelSilo',
+    name: 'Ana Yakıt Silosu',
+    description:
+      'Arka arazide yüksek hacimli yakıt silosu kurar; her depo kapasitesini büyütür ve toptan yakıt alım maliyetini düşürür.',
+    icon: 'silo',
+    baseCost: 180_000,
+    costMultiplier: 2.15,
+    maxLevel: 5,
+    effectText: (lvl) =>
+      lvl === 0 ? 'İnşa Edilmedi' : `+${lvl * 450} L Kapasite • -%${lvl * 4} Toptan Alım`,
+  },
+  {
+    id: 'driverRest',
+    name: 'TIR & Şoför Dinlenme Tesisi',
+    description:
+      'Uzun yol şoförlerine özel dinlenme ve duş tesisi kurar; pasif gelir, ağır vasıta kârı ve yıldız puanı kazandırır.',
+    icon: 'driverRest',
+    baseCost: 240_000,
+    costMultiplier: 2.15,
+    maxLevel: 5,
+    effectText: (lvl) =>
+      lvl === 0
+        ? 'İnşa Edilmedi'
+        : `+₺${lvl * 240}/sn • +%${lvl * 18} TIR/Otobüs • +${(lvl * 0.08).toFixed(2).replace('.', ',')} Yıldız`,
+  },
+  {
+    id: 'detailGarage',
+    name: 'VIP Detay & Kaplama Garajı',
+    description:
+      'Seramik kaplama ve detaylı bakım garajıyla yüksek pasif gelir ve VIP araç gelir artışı sağlar.',
+    icon: 'detailGarage',
+    baseCost: 360_000,
+    costMultiplier: 2.2,
+    maxLevel: 5,
+    effectText: (lvl) =>
+      lvl === 0 ? 'İnşa Edilmedi' : `+₺${lvl * 360}/sn • +%${lvl * 22} VIP Geliri`,
+  },
+  {
+    id: 'greenPark',
+    name: 'Yeşil Park & Oturma Alanı',
+    description:
+      'Gölgelik ağaçlar ve oturma alanıyla istasyon puanını, yaya ve otopark müşteri akışını yükseltir.',
+    icon: 'greenPark',
+    baseCost: 150_000,
+    costMultiplier: 2.1,
+    maxLevel: 5,
+    effectText: (lvl) =>
+      lvl === 0
+        ? 'İnşa Edilmedi'
+        : `+${(lvl * 0.14).toFixed(2).replace('.', ',')} Yıldız • +%${lvl * 8} Yaya & Otopark`,
+  },
+];
+
+export const LOAN_OFFERS: readonly LoanOfferDef[] = [
+  {
+    id: 'starter_loan',
+    name: 'İşletme Kredisi',
+    principal: 150_000,
+    interestRate: 0.12,
+    totalRepay: 168_000,
+    paymentPerMin: 28_000,
+    description: 'Ofis yükseltmesi, yeni pompa ve erken tesis yatırımları için düşük taksitli işletme finansmanı.',
+  },
+  {
+    id: 'growth_loan',
+    name: 'Büyüme Kredisi',
+    principal: 750_000,
+    interestRate: 0.14,
+    totalRepay: 855_000,
+    paymentPerMin: 114_000,
+    description: 'Saha büyütme, çift taraflı pompa ve bölge merkezi projeleri için orta ölçekli yatırım kredisi.',
+  },
+  {
+    id: 'expansion_loan',
+    name: 'Arazi Yatırım Kredisi',
+    principal: 2_500_000,
+    interestRate: 0.15,
+    totalRepay: 2_875_000,
+    paymentPerMin: 345_000,
+    description: 'Arka arazi satın alımı ve büyük arka tesis kurulumları için yüksek limitli finansman.',
+  },
+];
+
+export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'v17.0',
+    date: '25 Aralık 2026',
+    title: 'Yönetim Ofisi, Arka Arazi, Finans & Yorumlar',
+    items: [
+      'Yönetim Ofisi (Sv.1–Sv.5): Saha büyütme, pompa sayısı, dükkan seviyesi, personel limiti ve büyük yatırımlar ofis seviyesine bağlandı.',
+      'Arka Arazi (₺2.500.000): Ofis Sv.3 ile açılan arka parselde EV Hızlı Şarj ve 4 yeni tesis eklendi (Ana Yakıt Silosu, TIR & Şoför Dinlenme Tesisi, VIP Detay & Kaplama Garajı, Yeşil Park & Oturma Alanı).',
+      'Finans Özeti & Yatırım Kredisi: Dakikalık gelir-gider dağılımı, net kâr marjı, 3 isteğe bağlı kredi paketi ve erken kapama desteği eklendi.',
+      'Canlı Müşteri Yorumları: Fiyat politikası, yakıt stokları, otopark, dükkanlar ve arka arazi tesislerine anlık tepki veren değerlendirmeler eklendi.',
+      'Tam Kayıt Uyumluluğu: Eski kayıtlar mevcut ilerlemeye göre otomatik ofis seviyesi ve arka arazi korumasıyla sorunsuz aktarılır.',
+    ],
+  },
+  {
+    version: 'v16.0',
+    date: '24 Aralık 2026',
+    title: 'Dükkan Yönetimi, Otopark & Alt Yükseltmeler',
+    items: [
+      'Her dükkan için 3 alt yükseltme, fiyat kademesi (Uygun / Normal / Yüksek) ve gelir takibi eklendi.',
+      'Otopark, Vale ve Hava & Su İstasyonu ile çapraz satış komboları eklendi.',
+      'Gece aydınlatma tonu (Sıcak / Soğuk) ve kurumsal marka renk temaları eklendi.',
     ],
   },
 ];
@@ -1939,6 +2149,26 @@ export function createInitialFacilityStats(): Record<FacilityId, FacilityStatRec
   };
 }
 
+export function createInitialRearFacilities(): Record<RearFacilityId, number> {
+  return {
+    fuelSilo: 0,
+    driverRest: 0,
+    detailGarage: 0,
+    greenPark: 0,
+  };
+}
+
+export function createInitialLoanState(): LoanState {
+  return {
+    active: false,
+    offerId: '',
+    principal: 0,
+    totalRepay: 0,
+    remaining: 0,
+    paymentPerMin: 0,
+  };
+}
+
 export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV6 {
   return {
     version: SAVE_VERSION,
@@ -1946,6 +2176,10 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     stationName,
     branchIndex: 0,
     stationExpansion: 1,
+    officeLevel: 1,
+    rearLandUnlocked: false,
+    rearFacilities: createInitialRearFacilities(),
+    loan: createInitialLoanState(),
     cash: 350,
     fuels: {
       benzin: 250,
@@ -2124,10 +2358,44 @@ export function createRuntimeState(
     }
   }
 
+  const rawOffice = Number(maybeV5.officeLevel ?? 1);
+  const officeLevel = Number.isFinite(rawOffice)
+    ? Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(rawOffice)))
+    : 1;
+  const rearFacilities: Record<RearFacilityId, number> = {
+    ...defaults.rearFacilities,
+    ...(maybeV5.rearFacilities ?? {}),
+  };
+  for (const rfId of REAR_FACILITY_IDS) {
+    const val = Number(rearFacilities[rfId] ?? 0);
+    rearFacilities[rfId] = Number.isFinite(val) ? Math.max(0, Math.min(5, Math.floor(val))) : 0;
+  }
+  const anyRearBuilt = REAR_FACILITY_IDS.some((rfId) => rearFacilities[rfId] >= 1);
+  const rearLandUnlocked =
+    typeof maybeV5.rearLandUnlocked === 'boolean'
+      ? maybeV5.rearLandUnlocked || (save.facilities?.evCharger ?? 0) >= 1 || anyRearBuilt
+      : (save.facilities?.evCharger ?? 0) >= 1 || anyRearBuilt;
+  const rawLoan = maybeV5.loan;
+  const loan: LoanState =
+    rawLoan && rawLoan.active && Number.isFinite(rawLoan.remaining) && rawLoan.remaining > 0.5
+      ? {
+          active: true,
+          offerId: typeof rawLoan.offerId === 'string' ? rawLoan.offerId : '',
+          principal: Number.isFinite(rawLoan.principal) ? Math.max(0, rawLoan.principal) : 0,
+          totalRepay: Number.isFinite(rawLoan.totalRepay) ? Math.max(0, rawLoan.totalRepay) : 0,
+          remaining: Math.max(0, rawLoan.remaining),
+          paymentPerMin: Number.isFinite(rawLoan.paymentPerMin) ? Math.max(0, rawLoan.paymentPerMin) : 0,
+        }
+      : createInitialLoanState();
+
   return {
     ...save,
     version: SAVE_VERSION,
     stationExpansion,
+    officeLevel,
+    rearLandUnlocked,
+    rearFacilities,
+    loan,
     competitor,
     loyalty,
     staffOps,

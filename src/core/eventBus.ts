@@ -7,6 +7,7 @@ import type {
   FuelType,
   InvestmentId,
   PricingPolicy,
+  RearFacilityId,
   StaffId,
   StationExpansionTier,
   StationUpgradeId,
@@ -20,6 +21,10 @@ export interface GameEvents {
   'station:nameChanged': string;
   'station:expanded': StationExpansionTier;
   'station:brandColorChanged': { brandColor: BrandColorId };
+  'office:upgraded': { level: number };
+  'rearLand:unlocked': void;
+  'rearFacility:bought': { id: RearFacilityId; level: number };
+  'loan:changed': void;
   'camera:resetView': void;
   'camera:zoomChanged': { zoomed: boolean; zoomFactor: number };
   'policy:changed': PricingPolicy;
@@ -36,9 +41,15 @@ export interface GameEvents {
     auto: boolean;
   };
   'tanker:refillComplete': { target: FuelType | 'all'; liters: number };
-  'scene:focusUpgrade': { tab: TabId; selector: string; openShopId?: FacilityId };
+  'scene:focusUpgrade': {
+    tab: TabId;
+    selector: string;
+    openShopId?: FacilityId;
+    openOffice?: boolean;
+    openRearLand?: boolean;
+  };
   'scene:giftReveal': {
-    kind: 'facility' | 'pump' | 'parkingLot' | 'airWater';
+    kind: 'facility' | 'pump' | 'parkingLot' | 'airWater' | 'rearFacility' | 'office';
     id?: string;
     pumpIndex?: number;
   };

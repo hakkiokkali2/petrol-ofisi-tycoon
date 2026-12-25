@@ -15,9 +15,14 @@ import {
   FUEL_TYPES,
   FUEL_TYPE_LIST,
   INVESTMENT_UPGRADES,
+  LOAN_OFFERS,
   LOYALTY_TIERS,
   MISSIONS,
+  OFFICE_MAX_LEVEL,
   PRICING_POLICIES,
+  REAR_FACILITY_UPGRADES,
+  REAR_LAND_COST,
+  REAR_LAND_REQUIRED_OFFICE,
   SHIFT_MODES,
   STAFF_EXPANSION_CAPS,
   STAFF_ID_LIST,
@@ -30,8 +35,11 @@ import {
   createInitialFacilityPricing,
   createInitialFacilityStats,
   createInitialFacilitySubUpgrades,
+  createInitialLoanState,
+  createInitialRearFacilities,
   createInitialSaveData,
   getFacilitySubUpgradesFor,
+  getOfficeLevelDef,
   getParkingCapacity,
   isPriorityVehicle,
   isSpecialCustomer,
@@ -41,16 +49,21 @@ import type {
   ActiveCampaignState,
   BrandColorId,
   CampaignId,
+  CustomerReviewItem,
   DynamicEventId,
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
+  FinanceSummary,
   FleetContractState,
   FuelMarketTier,
   FuelType,
   InvestmentId,
+  LoanOfferDef,
   ManagerDecisionState,
+  OfficeLevelDef,
   PricingPolicy,
+  RearFacilityId,
   RuntimeGameState,
   ShiftMode,
   StaffId,
@@ -62,7 +75,7 @@ import type {
   VehicleKind,
 } from './types';
 
-export { getParkingCapacity, isPriorityVehicle, isSpecialCustomer };
+export { getOfficeLevelDef, getParkingCapacity, isPriorityVehicle, isSpecialCustomer };
 
 export function getUpgradeCost<T extends string>(def: UpgradeDef<T>, currentLevel: number): number {
   const effectiveIdx = def.id === 'pumps' ? Math.max(0, currentLevel - 1) : currentLevel;
@@ -80,8 +93,133 @@ export function getStationExpansionDef(tier: number): StationExpansionDef {
   return STATION_EXPANSIONS[clamped - 1];
 }
 
+export function getRequiredOfficeLevelForExpansion(tier: StationExpansionTier): number {
+  if (tier <= 1) return 1;
+  if (tier === 2) return 2;
+  if (tier === 3) return 3;
+  return 4;
+}
+
+export function getRequiredOfficeLevelForPump(targetPumpLevel: number): number {
+  if (targetPumpLevel <= 2) return 1;
+  if (targetPumpLevel === 3) return 2;
+  if (targetPumpLevel === 4) return 3;
+  if (targetPumpLevel === 5) return 4;
+  return 5;
+}
+
+export function getRequiredOfficeLevelForFacilityLevel(targetLevel: number): number {
+  if (targetLevel <= 2) return 1;
+  if (targetLevel <= 4) return 2;
+  if (targetLevel <= 5) return 3;
+  if (targetLevel <= 7) return 4;
+  return 5;
+}
+
+export function getRequiredOfficeLevelForRearFacilityLevel(targetLevel: number): number {
+  if (targetLevel <= 3) return 3;
+  if (targetLevel === 4) return 4;
+  return 5;
+}
+
+export function getRequiredOfficeLevelForStationUpgrade(
+  id: StationUpgradeId,
+  nextLevel: number
+): number {
+  if (id === 'pumps') return getRequiredOfficeLevelForPump(nextLevel);
+  if (id === 'autoTanker') return 2;
+  return 1;
+}
+
+export function getRequiredOfficeLevelForInvestment(id: InvestmentId): number {
+  if (id === 'dualSideFueling' || id === 'heavyTruckBay') return 4;
+  if (id === 'solarFarm' || id === 'prestigeCanopy') return 5;
+  return 3;
+}
+
+export function getOfficeUpgradeCost(currentLevel: number): number {
+  const safe = Number.isFinite(currentLevel) ? Math.floor(currentLevel) : 1;
+  if (safe >= OFFICE_MAX_LEVEL) return 0;
+  return getOfficeLevelDef(safe + 1).cost;
+}
+
+export function canBuyOfficeUpgrade(state: RuntimeGameState): {
+  ok: boolean;
+  isMax: boolean;
+  current: OfficeLevelDef;
+  next: OfficeLevelDef | null;
+  cost: number;
+  reason?: string;
+} {
+  const current = getOfficeLevelDef(state.officeLevel ?? 1);
+  if (current.level >= OFFICE_MAX_LEVEL) {
+    return {
+      ok: false,
+      isMax: true,
+      current,
+      next: null,
+      cost: 0,
+      reason: 'Yönetim ofisi maksimum seviyede.',
+    };
+  }
+  const next = getOfficeLevelDef(current.level + 1);
+  const cost = next.cost;
+  if (state.cash < cost) {
+    return {
+      ok: false,
+      isMax: false,
+      current,
+      next,
+      cost,
+      reason: 'Yetersiz bakiye.',
+    };
+  }
+  return {
+    ok: true,
+    isMax: false,
+    current,
+    next,
+    cost,
+  };
+}
+
+export function buyOfficeUpgrade(state: RuntimeGameState): {
+  ok: boolean;
+  level: number;
+  cost: number;
+  def?: OfficeLevelDef;
+  reason?: string;
+} {
+  const check = canBuyOfficeUpgrade(state);
+  if (!check.ok || !check.next) {
+    return {
+      ok: false,
+      level: check.current.level,
+      cost: check.cost,
+      reason: check.reason,
+    };
+  }
+  state.cash = Math.max(0, state.cash - check.cost);
+  state.officeLevel = check.next.level;
+  adjustStarRating(state, 0.15);
+  adjustMarketShare(state, 1.5);
+  return {
+    ok: true,
+    level: state.officeLevel,
+    cost: check.cost,
+    def: check.next,
+  };
+}
+
+export function getMaxFacilityLevelAllowed(state: RuntimeGameState): number {
+  return getOfficeLevelDef(state.officeLevel ?? 1).maxFacilityLevel;
+}
+
 export function getMaxPumpsAllowed(state: RuntimeGameState): number {
-  return getStationExpansionDef(state.stationExpansion).maxPumps;
+  return Math.min(
+    getStationExpansionDef(state.stationExpansion).maxPumps,
+    getOfficeLevelDef(state.officeLevel ?? 1).maxPumps
+  );
 }
 
 export function isDualSideFuelingUnlocked(state: RuntimeGameState): boolean {
@@ -103,8 +241,14 @@ export function getMaxStaffAllowed(state: RuntimeGameState, id: StaffId): number
   const caps = STAFF_EXPANSION_CAPS[id];
   const def = STAFF_UPGRADES.find((u) => u.id === id);
   const tier = getStationExpansionDef(state.stationExpansion).tier;
-  const tierCap = caps ? caps[tier - 1] : def?.maxLevel ?? 0;
-  return def ? Math.min(def.maxLevel, tierCap) : tierCap;
+  const baseCap = caps ? caps[tier - 1] : def?.maxLevel ?? 0;
+  const officeMult = getOfficeLevelDef(state.officeLevel ?? 1).staffCapMult;
+  const scaledCap = Math.max(1, Math.floor(baseCap * officeMult));
+  return def ? Math.min(def.maxLevel, scaledCap) : scaledCap;
+}
+
+export function getStaffCapForRole(state: RuntimeGameState, id: StaffId): number {
+  return getMaxStaffAllowed(state, id);
 }
 
 export function getRequiredExpansionTierForStaff(
@@ -160,6 +304,8 @@ export function canExpandStation(state: RuntimeGameState): {
   current: StationExpansionDef;
   next: StationExpansionDef | null;
   progressPct: number;
+  requiredOfficeLevel?: number;
+  officeLocked?: boolean;
 } {
   const current = getStationExpansionDef(state.stationExpansion);
   const next = STATION_EXPANSIONS.find((d) => d.tier === current.tier + 1) ?? null;
@@ -172,24 +318,36 @@ export function canExpandStation(state: RuntimeGameState): {
       progressPct: 100,
     };
   }
-  const canExpand = state.cash >= next.cost;
+  const requiredOfficeLevel = getRequiredOfficeLevelForExpansion(next.tier);
+  const officeLocked = (state.officeLevel ?? 1) < requiredOfficeLevel;
+  const canExpand = !officeLocked && state.cash >= next.cost;
   const ratio = next.cost > 0 ? Math.min(1, Math.max(0, state.cash / next.cost)) : 1;
-  const progressPct = canExpand ? 100 : Math.min(99, Math.floor(ratio * 100));
+  const progressPct = state.cash >= next.cost ? 100 : Math.min(99, Math.floor(ratio * 100));
   return {
     canExpand,
     isMax: false,
     current,
     next,
     progressPct,
+    requiredOfficeLevel,
+    officeLocked,
   };
 }
 
 export function expandStation(
   state: RuntimeGameState
-): { ok: boolean; newTier?: StationExpansionTier; def?: StationExpansionDef } {
+): {
+  ok: boolean;
+  newTier?: StationExpansionTier;
+  def?: StationExpansionDef;
+  requiredOfficeLevel?: number;
+} {
   const check = canExpandStation(state);
   if (!check.canExpand || !check.next) {
-    return { ok: false };
+    return {
+      ok: false,
+      requiredOfficeLevel: check.officeLocked ? check.requiredOfficeLevel : undefined,
+    };
   }
   state.cash = Math.max(0, state.cash - check.next.cost);
   state.stationExpansion = check.next.tier;
@@ -200,6 +358,141 @@ export function expandStation(
     newTier: check.next.tier,
     def: check.next,
   };
+}
+
+export function canBuyRearLand(state: RuntimeGameState): { ok: boolean; reason?: string } {
+  if (state.rearLandUnlocked) {
+    return { ok: false, reason: 'Arka arazi zaten satın alındı.' };
+  }
+  if ((state.officeLevel ?? 1) < REAR_LAND_REQUIRED_OFFICE) {
+    return {
+      ok: false,
+      reason: `Arka arazi için Yönetim Ofisi Sv.${REAR_LAND_REQUIRED_OFFICE} gerekli.`,
+    };
+  }
+  if (state.cash < REAR_LAND_COST) {
+    return { ok: false, reason: 'Yetersiz bakiye.' };
+  }
+  return { ok: true };
+}
+
+export function buyRearLand(state: RuntimeGameState): { ok: boolean; reason?: string } {
+  const check = canBuyRearLand(state);
+  if (!check.ok) return check;
+  state.cash = Math.max(0, state.cash - REAR_LAND_COST);
+  state.rearLandUnlocked = true;
+  adjustStarRating(state, 0.2);
+  adjustMarketShare(state, 2.5);
+  return { ok: true };
+}
+
+export function getRearFacilityCost(id: RearFacilityId, currentLevel: number): number {
+  const def = REAR_FACILITY_UPGRADES.find((u) => u.id === id);
+  if (!def) return 0;
+  const lvl = Math.max(0, Math.floor(Number.isFinite(currentLevel) ? currentLevel : 0));
+  return Math.round(def.baseCost * Math.pow(def.costMultiplier, lvl));
+}
+
+export function canBuyRearFacilityUpgrade(
+  state: RuntimeGameState,
+  id: RearFacilityId
+): {
+  ok: boolean;
+  cost: number;
+  level: number;
+  maxLevel: number;
+  requiredOfficeLevel?: number;
+  reason?: string;
+} {
+  const def = REAR_FACILITY_UPGRADES.find((u) => u.id === id);
+  if (!def) {
+    return { ok: false, cost: 0, level: 0, maxLevel: 0, reason: 'Geçersiz arka tesis.' };
+  }
+  const current = Math.max(0, Math.floor(state.rearFacilities?.[id] ?? 0));
+  if (!state.rearLandUnlocked) {
+    return {
+      ok: false,
+      cost: getRearFacilityCost(id, current),
+      level: current,
+      maxLevel: def.maxLevel,
+      reason: 'Önce arka araziyi satın almalısın.',
+    };
+  }
+  if (current >= def.maxLevel) {
+    return {
+      ok: false,
+      cost: 0,
+      level: current,
+      maxLevel: def.maxLevel,
+      reason: 'Tesis maksimum seviyede.',
+    };
+  }
+  const nextLevel = current + 1;
+  const cost = getRearFacilityCost(id, current);
+  const requiredOfficeLevel = getRequiredOfficeLevelForRearFacilityLevel(nextLevel);
+  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+    return {
+      ok: false,
+      cost,
+      level: current,
+      maxLevel: def.maxLevel,
+      requiredOfficeLevel,
+      reason: `Yönetim Ofisi Sv.${requiredOfficeLevel} gerekli.`,
+    };
+  }
+  if (state.cash < cost) {
+    return {
+      ok: false,
+      cost,
+      level: current,
+      maxLevel: def.maxLevel,
+      reason: 'Yetersiz bakiye.',
+    };
+  }
+  return { ok: true, cost, level: current, maxLevel: def.maxLevel };
+}
+
+export function buyRearFacilityUpgrade(
+  state: RuntimeGameState,
+  id: RearFacilityId
+): {
+  ok: boolean;
+  cost: number;
+  level: number;
+  requiredOfficeLevel?: number;
+  reason?: string;
+} {
+  const check = canBuyRearFacilityUpgrade(state, id);
+  if (!check.ok) {
+    return {
+      ok: false,
+      cost: check.cost,
+      level: check.level,
+      requiredOfficeLevel: check.requiredOfficeLevel,
+      reason: check.reason,
+    };
+  }
+  if (!state.rearFacilities) {
+    state.rearFacilities = createInitialRearFacilities();
+  }
+  state.cash = Math.max(0, state.cash - check.cost);
+  state.rearFacilities[id] = check.level + 1;
+  if (id === 'fuelSilo') {
+    const cap = getMaxFuelCapacity(state);
+    for (const ft of FUEL_TYPE_LIST) {
+      state.fuels[ft] = Math.min(cap, state.fuels[ft] + 150);
+    }
+  }
+  return {
+    ok: true,
+    cost: check.cost,
+    level: state.rearFacilities[id],
+  };
+}
+
+export function getRearParkTrafficMultiplier(state: RuntimeGameState): number {
+  const lvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.greenPark ?? 0)));
+  return Math.round((1 + lvl * 0.08) * 1000) / 1000;
 }
 
 export function selectOrBuyBrandColor(
@@ -235,7 +528,8 @@ export function selectOrBuyBrandColor(
 }
 
 export function getMaxFuelCapacity(state: RuntimeGameState): number {
-  return 300 + state.upgrades.tankCapacity * 150 + state.investments.megaReserve * 600;
+  const fuelSiloLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.fuelSilo ?? 0)));
+  return 300 + state.upgrades.tankCapacity * 150 + state.investments.megaReserve * 600 + fuelSiloLvl * 450;
 }
 
 export function adjustStarRating(state: RuntimeGameState, delta: number): number {
@@ -262,7 +556,10 @@ export function getAirWaterReputationBonus(state: RuntimeGameState): number {
 }
 
 export function getEffectiveStarRating(state: RuntimeGameState): number {
-  const raw = state.starRating + getAirWaterReputationBonus(state);
+  const driverRestLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.driverRest ?? 0)));
+  const greenParkLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.greenPark ?? 0)));
+  const rearStarBonus = driverRestLvl * 0.08 + greenParkLvl * 0.14;
+  const raw = state.starRating + getAirWaterReputationBonus(state) + rearStarBonus;
   return Math.round(Math.min(5.0, Math.max(1.0, raw)) * 100) / 100;
 }
 
@@ -511,7 +808,10 @@ export function getPassiveIncomePerSec(state: RuntimeGameState): number {
     state.staff.barista * 14 * baristaTrainingMult * staffEff +
     state.upgrades.solarRoof * 8;
   const investmentBase = state.investments.solarFarm * 120;
-  const raw = facilityBase + staffBase + investmentBase;
+  const driverRestLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.driverRest ?? 0)));
+  const detailGarageLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.detailGarage ?? 0)));
+  const rearBase = driverRestLvl * 240 + detailGarageLvl * 360;
+  const raw = facilityBase + staffBase + investmentBase + rearBase;
   if (raw <= 0) return 0;
 
   return raw * getGlobalProfitMultiplier(state);
@@ -533,6 +833,14 @@ export function getFuelRevenueForVehicle(
   const qualityMult = 1 + state.upgrades.fuelQuality * 0.2;
   const marketBonus = 1 + state.facilities.market * 0.06 + state.facilities.tireService * 0.04;
   const fleetMult = 1 + state.investments.corporateFleet * 0.18;
+  const driverRestLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.driverRest ?? 0)));
+  const detailGarageLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.detailGarage ?? 0)));
+  const rearVehicleMult =
+    kind === 'truck' || kind === 'bus'
+      ? 1 + driverRestLvl * 0.18
+      : kind === 'vip'
+        ? 1 + detailGarageLvl * 0.22
+        : 1.0;
   const campaignDiscount = state.competitor.activeCampaign?.discountMult ?? 1.0;
   const loyaltyDiscount = getLoyaltyModifiers(state).discountMult;
   const globalMult = getGlobalProfitMultiplier(state);
@@ -545,6 +853,7 @@ export function getFuelRevenueForVehicle(
     qualityMult *
     marketBonus *
     fleetMult *
+    rearVehicleMult *
     campaignDiscount *
     loyaltyDiscount *
     globalMult;
@@ -555,7 +864,9 @@ export function getHeavyTruckRevenue(state: RuntimeGameState, liters: number): n
   const safeLiters = Number.isFinite(liters) ? Math.max(0, liters) : 0;
   if (safeLiters <= 0) return 0;
   const retailDiesel = getFuelRetailPrice(state, 'dizel');
-  const raw = safeLiters * retailDiesel * 1.45 * getGlobalProfitMultiplier(state);
+  const driverRestLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.driverRest ?? 0)));
+  const heavyRestMult = 1 + driverRestLvl * 0.18;
+  const raw = safeLiters * retailDiesel * 1.45 * heavyRestMult * getGlobalProfitMultiplier(state);
   return Math.max(50, Math.round(raw));
 }
 
@@ -729,8 +1040,22 @@ export function getFuelUnitWholesaleCost(state: RuntimeGameState, fuelType: Fuel
   const solarDiscount = Math.max(0.65, 1 - state.upgrades.solarRoof * 0.06);
   const autoDiscount = Math.max(0.75, 1 - state.upgrades.autoTanker * 0.07);
   const reserveDiscount = Math.max(0.6, 1 - state.investments.megaReserve * 0.08);
+  const fuelSiloLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.fuelSilo ?? 0)));
+  const siloDiscount = Math.max(0.75, 1 - fuelSiloLvl * 0.04);
   const eventDiscount = state.activeEvent?.id === 'tanker_discount' ? 0.5 : 1.0;
-  return fuelDef.baseWholesale * market.costMult * solarDiscount * autoDiscount * reserveDiscount * eventDiscount;
+  return (
+    fuelDef.baseWholesale *
+    market.costMult *
+    solarDiscount *
+    autoDiscount *
+    reserveDiscount *
+    siloDiscount *
+    eventDiscount
+  );
+}
+
+export function getWholesalePricePerLiter(state: RuntimeGameState, fuelType: FuelType): number {
+  return getFuelUnitWholesaleCost(state, fuelType);
 }
 
 export function getUrgentTankTarget(state: RuntimeGameState): FuelType | 'all' {
@@ -903,6 +1228,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const adTrafficMult = adTier.costPerSec <= 0 || state.cash >= adTier.costPerSec ? adTier.trafficMult : 1.0;
   const campaignTrafficMult = state.competitor.activeCampaign?.trafficMult ?? 1.0;
   const loyaltyTrafficMult = getLoyaltyModifiers(state).trafficMult;
+  const rearParkTrafficMult = getRearParkTrafficMultiplier(state);
   const baseSec = 4.2;
   return Math.max(
     0.55,
@@ -918,7 +1244,8 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
         shareMult *
         adTrafficMult *
         campaignTrafficMult *
-        loyaltyTrafficMult)
+        loyaltyTrafficMult *
+        rearParkTrafficMult)
   );
 }
 
@@ -1000,17 +1327,23 @@ export function addCash(state: RuntimeGameState, amount: number): void {
 export function buyStationUpgrade(
   state: RuntimeGameState,
   id: StationUpgradeId
-): { ok: boolean; cost: number; level: number } {
+): { ok: boolean; cost: number; level: number; requiredOfficeLevel?: number } {
   const def = STATION_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.upgrades[id];
+  if (current >= def.maxLevel) return { ok: false, cost: 0, level: current };
+  const nextLevel = current + 1;
+  const cost = getUpgradeCost(def, current);
+  const requiredOfficeLevel = getRequiredOfficeLevelForStationUpgrade(id, nextLevel);
+  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+    return { ok: false, cost, level: current, requiredOfficeLevel };
+  }
   const effectiveMax = id === 'pumps' ? Math.min(def.maxLevel, getMaxPumpsAllowed(state)) : def.maxLevel;
   if (current >= effectiveMax) return { ok: false, cost: 0, level: current };
-  const cost = getUpgradeCost(def, current);
   if (state.cash < cost) return { ok: false, cost, level: current };
 
   state.cash -= cost;
-  state.upgrades[id] = current + 1;
+  state.upgrades[id] = nextLevel;
   if (id === 'tankCapacity') {
     const cap = getMaxFuelCapacity(state);
     for (const ft of FUEL_TYPE_LIST) {
@@ -1040,28 +1373,56 @@ export function buyStaffUpgrade(
 export function buyFacilityUpgrade(
   state: RuntimeGameState,
   id: FacilityId
-): { ok: boolean; cost: number; level: number } {
+): {
+  ok: boolean;
+  cost: number;
+  level: number;
+  requiredOfficeLevel?: number;
+  requiresRearLand?: boolean;
+} {
   const def = FACILITY_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0, level: 0 };
   const current = state.facilities[id];
   if (current >= def.maxLevel) return { ok: false, cost: 0, level: current };
+  const nextLevel = current + 1;
   const cost = getUpgradeCost(def, current);
+  if (id === 'evCharger' && current === 0 && !state.rearLandUnlocked) {
+    return { ok: false, cost, level: current, requiresRearLand: true };
+  }
+  const requiredOfficeLevel = getRequiredOfficeLevelForFacilityLevel(nextLevel);
+  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+    return { ok: false, cost, level: current, requiredOfficeLevel };
+  }
   if (state.cash < cost) return { ok: false, cost, level: current };
 
   state.cash -= cost;
-  state.facilities[id] = current + 1;
+  state.facilities[id] = nextLevel;
   return { ok: true, cost, level: state.facilities[id] };
 }
 
 export function canBuyInvestment(
   state: RuntimeGameState,
   id: InvestmentId
-): { ok: boolean; cost: number; requiredTier?: StationExpansionTier } {
+): {
+  ok: boolean;
+  cost: number;
+  requiredTier?: StationExpansionTier;
+  requiredOfficeLevel?: number;
+} {
   const def = INVESTMENT_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, cost: 0 };
   const current = state.investments[id] ?? 0;
   if (current >= def.maxLevel) return { ok: false, cost: 0 };
   const cost = getUpgradeCost(def, current);
+  const requiredOfficeLevel = getRequiredOfficeLevelForInvestment(id);
+  if ((state.officeLevel ?? 1) < requiredOfficeLevel) {
+    return {
+      ok: false,
+      cost,
+      requiredOfficeLevel,
+      requiredTier: id === 'heavyTruckBay' && state.stationExpansion < 3 ? 3 : undefined,
+    };
+  }
   if (id === 'heavyTruckBay' && state.stationExpansion < 3) {
     return { ok: false, cost, requiredTier: 3 };
   }
@@ -1074,13 +1435,25 @@ export function canBuyInvestment(
 export function buyInvestmentUpgrade(
   state: RuntimeGameState,
   id: InvestmentId
-): { ok: boolean; level: number; cost: number; requiredTier?: StationExpansionTier } {
+): {
+  ok: boolean;
+  level: number;
+  cost: number;
+  requiredTier?: StationExpansionTier;
+  requiredOfficeLevel?: number;
+} {
   const def = INVESTMENT_UPGRADES.find((u) => u.id === id);
   if (!def) return { ok: false, level: 0, cost: 0 };
   const current = state.investments[id] ?? 0;
   const check = canBuyInvestment(state, id);
   if (!check.ok) {
-    return { ok: false, level: current, cost: check.cost, requiredTier: check.requiredTier };
+    return {
+      ok: false,
+      level: current,
+      cost: check.cost,
+      requiredTier: check.requiredTier,
+      requiredOfficeLevel: check.requiredOfficeLevel,
+    };
   }
 
   state.cash -= check.cost;
@@ -1227,6 +1600,10 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.facilitySubUpgrades = { ...fresh.facilitySubUpgrades };
   state.facilityPricing = { ...fresh.facilityPricing };
   state.investments = { ...fresh.investments };
+  state.officeLevel = Math.max(1, getRequiredOfficeLevelForExpansion(state.stationExpansion));
+  state.rearLandUnlocked = false;
+  state.rearFacilities = createInitialRearFacilities();
+  state.loan = createInitialLoanState();
   state.stats.branchEarned = 0;
   state.activeEvent = null;
   state.tankerActive = false;
@@ -1861,6 +2238,310 @@ export function trainStaffRole(
   return { ok: true, cost, level: state.staffOps.training[id] };
 }
 
+export function takeLoan(
+  state: RuntimeGameState,
+  offerId: string
+): { ok: boolean; offer?: LoanOfferDef; reason?: string } {
+  if (state.loan?.active && state.loan.remaining > 0.5) {
+    return { ok: false, reason: 'Zaten aktif bir kredin bulunuyor.' };
+  }
+  const offer = LOAN_OFFERS.find((o) => o.id === offerId);
+  if (!offer) {
+    return { ok: false, reason: 'Geçersiz kredi paketi.' };
+  }
+  state.loan = {
+    active: true,
+    offerId: offer.id,
+    principal: offer.principal,
+    totalRepay: offer.totalRepay,
+    remaining: offer.totalRepay,
+    paymentPerMin: offer.paymentPerMin,
+  };
+  state.cash += offer.principal;
+  return { ok: true, offer };
+}
+
+export function repayLoanEarly(state: RuntimeGameState): {
+  ok: boolean;
+  paid: number;
+  reason?: string;
+} {
+  if (!state.loan?.active || state.loan.remaining <= 0.5) {
+    return { ok: false, paid: 0, reason: 'Aktif kredi borcu yok.' };
+  }
+  const paid = Math.ceil(state.loan.remaining);
+  if (state.cash < paid) {
+    return { ok: false, paid, reason: 'Erken kapama için yeterli bakiye yok.' };
+  }
+  state.cash = Math.max(0, state.cash - paid);
+  state.loan = createInitialLoanState();
+  return { ok: true, paid };
+}
+
+export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
+  const lanes = getTotalActiveFuelingLanes(state);
+  const spawnInterval = Math.max(0.55, getSpawnIntervalSec(state));
+  const carsPerMinBySpawn = 60 / spawnInterval;
+  const fillRate = getBaseFillRatePerSec(state, state.staff.attendant > 0);
+  const carsPerMinByLanes = lanes * Math.max(2.5, fillRate * 60 * 0.55);
+  const effectiveCarsPerMin = Math.min(carsPerMinBySpawn, carsPerMinByLanes);
+  const avgLiters = state.upgrades.pumps >= 2 ? 34 : 26;
+  const avgFuelRev = getFuelRevenueForVehicle(state, 'sedan', 'benzin', avgLiters);
+  const heavyBayPerMin = isHeavyTruckBayUnlocked(state)
+    ? getHeavyTruckRevenue(state, 200) * 0.85
+    : 0;
+  const fuelIncomePerMin = Math.max(0, Math.round(effectiveCarsPerMin * avgFuelRev + heavyBayPerMin));
+
+  let shopIncomePerMin = 0;
+  for (const fid of FACILITY_ID_LIST) {
+    shopIncomePerMin += getFacilityIncomePerMinute(state, fid);
+  }
+  shopIncomePerMin = Math.max(0, Math.round(shopIncomePerMin));
+
+  const parkingCap = getParkingCapacity(state.upgrades.parkingLot ?? 0);
+  const parkingIncomePerMin =
+    parkingCap > 0
+      ? Math.max(
+          0,
+          Math.round(
+            parkingCap *
+              getParkingFee(state) *
+              (60 / 32) *
+              getValetTurnoverMultiplier(state) *
+              getRearParkTrafficMultiplier(state)
+          )
+        )
+      : 0;
+
+  const driverRestLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.driverRest ?? 0)));
+  const detailGarageLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.detailGarage ?? 0)));
+  const rearIncomePerMin = Math.max(
+    0,
+    Math.round((driverRestLvl * 240 + detailGarageLvl * 360) * getGlobalProfitMultiplier(state) * 60)
+  );
+
+  const grossIncomePerMin =
+    fuelIncomePerMin + shopIncomePerMin + parkingIncomePerMin + rearIncomePerMin;
+
+  const activeStaffCount =
+    state.staff.attendant +
+    state.staff.cashier +
+    state.staff.manager +
+    state.staff.technician +
+    state.staff.security +
+    state.staff.detailer +
+    state.staff.barista +
+    (state.staff.valet ?? 0);
+  const shiftDef = SHIFT_MODES[state.staffOps.shiftMode] ?? SHIFT_MODES.standard;
+  const staffWagePerMin =
+    activeStaffCount > 0 ? Math.max(0, Math.round(shiftDef.wagePerSec * 60)) : 0;
+
+  const adTier =
+    AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
+  const adSpendPerMin = Math.max(0, Math.round(adTier.costPerSec * 60));
+
+  const loanPaymentPerMin =
+    state.loan?.active && state.loan.remaining > 0.5 ? Math.max(0, Math.round(state.loan.paymentPerMin)) : 0;
+
+  const totalExpensePerMin = staffWagePerMin + adSpendPerMin + loanPaymentPerMin;
+  const netProfitPerMin = grossIncomePerMin - totalExpensePerMin;
+  const marginPct =
+    grossIncomePerMin > 0 ? Math.round((netProfitPerMin / grossIncomePerMin) * 1000) / 10 : 0;
+
+  return {
+    fuelIncomePerMin,
+    shopIncomePerMin,
+    parkingIncomePerMin,
+    rearIncomePerMin,
+    grossIncomePerMin,
+    staffWagePerMin,
+    adSpendPerMin,
+    loanPaymentPerMin,
+    totalExpensePerMin,
+    netProfitPerMin,
+    marginPct,
+  };
+}
+
+export function getCustomerReviews(state: RuntimeGameState): CustomerReviewItem[] {
+  const reviews: CustomerReviewItem[] = [];
+  const effectiveRating = getEffectiveStarRating(state);
+  const maxCap = Math.max(1, getMaxFuelCapacity(state));
+  const minFuelRatio = Math.min(
+    state.fuels.benzin / maxCap,
+    state.fuels.dizel / maxCap,
+    state.fuels.lpg / maxCap
+  );
+
+  // 1. Pricing policy reaction
+  if (state.pricingPolicy === 'economic') {
+    reviews.push({
+      id: 'rev_pricing_eco',
+      author: 'Mert K.',
+      stars: 5,
+      text: 'Otoyoldaki en uygun akaryakıt fiyatları burada, depoyu düşünmeden fulledim.',
+      tag: 'Fiyat',
+    });
+  } else if (state.pricingPolicy === 'premium') {
+    const highQuality = state.upgrades.fuelQuality >= 3 || effectiveRating >= 4.2;
+    reviews.push({
+      id: 'rev_pricing_prem',
+      author: 'Selin A.',
+      stars: highQuality ? 4 : 3,
+      text: highQuality
+        ? 'Fiyatlar biraz yüksek ama yakıt katkısı ve saha hizmeti gerçekten üst seviye.'
+        : 'Pompa fiyatları çevre istasyonlara göre yüksek, kalite katkısı artarsa daha iyi olur.',
+      tag: 'Fiyat',
+    });
+  } else {
+    reviews.push({
+      id: 'rev_pricing_bal',
+      author: 'Burak Y.',
+      stars: effectiveRating >= 4.0 ? 5 : 4,
+      text: 'Fiyatlar dengeli ve şeffaf, tabeladaki tarife ile pompa birebir tutuyor.',
+      tag: 'Fiyat',
+    });
+  }
+
+  // 2. Fuel stock & supply reaction
+  if (minFuelRatio < 0.2) {
+    reviews.push({
+      id: 'rev_fuel_low',
+      author: 'Kamil U.',
+      stars: 2,
+      text: 'Depolardan biri bitmek üzereydi, tanker zamanında yetişmese yolda kalacaktık.',
+      tag: 'Yakıt Stoku',
+    });
+  } else if ((state.rearFacilities?.fuelSilo ?? 0) >= 1) {
+    reviews.push({
+      id: 'rev_fuel_silo',
+      author: 'Hakan D.',
+      stars: 5,
+      text: 'Arka arazideki dev yakıt silosu sayesinde en yoğun saatte bile yakıt kesintisi yaşanmıyor.',
+      tag: 'Yakıt',
+    });
+  } else {
+    reviews.push({
+      id: 'rev_fuel_ok',
+      author: 'Emre T.',
+      stars: 4,
+      text: 'Benzin, dizel ve LPG sürekli dolu; ikmal sırası hızlı ilerliyor.',
+      tag: 'Yakıt',
+    });
+  }
+
+  // 3. Facilities (Cafe / Market / CarWash) reaction
+  if (state.facilities.highwayCafe >= 1) {
+    reviews.push({
+      id: 'rev_cafe',
+      author: 'Zeynep T.',
+      stars: 5,
+      text: 'Otoyol kafedeki taze kahve ve teras molası uzun yolculuğu çok keyifli hale getirdi.',
+      tag: 'Kafe',
+    });
+  } else if (state.facilities.carWash >= 1) {
+    reviews.push({
+      id: 'rev_carwash',
+      author: 'Onur S.',
+      stars: 5,
+      text: 'Köpüklü oto yıkama tüneli aracı pırıl pırıl çıkardı, tekrar uğrayacağım.',
+      tag: 'Oto Yıkama',
+    });
+  } else if (state.facilities.market >= 1) {
+    reviews.push({
+      id: 'rev_market',
+      author: 'Elif N.',
+      stars: 4,
+      text: '7/24 ekspres market çok düzenli, yol üstünde her ihtiyacımızı hızlıca aldık.',
+      tag: 'Market',
+    });
+  } else {
+    reviews.push({
+      id: 'rev_no_shop',
+      author: 'Deniz C.',
+      stars: 3,
+      text: 'Yakıt hizmeti temiz ama market veya kahve molası verecek bir alan açılırsa harika olur.',
+      tag: 'Tesis',
+    });
+  }
+
+  // 4. Parking & Rear facilities reaction
+  if ((state.rearFacilities?.greenPark ?? 0) >= 1) {
+    reviews.push({
+      id: 'rev_greenpark',
+      author: 'Ayşe G.',
+      stars: 5,
+      text: 'Arka alandaki yeşil park ve oturma bankları çocuklarla nefes almak için mükemmel olmuş.',
+      tag: 'Yeşil Park',
+    });
+  } else if ((state.rearFacilities?.driverRest ?? 0) >= 1) {
+    reviews.push({
+      id: 'rev_driverrest',
+      author: 'Mustafa B.',
+      stars: 5,
+      text: 'TIR şoförleri için dinlenme ve duş tesisi büyük nimet, her seferde burada mola veriyorum.',
+      tag: 'Şoför Dinlenme',
+    });
+  } else if ((state.upgrades.parkingLot ?? 0) >= 1) {
+    reviews.push({
+      id: 'rev_parking',
+      author: 'Cem P.',
+      stars: (state.staff.valet ?? 0) >= 1 ? 5 : 4,
+      text:
+        (state.staff.valet ?? 0) >= 1
+          ? 'Otopark alanı geniş ve vale ekibi aracımızı saniyeler içinde yönlendirdi.'
+          : 'Ücretli otopark sayesinde istasyon içi sıkışmıyor, rahatça park edip mola verdik.',
+      tag: 'Otopark',
+    });
+  } else {
+    reviews.push({
+      id: 'rev_no_parking',
+      author: 'Serkan Ö.',
+      stars: 3,
+      text: 'Kısa mola için ayrı bir otopark alanı olsa saha çok daha ferah olur.',
+      tag: 'Otopark',
+    });
+  }
+
+  // 5. Office & Overall rating reaction
+  const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(state.officeLevel ?? 1)));
+  if (officeLvl >= 4) {
+    reviews.push({
+      id: 'rev_office_hq',
+      author: 'Gökhan V.',
+      stars: 5,
+      text: 'Bölge merkezi kalitesinde işletiliyor; saha düzeni, aydınlatma ve ekip koordinasyonu kusursuz.',
+      tag: 'Yönetim',
+    });
+  } else if (effectiveRating >= 4.4) {
+    reviews.push({
+      id: 'rev_rating_high',
+      author: 'Nihan R.',
+      stars: 5,
+      text: 'Temizlik, güler yüzlü ekip ve hız açısından bölgenin açık ara en iyi istasyonu.',
+      tag: 'Genel Puan',
+    });
+  } else if (effectiveRating < 2.8) {
+    reviews.push({
+      id: 'rev_rating_low',
+      author: 'Tolga M.',
+      stars: 2,
+      text: 'Bekleme süreleri uzamış, bakım ve temizlik konusunda daha fazla özen gerekiyor.',
+      tag: 'Genel Puan',
+    });
+  } else {
+    reviews.push({
+      id: 'rev_office_std',
+      author: 'Derya L.',
+      stars: 4,
+      text: 'Yönetim ofisi ve saha ekibi düzenli çalışıyor; yeni tesislerle daha da büyüyeceğe benziyor.',
+      tag: 'Hizmet',
+    });
+  }
+
+  return reviews.slice(0, 5);
+}
+
 export interface TickEvents {
   marketChanged: FuelType[];
   weatherChanged: boolean;
@@ -1877,6 +2558,7 @@ export interface TickEvents {
   campaignEnded: boolean;
   rivalPolicyChanged: boolean;
   staffBreakEnded: boolean;
+  loanPaidOff: boolean;
 }
 
 export type EconomyTickResult = TickEvents;
@@ -1898,6 +2580,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     campaignEnded: false,
     rivalPolicyChanged: false,
     staffBreakEnded: false,
+    loanPaidOff: false,
   };
 
   const simDt = Math.min(0.25, Math.max(0, dtSec)) * state.settings.gameSpeed;
@@ -2159,6 +2842,20 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
         const wage = shiftDef.wagePerSec * simDt;
         state.cash = Math.max(0, state.cash - Math.min(state.cash, wage));
       }
+    }
+  }
+
+  // Active investment loan smooth deduction
+  if (state.loan?.active && state.loan.remaining > 0) {
+    const due = Math.min(state.loan.remaining, (state.loan.paymentPerMin / 60) * simDt);
+    const pay = Math.min(state.cash, due);
+    if (pay > 0) {
+      state.cash = Math.max(0, state.cash - pay);
+      state.loan.remaining = Math.max(0, state.loan.remaining - pay);
+    }
+    if (state.loan.remaining <= 0.5) {
+      state.loan = createInitialLoanState();
+      out.loanPaidOff = true;
     }
   }
 
