@@ -249,7 +249,7 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     airWaterServiceSlot: { x: 88, y: 274 },
     carWashOffsets: [0],
     tireOffsets: [0],
-    evOffsets: [-48, 0, 48],
+    evOffsets: [-44, 0, 44],
     parkingAreaRect: { x: 846, y: 244, w: 100, h: 368 },
     parkingPockets: [
       { x: 846, y: 244, w: 100, h: 168 },
@@ -315,9 +315,9 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     ledSignPos: { x: 996, y: 810 },
     airWaterPos: { x: 48, y: 280 },
     airWaterServiceSlot: { x: 92, y: 280 },
-    carWashOffsets: [-26, 26],
-    tireOffsets: [-26, 26],
-    evOffsets: [-48, 0, 48],
+    carWashOffsets: [-28, 28],
+    tireOffsets: [-28, 28],
+    evOffsets: [-44, 0, 44],
     parkingAreaRect: { x: 948, y: 274, w: 108, h: 460 },
     parkingPockets: [
       { x: 948, y: 274, w: 108, h: 204 },
@@ -383,9 +383,9 @@ const TIER_SPECS: Record<StationExpansionTier, TierGeometrySpec> = {
     ledSignPos: { x: 1084, y: 838 },
     airWaterPos: { x: 52, y: 286 },
     airWaterServiceSlot: { x: 98, y: 286 },
-    carWashOffsets: [-28, 28],
-    tireOffsets: [-28, 28],
-    evOffsets: [-72, -24, 24, 72],
+    carWashOffsets: [-30, 30],
+    tireOffsets: [-30, 30],
+    evOffsets: [-54, -18, 18, 54],
     parkingAreaRect: { x: 1024, y: 280, w: 116, h: 484 },
     parkingPockets: [
       { x: 1024, y: 280, w: 116, h: 216 },
@@ -471,10 +471,11 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
   const evPlot = facilityPlots[3];
   const cafePlot = facilityPlots[4];
 
+  const bayInteriorY = Math.round(spec.plotTopY + spec.plotH * 0.58);
   const facilityServiceSlots: FacilityServiceSlotMap = {
-    carWash: spec.carWashOffsets.map((dx) => ({ x: carWashPlot.x + dx, y: spec.serviceApronY })),
-    tireService: spec.tireOffsets.map((dx) => ({ x: tirePlot.x + dx, y: spec.serviceApronY })),
-    evSlots: spec.evOffsets.map((dx) => ({ x: evPlot.x + dx, y: spec.serviceApronY })),
+    carWash: spec.carWashOffsets.map((dx) => ({ x: carWashPlot.x + dx, y: bayInteriorY })),
+    tireService: spec.tireOffsets.map((dx) => ({ x: tirePlot.x + dx, y: bayInteriorY })),
+    evSlots: spec.evOffsets.map((dx) => ({ x: evPlot.x + dx, y: bayInteriorY })),
     market: [{ x: marketPlot.x, y: spec.serviceApronY }],
     highwayCafe: [{ x: cafePlot.x, y: spec.serviceApronY }],
   };
@@ -720,29 +721,31 @@ function clampIndex(idx: number, length: number): number {
 }
 
 export function buildFacilityEntryPathForLayout(layout: StationLayout, slot: Vec2): SampledPath {
-  return buildSmoothPath(
-    [
-      { x: -70, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.upperExitY },
-      { x: slot.x, y: layout.upperExitY },
-      { x: slot.x, y: slot.y },
-    ],
-    18
-  );
+  const pts: Vec2[] = [
+    { x: -70, y: layout.highwayEastY },
+    { x: layout.entryX, y: layout.highwayEastY },
+    { x: layout.entryX, y: layout.upperExitY },
+    { x: slot.x, y: layout.upperExitY },
+  ];
+  if (slot.y < layout.walkwayY) {
+    pts.push({ x: slot.x, y: layout.walkwayY });
+  }
+  pts.push({ x: slot.x, y: slot.y });
+  return buildSmoothPath(pts, 18);
 }
 
 export function buildFacilityExitPathForLayout(layout: StationLayout, slot: Vec2): SampledPath {
-  return buildSmoothPath(
-    [
-      { x: slot.x, y: slot.y },
-      { x: slot.x, y: layout.upperExitY },
-      { x: layout.exitX, y: layout.upperExitY },
-      { x: layout.exitX, y: layout.highwayEastY },
-      { x: layout.worldW + 90, y: layout.highwayEastY },
-    ],
-    18
+  const pts: Vec2[] = [{ x: slot.x, y: slot.y }];
+  if (slot.y < layout.walkwayY) {
+    pts.push({ x: slot.x, y: layout.walkwayY });
+  }
+  pts.push(
+    { x: slot.x, y: layout.upperExitY },
+    { x: layout.exitX, y: layout.upperExitY },
+    { x: layout.exitX, y: layout.highwayEastY },
+    { x: layout.worldW + 90, y: layout.highwayEastY }
   );
+  return buildSmoothPath(pts, 18);
 }
 
 export function getBayEntryPathForLayout(

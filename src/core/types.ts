@@ -3,6 +3,7 @@ export type PricingPolicy = 'economic' | 'balanced' | 'premium';
 export type FuelMarketTier = 'cheap' | 'normal' | 'expensive';
 export type QualityPreset = 'high' | 'balanced' | 'battery';
 export type TimeLockMode = 'auto' | 'day' | 'night';
+export type NightLightTone = 'warm' | 'cool';
 export type WeatherMode = 'auto' | 'sunny' | 'rain';
 export type ActiveWeather = 'sunny' | 'rain';
 export type GameSpeed = 1 | 1.5;
@@ -302,6 +303,7 @@ export interface GameSettings extends GameSettingsV2 {
   autoQuality: boolean;
   ftueCompleted: boolean;
   ftueStep: number; // 0..3
+  nightLightTone: NightLightTone;
 }
 
 export interface GameStatsV1 {

@@ -2044,6 +2044,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       autoQuality: true,
       ftueCompleted: false,
       ftueStep: 0,
+      nightLightTone: 'warm',
     },
   };
 }
@@ -2145,6 +2146,10 @@ export function createRuntimeState(
     settings: {
       ...defaults.settings,
       ...save.settings,
+      nightLightTone:
+        (save.settings as { nightLightTone?: unknown } | undefined)?.nightLightTone === 'cool'
+          ? 'cool'
+          : 'warm',
     },
     started: false,
     activeTab: 'station',

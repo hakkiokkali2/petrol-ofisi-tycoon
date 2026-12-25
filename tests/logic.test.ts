@@ -323,30 +323,53 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     }
     minFacilityGaps.push(minGap);
 
-    // Service slot separation >= 46px within each facility and across all apron slots, centered on each plot
-    const checkSlotSpacing = (label: string, slots: { x: number; y: number }[], plotCenterX?: number) => {
+    // Drive-in bay slots (carWash, tireService, evSlots) sit strictly INSIDE their facility plot bounds,
+    // centered on the plot with >= 36px separation; pedestrian shops (market, highwayCafe) remain at serviceApronY.
+    const checkDriveInSlots = (
+      label: string,
+      slots: { x: number; y: number }[],
+      plot: { x: number; y: number; w: number; h: number; bounds: { x: number; y: number; w: number; h: number } }
+    ) => {
+      const expectedY = Math.round(plot.bounds.y + plot.bounds.h * 0.58);
       for (let i = 0; i < slots.length; i++) {
-        assert.equal(slots[i].y, layout.serviceApronY, `Tier ${tier} ${label} slot ${i} y must equal serviceApronY`);
+        assert.equal(slots[i].y, expectedY, `Tier ${tier} ${label} slot ${i} y must equal interior bay Y`);
+        assert.equal(
+          pointInRect(slots[i].x, slots[i].y, plot.bounds, 0),
+          true,
+          `Tier ${tier} ${label} slot ${i} must lie inside its facility plot bounds`
+        );
+        assert.ok(
+          slots[i].x >= plot.bounds.x + 18 && slots[i].x <= plot.bounds.x + plot.bounds.w - 18,
+          `Tier ${tier} ${label} slot ${i} must keep >= 18px horizontal clearance from plot walls`
+        );
         if (i > 0) {
           const dist = Math.hypot(slots[i].x - slots[i - 1].x, slots[i].y - slots[i - 1].y);
-          assert.ok(dist >= 46, `Tier ${tier} ${label} slots ${i - 1} & ${i} too close: ${dist}`);
+          assert.ok(dist >= 36, `Tier ${tier} ${label} slots ${i - 1} & ${i} too close: ${dist}`);
         }
       }
-      if (plotCenterX !== undefined && slots.length > 0) {
+      if (slots.length > 0) {
         const avgX = slots.reduce((sum, s) => sum + s.x, 0) / slots.length;
-        assert.equal(avgX, plotCenterX, `Tier ${tier} ${label} slots must be centered on facility plot`);
+        assert.equal(avgX, plot.x, `Tier ${tier} ${label} slots must be centered on facility plot`);
       }
     };
-    checkSlotSpacing('carWash', layout.facilityServiceSlots.carWash, layout.facilityPlots[1].x);
-    checkSlotSpacing('tireService', layout.facilityServiceSlots.tireService, layout.facilityPlots[2].x);
-    checkSlotSpacing('evSlots', layout.facilityServiceSlots.evSlots, layout.facilityPlots[3].x);
+    checkDriveInSlots('carWash', layout.facilityServiceSlots.carWash, layout.facilityPlots[1]);
+    checkDriveInSlots('tireService', layout.facilityServiceSlots.tireService, layout.facilityPlots[2]);
+    checkDriveInSlots('evSlots', layout.facilityServiceSlots.evSlots, layout.facilityPlots[3]);
+    assert.equal(layout.facilityServiceSlots.market[0].y, layout.serviceApronY);
+    assert.equal(layout.facilityServiceSlots.highwayCafe[0].y, layout.serviceApronY);
 
-    const allApronSlots = [
+    const allDriveInSlots = [
       ...layout.facilityServiceSlots.carWash,
       ...layout.facilityServiceSlots.tireService,
       ...layout.facilityServiceSlots.evSlots,
     ].sort((a, b) => a.x - b.x);
-    checkSlotSpacing('allApron', allApronSlots);
+    for (let i = 1; i < allDriveInSlots.length; i++) {
+      const dist = Math.hypot(
+        allDriveInSlots[i].x - allDriveInSlots[i - 1].x,
+        allDriveInSlots[i].y - allDriveInSlots[i - 1].y
+      );
+      assert.ok(dist >= 36, `Tier ${tier} adjacent drive-in slots ${i - 1} & ${i} too close: ${dist}`);
+    }
 
     // Right-side parking pockets, parkingAreaRect, and 6 well-spaced parkingSlots on ALL 4 tiers
     assert.ok(layout.parkingPockets.length >= 2, `Tier ${tier} should include right-side parking pockets`);
@@ -395,7 +418,7 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     );
 
     // Build ALL vehicle (both top & bottom lanes), queue dispatch, TIR bay, tanker, and facility service paths
-    const paths = [
+    const paths: Array<{ name: string; path: ReturnType<typeof getBayEntryPath>; ownFacilityId?: string }> = [
       ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}_top`, path: getBayEntryPath(layout, b.index, 'top') })),
       ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}_bottom`, path: getBayEntryPath(layout, b.index, 'bottom') })),
       ...layout.pumpBays.map((b) => ({ name: `t${tier}_exit_bay_${b.index}_top`, path: getBayExitPath(layout, b.index, 'top') })),
@@ -413,26 +436,32 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       ...layout.facilityServiceSlots.carWash.map((_, i) => ({
         name: `t${tier}_carwash_entry_${i}`,
         path: getCarWashEntryPath(layout, i),
+        ownFacilityId: 'carWash',
       })),
       ...layout.facilityServiceSlots.carWash.map((_, i) => ({
         name: `t${tier}_carwash_exit_${i}`,
         path: getCarWashExitPath(layout, i),
+        ownFacilityId: 'carWash',
       })),
       ...layout.facilityServiceSlots.tireService.map((_, i) => ({
         name: `t${tier}_tire_entry_${i}`,
         path: getTireServiceEntryPath(layout, i),
+        ownFacilityId: 'tireService',
       })),
       ...layout.facilityServiceSlots.tireService.map((_, i) => ({
         name: `t${tier}_tire_exit_${i}`,
         path: getTireServiceExitPath(layout, i),
+        ownFacilityId: 'tireService',
       })),
       ...layout.facilityServiceSlots.evSlots.map((_, i) => ({
         name: `t${tier}_ev_entry_${i}`,
         path: getEvEntryPath(layout, i),
+        ownFacilityId: 'evCharger',
       })),
       ...layout.facilityServiceSlots.evSlots.map((_, i) => ({
         name: `t${tier}_ev_exit_${i}`,
         path: getEvExitPath(layout, i),
+        ownFacilityId: 'evCharger',
       })),
     ];
 
@@ -444,15 +473,16 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
       assert.ok(Math.abs(endBot.angle) < 1e-6, `Tier ${tier} bay ${bay.index} bottom entry must end facing East`);
     }
 
-    for (const { name, path } of paths) {
+    for (const { name, path, ownFacilityId } of paths) {
       assert.ok(path.totalLength > 100, `${name} should have valid length`);
       const samples = 160;
       for (let i = 0; i <= samples; i++) {
         const dist = (path.totalLength * i) / samples;
         const p = samplePathAtDistance(path, dist);
 
-        // Must never clip any of the 5 facility buildings (pad 8 >= 4)
+        // Must never clip any OTHER facility building (drive-in paths intentionally enter their OWN facility plot)
         for (const plot of layout.facilityPlots) {
+          if (ownFacilityId && plot.id === ownFacilityId) continue;
           assert.equal(
             pointInRect(p.x, p.y, plot.bounds, 8),
             false,
@@ -3287,6 +3317,212 @@ test('v14.0 Save system backward compatibility (pre-v14 saves) + round-trip pers
   assert.equal(subBoughtCount, 1);
   assert.equal(priceChangedTier, 'premium');
 });
+
+test('v15.0 Drive-in facility bays: carWash, tireService, and evSlots sit inside facilityPlot.bounds across all 4 tiers with nose-up entry & south exit', () => {
+  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
+
+  for (const tier of tiers) {
+    const layout = getStationLayout(tier);
+    const carWashPlot = layout.facilityPlots.find((p) => p.id === 'carWash')!;
+    const tirePlot = layout.facilityPlots.find((p) => p.id === 'tireService')!;
+    const evPlot = layout.facilityPlots.find((p) => p.id === 'evCharger')!;
+    const marketPlot = layout.facilityPlots.find((p) => p.id === 'market')!;
+    const cafePlot = layout.facilityPlots.find((p) => p.id === 'highwayCafe')!;
+
+    // Pedestrian shops remain outside at serviceApronY
+    for (const s of layout.facilityServiceSlots.market) {
+      assert.equal(s.y, layout.serviceApronY);
+      assert.equal(pointInRect(s.x, s.y, marketPlot.bounds, 0), false);
+    }
+    for (const s of layout.facilityServiceSlots.highwayCafe) {
+      assert.equal(s.y, layout.serviceApronY);
+      assert.equal(pointInRect(s.x, s.y, cafePlot.bounds, 0), false);
+    }
+
+    const groups = [
+      {
+        id: 'carWash',
+        plot: carWashPlot,
+        slots: layout.facilityServiceSlots.carWash,
+        entryAt: (i: number) => getCarWashEntryPath(layout, i),
+        exitAt: (i: number) => getCarWashExitPath(layout, i),
+      },
+      {
+        id: 'tireService',
+        plot: tirePlot,
+        slots: layout.facilityServiceSlots.tireService,
+        entryAt: (i: number) => getTireServiceEntryPath(layout, i),
+        exitAt: (i: number) => getTireServiceExitPath(layout, i),
+      },
+      {
+        id: 'evCharger',
+        plot: evPlot,
+        slots: layout.facilityServiceSlots.evSlots,
+        entryAt: (i: number) => getEvEntryPath(layout, i),
+        exitAt: (i: number) => getEvExitPath(layout, i),
+      },
+    ];
+
+    for (const g of groups) {
+      for (let i = 0; i < g.slots.length; i++) {
+        const slot = g.slots[i];
+        assert.equal(
+          pointInRect(slot.x, slot.y, g.plot.bounds, 0),
+          true,
+          `Tier ${tier} ${g.id}[${i}] must sit inside its facilityPlot.bounds`
+        );
+        assert.ok(
+          slot.y > g.plot.bounds.y && slot.y < g.plot.bounds.y + g.plot.bounds.h,
+          `Tier ${tier} ${g.id}[${i}] y (${slot.y}) must be strictly inside plot vertical bounds`
+        );
+        assert.ok(
+          slot.x >= g.plot.bounds.x + 18 && slot.x <= g.plot.bounds.x + g.plot.bounds.w - 18,
+          `Tier ${tier} ${g.id}[${i}] x (${slot.x}) must be strictly inside plot width with >= 18px wall margin`
+        );
+
+        const entry = g.entryAt(i);
+        const exit = g.exitAt(i);
+
+        // Entry finishes at (slot.x, slot.y) facing straight North (-PI/2)
+        const entryEnd = samplePathAtDistance(entry, entry.totalLength);
+        assert.ok(Math.hypot(entryEnd.x - slot.x, entryEnd.y - slot.y) < 1);
+        assert.ok(
+          Math.abs(entryEnd.angle - -Math.PI / 2) < 1e-4,
+          `Tier ${tier} ${g.id}[${i}] entry must arrive nose-up (-PI/2), got ${entryEnd.angle}`
+        );
+
+        // Exit starts at (slot.x, slot.y) moving straight South (+PI/2) and leaves east on highwayEastY
+        const exitStart = samplePathAtDistance(exit, 1);
+        assert.ok(
+          Math.abs(exitStart.angle - Math.PI / 2) < 1e-4,
+          `Tier ${tier} ${g.id}[${i}] exit must depart straight south (+PI/2), got ${exitStart.angle}`
+        );
+        const exitEnd = samplePathAtDistance(exit, exit.totalLength);
+        assert.ok(Math.abs(exitEnd.y - layout.highwayEastY) < 1);
+        assert.ok(exitEnd.x > layout.worldW);
+
+        // Both paths clear totem footprint
+        for (const pth of [entry, exit]) {
+          for (let s = 0; s <= 120; s++) {
+            const p = samplePathAtDistance(pth, (pth.totalLength * s) / 120);
+            const hitsTotem = Math.abs(p.x - layout.totemPos.x) < 52 && Math.abs(p.y - layout.totemPos.y) < 42;
+            assert.equal(hitsTotem, false, `Tier ${tier} ${g.id}[${i}] path hit totem`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('v15.0 nightLightTone setting: warm default, round-trip persistence, and legacy/pre-v15 save backward compatibility', () => {
+  const initial = createInitialSaveData('Gece İstasyonu');
+  assert.equal(initial.settings.nightLightTone, 'warm');
+
+  const runtime = createRuntimeState(initial, false);
+  assert.equal(runtime.settings.nightLightTone, 'warm');
+
+  // Round-trip 'cool' through atomic save/load and POT6 export/import
+  runtime.settings.nightLightTone = 'cool';
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(runtime), storage), true);
+  const loadedCool = loadGameSafe(storage);
+  assert.equal(loadedCool.found, true);
+  assert.equal(loadedCool.data.settings.nightLightTone, 'cool');
+
+  const pot6Code = exportSaveCode(extractSaveData(runtime));
+  const importedCool = importSaveCode(pot6Code);
+  assert.equal(importedCool.ok, true);
+  if (importedCool.ok) {
+    assert.equal(importedCool.data.settings.nightLightTone, 'cool');
+  }
+
+  // Round-trip back to 'warm'
+  runtime.settings.nightLightTone = 'warm';
+  assert.equal(saveGameAtomic(extractSaveData(runtime), storage), true);
+  assert.equal(loadGameSafe(storage).data.settings.nightLightTone, 'warm');
+
+  // Pre-v15 v6 save missing settings.nightLightTone normalizes cleanly to 'warm' in importSaveCode, saveGameAtomic, and createRuntimeState
+  const preV15 = JSON.parse(JSON.stringify(extractSaveData(runtime))) as Record<string, unknown>;
+  delete (preV15.settings as Record<string, unknown>).nightLightTone;
+  const importedPreV15 = importSaveCode(makeEnvelope(preV15));
+  assert.equal(importedPreV15.ok, true);
+  if (importedPreV15.ok) {
+    assert.equal(importedPreV15.data.settings.nightLightTone, 'warm');
+  }
+
+  const storagePreV15 = makeMemoryStorage();
+  assert.equal(saveGameAtomic(preV15 as unknown as ReturnType<typeof createInitialSaveData>, storagePreV15), true);
+  const loadedPreV15 = loadGameSafe(storagePreV15);
+  assert.equal(loadedPreV15.found, true);
+  assert.equal(loadedPreV15.data.settings.nightLightTone, 'warm');
+
+  const rtFromPreV15 = createRuntimeState(preV15 as unknown as ReturnType<typeof createInitialSaveData>, true);
+  assert.equal(rtFromPreV15.settings.nightLightTone, 'warm');
+
+  // Invalid nightLightTone value falls back to 'warm'
+  const invalidTone = JSON.parse(JSON.stringify(extractSaveData(runtime))) as Record<string, unknown>;
+  (invalidTone.settings as Record<string, unknown>).nightLightTone = 'neon_purple';
+  const importedInvalid = importSaveCode(makeEnvelope(invalidTone));
+  assert.equal(importedInvalid.ok, true);
+  if (importedInvalid.ok) {
+    assert.equal(importedInvalid.data.settings.nightLightTone, 'warm');
+  }
+
+  // Legacy v1 save migrates cleanly with nightLightTone === 'warm'
+  const legacyV1: SaveDataV1 = {
+    version: 1,
+    savedAt: 1735000000000,
+    stationName: 'Eski V1',
+    branchIndex: 0,
+    cash: 500,
+    fuel: 200,
+    pricingPolicy: 'balanced',
+    marketTier: 'normal',
+    marketTimerSec: 20,
+    dayTimeHours: 12,
+    activeWeather: 'sunny',
+    weatherTimerSec: 40,
+    upgrades: {
+      pumps: 1,
+      turboNozzle: 0,
+      fuelQuality: 0,
+      tankCapacity: 0,
+      solarRoof: 0,
+      autoTanker: 0,
+    },
+    staff: { attendant: 0, cashier: 0, ledSign: 0, manager: 0 },
+    facilities: { market: 0, carWash: 0, tireService: 0, evCharger: 0, highwayCafe: 0 },
+    missionIndex: 0,
+    claimedAchievements: [],
+    stats: {
+      totalEarned: 0,
+      branchEarned: 0,
+      carsServed: 0,
+      vipServed: 0,
+      litersSold: 0,
+      maxCombo: 1,
+      pumpsRepaired: 0,
+      tankersCalled: 0,
+      playTimeSec: 0,
+      incomeHistory: [],
+    },
+    settings: {
+      soundEnabled: true,
+      soundVolume: 0.6,
+      quality: 'high',
+      timeLock: 'auto',
+      weatherMode: 'auto',
+      gameSpeed: 1,
+      reduceMotion: false,
+    },
+  };
+  const v1Imported = importSaveCode(makeEnvelope(legacyV1 as unknown as Record<string, unknown>));
+  assert.equal(v1Imported.ok, true);
+  if (v1Imported.ok) {
+    assert.equal(v1Imported.data.settings.nightLightTone, 'warm');
+  }
+});
+
 
 
 

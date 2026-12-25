@@ -666,6 +666,331 @@ function drawEvSedan(
   ctx.fill();
 }
 
+function drawTurkishTaxi(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cx = w / 2;
+  const cy = h / 2;
+
+  // Soft ground drop shadow
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.42)';
+  roundRect(ctx, 12, 16, w - 20, h - 24, 18);
+  ctx.fill();
+
+  drawVehicleWheels(ctx, w - 34, 34, 24, cy);
+
+  // Authentic Turkish yellow taxi body with realistic metallic highlight gradient
+  const bodyGrad = ctx.createLinearGradient(0, 12, 0, h - 12);
+  bodyGrad.addColorStop(0, '#fef08a');
+  bodyGrad.addColorStop(0.22, '#facc15');
+  bodyGrad.addColorStop(0.68, '#eab308');
+  bodyGrad.addColorStop(1, '#ca8a04');
+  ctx.fillStyle = bodyGrad;
+  roundRect(ctx, 10, 13, w - 20, h - 26, 17);
+  ctx.fill();
+  ctx.strokeStyle = '#a16207';
+  ctx.lineWidth = 1.9;
+  ctx.stroke();
+
+  // Subtle top metallic edge sheen
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+  ctx.lineWidth = 1.2;
+  roundRect(ctx, 11.5, 14.5, w - 23, h - 29, 15.5);
+  ctx.stroke();
+
+  // Subtle black-and-white checkered stripe along upper & lower side door trim
+  const checkerStart = 26;
+  const checkerEnd = w - 28;
+  const sq = 4;
+  for (let x = checkerStart, idx = 0; x < checkerEnd; x += sq, idx++) {
+    const first = idx % 2 === 0 ? '#0f172a' : '#f8fafc';
+    const second = idx % 2 === 0 ? '#f8fafc' : '#0f172a';
+    // Upper door trim
+    ctx.fillStyle = first;
+    ctx.fillRect(x, 14.8, sq, 2.2);
+    ctx.fillStyle = second;
+    ctx.fillRect(x, 17, sq, 2.1);
+    // Lower door trim
+    ctx.fillStyle = second;
+    ctx.fillRect(x, h - 19.1, sq, 2.1);
+    ctx.fillStyle = first;
+    ctx.fillRect(x, h - 17, sq, 2.2);
+  }
+
+  // Side mirrors (front-offset matching sedan geometry)
+  ctx.fillStyle = '#eab308';
+  ctx.strokeStyle = '#a16207';
+  ctx.lineWidth = 1.1;
+  roundRect(ctx, cx + 12, 8, 8, 6, 2);
+  ctx.fill();
+  ctx.stroke();
+  roundRect(ctx, cx + 12, h - 14, 8, 6, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Subtle hood & trunk body contour lines
+  ctx.strokeStyle = 'rgba(161, 98, 7, 0.35)';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(cx + 22, 22);
+  ctx.lineTo(w - 17, 24);
+  ctx.moveTo(cx + 22, h - 22);
+  ctx.lineTo(w - 17, h - 24);
+  ctx.moveTo(20, 21);
+  ctx.lineTo(20, h - 21);
+  ctx.stroke();
+
+  // Dark tinted front windshield (front = +X)
+  const frontGlass = ctx.createLinearGradient(cx + 6, 18, cx + 26, h - 18);
+  frontGlass.addColorStop(0, '#334155');
+  frontGlass.addColorStop(0.32, '#1e293b');
+  frontGlass.addColorStop(1, '#090f1d');
+  ctx.fillStyle = frontGlass;
+  ctx.beginPath();
+  ctx.moveTo(cx + 8, 19.5);
+  ctx.lineTo(cx + 25, 22.5);
+  ctx.lineTo(cx + 25, h - 22.5);
+  ctx.lineTo(cx + 8, h - 19.5);
+  ctx.closePath();
+  ctx.fill();
+  // Crisp glass reflection streak
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(cx + 12, 22);
+  ctx.lineTo(cx + 21, 24.5);
+  ctx.stroke();
+
+  // Dark tinted rear windshield (rear = -X)
+  const rearGlass = ctx.createLinearGradient(cx - 26, 20, cx - 14, h - 20);
+  rearGlass.addColorStop(0, '#0b1220');
+  rearGlass.addColorStop(0.55, '#1e293b');
+  rearGlass.addColorStop(1, '#0f172a');
+  ctx.fillStyle = rearGlass;
+  ctx.beginPath();
+  ctx.moveTo(cx - 26, 21.5);
+  ctx.lineTo(cx - 14, 19.5);
+  ctx.lineTo(cx - 14, h - 19.5);
+  ctx.lineTo(cx - 26, h - 21.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cabin roof panel with subtle metallic sheen
+  const roofGrad = ctx.createLinearGradient(0, 20, 0, h - 20);
+  roofGrad.addColorStop(0, '#fde047');
+  roofGrad.addColorStop(0.5, '#facc15');
+  roofGrad.addColorStop(1, '#eab308');
+  ctx.fillStyle = roofGrad;
+  roundRect(ctx, cx - 15, 20, 25, h - 40, 7);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(161, 98, 7, 0.42)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  roundRect(ctx, cx - 12, 22, 18, 4.5, 2);
+  ctx.fill();
+
+  // Roof-mounted rectangular white/amber taxi sign box ("TAKSİ")
+  const signCx = cx - 2.5;
+  // Subtle roof cast shadow under sign box
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  roundRect(ctx, signCx - 4, cy - 10.5, 10, 23, 3);
+  ctx.fill();
+  // Sign housing bezel
+  ctx.fillStyle = '#1e293b';
+  roundRect(ctx, signCx - 5, cy - 11.5, 10, 23, 2.8);
+  ctx.fill();
+  // Illuminated white center & warm amber end trim
+  ctx.fillStyle = '#f59e0b';
+  roundRect(ctx, signCx - 3.6, cy - 10.2, 7.2, 20.4, 2);
+  ctx.fill();
+  ctx.fillStyle = '#fffbeb';
+  roundRect(ctx, signCx - 3.6, cy - 7.8, 7.2, 15.6, 1.4);
+  ctx.fill();
+
+  // Crisp micro-marking "TAKSİ"
+  ctx.save();
+  ctx.translate(signCx, cy);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '800 4.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TAKSİ', 0, 0.35);
+  ctx.restore();
+
+  // Crisp headlights (right / front +X)
+  ctx.fillStyle = '#fef9c3';
+  ctx.strokeStyle = 'rgba(161, 98, 7, 0.55)';
+  ctx.lineWidth = 0.9;
+  roundRect(ctx, w - 16, 17, 6, 10, 3);
+  ctx.fill();
+  ctx.stroke();
+  roundRect(ctx, w - 16, h - 27, 6, 10, 3);
+  ctx.fill();
+  ctx.stroke();
+
+  // Crisp red taillights (left / rear -X)
+  ctx.fillStyle = '#dc2626';
+  roundRect(ctx, 10, 17, 5, 10, 2);
+  ctx.fill();
+  roundRect(ctx, 10, h - 27, 5, 10, 2);
+  ctx.fill();
+  ctx.fillStyle = '#f87171';
+  ctx.fillRect(11.2, 19, 2.2, 6);
+  ctx.fillRect(11.2, h - 25, 2.2, 6);
+}
+
+function drawDeliveryVan(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cy = h / 2;
+
+  // Soft ground drop shadow
+  ctx.fillStyle = 'rgba(3, 8, 18, 0.44)';
+  roundRect(ctx, 11, 15, w - 17, h - 22, 11);
+  ctx.fill();
+
+  drawVehicleWheels(ctx, w - 30, 32, 26, cy, 19, 7.5);
+
+  // Subtle dark gray front (+X) and rear (-X) bumper trim
+  ctx.fillStyle = '#334155';
+  roundRect(ctx, 8.5, 14, 7, h - 28, 3);
+  ctx.fill();
+  roundRect(ctx, w - 15.5, 14.5, 7, h - 29, 4);
+  ctx.fill();
+
+  // Commercial white panel van unibody shell
+  const bodyGrad = ctx.createLinearGradient(0, 11, 0, h - 11);
+  bodyGrad.addColorStop(0, '#ffffff');
+  bodyGrad.addColorStop(0.32, '#f8fafc');
+  bodyGrad.addColorStop(0.78, '#e2e8f0');
+  bodyGrad.addColorStop(1, '#cbd5e1');
+  ctx.fillStyle = bodyGrad;
+  roundRect(ctx, 11, 12, w - 22, h - 24, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Subtle dark gray side rub-strip along flanks
+  ctx.fillStyle = 'rgba(71, 85, 105, 0.32)';
+  ctx.fillRect(16, 13.5, w - 36, 2.2);
+  ctx.fillRect(16, h - 15.7, w - 36, 2.2);
+
+  // Side mirrors near front cab A-pillar
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1;
+  roundRect(ctx, w - 35, 7, 7.5, 5.5, 2);
+  ctx.fill();
+  ctx.stroke();
+  roundRect(ctx, w - 35, h - 12.5, 7.5, 5.5, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Long enclosed white cargo roof panel (no rear passenger window)
+  const roofX = 16;
+  const roofW = w - 58;
+  ctx.fillStyle = '#f8fafc';
+  roundRect(ctx, roofX, 17, roofW, h - 34, 4);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.34)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Subtle stamped longitudinal roof ribbing lines across cargo roof
+  const ribYs = [22, 28, cy, h - 28, h - 22];
+  for (const ry of ribYs) {
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.24)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(roofX + 5, ry);
+    ctx.lineTo(roofX + roofW - 5, ry);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(roofX + 5, ry - 1.2);
+    ctx.lineTo(roofX + roofW - 5, ry - 1.2);
+    ctx.stroke();
+  }
+
+  // Transverse structural roof panel seam between cab bulkhead and cargo bay
+  ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(w - 41, 14);
+  ctx.lineTo(w - 41, h - 14);
+  ctx.stroke();
+
+  // Subtle rear double-door seam & hinge/latch hardware at -X
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(10.5, cy);
+  ctx.lineTo(16, cy);
+  ctx.stroke();
+  // Small rear door hinges & handle recess
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(10.5, 21, 2.5, 3.5);
+  ctx.fillRect(10.5, h - 24.5, 2.5, 3.5);
+  ctx.fillRect(11.5, cy - 3.5, 2, 2);
+  ctx.fillRect(11.5, cy + 1.5, 2, 2);
+
+  // Compact cab windshield near the front (+X)
+  const cabGlass = ctx.createLinearGradient(w - 37, 17, w - 20, h - 17);
+  cabGlass.addColorStop(0, '#334155');
+  cabGlass.addColorStop(0.35, '#1e293b');
+  cabGlass.addColorStop(1, '#0b1220');
+  ctx.fillStyle = cabGlass;
+  ctx.beginPath();
+  ctx.moveTo(w - 37, 17.5);
+  ctx.lineTo(w - 22, 19.5);
+  ctx.lineTo(w - 22, h - 19.5);
+  ctx.lineTo(w - 37, h - 17.5);
+  ctx.closePath();
+  ctx.fill();
+  // Subtle glass reflection
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(w - 33, 20.5);
+  ctx.lineTo(w - 25, 22);
+  ctx.stroke();
+
+  // Dark gray wiper cowl & short front hood contour
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(w - 22, 21, 2.4, h - 42);
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(w - 19, 22);
+  ctx.lineTo(w - 13, 23);
+  ctx.moveTo(w - 19, h - 22);
+  ctx.lineTo(w - 13, h - 23);
+  ctx.stroke();
+
+  // Crisp headlights (front = +X)
+  ctx.fillStyle = '#fef9c3';
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 0.9;
+  roundRect(ctx, w - 15.5, 16, 5.5, 10.5, 2.5);
+  ctx.fill();
+  ctx.stroke();
+  roundRect(ctx, w - 15.5, h - 26.5, 5.5, 10.5, 2.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Crisp red taillights (rear = -X)
+  ctx.fillStyle = '#dc2626';
+  roundRect(ctx, 10.5, 15.5, 4.5, 10, 2);
+  ctx.fill();
+  roundRect(ctx, 10.5, h - 25.5, 4.5, 10, 2);
+  ctx.fill();
+  ctx.fillStyle = '#f87171';
+  ctx.fillRect(11.5, 17.5, 2, 6);
+  ctx.fillRect(11.5, h - 23.5, 2, 6);
+}
+
 function drawPedestrian(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -1464,6 +1789,8 @@ export function generateStationTextures(scene: Phaser.Scene): void {
   makeCanvasTexture(scene, 'car_ev_1', 116, 68, (ctx, w, h) =>
     drawEvSedan(ctx, w, h, '#334155', '#64748b', '#10b981')
   );
+  makeCanvasTexture(scene, 'car_taxi', 116, 68, (ctx, w, h) => drawTurkishTaxi(ctx, w, h));
+  makeCanvasTexture(scene, 'car_van', 128, 72, (ctx, w, h) => drawDeliveryVan(ctx, w, h));
 
   // 5c. Stylized Top-Down Walking Pedestrians
   const pedPalettes: [string, string][] = [

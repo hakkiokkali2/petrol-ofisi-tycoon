@@ -35,6 +35,7 @@ import type {
   FuelType,
   InvestmentId,
   LoyaltyState,
+  NightLightTone,
   PricingPolicy,
   RuntimeGameState,
   SaveDataV2,
@@ -130,6 +131,10 @@ function normalizeFontSize(val: unknown): FontSizeMode {
 function normalizeFpsMode(val: unknown): FpsMode {
   if (val === '60' || val === '120' || val === 'auto') return val;
   return 'auto';
+}
+
+function normalizeNightLightTone(val: unknown): NightLightTone {
+  return val === 'cool' ? 'cool' : 'warm';
 }
 
 function normalizeShiftMode(val: unknown): ShiftMode {
@@ -400,6 +405,7 @@ export function migrateV2ToV3(d: Record<string, unknown>): Record<string, unknow
       autoQuality: true,
       ftueCompleted: hasPlayed,
       ftueStep: hasPlayed ? 3 : 0,
+      nightLightTone: normalizeNightLightTone(settings.nightLightTone),
     },
   };
 }
@@ -452,6 +458,7 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
   const stf = asRecord(d.staff);
   const staffOps = asRecord(d.staffOps);
   const tr = asRecord(staffOps.training);
+  const settings = asRecord(d.settings);
   return {
     ...d,
     version: 6,
@@ -482,6 +489,10 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     facilitySubUpgrades: createInitialFacilitySubUpgrades(),
     facilityPricing: createInitialFacilityPricing(),
     facilityStats: createInitialFacilityStats(),
+    settings: {
+      ...settings,
+      nightLightTone: normalizeNightLightTone(settings.nightLightTone),
+    },
   };
 }
 
@@ -625,6 +636,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       autoQuality: Boolean(state.settings.autoQuality),
       ftueCompleted: Boolean(state.settings.ftueCompleted),
       ftueStep: clampInt(state.settings.ftueStep, 0, 0, 3),
+      nightLightTone: normalizeNightLightTone(state.settings.nightLightTone),
     },
   };
 }
@@ -807,6 +819,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       autoQuality: settings.autoQuality !== false,
       ftueCompleted: Boolean(settings.ftueCompleted),
       ftueStep: clampInt(settings.ftueStep, 0, 0, 3),
+      nightLightTone: normalizeNightLightTone(settings.nightLightTone),
     },
   };
 
@@ -855,7 +868,9 @@ export function saveGameAtomic(
       'unlockedBrandColors' in data &&
       'facilitySubUpgrades' in data &&
       'facilityPricing' in data &&
-      'facilityStats' in data
+      'facilityStats' in data &&
+      'nightLightTone' in data.settings &&
+      (data.settings.nightLightTone === 'warm' || data.settings.nightLightTone === 'cool')
     ) {
       payloadData = data;
     } else {

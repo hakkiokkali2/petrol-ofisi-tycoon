@@ -1933,160 +1933,253 @@ function drawMarketNight(ctx: CanvasRenderingContext2D, _w: number, _h: number, 
 
 function drawCarWashDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 4): void {
   const lvl = clampFacilityLevel(level);
-  const bx = lvl === 1 ? 46 : lvl === 2 ? 28 : 14;
-  const by = lvl === 1 ? 26 : lvl === 2 ? 18 : 14;
+  const bx = lvl === 1 ? 38 : lvl === 2 ? 24 : 14;
+  const by = lvl === 1 ? 22 : lvl === 2 ? 16 : 14;
   const bw = w - bx * 2;
-  const bh = h - by - 16;
+  const bh = h - by - 2; // Extends cleanly to y = 294 for seamless drive-in from y = 296
 
-  // 1. Grounded building & wash bay pad cast shadow
-  drawMultiLayerShadow(ctx, bx, by, bw, bh, 12, 8, 10, lvl >= 5 ? 0.95 : 0.78);
+  // 1. Grounded concrete facility slab & shadow
+  drawMultiLayerShadow(ctx, bx, by, bw, bh, 10, 6, 8, lvl >= 5 ? 0.9 : 0.72);
 
   const padGrad = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
   padGrad.addColorStop(0, '#e4eaf0');
-  padGrad.addColorStop(1, '#ccd6e2');
+  padGrad.addColorStop(0.65, '#d5dee8');
+  padGrad.addColorStop(1, '#c5d0dc');
   ctx.fillStyle = padGrad;
-  rrect(ctx, bx, by, bw, bh, 12);
+  rrect(ctx, bx, by, bw, bh, 10);
   ctx.fill();
   ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 2. Wet dark-slate concrete drive-through wash floor (centered at x = 170)
-  const tx = lvl === 1 ? 94 : 74;
-  const tw = lvl === 1 ? 152 : 192;
-  const ty = by + 2;
-  const th = bh - 4;
+  // 2. Wide-open drive-in wet concrete / epoxy wash bay floor (x = 58..282, y = 104..294)
+  const bayX = lvl === 1 ? 74 : 58;
+  const bayW = w - bayX * 2;
+  const bayY = 104;
+  const bayH = h - bayY - 4;
+
   ctx.save();
-  rrect(ctx, tx, ty, tw, th, 4);
-  const wetGrad = ctx.createLinearGradient(tx, ty, tx + tw, ty);
-  wetGrad.addColorStop(0, '#3e4c5c');
-  wetGrad.addColorStop(0.22, '#516173');
-  wetGrad.addColorStop(0.5, '#607184');
-  wetGrad.addColorStop(0.78, '#4e5d6f');
-  wetGrad.addColorStop(1, '#3b4858');
+  rrect(ctx, bayX, bayY, bayW, bayH, 4);
+  const wetGrad = ctx.createLinearGradient(bayX, bayY, bayX + bayW, bayY);
+  if (lvl >= 5) {
+    // Sleek industrial wet-epoxy wash bay floor (L5-L8)
+    wetGrad.addColorStop(0, '#3a4a5c');
+    wetGrad.addColorStop(0.18, '#4e6175');
+    wetGrad.addColorStop(0.5, '#5d7186');
+    wetGrad.addColorStop(0.82, '#4c5f73');
+    wetGrad.addColorStop(1, '#374657');
+  } else {
+    // Damp brushed dark-slate concrete wash bay floor (L1-L4)
+    wetGrad.addColorStop(0, '#445262');
+    wetGrad.addColorStop(0.25, '#586779');
+    wetGrad.addColorStop(0.5, '#667688');
+    wetGrad.addColorStop(0.75, '#556476');
+    wetGrad.addColorStop(1, '#414f5f');
+  }
   ctx.fillStyle = wetGrad;
   ctx.fill();
   ctx.clip();
 
-  drawGravelTexture(ctx, tx, ty, tw, th, 5120 + lvl, 280, [
-    'rgba(226, 232, 240, 0.14)',
+  // Fine wet aggregate texture
+  drawGravelTexture(ctx, bayX, bayY, bayW, bayH, 5120 + lvl, 320, [
+    'rgba(226, 232, 240, 0.13)',
     'rgba(15, 23, 42, 0.16)',
     'rgba(186, 230, 253, 0.12)',
   ]);
 
-  const sheenGrad = ctx.createLinearGradient(tx + 30, ty, tx + tw - 30, ty + th);
-  sheenGrad.addColorStop(0, 'rgba(186, 230, 253, 0.08)');
-  sheenGrad.addColorStop(0.35, 'rgba(224, 242, 254, 0.22)');
-  sheenGrad.addColorStop(0.65, 'rgba(186, 230, 253, 0.08)');
-  sheenGrad.addColorStop(1, 'rgba(224, 242, 254, 0.2)');
+  // Subtle wet specular sheen bands along the drive-in rails
+  const sheenGrad = ctx.createLinearGradient(bayX + 20, bayY, bayX + bayW - 20, bayY + bayH);
+  sheenGrad.addColorStop(0, 'rgba(186, 230, 253, 0.06)');
+  sheenGrad.addColorStop(0.32, 'rgba(224, 242, 254, 0.2)');
+  sheenGrad.addColorStop(0.62, 'rgba(186, 230, 253, 0.06)');
+  sheenGrad.addColorStop(1, 'rgba(224, 242, 254, 0.18)');
   ctx.fillStyle = sheenGrad;
-  ctx.fillRect(tx + 36, ty, tw - 72, th);
+  ctx.fillRect(bayX + 12, bayY + 8, bayW - 24, bayH - 18);
 
-  // Damp runoff puddles near exit
-  ctx.fillStyle = 'rgba(148, 197, 224, 0.24)';
+  // Subtle concrete floor expansion seams
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.2)';
+  ctx.lineWidth = 1;
+  for (const sy of [146, 206, 266]) {
+    ctx.beginPath();
+    ctx.moveTo(bayX, sy);
+    ctx.lineTo(bayX + bayW, sy);
+    ctx.stroke();
+  }
+
+  // Soft natural damp water-sheen puddles near entry/exit
+  ctx.fillStyle = 'rgba(148, 197, 224, 0.22)';
   ctx.beginPath();
-  ctx.ellipse(146, 248, 22, 8, -0.1, 0, Math.PI * 2);
-  ctx.ellipse(196, 256, 20, 7, 0.15, 0, Math.PI * 2);
+  ctx.ellipse(134, 254, 24, 8, -0.08, 0, Math.PI * 2);
+  ctx.ellipse(208, 264, 22, 7, 0.12, 0, Math.PI * 2);
   ctx.fill();
+
+  // Beveled concrete drive-in apron threshold at very bottom (y = 280..292)
+  const rampGrad = ctx.createLinearGradient(0, 278, 0, 294);
+  rampGrad.addColorStop(0, '#64748b');
+  rampGrad.addColorStop(0.4, '#94a3b8');
+  rampGrad.addColorStop(1, '#cbd5e1');
+  ctx.fillStyle = rampGrad;
+  ctx.fillRect(bayX, 280, bayW, 14);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.fillRect(bayX, 279, bayW, 2);
+
+  // Left-wall cast interior shadow onto floor for 2.5D depth
+  const leftCast = ctx.createLinearGradient(bayX, 0, bayX + 16, 0);
+  leftCast.addColorStop(0, 'rgba(15, 23, 42, 0.34)');
+  leftCast.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = leftCast;
+  ctx.fillRect(bayX, bayY, 16, bayH - 12);
+
   ctx.restore();
 
-  // Floor drain grate(s): L1 single central stainless grate, L2+ twin side grates
+  // Helper: stainless-steel slotted floor drain grate
   const drawDrainGrate = (gx: number, gy: number, gw: number, gh: number) => {
     ctx.fillStyle = '#1e293b';
-    ctx.fillRect(gx, gy, gw, gh);
+    rrect(ctx, gx, gy, gw, gh, 2);
+    ctx.fill();
     ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(gx, gy, gw, gh);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
     ctx.fillStyle = '#cbd5e1';
-    for (let y = gy + 4; y < gy + gh - 2; y += 6) {
-      ctx.fillRect(gx + 1.5, y, gw - 3, 2.1);
+    for (let y = gy + 4; y < gy + gh - 3; y += 6) {
+      ctx.fillRect(gx + 2, y, gw - 4, 2);
     }
     ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.fillRect(gx + 1, gy, 2, gh);
+    ctx.fillRect(gx + 1.5, gy + 1, 1.8, gh - 2);
   };
 
-  if (lvl === 1) {
-    drawDrainGrate(158, 46, 24, 194);
-    // L1 High-pressure hose reel & brass spray lance mounted on left concrete post
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-    rrect(ctx, 56, 114, 28, 44, 5);
-    ctx.fill();
-    ctx.fillStyle = '#e2e8f0';
-    rrect(ctx, 54, 111, 28, 44, 5);
-    ctx.fill();
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    ctx.fillStyle = '#0284c7';
-    rrect(ctx, 56, 113, 24, 10, 2);
-    ctx.fill();
-    // Coiled high-pressure black hose reel
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.arc(68, 138, 10, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(68, 138, 6, 0, Math.PI * 2);
-    ctx.stroke();
-    // Curved pressure hose & brass wand resting on apron
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(77, 142);
-    ctx.bezierCurveTo(96, 148, 86, 174, 104, 180);
-    ctx.stroke();
-    ctx.strokeStyle = '#d97706';
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(104, 180);
-    ctx.lineTo(122, 184);
-    ctx.stroke();
+  // Helper: subtle brushed-steel water-sheen wheel guide rail
+  const drawWheelRail = (rx: number, ry: number, rh: number) => {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(rx + 1.5, ry + 1, 5, rh);
+    const rg = ctx.createLinearGradient(rx, ry, rx + 5, ry);
+    rg.addColorStop(0, '#94a3b8');
+    rg.addColorStop(0.5, '#e2e8f0');
+    rg.addColorStop(1, '#64748b');
+    ctx.fillStyle = rg;
+    ctx.fillRect(rx, ry, 5, rh);
+  };
 
-    // Compact L1 wash bay sign board on bottom
-    drawFasciaSign(ctx, 94, 238, 152, 26, 5, '#0284c7', '#0369a1', '#bae6fd', 'OTO YIKAMA', 15, '#ffffff');
-    return;
-  }
-
-  // L2+: Twin stainless-steel drainage grates & red-and-white safety stripe wheel guide curbs
-  for (const gx of [90, 234]) {
-    drawDrainGrate(gx, 24, 16, 230);
-  }
-  for (const rx of [114, 218]) {
+  // Helper: striped safety guide curb flanking bay sides
+  const drawGuideCurb = (cx: number, cy: number, cw: number, ch: number, accentCol: string) => {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-    ctx.fillRect(rx + 2, 24, 8, 232);
-    for (let segY = 24, idx = 0; segY < 254; segY += 16, idx++) {
-      const segH = Math.min(16, 254 - segY);
-      ctx.fillStyle = idx % 2 === 0 ? '#dc2626' : '#f8fafc';
-      ctx.fillRect(rx, segY, 8, segH);
+    ctx.fillRect(cx + 2, cy + 2, cw, ch);
+    for (let segY = cy, idx = 0; segY < cy + ch; segY += 16, idx++) {
+      const segH = Math.min(16, cy + ch - segY);
+      ctx.fillStyle = idx % 2 === 0 ? accentCol : '#f8fafc';
+      ctx.fillRect(cx, segY, cw, segH);
     }
     ctx.strokeStyle = '#475569';
     ctx.lineWidth = 1;
-    ctx.strokeRect(rx, 24, 8, 230);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.fillRect(rx + 1.5, 24, 1.5, 230);
+    ctx.strokeRect(cx, cy, cw, ch);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.fillRect(cx + 1, cy, 1.5, ch);
+  };
+
+  // 3. Floor Drain Grates, Wheel Rails, Guide Curbs & Twin-Bay Markings
+  if (lvl <= 4) {
+    // L1-L4: Single wide central drive-in wash bay (cx = 170)
+    drawDrainGrate(158, 132, 24, 140);
+
+    // Subtle metallic wheel-track sheen rails flanking the drain
+    if (lvl >= 2) {
+      drawWheelRail(122, 134, 138);
+      drawWheelRail(213, 134, 138);
+    }
+
+    // Left & right safety wheel guide curbs tucked cleanly along outer bay edges
+    if (lvl === 1) {
+      drawGuideCurb(78, 128, 7, 146, '#0284c7');
+      drawGuideCurb(255, 128, 7, 146, '#0284c7');
+    } else {
+      drawGuideCurb(62, 124, 8, 150, '#dc2626');
+      drawGuideCurb(270, 124, 8, 150, '#dc2626');
+    }
+
+    // Subtle painted bay framing rectangle on floor (L3-L4)
+    if (lvl >= 3) {
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.36)';
+      ctx.lineWidth = 2;
+      rrect(ctx, 94, 132, 152, 138, 6);
+      ctx.stroke();
+    }
+  } else {
+    // L5-L8: Twin parallel open drive-in wash bays (cx = 114 & cx = 226)
+    for (const laneCx of [114, 226]) {
+      // Subtle bay lane highlight frame
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.05)';
+      rrect(ctx, laneCx - 44, 130, 88, 142, 5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.34)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Central stainless metal floor drain grate per bay
+      drawDrainGrate(laneCx - 9, 134, 18, 134);
+
+      // Subtle water-sheen guide rails flanking each lane's drain
+      drawWheelRail(laneCx - 31, 136, 132);
+      drawWheelRail(laneCx + 26, 136, 132);
+    }
+
+    // Flush painted center lane divider stripe at x = 170 (flat on floor, never blocks vehicles)
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.45)';
+    ctx.fillRect(168.5, 134, 3, 136);
+    ctx.fillStyle = 'rgba(2, 132, 199, 0.55)';
+    for (let dy = 140; dy < 262; dy += 20) {
+      ctx.fillRect(168.5, dy, 3, 10);
+    }
+
+    // Outer left & right safety guide curbs hugging the side wings
+    drawGuideCurb(60, 122, 7, 152, '#0284c7');
+    drawGuideCurb(273, 122, 7, 152, '#0284c7');
   }
 
-  // L4+: Realistic white soap suds & foam clusters pooling naturally on wet bay floor
+  // Subtle north-pointing drive-in floor chevrons near bottom entrance (L3+)
+  if (lvl >= 3) {
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.44)';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const chevronXs = lvl >= 5 ? [114, 226] : [170];
+    for (const cx of chevronXs) {
+      for (const cy of [252, 265]) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 12, cy + 5);
+        ctx.lineTo(cx, cy - 3);
+        ctx.lineTo(cx + 12, cy + 5);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // L4+: Realistic white soap suds & foam clusters pooling naturally along drains & curb edges
   if (lvl >= 4) {
     const foamRand = createRng(5400 + lvl);
-    const sudClusters: [number, number, number][] = [
-      [134, 168, 12],
-      [172, 158, 14],
-      [204, 174, 11],
-      [152, 190, 10],
-      [194, 196, 12],
-      [142, 74, 10],
-      [198, 76, 11],
-    ];
+    const sudClusters: [number, number, number][] =
+      lvl >= 5
+        ? [
+            [82, 168, 9],
+            [144, 184, 8],
+            [114, 232, 9],
+            [196, 174, 8],
+            [258, 196, 9],
+            [226, 236, 9],
+          ]
+        : [
+            [102, 176, 11],
+            [236, 186, 11],
+            [142, 226, 10],
+            [198, 234, 10],
+            [126, 150, 9],
+            [214, 152, 9],
+          ];
     for (const [fx, fy, fr] of sudClusters) {
-      for (let b = 0; b < 7; b++) {
+      for (let b = 0; b < 6; b++) {
         const a = foamRand() * Math.PI * 2;
-        const d = foamRand() * fr * 0.75;
-        const br = 3.2 + foamRand() * 4.2;
-        ctx.fillStyle = b % 2 === 0 ? 'rgba(248, 250, 252, 0.72)' : 'rgba(224, 242, 254, 0.58)';
+        const d = foamRand() * fr * 0.72;
+        const br = 2.6 + foamRand() * 3.6;
+        ctx.fillStyle = b % 2 === 0 ? 'rgba(248, 250, 252, 0.68)' : 'rgba(224, 242, 254, 0.52)';
         ctx.beginPath();
         ctx.arc(fx + Math.cos(a) * d, fy + Math.sin(a) * d, br, 0, Math.PI * 2);
         ctx.fill();
@@ -2094,31 +2187,104 @@ function drawCarWashDay(ctx: CanvasRenderingContext2D, w: number, h: number, lev
     }
   }
 
-  // Painted directional floor guide chevrons (L7+)
-  if (lvl >= 7) {
-    ctx.strokeStyle = 'rgba(224, 242, 254, 0.48)';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const cy of [184, 198]) {
-      ctx.beginPath();
-      ctx.moveTo(154, cy + 7);
-      ctx.lineTo(170, cy - 3);
-      ctx.lineTo(186, cy + 7);
-      ctx.stroke();
+  // 4. Back Equipment Strip tucked at y = 108..126 (cleanly north of parked vehicle zone y = 155..220)
+  // Soft overhang shadow cast by north architectural roof/fascia onto back floor
+  const backShadow = ctx.createLinearGradient(0, 106, 0, 126);
+  backShadow.addColorStop(0, 'rgba(15, 23, 42, 0.44)');
+  backShadow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = backShadow;
+  ctx.fillRect(bayX, 106, bayW, 20);
+
+  // Back recessed stainless foam-sprayer / blower manifold bar (L3+)
+  if (lvl >= 3) {
+    const barX = bayX + 10;
+    const barW = bayW - 20;
+    ctx.fillStyle = '#cbd5e1';
+    rrect(ctx, barX, 110, barW, 6, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Brass pressure spray nozzles + subtle mist fan cones (L4+)
+    if (lvl >= 4) {
+      const step = lvl >= 5 ? 24 : 26;
+      for (let nx = barX + 14; nx <= barX + barW - 14; nx += step) {
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(nx - 2, 115, 4, 3.5);
+        ctx.fillStyle = 'rgba(240, 249, 255, 0.34)';
+        ctx.beginPath();
+        ctx.moveTo(nx, 118.5);
+        ctx.lineTo(nx - 7, 129);
+        ctx.lineTo(nx + 7, 129);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // L6+: Overhead air-dryer turbine nozzle louver housing tucked flush under north header
+    if (lvl >= 6) {
+      const nozzleCenters = [114, 226];
+      for (const ncx of nozzleCenters) {
+        ctx.fillStyle = '#334155';
+        rrect(ctx, ncx - 26, 108, 52, 9, 2.5);
+        ctx.fill();
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(ncx - 20, 111.5, 40, 2.2);
+      }
     }
   }
 
-  // 3. Side Walls (L2-L4 concrete splash-guard walls) -> Enclosed Corrugated Steel Roof Pavilions (L5-L8)
-  if (lvl <= 4) {
+  // 5. Left & Right Side Walls / Equipment Wings (strictly x = 14..58 and x = 282..326)
+  if (lvl === 1) {
+    // L1: High-pressure hose reel cabinet & brass spray wand mounted on left concrete curb
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    rrect(ctx, 44, 134, 24, 46, 5);
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    rrect(ctx, 42, 131, 24, 46, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = '#0284c7';
+    rrect(ctx, 44, 133, 20, 9, 2);
+    ctx.fill();
+    // Coiled high-pressure black hose reel
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(54, 158, 8.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(54, 158, 5, 0, Math.PI * 2);
+    ctx.stroke();
+    // Curved pressure wand resting along curb
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(61, 162);
+    ctx.bezierCurveTo(72, 168, 66, 190, 74, 196);
+    ctx.stroke();
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(74, 196);
+    ctx.lineTo(76, 210);
+    ctx.stroke();
+  } else if (lvl <= 4) {
+    // L2-L4: Precast concrete splash-guard side walls along x = 24..56 and x = 284..316
     for (const isLeft of [true, false]) {
-      const wx = isLeft ? 42 : 268;
-      const ww = 30;
-      const wy = 24;
-      const wh = 224;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
-      rrect(ctx, wx + (isLeft ? 5 : 3), wy + 4, ww, wh, 5);
+      const wx = isLeft ? (lvl === 2 ? 28 : 18) : (lvl === 2 ? 284 : 284);
+      const ww = lvl === 2 ? 28 : 38;
+      const wy = 98;
+      const wh = lvl >= 4 ? 148 : 172;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+      rrect(ctx, wx + (isLeft ? 4 : 3), wy + 4, ww, wh, 5);
       ctx.fill();
+
       const wallGrad = ctx.createLinearGradient(wx, wy, wx + ww, wy);
       wallGrad.addColorStop(0, '#f1f5f9');
       wallGrad.addColorStop(0.55, '#d5dde7');
@@ -2127,903 +2293,988 @@ function drawCarWashDay(ctx: CanvasRenderingContext2D, w: number, h: number, lev
       rrect(ctx, wx, wy, ww, wh, 5);
       ctx.fill();
       ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
-      // Crisp sky-blue splash-guard trim strip along outer coping
+
+      // Sky-blue splash-guard trim strip along outer coping
       ctx.fillStyle = '#0284c7';
       ctx.fillRect(isLeft ? wx + 3 : wx + ww - 8, wy + 6, 5, wh - 12);
-      // Precast concrete coping expansion joints
-      ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+
+      // Precast coping expansion joints
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.42)';
       ctx.lineWidth = 1;
-      for (let jy = wy + 38; jy < wy + wh - 18; jy += 44) {
+      for (let jy = wy + 34; jy < wy + wh - 14; jy += 38) {
         ctx.beginPath();
         ctx.moveTo(wx + 1, jy);
         ctx.lineTo(wx + ww - 1, jy);
         ctx.stroke();
       }
+
+      // L3-L4: Brushed-steel gantry track rails & side brush carriage mounts on inner wall edge
+      if (lvl >= 3) {
+        const railX = isLeft ? wx + ww - 7 : wx + 2;
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(railX, wy + 8, 5, wh - 16);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(railX + 1.5, wy + 8, 2, wh - 16);
+        for (const cy of [wy + 26, wy + 82, wy + 132]) {
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(railX - 1, cy - 4, 7, 8);
+        }
+      }
     }
-    // Keep high-pressure hose reel tucked on left splash wall at L2
+
+    // L2: Compact hose reel tucked on left splash wall
     if (lvl === 2) {
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.arc(57, 134, 8, 0, Math.PI * 2);
+      ctx.arc(43, 174, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(57, 134, 4.5, 0, Math.PI * 2);
+      ctx.arc(43, 174, 4.5, 0, Math.PI * 2);
       ctx.stroke();
     }
   } else {
-    // L5-L8: Enclosed corrugated/steel tunnel roof pavilions + frosted glass inspection windows + steel I-beams
-    const drawSidePavilion = (sx: number, sw: number, isLeft: boolean) => {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-      rrect(ctx, sx + (isLeft ? 8 : 4), 20, sw, 226, 8);
+    // L5-L8: Full architectural side equipment & pump wings strictly within x = 14..58 & x = 282..326
+    const drawSideWing = (sx: number, sw: number, isLeft: boolean) => {
+      const sy = 96;
+      const sh = 176;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+      rrect(ctx, sx + (isLeft ? 6 : 4), sy + 4, sw, sh, 7);
       ctx.fill();
 
-      const roofGrad = ctx.createLinearGradient(sx, 16, sx + sw, 240);
-      roofGrad.addColorStop(0, '#ffffff');
-      roofGrad.addColorStop(0.6, '#edf2f7');
-      roofGrad.addColorStop(1, '#d3dde8');
-      ctx.fillStyle = roofGrad;
-      rrect(ctx, sx, 16, sw, 226, 8);
+      const wingGrad = ctx.createLinearGradient(sx, sy, sx + sw, sy + sh);
+      wingGrad.addColorStop(0, '#ffffff');
+      wingGrad.addColorStop(0.6, '#edf2f7');
+      wingGrad.addColorStop(1, '#cfd9e5');
+      ctx.fillStyle = wingGrad;
+      rrect(ctx, sx, sy, sw, sh, 7);
       ctx.fill();
       ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Subtle corrugated steel roof panel seams
+      // Subtle corrugated roof panel seams
       ctx.save();
-      rrect(ctx, sx + 1, 17, sw - 2, 224, 7);
+      rrect(ctx, sx + 1, sy + 1, sw - 2, sh - 2, 6);
       ctx.clip();
       ctx.strokeStyle = 'rgba(100, 116, 139, 0.22)';
       ctx.lineWidth = 1;
-      for (let cy = 28; cy < 238; cy += 14) {
+      for (let cy = sy + 12; cy < sy + sh - 4; cy += 14) {
         ctx.beginPath();
         ctx.moveTo(sx, cy);
         ctx.lineTo(sx + sw, cy);
         ctx.stroke();
       }
-      // Architectural sky-blue wave stripe along outer roof edge
+      // Architectural sky-blue stripe along outer wing edge
       ctx.fillStyle = '#0284c7';
-      ctx.beginPath();
-      if (isLeft) {
-        ctx.moveTo(sx, 16);
-        ctx.lineTo(sx + 13, 16);
-        ctx.bezierCurveTo(sx + 19, 88, sx + 6, 152, sx + 14, 242);
-        ctx.lineTo(sx, 242);
-      } else {
-        ctx.moveTo(sx + sw, 16);
-        ctx.lineTo(sx + sw - 13, 16);
-        ctx.bezierCurveTo(sx + sw - 19, 88, sx + sw - 6, 152, sx + sw - 14, 242);
-        ctx.lineTo(sx + sw, 242);
-      }
-      ctx.closePath();
-      ctx.fill();
+      ctx.fillRect(isLeft ? sx : sx + sw - 7, sy, 7, sh);
       ctx.restore();
 
-      // Frosted glass side inspection window strips along inner tunnel side
-      const gx = isLeft ? sx + sw - 13 : sx + 3;
+      // Frosted glass side inspection strip facing the wash bay
+      const gx = isLeft ? sx + sw - 10 : sx + 3;
       ctx.fillStyle = '#bae6fd';
-      ctx.fillRect(gx, 24, 10, 210);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.fillRect(gx + 1.5, 24, 3, 210);
+      ctx.fillRect(gx, sy + 14, 7, sh - 28);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.fillRect(gx + 1, sy + 14, 2.2, sh - 28);
       ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(gx, 24, 10, 210);
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(gx, sy + 14, 7, sh - 28);
 
-      // Steel I-beam structural columns
-      const colX = isLeft ? sx + sw - 11 : sx + 2;
-      for (const cy of [32, 78, 152, 198, 228]) {
+      // Steel structural I-beam columns along inner bay edge
+      const colX = isLeft ? sx + sw - 8 : sx + 1;
+      for (const cy of [sy + 18, sy + 72, sy + 126, sy + 162]) {
         ctx.fillStyle = '#334155';
-        ctx.fillRect(colX, cy - 4, 9, 8);
-        ctx.fillStyle = '#64748b';
-        ctx.fillRect(colX + 1, cy - 3, 7, 2);
-        ctx.fillRect(colX + 3.5, cy - 3, 2, 6);
-        ctx.fillRect(colX + 1, cy + 1, 7, 2);
+        ctx.fillRect(colX, cy - 3.5, 7, 7);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(colX + 1.5, cy - 2, 4, 4);
       }
     };
-    drawSidePavilion(16, 62, true);
-    drawSidePavilion(262, 62, false);
 
-    // Water recycling tank on north-left roof (L5+)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-    ctx.beginPath();
-    ctx.arc(46, 54, 18, 0, Math.PI * 2);
-    ctx.fill();
-    const tankGrad = ctx.createRadialGradient(38, 46, 2, 43, 51, 18);
-    tankGrad.addColorStop(0, '#ffffff');
-    tankGrad.addColorStop(0.6, '#d8e6f3');
-    tankGrad.addColorStop(1, '#7c93aa');
-    ctx.fillStyle = tankGrad;
-    ctx.beginPath();
-    ctx.arc(43, 51, 17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#0284c7';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-    ctx.fillStyle = '#0284c7';
-    ctx.beginPath();
-    ctx.arc(43, 51, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.moveTo(59, 51);
-    ctx.lineTo(74, 51);
-    ctx.stroke();
+    drawSideWing(14, 44, true);
+    drawSideWing(282, 44, false);
 
-    // L8: Photovoltaic solar strip integrated on west roof pavilion
-    if (lvl === 8) {
-      drawSolarArray(ctx, 24, 78, 36, 78, 1, 3, 3);
+    // West wing equipment: Water recycling tank (L5-L7) or Solar strip + tanks (L8)
+    if (lvl <= 7) {
+      // Circular water recycling tank on west wing
+      const tcx = 34;
+      const tcy = 132;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.beginPath();
+      ctx.arc(tcx + 2.5, tcy + 3, 13.5, 0, Math.PI * 2);
+      ctx.fill();
+      const tankGrad = ctx.createRadialGradient(tcx - 4, tcy - 4, 1.5, tcx, tcy, 13.5);
+      tankGrad.addColorStop(0, '#ffffff');
+      tankGrad.addColorStop(0.6, '#d8e6f3');
+      tankGrad.addColorStop(1, '#7c93aa');
+      ctx.fillStyle = tankGrad;
+      ctx.beginPath();
+      ctx.arc(tcx, tcy, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.arc(tcx, tcy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(tcx + 12, tcy);
+      ctx.lineTo(54, tcy);
+      ctx.stroke();
+    } else {
+      // L8 Flagship: Photovoltaic solar strip integrated along upper west wing
+      drawSolarArray(ctx, 21, 110, 26, 68, 1, 3, 3);
     }
 
-    // L7-L8: Side chemical & wax storage dosing tanks on lower-west roof
+    // L7-L8: Color-coded chemical, wax & rinse dosing pods on lower-west wing
     if (lvl >= 7) {
       const chemTanks: [number, string, string][] =
         lvl === 8
           ? [
-              [174, '#0369a1', '#38bdf8'],
-              [194, '#d97706', '#fde047'],
+              [194, '#0369a1', '#38bdf8'],
+              [216, '#d97706', '#fde047'],
+              [238, '#059669', '#6ee7b7'],
             ]
           : [
-              [154, '#0369a1', '#38bdf8'],
-              [178, '#d97706', '#fde047'],
-              [200, '#059669', '#6ee7b7'],
+              [172, '#0369a1', '#38bdf8'],
+              [196, '#d97706', '#fde047'],
+              [220, '#059669', '#6ee7b7'],
             ];
       for (const [tyPos, outerCol, innerCol] of chemTanks) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
         ctx.beginPath();
-        ctx.arc(45, tyPos + 2, 10, 0, Math.PI * 2);
+        ctx.arc(36, tyPos + 2, 8.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = outerCol;
         ctx.beginPath();
-        ctx.arc(43, tyPos, 9.5, 0, Math.PI * 2);
+        ctx.arc(34, tyPos, 8, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = innerCol;
         ctx.beginPath();
-        ctx.arc(41.5, tyPos - 1.5, 5.2, 0, Math.PI * 2);
+        ctx.arc(32.5, tyPos - 1.5, 4.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.moveTo(52, tyPos);
-        ctx.lineTo(66, tyPos);
+        ctx.moveTo(42, tyPos);
+        ctx.lineTo(54, tyPos);
         ctx.stroke();
       }
     }
 
-    // L6-L8: Twin high-power air-dryer turbine domes + galvanized blower ducts on right roof
+    // L6-L8: Twin high-power air-dryer turbine domes + lateral ducts on east wing
     if (lvl >= 6) {
-      for (const byPos of [52, 178]) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+      for (const byPos of [138, 216]) {
+        const bxPos = 304;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
         ctx.beginPath();
-        ctx.arc(297, byPos + 3, 16, 0, Math.PI * 2);
+        ctx.arc(bxPos + 2.5, byPos + 3, 13, 0, Math.PI * 2);
         ctx.fill();
-        const blGrad = ctx.createRadialGradient(289, byPos - 4, 2, 294, byPos, 16);
+        const blGrad = ctx.createRadialGradient(bxPos - 4, byPos - 4, 1.5, bxPos, byPos, 13);
         blGrad.addColorStop(0, '#f1f5f9');
         blGrad.addColorStop(0.65, '#cbd5e1');
         blGrad.addColorStop(1, '#64748b');
         ctx.fillStyle = blGrad;
         ctx.beginPath();
-        ctx.arc(294, byPos, 15.5, 0, Math.PI * 2);
+        ctx.arc(bxPos, byPos, 12.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#475569';
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.3;
         ctx.stroke();
         ctx.fillStyle = '#1e293b';
         ctx.beginPath();
-        ctx.arc(294, byPos, 8.2, 0, Math.PI * 2);
+        ctx.arc(bxPos, byPos, 6.6, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
-        ctx.lineWidth = 0.9;
+        ctx.lineWidth = 0.85;
         ctx.beginPath();
-        ctx.arc(294, byPos, 4.6, 0, Math.PI * 2);
-        ctx.moveTo(286, byPos);
-        ctx.lineTo(302, byPos);
-        ctx.moveTo(294, byPos - 8);
-        ctx.lineTo(294, byPos + 8);
+        ctx.arc(bxPos, byPos, 3.6, 0, Math.PI * 2);
+        ctx.moveTo(bxPos - 6.5, byPos);
+        ctx.lineTo(bxPos + 6.5, byPos);
+        ctx.moveTo(bxPos, byPos - 6.5);
+        ctx.lineTo(bxPos, byPos + 6.5);
         ctx.stroke();
-        // Galvanized blower duct feeding into tunnel
+        // Short galvanized duct feeding bay
         ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(262, byPos - 5, 17, 10);
+        ctx.fillRect(282, byPos - 4, 11, 8);
         ctx.strokeStyle = '#475569';
         ctx.lineWidth = 1;
-        ctx.strokeRect(262, byPos - 5, 17, 10);
+        ctx.strokeRect(282, byPos - 4, 11, 8);
       }
     }
   }
 
-  // 4. Overhead Rotating Brushes & Gantry Arch(es) (L3+)
-  const drawBrushCylinder = (cx: number, cy: number, r: number) => {
-    ctx.save();
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    ctx.beginPath();
-    ctx.arc(cx + 3, cy + 4, r, 0, Math.PI * 2);
-    ctx.fill();
-    const bg = ctx.createRadialGradient(cx - 4, cy - 4, 3, cx, cy, r);
-    bg.addColorStop(0, '#0369a1');
-    bg.addColorStop(0.55, '#0ea5e9');
-    bg.addColorStop(1, '#bae6fd');
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      ctx.strokeStyle = i % 3 === 0 ? '#f0f9ff' : i % 3 === 1 ? '#38bdf8' : '#0284c7';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * 5, cy + Math.sin(a) * 5);
-      ctx.lineTo(cx + Math.cos(a) * (r + 1.5), cy + Math.sin(a) * (r + 1.5));
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(cx - 1, cy - 1, 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  };
+  // 6. Top Back Architectural Roof, Pump House & Signage Fascia (strictly y = 14..108)
+  const rx = lvl === 1 ? 56 : lvl === 2 ? 28 : lvl <= 4 ? 18 : 14;
+  const ry = lvl === 1 ? 22 : lvl === 2 ? 16 : 14;
+  const rw = w - rx * 2;
+  const rh = lvl <= 2 ? 64 : 66;
 
-  const drawGantryArch = (archX: number, archY: number, archW: number, archH: number) => {
-    drawMultiLayerShadow(ctx, archX, archY, archW, archH, 8, 5, 10, 0.88);
-    const archGrad = ctx.createLinearGradient(0, archY, 0, archY + archH);
-    archGrad.addColorStop(0, '#38bdf8');
-    archGrad.addColorStop(0.24, '#0284c7');
-    archGrad.addColorStop(0.85, '#0369a1');
-    archGrad.addColorStop(1, '#075985');
-    ctx.fillStyle = archGrad;
-    rrect(ctx, archX, archY, archW, archH, 8);
+  drawMultiLayerShadow(ctx, rx, ry, rw, rh + 24, 8, 6, 9, lvl >= 5 ? 0.94 : 0.82);
+
+  // Main brushed-metal & parapet roof deck along top back edge
+  const roofGrad = ctx.createLinearGradient(rx, ry, rx, ry + rh);
+  roofGrad.addColorStop(0, '#f8fafc');
+  roofGrad.addColorStop(0.55, '#dfe7f0');
+  roofGrad.addColorStop(1, '#bac8d8');
+  ctx.fillStyle = roofGrad;
+  rrect(ctx, rx, ry, rw, rh, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#7c8b9e';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Recessed inner standing-seam roof well
+  const inX = rx + 8;
+  const inY = ry + 7;
+  const inW = rw - 16;
+  const inH = rh - 14;
+  const wellGrad = ctx.createLinearGradient(inX, inY, inX, inY + inH);
+  wellGrad.addColorStop(0, '#cfd9e5');
+  wellGrad.addColorStop(1, '#b8c5d6');
+  ctx.fillStyle = wellGrad;
+  rrect(ctx, inX, inY, inW, inH, 4);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.36)';
+  ctx.lineWidth = 1;
+  for (let sx = inX + 16; sx < inX + inW - 8; sx += 18) {
+    ctx.beginPath();
+    ctx.moveTo(sx, inY + 2);
+    ctx.lineTo(sx, inY + inH - 2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#8b99ab';
+  ctx.lineWidth = 1.2;
+  rrect(ctx, inX, inY, inW, inH, 4);
+  ctx.stroke();
+
+  // Rooftop mechanicals & skylights along the north header roof (y = 20..70)
+  if (lvl <= 3) {
+    // Compact galvanized exhaust cowl(s)
+    const ventXs = lvl === 1 ? [170] : [118, 222];
+    for (const vx of ventXs) {
+      const vy = ry + rh * 0.45;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.beginPath();
+      ctx.arc(vx + 2, vy + 2.5, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(vx, vy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.arc(vx, vy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (lvl <= 6) {
+    // L4-L6: Central brushed-steel equipment gantry housing + water-pump manifold
+    const eqX = lvl >= 5 ? 74 : 96;
+    const eqW = w - eqX * 2;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    rrect(ctx, eqX + 3, ry + 14, eqW, 38, 5);
+    ctx.fill();
+    const eqGrad = ctx.createLinearGradient(0, ry + 11, 0, ry + 49);
+    eqGrad.addColorStop(0, '#38bdf8');
+    eqGrad.addColorStop(0.28, '#0284c7');
+    eqGrad.addColorStop(1, '#075985');
+    ctx.fillStyle = eqGrad;
+    rrect(ctx, eqX, ry + 11, eqW, 38, 5);
     ctx.fill();
     ctx.strokeStyle = '#e0f2fe';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
-
-    // Brushed-steel side carriage housings
-    const cw = Math.min(34, archW * 0.12);
-    for (const cx of [archX, archX + archW - cw]) {
-      const cg = ctx.createLinearGradient(cx, archY, cx + cw, archY + archH);
-      cg.addColorStop(0, '#f1f5f9');
-      cg.addColorStop(0.5, '#cbd5e1');
-      cg.addColorStop(1, '#64748b');
-      ctx.fillStyle = cg;
-      rrect(ctx, cx, archY, cw, archH, 6);
+    // Brushed-steel end caps & center sensor module
+    for (const cx of [eqX, eqX + eqW - 22]) {
+      ctx.fillStyle = '#cbd5e1';
+      rrect(ctx, cx, ry + 11, 22, 38, 4);
       ctx.fill();
       ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = 1.1;
       ctx.stroke();
     }
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-    ctx.fillRect(archX + cw + 6, archY + 9, archW - (cw + 6) * 2, 3.5);
-    ctx.fillRect(archX + cw + 6, archY + archH - 12, archW - (cw + 6) * 2, 2.5);
-    // Center sensor housing
     ctx.fillStyle = '#e2e8f0';
-    rrect(ctx, 148, archY + archH * 0.34, 44, archH * 0.32, 4);
+    rrect(ctx, 148, ry + 20, 44, 20, 3);
     ctx.fill();
     ctx.fillStyle = '#0f172a';
-    rrect(ctx, 156, archY + archH * 0.42, 28, archH * 0.16, 2);
+    rrect(ctx, 156, ry + 25, 28, 10, 2);
     ctx.fill();
-  };
-
-  if (lvl >= 3) {
-    // Horizontal top mop roller silhouette
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
-    rrect(ctx, 118, 82, 104, 14, 6);
-    ctx.fill();
-    ctx.strokeStyle = '#e0f2fe';
-    ctx.lineWidth = 1.3;
-    for (let mx = 126; mx <= 214; mx += 8) {
+  } else if (lvl === 7) {
+    // L7: Wide architectural 4-pane glass skylight strip on north roof
+    drawSkylight(ctx, 74, 22, 192, 42, 4);
+    for (const vx of [42, 298]) {
+      ctx.fillStyle = '#cbd5e1';
       ctx.beginPath();
-      ctx.moveTo(mx, 83);
-      ctx.lineTo(mx, 95);
+      ctx.arc(vx, 43, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
-    }
-
-    // Twin side rotating bristle brushes aligned with StationScene
-    drawBrushCylinder(124, 142, 20);
-    drawBrushCylinder(216, 142, 20);
-
-    // L8 Flagship: Central architectural glass skylight roof deck spanning over wash tunnel
-    if (lvl === 8) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.28)';
-      rrect(ctx, 76, 22, 188, 184, 4);
-      ctx.fill();
-      // Brushed-aluminum glass roof skylight purlins
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2.6;
-      for (const py of [24, 66, 108, 150, 192]) {
-        ctx.beginPath();
-        ctx.moveTo(76, py);
-        ctx.lineTo(264, py);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 1.8;
+      ctx.fillStyle = '#334155';
       ctx.beginPath();
-      ctx.moveTo(138, 22);
-      ctx.lineTo(138, 204);
-      ctx.moveTo(202, 22);
-      ctx.lineTo(202, 204);
-      ctx.stroke();
-      drawGlassReflection(ctx, 76, 22, 188, 184, 0.18);
-      ctx.restore();
-
-      // North secondary pre-wash foam gantry arch (Twin-Arch Flagship)
-      drawGantryArch(16, 36, 308, 34);
-    }
-
-    // Main blue-and-steel gantry brush arch
-    const mainArchX = lvl >= 5 ? 16 : 38;
-    const mainArchW = lvl >= 5 ? 308 : 264;
-    drawGantryArch(mainArchX, 90, mainArchW, 50);
-  }
-
-  // L4+: Overhead stainless foam cannon sprayer pipe arch & mist nozzles
-  if (lvl >= 4) {
-    const pipeY = 140;
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(92, pipeY, 156, 5.5);
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(92, pipeY, 156, 5.5);
-    for (let nx = 104; nx <= 236; nx += 22) {
-      ctx.fillStyle = '#d97706';
-      ctx.fillRect(nx - 2, pipeY + 4.5, 4, 4);
-      ctx.fillStyle = 'rgba(240, 249, 255, 0.44)';
-      ctx.beginPath();
-      ctx.moveTo(nx, pipeY + 8.5);
-      ctx.lineTo(nx - 8, pipeY + 19);
-      ctx.lineTo(nx + 8, pipeY + 19);
-      ctx.closePath();
+      ctx.arc(vx, 43, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
-  }
-
-  // L6+: High-power overhead air-dryer turbine nozzle bridge across tunnel exit
-  if (lvl >= 6) {
-    const drY = 170;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
-    rrect(ctx, 76, drY + 4, 188, 18, 4);
-    ctx.fill();
-    const drGrad = ctx.createLinearGradient(0, drY, 0, drY + 18);
-    drGrad.addColorStop(0, '#e2e8f0');
-    drGrad.addColorStop(0.55, '#94a3b8');
-    drGrad.addColorStop(1, '#475569');
-    ctx.fillStyle = drGrad;
-    rrect(ctx, 76, drY, 188, 18, 4);
-    ctx.fill();
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    // Three overhead turbine air-knife blower nozzles
-    for (const nx of [116, 170, 224]) {
-      ctx.fillStyle = '#1e293b';
-      rrect(ctx, nx - 16, drY + 4, 32, 10, 3);
-      ctx.fill();
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(nx - 12, drY + 7.5, 24, 2.5);
-    }
-  }
-
-  // 5. Entrance / Exit Portal Fascia Sign Progression
-  if (lvl === 2) {
-    drawFasciaSign(ctx, 72, 220, 196, 28, 6, '#0284c7', '#0369a1', '#bae6fd', 'OTO YIKAMA', 17, '#ffffff');
-  } else if (lvl >= 3 && lvl <= 6) {
-    const fX = lvl >= 5 ? 18 : 38;
-    const fW = lvl >= 5 ? 304 : 264;
-    const archEntranceShadow = ctx.createLinearGradient(0, 240, 0, 252);
-    archEntranceShadow.addColorStop(0, 'rgba(15, 23, 42, 0.42)');
-    archEntranceShadow.addColorStop(1, 'rgba(15, 23, 42, 0)');
-    ctx.fillStyle = archEntranceShadow;
-    ctx.fillRect(74, 240, 192, 12);
-    drawFasciaSign(ctx, fX, 208, fW, 34, 7, '#0284c7', '#0369a1', '#bae6fd', 'OTO YIKAMA', 21, '#ffffff');
   } else {
-    // L7-L8: Wide brushed-steel & sky-blue architectural exit portal arch
-    const archEntranceShadow = ctx.createLinearGradient(0, 242, 0, 258);
-    archEntranceShadow.addColorStop(0, 'rgba(15, 23, 42, 0.48)');
-    archEntranceShadow.addColorStop(1, 'rgba(15, 23, 42, 0)');
-    ctx.fillStyle = archEntranceShadow;
-    ctx.fillRect(74, 242, 192, 16);
-    // Steel portal header crown
-    ctx.fillStyle = '#cbd5e1';
-    rrect(ctx, 14, 202, 312, 10, 5);
+    // L8 Flagship: Dual wide architectural skylights + central brushed-steel crown pod
+    drawSkylight(ctx, 36, 22, 118, 40, 3);
+    drawSkylight(ctx, 186, 22, 118, 40, 3);
+    ctx.fillStyle = '#334155';
+    rrect(ctx, 160, 24, 20, 36, 3);
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(166, 28, 8, 28);
+  }
+
+  // Architectural Sky-Blue Signage Fascia positioned cleanly on the north header (y = 72..108)
+  if (lvl === 8) {
+    // Brushed-aluminum upper fascia crown bar
+    const crownGrad = ctx.createLinearGradient(12, 66, 12, 76);
+    crownGrad.addColorStop(0, '#f8fafc');
+    crownGrad.addColorStop(0.55, '#cbd5e1');
+    crownGrad.addColorStop(1, '#94a3b8');
+    ctx.fillStyle = crownGrad;
+    rrect(ctx, 12, 67, 316, 10, 4);
     ctx.fill();
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
+    drawFasciaSign(ctx, 12, 72, 316, 36, 7, '#0284c7', '#0369a1', '#e0f2fe', 'KÖPÜKLÜ OTO YIKAMA', 19, '#ffffff');
+  } else if (lvl >= 5) {
+    drawFasciaSign(ctx, 14, 74, 312, 34, 7, '#0284c7', '#0369a1', '#bae6fd', 'OTO YIKAMA', 22, '#ffffff');
+  } else {
     drawFasciaSign(
       ctx,
-      14,
-      206,
-      312,
-      38,
-      7,
+      rx - 2,
+      lvl === 1 ? 76 : 74,
+      rw + 4,
+      lvl === 1 ? 28 : 32,
+      6,
       '#0284c7',
       '#0369a1',
-      '#e0f2fe',
-      lvl === 8 ? 'KÖPÜKLÜ OTO YIKAMA' : 'OTO YIKAMA',
-      lvl === 8 ? 20 : 23,
+      '#bae6fd',
+      'OTO YIKAMA',
+      lvl === 1 ? 17 : 20,
       '#ffffff'
     );
   }
 
-  // 6. Payment Kiosk (L4+) & Entry Safety Bollards (L7+)
+  // 7. Payment Kiosk (L4+, tucked neatly on lower-left flank outside the bay) & Entry Bollards (L7+)
   if (lvl >= 4) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
-    rrect(ctx, 30, 253, 24, 19, 4);
+    const kx = 18;
+    const ky = lvl >= 5 ? 250 : 254;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    rrect(ctx, kx + 2, ky + 3, 28, 22, 4);
     ctx.fill();
     ctx.fillStyle = '#e2e8f0';
-    rrect(ctx, 28, 250, 24, 19, 4);
+    rrect(ctx, kx, ky, 28, 22, 4);
     ctx.fill();
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.fillStyle = '#0284c7';
-    ctx.fillRect(30, 252, 20, 4);
+    ctx.fillRect(kx + 2, ky + 2, 24, 4.5);
     ctx.fillStyle = '#0f172a';
-    rrect(ctx, 32, 258, 16, 8, 2);
+    rrect(ctx, kx + 4, ky + 9, 20, 9, 2);
     ctx.fill();
   }
+
   if (lvl >= 7) {
-    drawBollard(ctx, 64, 260, '#f8fafc', '#0284c7', 5.2);
-    drawBollard(ctx, 88, 260, '#0284c7', '#f8fafc', 5.2);
-    drawBollard(ctx, 252, 260, '#0284c7', '#f8fafc', 5.2);
-    drawBollard(ctx, 276, 260, '#f8fafc', '#0284c7', 5.2);
+    drawBollard(ctx, 54, 279, '#f8fafc', '#0284c7', 5);
+    drawBollard(ctx, 286, 279, '#f8fafc', '#0284c7', 5);
+    if (lvl === 8) {
+      drawBollard(ctx, 34, 279, '#0284c7', '#f8fafc', 4.6);
+      drawBollard(ctx, 306, 279, '#0284c7', '#f8fafc', 4.6);
+    }
   }
 }
 
 function drawCarWashNight(ctx: CanvasRenderingContext2D, _w: number, _h: number, level = 4): void {
   const lvl = clampFacilityLevel(level);
 
-  if (lvl === 1) {
-    // Single practical pole worklight illuminating the open bay & hose reel
-    drawRadialLightPool(ctx, 148, 144, 82, 68, 'rgba(240, 249, 255, 0.56)', 'rgba(186, 230, 253, 0.16)');
-    drawRadialLightPool(ctx, 68, 134, 28, 24, 'rgba(254, 243, 199, 0.48)', 'rgba(253, 224, 130, 0.12)');
-    return;
-  }
-
-  if (lvl === 2) {
-    // Dual bulkhead wall lamps illuminating the splash-walled wet bay
-    for (const wy of [90, 186]) {
-      drawRadialLightPool(ctx, 170, wy, 92, 46, 'rgba(224, 242, 254, 0.56)', 'rgba(186, 230, 253, 0.18)');
+  // 1. Warm/crisp architectural bay worklights illuminating the wide-open drive-in floor (y = 130..278)
+  if (lvl <= 2) {
+    drawRadialLightPool(ctx, 170, 178, 92, 66, 'rgba(240, 249, 255, 0.54)', 'rgba(186, 230, 253, 0.16)');
+    drawRadialLightPool(ctx, 170, 248, 72, 34, 'rgba(254, 243, 199, 0.44)', 'rgba(253, 224, 130, 0.12)');
+    if (lvl === 1) {
+      drawRadialLightPool(ctx, 54, 156, 26, 24, 'rgba(254, 243, 199, 0.45)', 'rgba(253, 224, 130, 0.12)');
     }
-    return;
+  } else if (lvl <= 4) {
+    // Practical overhead north soffit wash + side bulkhead bay lamps
+    drawRadialLightPool(ctx, 170, 148, 96, 48, 'rgba(240, 249, 255, 0.62)', 'rgba(186, 230, 253, 0.2)');
+    drawRadialLightPool(ctx, 170, 224, 92, 54, 'rgba(254, 243, 199, 0.56)', 'rgba(253, 224, 130, 0.16)');
+    drawRadialLightPool(ctx, 170, 278, 78, 24, 'rgba(254, 243, 199, 0.42)', 'rgba(253, 224, 130, 0.1)');
+  } else {
+    // L5-L8: Twin-bay warm-architectural wash floor illumination + inner wing window glow
+    const warmMode = lvl === 8;
+    const innerPool = warmMode ? 'rgba(254, 243, 199, 0.64)' : 'rgba(240, 249, 255, 0.62)';
+    const midPool = warmMode ? 'rgba(253, 224, 130, 0.2)' : 'rgba(186, 230, 253, 0.2)';
+    for (const laneCx of [114, 226]) {
+      drawRadialLightPool(ctx, laneCx, 156, 62, 48, innerPool, midPool);
+      drawRadialLightPool(ctx, laneCx, 226, 60, 48, 'rgba(254, 243, 199, 0.58)', 'rgba(253, 224, 130, 0.16)');
+      drawRadialLightPool(ctx, laneCx, 278, 54, 22, 'rgba(254, 243, 199, 0.44)', 'rgba(253, 224, 130, 0.12)');
+    }
+
+    // Soft backlit frosted glass side inspection windows along inner wings
+    ctx.fillStyle = warmMode ? 'rgba(254, 243, 199, 0.56)' : 'rgba(224, 242, 254, 0.5)';
+    ctx.fillRect(48, 110, 7, 148);
+    ctx.fillRect(285, 110, 7, 148);
   }
 
-  // L3-L8: North & South tunnel bay illumination clipped cleanly around overhead gantry arch
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(58, 0, 224, 89);
-  ctx.clip();
-  drawRadialLightPool(
-    ctx,
-    170,
-    54,
-    84,
-    46,
-    lvl === 8 ? 'rgba(254, 243, 199, 0.58)' : 'rgba(224, 242, 254, 0.58)',
-    'rgba(186, 230, 253, 0.18)'
-  );
-  if (lvl >= 5) {
-    ctx.fillStyle = lvl === 8 ? 'rgba(254, 243, 199, 0.52)' : 'rgba(224, 242, 254, 0.45)';
-    ctx.fillRect(65, 25, 10, 62);
-    ctx.fillRect(265, 25, 10, 62);
-  }
-  ctx.restore();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(58, 142, 224, 66);
-  ctx.clip();
-  drawRadialLightPool(
-    ctx,
-    170,
-    174,
-    92,
-    46,
-    lvl === 8 ? 'rgba(254, 243, 199, 0.66)' : 'rgba(240, 249, 255, 0.66)',
-    'rgba(186, 230, 253, 0.22)'
-  );
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.fillRect(136, 146, 68, 56);
-  if (lvl >= 5) {
-    ctx.fillStyle = lvl === 8 ? 'rgba(254, 243, 199, 0.52)' : 'rgba(224, 242, 254, 0.45)';
-    ctx.fillRect(65, 146, 10, 58);
-    ctx.fillRect(265, 146, 10, 58);
-  }
-  ctx.restore();
-
-  // L8 Flagship: Warm interior architectural tunnel glow shining up through glass skylight roof
-  if (lvl === 8) {
-    drawRadialLightPool(ctx, 170, 118, 96, 86, 'rgba(254, 240, 188, 0.46)', 'rgba(253, 224, 130, 0.14)');
-    ctx.fillStyle = 'rgba(254, 243, 199, 0.24)';
-    rrect(ctx, 78, 72, 184, 18, 2);
+  // 2. North roof skylight warm interior glow (L7-L8)
+  if (lvl === 7) {
+    drawRadialLightPool(ctx, 170, 43, 108, 32, 'rgba(254, 243, 199, 0.46)', 'rgba(253, 224, 130, 0.14)');
+    ctx.fillStyle = 'rgba(255, 246, 206, 0.78)';
+    rrect(ctx, 78, 26, 184, 34, 2);
     ctx.fill();
-    rrect(ctx, 78, 144, 184, 26, 2);
-    ctx.fill();
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.36)';
+    for (let i = 1; i < 4; i++) {
+      ctx.fillRect(78 + (184 / 4) * i - 1.5, 26, 3, 34);
+    }
+  } else if (lvl === 8) {
+    for (const sx of [36, 186]) {
+      drawRadialLightPool(ctx, sx + 59, 42, 72, 32, 'rgba(254, 243, 199, 0.52)', 'rgba(253, 224, 130, 0.16)');
+      ctx.fillStyle = 'rgba(255, 246, 206, 0.82)';
+      rrect(ctx, sx + 4, 26, 110, 32, 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(51, 65, 85, 0.36)';
+      for (let i = 1; i < 3; i++) {
+        ctx.fillRect(sx + 4 + (110 / 3) * i - 1.5, 26, 3, 32);
+      }
+    }
   }
 
-  // South exit bay light spill pouring onto apron
-  drawRadialLightPool(
-    ctx,
-    170,
-    258,
-    78 + lvl * 3.5,
-    38,
-    lvl === 8 ? 'rgba(254, 243, 199, 0.68)' : 'rgba(240, 249, 255, 0.62)',
-    'rgba(254, 249, 224, 0.22)'
-  );
-
-  // Backlit fascia beam wash
+  // 3. Practical backlit sheen along north signage fascia (y = 74..106)
+  const fX = lvl === 1 ? 58 : lvl === 2 ? 30 : lvl <= 4 ? 20 : 16;
+  const fW = 340 - fX * 2;
   ctx.fillStyle = lvl === 8 ? 'rgba(254, 243, 199, 0.2)' : 'rgba(224, 242, 254, 0.15)';
-  rrect(ctx, lvl >= 5 ? 24 : 44, 208, lvl >= 5 ? 292 : 252, 32, 6);
+  rrect(ctx, fX, 76, fW, 28, 5);
   ctx.fill();
 
-  // Payment kiosk screen glow (L4+)
+  // 4. Payment kiosk subtle display glow (L4+)
   if (lvl >= 4) {
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.84)';
-    rrect(ctx, 33, 259, 14, 6, 1.5);
+    const ky = lvl >= 5 ? 250 : 254;
+    drawRadialLightPool(ctx, 32, ky + 13, 22, 18, 'rgba(224, 242, 254, 0.42)', 'rgba(186, 230, 253, 0.12)');
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.86)';
+    rrect(ctx, 22, ky + 9, 20, 9, 2);
     ctx.fill();
   }
 }
 
 function drawTireDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 4): void {
   const lvl = clampFacilityLevel(level);
+  const padX = lvl === 1 ? 36 : lvl === 2 ? 22 : 14;
+  const padY = lvl <= 2 ? 20 : 14;
+  const padW = w - padX * 2;
+  const padH = h - padY - 2; // Extends cleanly to y = 294 for seamless drive-in from y = 296
 
-  // 1. Concrete workshop service apron (expands with workshop scale)
-  const apX = lvl <= 2 ? 32 : lvl <= 4 ? 18 : 12;
-  const apY = lvl <= 4 ? 196 : 212;
-  const apW = w - apX * 2 - 2;
-  const apH = h - apY - 14;
+  // 1. Grounded concrete workshop base slab & directional shadow
+  drawMultiLayerShadow(ctx, padX, padY, padW, padH, 10, 6, 8, lvl >= 5 ? 0.92 : 0.74);
 
-  // Ground pad beneath early small garage (L1-L4) so parcel stays neat & architectural
-  if (lvl <= 4) {
-    const padX = lvl === 1 ? 42 : lvl === 2 ? 26 : 16;
-    const padY = 26;
-    const padW = w - padX * 2 - 2;
-    const padH = h - padY - 14;
-    drawMultiLayerShadow(ctx, padX, padY, padW, padH, 10, 4, 5, 0.58);
-    const baseGrad = ctx.createLinearGradient(padX, padY, padX, padY + padH);
-    baseGrad.addColorStop(0, '#dde3ea');
-    baseGrad.addColorStop(1, '#c7d0dc');
-    ctx.fillStyle = baseGrad;
-    rrect(ctx, padX, padY, padW, padH, 10);
-    ctx.fill();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    drawGravelTexture(ctx, padX + 4, padY + 4, padW - 8, padH - 8, 6100 + lvl, 200, [
-      'rgba(255, 255, 255, 0.22)',
-      'rgba(100, 116, 139, 0.2)',
-    ]);
-  } else {
-    drawMultiLayerShadow(ctx, apX, apY, apW, apH, 10, 4, 5, 0.65);
-    const apGrad = ctx.createLinearGradient(apX, apY, apX, apY + apH);
-    apGrad.addColorStop(0, '#dde3ea');
-    apGrad.addColorStop(1, '#c7d0dc');
-    ctx.fillStyle = apGrad;
-    rrect(ctx, apX, apY, apW, apH, 10);
-    ctx.fill();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    drawGravelTexture(ctx, apX + 4, apY + 4, apW - 8, apH - 8, 6100 + lvl, 220, [
-      'rgba(255, 255, 255, 0.22)',
-      'rgba(100, 116, 139, 0.2)',
-    ]);
-  }
-
-  // Concrete apron expansion joints
-  ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(140, apY + 30);
-  ctx.lineTo(140, h - 16);
-  ctx.moveTo(256, apY + 30);
-  ctx.lineTo(256, h - 16);
+  const baseGrad = ctx.createLinearGradient(padX, padY, padX, padY + padH);
+  baseGrad.addColorStop(0, '#dde4ec');
+  baseGrad.addColorStop(1, '#c5cfd9');
+  ctx.fillStyle = baseGrad;
+  rrect(ctx, padX, padY, padW, padH, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 2. Workshop roof bounds per level
-  const rx = lvl === 1 ? 74 : lvl <= 3 ? 46 : lvl === 4 ? 50 : 16;
-  const ry = lvl <= 2 ? 38 : lvl <= 4 ? 32 : 16;
-  const rw = lvl === 1 ? 192 : lvl <= 3 ? 210 : lvl === 4 ? 208 : 256;
-  const rh = lvl <= 2 ? 136 : lvl <= 4 ? 148 : 174;
-  const bayY = lvl <= 4 ? 196 : 216;
-  const bayH = lvl <= 4 ? 34 : 36;
+  // 2. Open-Roof / Cutaway-Front Light-Gray Epoxy Workshop Floor (x = 54..286, y = 106..294)
+  const flX = 54;
+  const flW = w - flX * 2; // 232px wide completely open bay
+  const flY = 106;
+  const flH = h - flY - 4;
 
-  // Main building directional shadow
-  drawMultiLayerShadow(ctx, rx, ry, rw, rh + bayH + 16, 9, 9, 11, lvl >= 5 ? 1.0 : 0.85);
+  ctx.save();
+  rrect(ctx, flX, flY, flW, flH, 4);
+  const epoxyGrad = ctx.createLinearGradient(flX, flY, flX, flY + flH);
+  if (lvl >= 5) {
+    // Premium satin light-gray industrial epoxy coating (L5-L8)
+    epoxyGrad.addColorStop(0, '#cfd8e3');
+    epoxyGrad.addColorStop(0.35, '#e2e8f0');
+    epoxyGrad.addColorStop(0.75, '#dce3ec');
+    epoxyGrad.addColorStop(1, '#cbd5e1');
+  } else {
+    // Clean sealed light-gray garage concrete/epoxy floor (L1-L4)
+    epoxyGrad.addColorStop(0, '#c8d2de');
+    epoxyGrad.addColorStop(0.5, '#dae1ea');
+    epoxyGrad.addColorStop(1, '#c5cfd9');
+  }
+  ctx.fillStyle = epoxyGrad;
+  ctx.fill();
+  ctx.clip();
 
-  // L4: External blue/steel air-compressor tank & hose cabinet on left side utility pad
-  if (lvl === 4) {
-    drawAirCompressor(ctx, 16, 92, 30, 100);
+  // Fine industrial epoxy aggregate speckle
+  drawGravelTexture(ctx, flX + 2, flY + 2, flW - 4, flH - 16, 6220 + lvl, 280, [
+    'rgba(255, 255, 255, 0.34)',
+    'rgba(100, 116, 139, 0.16)',
+    'rgba(51, 65, 85, 0.1)',
+  ]);
+
+  // Crisp light-gray workshop floor tile expansion joints
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.24)';
+  ctx.lineWidth = 1;
+  for (let gx = flX + 38; gx < flX + flW - 10; gx += 38) {
+    ctx.beginPath();
+    ctx.moveTo(gx, flY);
+    ctx.lineTo(gx, 274);
+    ctx.stroke();
+  }
+  for (let gy = 146; gy <= 266; gy += 40) {
+    ctx.beginPath();
+    ctx.moveTo(flX, gy);
+    ctx.lineTo(flX + flW, gy);
+    ctx.stroke();
   }
 
-  // Helper to draw an open service bay with epoxy floor & hydraulic twin-post lift
-  const drawServiceBay = (bx: number, bw: number, by: number, bh: number, yellowPosts: boolean) => {
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(bx - 3, by, bw + 6, bh);
+  // Subtle satin diagonal light sheen across epoxy floor
+  const sheen = ctx.createLinearGradient(flX + 24, flY, flX + flW - 24, 274);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.2)');
+  sheen.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(flX, flY, flW, 170);
 
-    const epoxyGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
-    epoxyGrad.addColorStop(0, '#3e4c5e');
-    epoxyGrad.addColorStop(0.55, '#59697d');
-    epoxyGrad.addColorStop(1, '#6b7c90');
-    ctx.fillStyle = epoxyGrad;
-    ctx.fillRect(bx, by, bw, bh);
+  // Subtle rubber tire roll-in wear trails leading from south apron onto lift ramps
+  const laneCenters = lvl >= 5 ? [114, 226] : [170];
+  const trackHalf = lvl >= 5 ? 19 : 24;
+  ctx.fillStyle = 'rgba(51, 65, 85, 0.09)';
+  for (const cx of laneCenters) {
+    ctx.fillRect(cx - trackHalf - 5, 232, 10, 44);
+    ctx.fillRect(cx + trackHalf - 5, 232, 10, 44);
+  }
 
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.16)';
-    ctx.lineWidth = 1;
+  // Soft interior shadow cast by left cutaway wall & north header onto workshop floor
+  const westCast = ctx.createLinearGradient(flX, 0, flX + 14, 0);
+  westCast.addColorStop(0, 'rgba(15, 23, 42, 0.28)');
+  westCast.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = westCast;
+  ctx.fillRect(flX, flY, 14, flH - 18);
+
+  const northCast = ctx.createLinearGradient(0, 106, 0, 128);
+  northCast.addColorStop(0, 'rgba(15, 23, 42, 0.36)');
+  northCast.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = northCast;
+  ctx.fillRect(flX, 106, flW, 22);
+
+  // Beveled concrete drive-in apron lip at very bottom (y = 282..294)
+  const rampGrad = ctx.createLinearGradient(0, 281, 0, 294);
+  rampGrad.addColorStop(0, '#94a3b8');
+  rampGrad.addColorStop(0.5, '#cbd5e1');
+  rampGrad.addColorStop(1, '#dde4ec');
+  ctx.fillStyle = rampGrad;
+  ctx.fillRect(flX, 282, flW, 12);
+
+  ctx.restore();
+
+  // Yellow & black diagonal safety chevron garage entrance threshold strip (y = 274..282)
+  const chX = flX + 2;
+  const chW = flW - 4;
+  const chY = 274;
+  const chH = 8;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(chX, chY, chW, chH);
+  ctx.clip();
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(chX, chY, chW, chH);
+  ctx.fillStyle = '#1e293b';
+  for (let sx = chX - 12; sx < chX + chW + 14; sx += 16) {
     ctx.beginPath();
-    ctx.moveTo(bx + bw * 0.5, by);
-    ctx.lineTo(bx + bw * 0.5, by + bh);
-    ctx.moveTo(bx, by + bh * 0.55);
-    ctx.lineTo(bx + bw, by + bh * 0.55);
+    ctx.moveTo(sx, chY);
+    ctx.lineTo(sx + 8, chY);
+    ctx.lineTo(sx + 2, chY + chH);
+    ctx.lineTo(sx - 6, chY + chH);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(chX, chY, chW, chH);
+
+  // 3. Crisp Yellow-and-Black Hydraulic Floor Lift(s) squarely at y = 148..235
+  const drawHydraulicLift = (cx: number, compact: boolean, deluxe: boolean) => {
+    const bayW = compact ? 98 : 136;
+    const bayX = cx - bayW / 2;
+    const bayY = 136;
+    const bayH = 122;
+
+    // Painted yellow-and-charcoal workshop lift zone border on light-gray epoxy
+    ctx.save();
+    ctx.fillStyle = 'rgba(234, 179, 8, 0.06)';
+    rrect(ctx, bayX, bayY, bayW, bayH, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 2.2;
+    rrect(ctx, bayX, bayY, bayW, bayH, 5);
     ctx.stroke();
-
-    // Hydraulic twin-post lift columns & angled arms
-    const postLeft = bx + 11;
-    const postRight = bx + bw - 17;
-    ctx.fillStyle = yellowPosts ? '#ca8a04' : '#1e293b';
-    ctx.fillRect(postLeft, by + 11, 6, 15);
-    ctx.fillRect(postRight, by + 11, 6, 15);
-    ctx.fillStyle = yellowPosts ? '#facc15' : '#d97706';
-    ctx.fillRect(postLeft + 1, by + 13, 4, 11);
-    ctx.fillRect(postRight + 1, by + 13, 4, 11);
-
-    ctx.strokeStyle = yellowPosts ? '#fde047' : '#cbd5e1';
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(postLeft + 6, by + 15);
-    ctx.lineTo(bx + 34, by + 11);
-    ctx.moveTo(postLeft + 6, by + 23);
-    ctx.lineTo(bx + 34, by + 28);
-    ctx.moveTo(postRight, by + 15);
-    ctx.lineTo(bx + bw - 34, by + 11);
-    ctx.moveTo(postRight, by + 23);
-    ctx.lineTo(bx + bw - 34, by + 28);
-    ctx.stroke();
-
-    ctx.fillStyle = '#0f172a';
-    for (const [px, py] of [
-      [bx + 34, by + 11],
-      [bx + 34, by + 28],
-      [bx + bw - 34, by + 11],
-      [bx + bw - 34, by + 28],
+    // Corner black safety tick brackets
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2.2;
+    for (const [kx, ky, dx, dy] of [
+      [bayX, bayY, 10, 10],
+      [bayX + bayW, bayY, -10, 10],
+      [bayX, bayY + bayH, 10, -10],
+      [bayX + bayW, bayY + bayH, -10, -10],
     ]) {
       ctx.beginPath();
-      ctx.arc(px, py, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const lintelShadow = ctx.createLinearGradient(0, by, 0, by + 14);
-    lintelShadow.addColorStop(0, 'rgba(15, 23, 42, 0.62)');
-    lintelShadow.addColorStop(1, 'rgba(15, 23, 42, 0)');
-    ctx.fillStyle = lintelShadow;
-    ctx.fillRect(bx, by, bw, 14);
-
-    // Yellow & black diagonal safety chevron threshold striping
-    const chY = by + bh;
-    const chH = 8;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(bx - 1, chY, bw + 2, chH);
-    ctx.clip();
-    ctx.fillStyle = '#eab308';
-    ctx.fillRect(bx - 1, chY, bw + 2, chH);
-    ctx.fillStyle = '#1e293b';
-    for (let sx = bx - 10; sx < bx + bw + 12; sx += 14) {
-      ctx.beginPath();
-      ctx.moveTo(sx, chY);
-      ctx.lineTo(sx + 7, chY);
-      ctx.lineTo(sx + 1, chY + chH);
-      ctx.lineTo(sx - 6, chY + chH);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(kx, ky + dy);
+      ctx.lineTo(kx, ky);
+      ctx.lineTo(kx + dx, ky);
+      ctx.stroke();
     }
     ctx.restore();
-    ctx.strokeStyle = '#334155';
+
+    // Recessed central dark-steel hydraulic cross-channel & oil drain pit
+    const pitW = compact ? 52 : 66;
+    const pitX = cx - pitW / 2;
+    ctx.fillStyle = '#334155';
+    rrect(ctx, pitX, 166, pitW, 52, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 1;
-    ctx.strokeRect(bx - 1, chY, bw + 2, chH);
+    ctx.stroke();
+    // Hydraulic cylinder piston rods inside central recessed bay
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(pitX + 4, 178, pitW - 8, 5);
+    ctx.fillRect(pitX + 4, 201, pitW - 8, 5);
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(cx - 10, 175, 20, 11);
+    ctx.fillRect(cx - 10, 198, 20, 11);
+
+    // Parallel yellow-and-black hydraulic floor lift ramps (y = 148..235)
+    const rampW = compact ? 15 : 18;
+    const rampOffset = compact ? 20 : 25;
+    const rampY = 148;
+    const rampH = 87;
+
+    for (const rxPos of [cx - rampOffset - rampW / 2, cx + rampOffset - rampW / 2]) {
+      // Ramp drop shadow on epoxy floor
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+      rrect(ctx, rxPos + 2.5, rampY + 3, rampW, rampH, 3);
+      ctx.fill();
+
+      // Main heavy safety-yellow hydraulic steel lift platform
+      const rGrad = ctx.createLinearGradient(rxPos, rampY, rxPos + rampW, rampY);
+      rGrad.addColorStop(0, '#fde047');
+      rGrad.addColorStop(0.5, '#eab308');
+      rGrad.addColorStop(1, '#ca8a04');
+      ctx.fillStyle = rGrad;
+      rrect(ctx, rxPos, rampY, rampW, rampH, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // Black anti-slip diamond-plate tread strip down center of ramp
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(rxPos + 3.5, rampY + 10, rampW - 7, rampH - 22);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.38)';
+      ctx.lineWidth = 1;
+      for (let ty = rampY + 15; ty < rampY + rampH - 14; ty += 8) {
+        ctx.beginPath();
+        ctx.moveTo(rxPos + 4.5, ty);
+        ctx.lineTo(rxPos + rampW - 4.5, ty);
+        ctx.stroke();
+      }
+
+      // North front wheel-stop chock bar on ramp
+      ctx.fillStyle = '#0f172a';
+      rrect(ctx, rxPos + 1.5, rampY + 2, rampW - 3, 6, 1.5);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(rxPos + 3, rampY + 3.5, rampW - 6, 2);
+
+      // South beveled drive-on approach lip with black-and-yellow hazard stripe
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(rxPos + 1, rampY + rampH - 10, rampW - 2, 9);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(rxPos + 3, rampY + rampH - 8, 4, 5);
+      ctx.fillRect(rxPos + rampW - 7, rampY + rampH - 8, 4, 5);
+    }
+
+    // Twin hydraulic side lift columns + swing-out steel lift arms with black rubber pads (visible outside car!)
+    const postW = compact ? 8 : 10;
+    const postH = 18;
+    const postY = 183;
+    const leftPostX = bayX + 4;
+    const rightPostX = bayX + bayW - postW - 4;
+
+    // Angled heavy yellow/black lift arms extending inward from columns
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 4.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(leftPostX + postW, postY + 4);
+    ctx.lineTo(cx - rampOffset, 168);
+    ctx.moveTo(leftPostX + postW, postY + postH - 4);
+    ctx.lineTo(cx - rampOffset, 214);
+    ctx.moveTo(rightPostX, postY + 4);
+    ctx.lineTo(cx + rampOffset, 168);
+    ctx.moveTo(rightPostX, postY + postH - 4);
+    ctx.lineTo(cx + rampOffset, 214);
+    ctx.stroke();
+
+    ctx.strokeStyle = deluxe ? '#facc15' : '#eab308';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(leftPostX + postW, postY + 4);
+    ctx.lineTo(cx - rampOffset, 168);
+    ctx.moveTo(leftPostX + postW, postY + postH - 4);
+    ctx.lineTo(cx - rampOffset, 214);
+    ctx.moveTo(rightPostX, postY + 4);
+    ctx.lineTo(cx + rampOffset, 168);
+    ctx.moveTo(rightPostX, postY + postH - 4);
+    ctx.lineTo(cx + rampOffset, 214);
+    ctx.stroke();
+
+    // Rubber lift pads at arm tips
+    ctx.fillStyle = '#0f172a';
+    for (const [px, py] of [
+      [cx - rampOffset, 168],
+      [cx - rampOffset, 214],
+      [cx + rampOffset, 168],
+      [cx + rampOffset, 214],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(px, py, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+
+    // Left & right hydraulic lift columns
+    for (const px of [leftPostX, rightPostX]) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      rrect(ctx, px + 2, postY + 2.5, postW, postH, 2);
+      ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      rrect(ctx, px, postY, postW, postH, 2);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      rrect(ctx, px + 1.5, postY + 2, postW - 3, postH - 4, 1.2);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(px + 2.5, postY + postH * 0.5 - 1.5, postW - 5, 3);
+    }
+
+    // Subtle north-pointing entry arrow at south edge of bay
+    ctx.strokeStyle = 'rgba(180, 83, 9, 0.55)';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, 250);
+    ctx.lineTo(cx, 243);
+    ctx.lineTo(cx + 10, 250);
+    ctx.stroke();
   };
 
-  // 3. Service Bay Door / Lift Progression
-  if (lvl <= 2) {
-    // L1-L2: Small single-bay garage cabin with dark ribbed roll-up door
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(rx, bayY, rw, bayH);
-    const doorW = 104;
-    const doorX = Math.round(rx + (rw - doorW) / 2);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(doorX - 3, bayY, doorW + 6, bayH);
-    const rollGrad = ctx.createLinearGradient(doorX, bayY, doorX, bayY + bayH);
-    rollGrad.addColorStop(0, '#334155');
-    rollGrad.addColorStop(0.5, '#475569');
-    rollGrad.addColorStop(1, '#1e293b');
-    ctx.fillStyle = rollGrad;
-    ctx.fillRect(doorX, bayY + 2, doorW, bayH - 4);
-    // Horizontal roll-up shutter slats
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-    ctx.lineWidth = 1.2;
-    for (let sy = bayY + 7; sy < bayY + bayH - 3; sy += 5) {
-      ctx.beginPath();
-      ctx.moveTo(doorX, sy);
-      ctx.lineTo(doorX + doorW, sy);
-      ctx.stroke();
-    }
-    // Bottom rubber door weatherstrip & metal pull handle
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(doorX + doorW / 2 - 8, bayY + bayH - 8, 16, 2.5);
-  } else if (lvl <= 5) {
-    // L3-L5: Open single bay with yellow-steel hydraulic lift + yellow/black jack bay apron markings
-    const bayW = lvl === 5 ? 142 : 120;
-    const bayX = Math.round(rx + (rw - bayW) / 2);
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(rx, bayY, rw, bayH);
-    drawServiceBay(bayX, bayW, bayY, bayH, true);
-
-    // Crisp yellow/black painted jack-bay alignment lines extending onto concrete apron
-    const markY = bayY + bayH + 10;
-    const markH = Math.min(34, h - markY - 22);
-    if (markH > 10) {
-      ctx.strokeStyle = '#eab308';
-      ctx.lineWidth = 2.6;
-      ctx.setLineDash([7, 4]);
-      ctx.strokeRect(bayX + 6, markY, bayW - 12, markH);
-      ctx.setLineDash([]);
-      // Center lift alignment cross
-      const cx = bayX + bayW * 0.5;
-      const cy = markY + markH * 0.5;
-      ctx.strokeStyle = '#d97706';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(cx - 10, cy);
-      ctx.lineTo(cx + 10, cy);
-      ctx.moveTo(cx, cy - 6);
-      ctx.lineTo(cx, cy + 6);
-      ctx.stroke();
-    }
+  if (lvl <= 4) {
+    // L1-L4: Single wide centered yellow-and-black hydraulic floor lift bay
+    drawHydraulicLift(170, false, lvl >= 3);
   } else {
-    // L6-L8: Twin parallel hydraulic service bays + apron parallel alignment markings
-    drawServiceBay(30, 100, bayY, bayH, false);
-    drawServiceBay(148, 100, bayY, bayH, false);
+    // L5-L8: Twin parallel yellow-and-black hydraulic floor lift bays (cx = 114 & cx = 226)
+    drawHydraulicLift(114, true, lvl >= 7);
+    drawHydraulicLift(226, true, lvl >= 7);
 
-    // Parallel bay alignment guide stripes on concrete apron
-    ctx.strokeStyle = 'rgba(234, 179, 8, 0.72)';
-    ctx.lineWidth = 2.2;
-    for (const bx of [30, 148]) {
-      ctx.beginPath();
-      ctx.moveTo(bx + 8, bayY + bayH + 10);
-      ctx.lineTo(bx + 8, bayY + bayH + 22);
-      ctx.moveTo(bx + 92, bayY + bayH + 10);
-      ctx.lineTo(bx + 92, bayY + bayH + 22);
-      ctx.stroke();
+    // Flush yellow/black center aisle lane stripe between the two lift bays
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(168.5, 138, 3, 122);
+    ctx.fillStyle = '#eab308';
+    for (let dy = 142; dy < 252; dy += 16) {
+      ctx.fillRect(168.5, dy, 3, 8);
     }
+  }
 
-    // Masonry bay pillars
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(16, bayY, 12, bayH);
-    ctx.fillRect(132, bayY, 14, bayH);
-    ctx.fillRect(250, bayY, 14, bayH);
-
-    // Side personnel door + red rolling mechanic tool chest station (L6+)
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(274, 218, 34, 8);
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(277, 220, 28, 4);
-
-    const tcX = 272;
-    const tcY = 229;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
-    rrect(ctx, tcX + 3, tcY + 4, 38, 25, 3);
+  // 4. Interior Back Mechanic Workbench Strip (y = 108..126, cleanly north of car bay y = 128..296)
+  ctx.fillStyle = '#475569';
+  rrect(ctx, flX + 6, 109, flW - 12, 16, 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  // Brushed stainless workbench counter top + tool drawers + wheel balancer silhouette
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(flX + 9, 111, flW - 18, 10);
+  ctx.fillStyle = '#d97706';
+  ctx.fillRect(flX + 14, 113, 30, 6);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(flX + flW - 48, 112.5, 32, 7);
+  if (lvl >= 4) {
+    // Compact red wheel-balancer & diagnostic laptop on center back bench
+    ctx.fillStyle = '#dc2626';
+    rrect(ctx, 152, 112, 22, 8, 1.5);
     ctx.fill();
-    const cabGrad = ctx.createLinearGradient(tcX, tcY, tcX, tcY + 25);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(180, 113, 14, 6);
+  }
+
+  // 5. Left & Right Cutaway Side Walls + Side Workshop Props (strictly x = 14..54 and x = 286..326)
+  // Left wall base structure
+  const lwX = lvl === 1 ? 36 : lvl === 2 ? 24 : 14;
+  const lwW = 54 - lwX;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  rrect(ctx, lwX + 3, 102, lwW, 174, 5);
+  ctx.fill();
+  const lwGrad = ctx.createLinearGradient(lwX, 100, lwX + lwW, 100);
+  lwGrad.addColorStop(0, '#cbd5e1');
+  lwGrad.addColorStop(0.65, '#e2e8f0');
+  lwGrad.addColorStop(1, '#94a3b8');
+  ctx.fillStyle = lwGrad;
+  rrect(ctx, lwX, 100, lwW, 174, 5);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  // Amber safety trim along cutaway left parapet
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(lwX + 2, 106, 4, 162);
+
+  // Right wall base structure
+  const rwW = lvl === 1 ? 18 : 40;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  rrect(ctx, 288, 102, rwW, 174, 5);
+  ctx.fill();
+  const rwGrad = ctx.createLinearGradient(286, 100, 286 + rwW, 100);
+  rwGrad.addColorStop(0, '#94a3b8');
+  rwGrad.addColorStop(0.35, '#e2e8f0');
+  rwGrad.addColorStop(1, '#cbd5e1');
+  ctx.fillStyle = rwGrad;
+  rrect(ctx, 286, 100, rwW, 174, 5);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  if (lvl === 1) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(286 + rwW - 6, 106, 4, 162);
+  }
+
+  // L3+: External blue/steel air-compressor tank & coiled yellow hose on west flank (x = 18..50)
+  if (lvl >= 3) {
+    drawAirCompressor(ctx, 18, 114, 32, 92);
+  }
+
+  // L6+: Red rolling mechanic tool chest station tucked on lower-west cutaway wall (x = 17..51)
+  if (lvl >= 6) {
+    const tcX = 17;
+    const tcY = 216;
+    const tcW = 34;
+    const tcH = 48;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    rrect(ctx, tcX + 2.5, tcY + 3, tcW, tcH, 3);
+    ctx.fill();
+    const cabGrad = ctx.createLinearGradient(tcX, tcY, tcX, tcY + tcH);
     cabGrad.addColorStop(0, '#ef4444');
     cabGrad.addColorStop(1, '#b91c1c');
     ctx.fillStyle = cabGrad;
-    rrect(ctx, tcX, tcY, 38, 25, 3);
+    rrect(ctx, tcX, tcY, tcW, tcH, 3);
     ctx.fill();
     ctx.strokeStyle = '#7f1d1d';
     ctx.lineWidth = 1.3;
     ctx.stroke();
+    // Dark rubber top work mat + silver wrench silhouette + brushed drawer pulls
     ctx.fillStyle = '#1e293b';
-    rrect(ctx, tcX + 3, tcY + 3, 28, 15, 2);
+    rrect(ctx, tcX + 3, tcY + 4, tcW - 6, 26, 2);
     ctx.fill();
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(tcX + 33, tcY + 4, 3, 17);
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(tcX + 8, tcY + 13);
-    ctx.lineTo(tcX + 20, tcY + 7);
+    ctx.moveTo(tcX + 8, tcY + 20);
+    ctx.lineTo(tcX + 24, tcY + 11);
     ctx.stroke();
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(tcX + 5, tcY + 20.5, 24, 2);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(tcX + 5, tcY + 34, tcW - 10, 2.5);
+    ctx.fillRect(tcX + 5, tcY + 40, tcW - 10, 2.5);
   }
 
-  // L7-L8: Yellow safety bollards flanking all 3 service bay pillars
-  if (lvl >= 7) {
-    drawBollard(ctx, 22, 265, '#eab308', '#1e293b', 5.2);
-    drawBollard(ctx, 139, 265, '#eab308', '#1e293b', 5.2);
-    drawBollard(ctx, 257, 265, '#eab308', '#1e293b', 5.2);
-  }
-
-  // 4. Outdoor Stacked Black Rubber Tire Rack along east side wall (L2+)
+  // L2+: Stacked Black Rubber Tire Rack with 5-spoke silver alloy rims along east side wall (x = 287..325)
   if (lvl >= 2) {
-    const rackX = lvl <= 4 ? 260 : 268;
-    const rackY = lvl <= 4 ? 36 : 20;
-    const rackW = 52;
-    const rackH = lvl <= 4 ? 142 : 166;
+    const rackX = 287;
+    const rackY = 110;
+    const rackW = 38;
+    const rackH = 158;
     ctx.fillStyle = '#cfd7e2';
-    rrect(ctx, rackX, rackY, rackW, rackH, 6);
+    rrect(ctx, rackX, rackY, rackW, rackH, 5);
     ctx.fill();
     ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
 
     ctx.fillStyle = '#475569';
-    ctx.fillRect(rackX + 10, rackY + 8, 3, rackH - 16);
-    ctx.fillRect(rackX + rackW - 13, rackY + 8, 3, rackH - 16);
+    ctx.fillRect(rackX + 6, rackY + 6, 2.5, rackH - 12);
+    ctx.fillRect(rackX + rackW - 8.5, rackY + 6, 2.5, rackH - 12);
 
     const tireCount = lvl <= 4 ? 4 : 5;
+    const stepY = lvl <= 4 ? 36 : 29;
+    const startY = rackY + (lvl <= 4 ? 24 : 20);
     for (let i = 0; i < tireCount; i++) {
       const tcx = rackX + rackW / 2;
-      const tcy = rackY + 23 + i * 30;
+      const tcy = startY + i * stepY;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
       ctx.beginPath();
-      ctx.arc(tcx + 2.5, tcy + 3, 13.2, 0, Math.PI * 2);
+      ctx.arc(tcx + 2, tcy + 2.5, 12.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1e293b';
       ctx.beginPath();
-      ctx.arc(tcx, tcy, 12.8, 0, Math.PI * 2);
+      ctx.arc(tcx, tcy, 11.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(tcx, tcy, 11, 0, Math.PI * 2);
+      ctx.arc(tcx, tcy, 10, 0, Math.PI * 2);
       ctx.stroke();
-      const rimGrad = ctx.createRadialGradient(tcx - 2, tcy - 2, 1, tcx, tcy, 7.4);
+      const rimGrad = ctx.createRadialGradient(tcx - 2, tcy - 2, 1, tcx, tcy, 6.8);
       rimGrad.addColorStop(0, '#f8fafc');
       rimGrad.addColorStop(0.65, '#cbd5e1');
       rimGrad.addColorStop(1, '#64748b');
       ctx.fillStyle = rimGrad;
       ctx.beginPath();
-      ctx.arc(tcx, tcy, 7, 0, Math.PI * 2);
+      ctx.arc(tcx, tcy, 6.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.1;
       for (let s = 0; s < 5; s++) {
         const a = (s / 5) * Math.PI * 2 + i * 0.3;
         ctx.beginPath();
-        ctx.moveTo(tcx + Math.cos(a) * 2, tcy + Math.sin(a) * 2);
-        ctx.lineTo(tcx + Math.cos(a) * 6.4, tcy + Math.sin(a) * 6.4);
+        ctx.moveTo(tcx + Math.cos(a) * 1.8, tcy + Math.sin(a) * 1.8);
+        ctx.lineTo(tcx + Math.cos(a) * 5.8, tcy + Math.sin(a) * 5.8);
         ctx.stroke();
       }
       ctx.fillStyle = '#334155';
       ctx.beginPath();
-      ctx.arc(tcx, tcy, 2, 0, Math.PI * 2);
+      ctx.arc(tcx, tcy, 1.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Covered steel lean-to shelter purlins over tire rack (L4+)
     if (lvl >= 4) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
-      ctx.fillRect(rackX + 2, rackY + 2, 8, rackH - 4);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+      ctx.fillRect(rackX + 2, rackY + 2, 6, rackH - 4);
       ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.2;
       for (const py of [rackY + 8, rackY + rackH * 0.38, rackY + rackH * 0.68, rackY + rackH - 8]) {
         ctx.beginPath();
-        ctx.moveTo(rackX - 2, py);
+        ctx.moveTo(rackX - 1, py);
         ctx.lineTo(rackX + rackW, py);
         ctx.stroke();
       }
       ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(rackX + rackW - 2, rackY + 4);
       ctx.lineTo(rackX + rackW - 2, rackY + rackH - 4);
@@ -3031,7 +3282,14 @@ function drawTireDay(ctx: CanvasRenderingContext2D, w: number, h: number, level 
     }
   }
 
-  // 5. Standing-Seam Brushed Zinc/Steel Workshop Roof
+  // 6. Standing-Seam Brushed Zinc/Steel Back Workshop Roof & Fascia Sign (strictly y = 14..108)
+  const rx = lvl === 1 ? 36 : lvl === 2 ? 22 : 14;
+  const ry = lvl <= 2 ? 20 : 14;
+  const rw = w - rx * 2;
+  const rh = lvl <= 2 ? 62 : 66;
+
+  drawMultiLayerShadow(ctx, rx, ry, rw, rh + 24, 8, 6, 9, lvl >= 5 ? 0.94 : 0.82);
+
   ctx.save();
   rrect(ctx, rx, ry, rw, rh, 8);
   ctx.clip();
@@ -3052,55 +3310,52 @@ function drawTireDay(ctx: CanvasRenderingContext2D, w: number, h: number, level 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
     ctx.fillRect(sx, ry, 5, rh);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.fillRect(sx - 1, ry + 4, 1.5, rh - 8);
-    ctx.fillStyle = 'rgba(51, 65, 85, 0.34)';
-    ctx.fillRect(sx + 0.5, ry + 4, 1.8, rh - 8);
+    ctx.fillRect(sx - 1, ry + 3, 1.4, rh - 6);
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.32)';
+    ctx.fillRect(sx + 0.5, ry + 3, 1.6, rh - 6);
   }
 
-  const ridgeY = ry + rh * 0.5;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-  ctx.fillRect(rx, ridgeY + 3, rw, 5);
-  const ridgeGrad = ctx.createLinearGradient(0, ridgeY - 4, 0, ridgeY + 4);
+  const ridgeY = ry + rh * 0.48;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  ctx.fillRect(rx, ridgeY + 2.5, rw, 4);
+  const ridgeGrad = ctx.createLinearGradient(0, ridgeY - 3, 0, ridgeY + 3);
   ridgeGrad.addColorStop(0, '#f8fafc');
   ridgeGrad.addColorStop(0.5, '#dbe3ec');
   ridgeGrad.addColorStop(1, '#94a3b8');
   ctx.fillStyle = ridgeGrad;
-  ctx.fillRect(rx, ridgeY - 4, rw, 8);
+  ctx.fillRect(rx, ridgeY - 3, rw, 6);
   ctx.restore();
 
   ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.8;
   rrect(ctx, rx, ry, rw, rh, 8);
   ctx.stroke();
 
-  // Rooftop Mechanicals & Skylights Progression
-  if (lvl >= 5) {
-    // Twin galvanized rooftop exhaust vent stacks with rain caps (L5-L7) or central twin vents (L8)
+  // Rooftop Mechanicals & Skylights Progression along back roof (y = 20..70)
+  if (lvl >= 4 && lvl <= 6) {
+    // Galvanized rooftop exhaust vent stacks with rain caps
     const ventPositions: [number, number][] =
-      lvl === 8
-        ? [
-            [132, 118],
-            [132, 146],
-          ]
+      lvl === 4
+        ? [[256, 44]]
         : [
-            [62, 138],
-            [102, 138],
+            [62, 44],
+            [102, 44],
           ];
     for (const [vx, vy] of ventPositions) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
       ctx.beginPath();
-      ctx.arc(vx + 3.5, vy + 4.5, 11.5, 0, Math.PI * 2);
+      ctx.arc(vx + 3, vy + 3.5, 10.5, 0, Math.PI * 2);
       ctx.fill();
-      const capGrad = ctx.createRadialGradient(vx - 3, vy - 3, 1.5, vx, vy, 11);
+      const capGrad = ctx.createRadialGradient(vx - 3, vy - 3, 1.5, vx, vy, 10);
       capGrad.addColorStop(0, '#f8fafc');
       capGrad.addColorStop(0.6, '#cbd5e1');
       capGrad.addColorStop(1, '#64748b');
       ctx.fillStyle = capGrad;
       ctx.beginPath();
-      ctx.arc(vx, vy, 11, 0, Math.PI * 2);
+      ctx.arc(vx, vy, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.fillStyle = '#475569';
       ctx.beginPath();
@@ -3109,54 +3364,63 @@ function drawTireDay(ctx: CanvasRenderingContext2D, w: number, h: number, level 
     }
   }
 
-  // Pneumatic compressor extraction housing on roof (L5-L7)
-  if (lvl >= 5 && lvl <= 7) {
-    const cx = 176;
-    const cy = 122;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
-    rrect(ctx, cx + 4, cy + 5, 66, 38, 4);
+  // Pneumatic compressor extraction louver housing on north roof (L5-L6)
+  if (lvl === 5 || lvl === 6) {
+    const cx = 216;
+    const cy = 26;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    rrect(ctx, cx + 3, cy + 4, 72, 34, 4);
     ctx.fill();
-    const compGrad = ctx.createLinearGradient(cx, cy, cx + 66, cy + 38);
+    const compGrad = ctx.createLinearGradient(cx, cy, cx + 72, cy + 34);
     compGrad.addColorStop(0, '#e2e8f0');
     compGrad.addColorStop(1, '#94a3b8');
     ctx.fillStyle = compGrad;
-    rrect(ctx, cx, cy, 66, 38, 4);
+    rrect(ctx, cx, cy, 72, 34, 4);
     ctx.fill();
     ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
-    // Blue compressor accent cylinder peeking inside louver housing
     ctx.fillStyle = '#0284c7';
-    rrect(ctx, cx + 6, cy + 8, 16, 22, 4);
+    rrect(ctx, cx + 6, cy + 7, 16, 20, 4);
     ctx.fill();
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1.3;
-    for (let lx = cx + 28; lx < cx + 60; lx += 7) {
+    ctx.lineWidth = 1.2;
+    for (let lx = cx + 28; lx < cx + 66; lx += 7) {
       ctx.beginPath();
-      ctx.moveTo(lx, cy + 7);
-      ctx.lineTo(lx, cy + 31);
+      ctx.moveTo(lx, cy + 6);
+      ctx.lineTo(lx, cy + 28);
       ctx.stroke();
     }
   }
 
-  // L7: North industrial 5-pane skylight strip
+  // L7: North industrial 5-pane glass skylight strip + exhaust cowl
   if (lvl === 7) {
-    drawSkylight(ctx, 42, 34, 204, 34, 5);
+    drawSkylight(ctx, 36, 24, 214, 36, 5);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.arc(286, 42, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(286, 42, 2.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // L8 Flagship: Twin industrial skylights + Rooftop HVAC condenser unit
+  // L8 Flagship: Rooftop HVAC condenser unit + Dual architectural workshop skylights
   if (lvl === 8) {
-    drawSkylight(ctx, 36, 32, 214, 34, 5);
-    drawHvacUnit(ctx, 32, 114, 70, 42);
-    drawSkylight(ctx, 154, 116, 100, 38, 3);
+    drawHvacUnit(ctx, 26, 22, 62, 38);
+    drawSkylight(ctx, 134, 22, 180, 38, 4);
   }
 
-  // 6. Architectural Fascia Sign + L7/L8 Digital Alignment/Diagnostics Signboard
+  // Architectural Amber Fascia Sign + L7/L8 Digital Alignment Diagnostics Board (strictly y = 72..108)
   if (lvl <= 4) {
     drawFasciaSign(
       ctx,
       rx - 2,
-      166,
+      74,
       rw + 4,
       32,
       6,
@@ -3164,185 +3428,155 @@ function drawTireDay(ctx: CanvasRenderingContext2D, w: number, h: number, level 
       '#d97706',
       '#1e293b',
       lvl === 1 ? 'LASTİK' : 'LASTİK & BAKIM',
-      lvl === 1 ? 19 : 18,
+      lvl === 1 ? 18 : 19,
       '#ffffff'
     );
-  } else if (lvl <= 7) {
-    const fW = lvl >= 7 ? 248 : 308;
-    drawFasciaSign(
-      ctx,
-      14,
-      182,
-      fW,
-      38,
-      7,
-      '#f59e0b',
-      '#d97706',
-      '#1e293b',
-      'LASTİK & BAKIM',
-      lvl >= 7 ? 20 : 22,
-      '#ffffff'
-    );
-    if (lvl === 7) {
-      // Digital alignment/diagnostics signboard integrated cleanly on right facade
-      drawDiagnosticsSign(ctx, 266, 184, 56, 34);
-    }
+  } else if (lvl <= 6) {
+    drawFasciaSign(ctx, 14, 74, 312, 34, 7, '#f59e0b', '#d97706', '#1e293b', 'LASTİK & BAKIM', 22, '#ffffff');
+  } else if (lvl === 7) {
+    drawFasciaSign(ctx, 14, 74, 246, 34, 7, '#f59e0b', '#d97706', '#1e293b', 'LASTİK & BAKIM', 20, '#ffffff');
+    drawDiagnosticsSign(ctx, 264, 74, 62, 34);
   } else {
-    // L8 Flagship: Crisp brushed-steel crowned fascia + digital alignment diagnostics signboard
-    const steelCrown = ctx.createLinearGradient(12, 175, 12, 188);
+    // L8 Flagship: Brushed-steel architectural crown + flagship fascia + digital diagnostics board
+    const steelCrown = ctx.createLinearGradient(12, 66, 12, 76);
     steelCrown.addColorStop(0, '#f8fafc');
     steelCrown.addColorStop(0.55, '#cbd5e1');
     steelCrown.addColorStop(1, '#64748b');
     ctx.fillStyle = steelCrown;
-    rrect(ctx, 12, 176, 314, 12, 5);
+    rrect(ctx, 12, 67, 316, 10, 4);
     ctx.fill();
     ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    drawFasciaSign(ctx, 12, 182, 250, 38, 7, '#f59e0b', '#b45309', '#0f172a', 'LASTİK & OTO BAKIM', 19, '#ffffff');
-    drawDiagnosticsSign(ctx, 266, 184, 58, 34);
+    drawFasciaSign(ctx, 12, 72, 248, 36, 7, '#f59e0b', '#b45309', '#0f172a', 'LASTİK & OTO BAKIM', 18, '#ffffff');
+    drawDiagnosticsSign(ctx, 264, 74, 64, 34);
+  }
+
+  // 7. L7-L8: Yellow-and-black safety bollards flanking outer garage entrance corners
+  if (lvl >= 7) {
+    drawBollard(ctx, 48, 280, '#eab308', '#1e293b', 5);
+    drawBollard(ctx, 292, 280, '#eab308', '#1e293b', 5);
   }
 }
 
 function drawTireNight(ctx: CanvasRenderingContext2D, _w: number, _h: number, level = 4): void {
   const lvl = clampFacilityLevel(level);
 
-  if (lvl <= 2) {
-    // Modest warm lamp over dark roll-up garage door + narrow slit glow under door
-    const cx = lvl === 1 ? 170 : 151;
-    drawRadialLightPool(ctx, cx, 214, 62, 34, 'rgba(255, 238, 192, 0.54)', 'rgba(251, 191, 36, 0.16)');
-    ctx.fillStyle = 'rgba(255, 243, 199, 0.72)';
-    ctx.fillRect(cx - 48, 228, 96, 3);
-    if (lvl === 2) {
-      drawRadialLightPool(ctx, 286, 110, 36, 52, 'rgba(254, 243, 199, 0.34)', 'rgba(251, 191, 36, 0.1)');
+  // 1. Warm amber-white industrial bay lighting illuminating the cutaway epoxy floor & hydraulic lifts
+  if (lvl <= 4) {
+    // Single centered hydraulic lift bay illumination
+    drawRadialLightPool(ctx, 170, 174, 96, 56, 'rgba(255, 242, 198, 0.68)', 'rgba(251, 191, 36, 0.2)');
+    drawRadialLightPool(ctx, 170, 244, 86, 40, 'rgba(255, 238, 192, 0.56)', 'rgba(251, 191, 36, 0.16)');
+    if (lvl >= 2) {
+      // Soft side sconce illuminating east stacked tire rack
+      drawRadialLightPool(ctx, 304, 186, 30, 56, 'rgba(254, 243, 199, 0.34)', 'rgba(251, 191, 36, 0.1)');
     }
-    return;
+    if (lvl >= 3) {
+      // Soft worklamp near west air compressor
+      drawRadialLightPool(ctx, 34, 162, 28, 36, 'rgba(254, 243, 199, 0.36)', 'rgba(251, 191, 36, 0.1)');
+    }
+  } else {
+    // L5-L8: Dual high-bay warm amber-white workshop floodlights over both hydraulic lift bays
+    for (const cx of [114, 226]) {
+      drawRadialLightPool(
+        ctx,
+        cx,
+        168,
+        lvl === 8 ? 72 : 66,
+        52,
+        lvl === 8 ? 'rgba(255, 244, 204, 0.74)' : 'rgba(255, 240, 196, 0.68)',
+        'rgba(251, 191, 36, 0.2)'
+      );
+      drawRadialLightPool(
+        ctx,
+        cx,
+        244,
+        64,
+        36,
+        'rgba(255, 238, 192, 0.58)',
+        'rgba(251, 191, 36, 0.16)'
+      );
+    }
+
+    // Soft side sconce on east tire rack & west compressor / red tool chest
+    drawRadialLightPool(ctx, 304, 188, 32, 60, 'rgba(254, 243, 199, 0.36)', 'rgba(251, 191, 36, 0.1)');
+    if (lvl >= 6) {
+      drawRadialLightPool(ctx, 34, 238, 30, 30, 'rgba(254, 243, 199, 0.48)', 'rgba(251, 191, 36, 0.14)');
+    }
   }
 
-  if (lvl <= 5) {
-    // Single open hydraulic bay warm amber floodlight
-    const cx = lvl === 5 ? 144 : lvl === 4 ? 154 : 151;
-    const bw = lvl === 5 ? 136 : 114;
-    const by = lvl === 5 ? 220 : 200;
-    drawRadialLightPool(ctx, cx, by + 34, 86, 48, 'rgba(255, 238, 192, 0.72)', 'rgba(251, 191, 36, 0.22)');
-    const bayGrad = ctx.createLinearGradient(0, by, 0, by + 32);
-    bayGrad.addColorStop(0, 'rgba(255, 236, 185, 0.45)');
-    bayGrad.addColorStop(0.5, 'rgba(255, 244, 208, 0.76)');
-    bayGrad.addColorStop(1, 'rgba(255, 242, 200, 0.52)');
-    ctx.fillStyle = bayGrad;
-    ctx.fillRect(cx - bw / 2, by, bw, 30);
-    // Backlit fascia warmth
-    ctx.fillStyle = 'rgba(254, 243, 199, 0.14)';
-    rrect(ctx, lvl === 5 ? 20 : 52, lvl === 5 ? 184 : 168, lvl === 5 ? 292 : 196, 28, 5);
-    ctx.fill();
-    return;
-  }
-
-  // L6-L8: Dual warm amber-white workshop bay floodlights pouring onto apron
-  for (const bx of [80, 198]) {
-    drawRadialLightPool(
-      ctx,
-      bx,
-      254,
-      lvl === 8 ? 86 : 78,
-      lvl === 8 ? 52 : 48,
-      lvl === 8 ? 'rgba(255, 242, 198, 0.8)' : 'rgba(255, 238, 192, 0.72)',
-      'rgba(251, 191, 36, 0.24)'
-    );
-    const bayGrad = ctx.createLinearGradient(0, 218, 0, 252);
-    bayGrad.addColorStop(0, 'rgba(255, 236, 185, 0.48)');
-    bayGrad.addColorStop(0.4, 'rgba(255, 244, 208, 0.78)');
-    bayGrad.addColorStop(1, 'rgba(255, 242, 200, 0.58)');
-    ctx.fillStyle = bayGrad;
-    ctx.fillRect(bx - 48, 220, 96, 32);
-
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.36)';
-    ctx.fillRect(bx - 39, 229, 6, 14);
-    ctx.fillRect(bx + 33, 229, 6, 14);
-  }
-
-  // Rooftop skylight glow(s) (L7 single north skylight, L8 twin skylights)
+  // 2. North roof skylight warm interior glow (L7-L8)
   if (lvl === 7) {
-    drawRadialLightPool(ctx, 144, 51, 114, 26, 'rgba(254, 240, 188, 0.42)', 'rgba(251, 191, 36, 0.12)');
-    ctx.fillStyle = 'rgba(255, 243, 199, 0.74)';
-    rrect(ctx, 46, 38, 196, 26, 2);
+    drawRadialLightPool(ctx, 143, 42, 118, 28, 'rgba(254, 240, 188, 0.46)', 'rgba(251, 191, 36, 0.14)');
+    ctx.fillStyle = 'rgba(255, 243, 199, 0.78)';
+    rrect(ctx, 40, 28, 206, 28, 2);
     ctx.fill();
     ctx.fillStyle = 'rgba(51, 65, 85, 0.42)';
     for (let i = 1; i < 5; i++) {
-      ctx.fillRect(46 + (196 / 5) * i - 1.5, 38, 3, 26);
+      ctx.fillRect(40 + (206 / 5) * i - 1.5, 28, 3, 28);
     }
   } else if (lvl === 8) {
-    drawRadialLightPool(ctx, 143, 49, 120, 28, 'rgba(254, 240, 188, 0.48)', 'rgba(251, 191, 36, 0.14)');
-    ctx.fillStyle = 'rgba(255, 243, 199, 0.78)';
-    rrect(ctx, 40, 36, 206, 26, 2);
+    drawRadialLightPool(ctx, 224, 41, 102, 28, 'rgba(254, 240, 188, 0.5)', 'rgba(251, 191, 36, 0.15)');
+    ctx.fillStyle = 'rgba(255, 243, 199, 0.8)';
+    rrect(ctx, 138, 26, 172, 30, 2);
     ctx.fill();
     ctx.fillStyle = 'rgba(51, 65, 85, 0.42)';
-    for (let i = 1; i < 5; i++) {
-      ctx.fillRect(40 + (206 / 5) * i - 1.5, 36, 3, 26);
-    }
-    // Second south roof skylight glow
-    drawRadialLightPool(ctx, 204, 135, 64, 26, 'rgba(254, 240, 188, 0.46)', 'rgba(251, 191, 36, 0.14)');
-    ctx.fillStyle = 'rgba(255, 243, 199, 0.76)';
-    rrect(ctx, 158, 120, 92, 30, 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(51, 65, 85, 0.42)';
-    for (let i = 1; i < 3; i++) {
-      ctx.fillRect(158 + (92 / 3) * i - 1.5, 120, 3, 30);
+    for (let i = 1; i < 4; i++) {
+      ctx.fillRect(138 + (172 / 4) * i - 1.5, 26, 3, 30);
     }
   }
 
-  // Digital alignment/diagnostics board crisp readout glow (L7-L8)
+  // 3. Digital alignment/diagnostics board crisp readout glow (L7-L8)
   if (lvl >= 7) {
-    drawRadialLightPool(ctx, 294, 201, 32, 22, 'rgba(16, 185, 129, 0.34)', 'rgba(251, 191, 36, 0.1)');
-    ctx.fillStyle = 'rgba(52, 211, 153, 0.82)';
-    rrect(ctx, 273, 190, 18, 4, 1.5);
+    drawRadialLightPool(ctx, 295, 91, 34, 22, 'rgba(16, 185, 129, 0.34)', 'rgba(251, 191, 36, 0.1)');
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.84)';
+    rrect(ctx, 271, 80, 20, 4, 1.5);
     ctx.fill();
-    rrect(ctx, 298, 190, 18, 4, 1.5);
+    rrect(ctx, 299, 80, 20, 4, 1.5);
     ctx.fill();
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
-    rrect(ctx, 273, 208, 16, 4, 1.5);
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.86)';
+    rrect(ctx, 271, 98, 17, 4, 1.5);
     ctx.fill();
   }
 
-  // Subtle practical backlit wash on amber fascia
+  // 4. Subtle practical backlit wash along north amber fascia (y = 74..106)
+  const fX = lvl === 1 ? 38 : lvl === 2 ? 24 : 18;
+  const fW = lvl >= 7 ? 240 : 340 - fX * 2;
   ctx.fillStyle = lvl === 8 ? 'rgba(254, 243, 199, 0.2)' : 'rgba(254, 243, 199, 0.14)';
-  rrect(ctx, 18, 184, lvl >= 7 ? 240 : 292, 32, 6);
+  rrect(ctx, fX, 76, fW, 28, 5);
   ctx.fill();
-
-  // Warm side worklamp spill near red mechanic tool chest
-  drawRadialLightPool(ctx, 290, 240, 38, 26, 'rgba(254, 243, 199, 0.5)', 'rgba(251, 191, 36, 0.14)');
 }
 
 function drawEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 4): void {
   const lvl = clampFacilityLevel(level);
-  const px = lvl <= 2 ? 22 : 12;
-  const py = lvl <= 2 ? 22 : 14;
-  const pw = w - px * 2 - 2;
-  const ph = h - py - 16;
+  const px = lvl <= 2 ? 20 : 12;
+  const py = lvl <= 2 ? 18 : 14;
+  const pw = w - px * 2;
+  const ph = h - py - 2; // Extends cleanly to y = 294 for seamless drive-in from y = 296
 
-  // 1. Concrete pad (L1-L5) evolving into large-format stone paver charging plaza (L6-L8)
-  drawMultiLayerShadow(ctx, px, py, pw, ph, 12, 6, 7, 0.72);
+  // 1. Concrete pad (L1-L2) evolving into large-format architectural stone paver plaza (L3-L8)
+  drawMultiLayerShadow(ctx, px, py, pw, ph, 10, 6, 7, 0.72);
   const plazaGrad = ctx.createLinearGradient(px, py, px + pw, py + ph);
   if (lvl <= 2) {
     plazaGrad.addColorStop(0, '#e3e8ee');
     plazaGrad.addColorStop(1, '#ccd4df');
   } else {
     plazaGrad.addColorStop(0, '#eef2f6');
-    plazaGrad.addColorStop(0.7, '#dce3ec');
+    plazaGrad.addColorStop(0.68, '#dce3ec');
     plazaGrad.addColorStop(1, '#cfd7e3');
   }
   ctx.fillStyle = plazaGrad;
-  rrect(ctx, px, py, pw, ph, 12);
+  rrect(ctx, px, py, pw, ph, 10);
   ctx.fill();
 
   ctx.save();
-  rrect(ctx, px, py, pw, ph, 12);
+  rrect(ctx, px, py, pw, ph, 10);
   ctx.clip();
 
   if (lvl <= 2) {
-    // Bare concrete expansion joints & fine aggregate texture
-    drawGravelTexture(ctx, px + 4, py + 4, pw - 8, ph - 40, 7010 + lvl, 220, [
+    // Bare concrete aggregate texture & expansion joints
+    drawGravelTexture(ctx, px + 4, py + 4, pw - 8, ph - 34, 7010 + lvl, 220, [
       'rgba(255, 255, 255, 0.24)',
       'rgba(100, 116, 139, 0.2)',
     ]);
@@ -3350,21 +3584,21 @@ function drawEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 
     ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(170, py);
-    ctx.lineTo(170, py + ph - 34);
-    ctx.moveTo(px, 134);
-    ctx.lineTo(px + pw, 134);
+    ctx.lineTo(170, 264);
+    ctx.moveTo(px, 192);
+    ctx.lineTo(px + pw, 192);
     ctx.stroke();
   } else {
-    // Architectural stone paver grid
+    // Architectural stone paver grid across the charging apron
     ctx.strokeStyle = lvl >= 6 ? 'rgba(148, 163, 184, 0.42)' : 'rgba(148, 163, 184, 0.32)';
     ctx.lineWidth = 1;
     for (let gx = px + 28; gx < px + pw; gx += 28) {
       ctx.beginPath();
       ctx.moveTo(gx, py);
-      ctx.lineTo(gx, py + ph - 32);
+      ctx.lineTo(gx, 264);
       ctx.stroke();
     }
-    for (let gy = py + 28; gy < py + ph - 30; gy += 28) {
+    for (let gy = py + 28; gy < 264; gy += 28) {
       ctx.beginPath();
       ctx.moveTo(px, gy);
       ctx.lineTo(px + pw, gy);
@@ -3372,139 +3606,200 @@ function drawEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 
     }
   }
 
-  // Dark asphalt drive-in threshold along south apron edge
-  const aspY = py + ph - 34;
+  // Dark asphalt drive-in approach apron along south entrance edge (y = 262..294)
+  const aspY = 262;
+  const aspH = py + ph - aspY;
   const aspGrad = ctx.createLinearGradient(0, aspY, 0, py + ph);
   aspGrad.addColorStop(0, '#4b5563');
   aspGrad.addColorStop(1, '#374151');
   ctx.fillStyle = aspGrad;
-  ctx.fillRect(px, aspY, pw, 34);
+  ctx.fillRect(px, aspY, pw, aspH);
+  // Crisp light concrete transition curb strip
   ctx.fillStyle = '#cbd5e1';
-  ctx.fillRect(px, aspY - 3, pw, 4);
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
-  ctx.fillRect(166, aspY + 8, 6, 18);
-  ctx.fillRect(62, aspY + 8, 4, 18);
-  ctx.fillRect(274, aspY + 8, 4, 18);
+  ctx.fillRect(px, aspY - 2.5, pw, 3.5);
+
+  // Subtle white drive-in lane ticks along south asphalt edge
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.68)';
+  if (lvl >= 5) {
+    for (const lx of [58, 132, 208, 282]) {
+      ctx.fillRect(lx - 2, aspY + 7, 4, 18);
+    }
+  } else {
+    ctx.fillRect(168, aspY + 7, 4, 18);
+    ctx.fillRect(62, aspY + 7, 4, 18);
+    ctx.fillRect(274, aspY + 7, 4, 18);
+  }
   ctx.restore();
 
   ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1.6;
-  rrect(ctx, px, py, pw, ph, 12);
+  ctx.lineWidth = 1.5;
+  rrect(ctx, px, py, pw, ph, 10);
   ctx.stroke();
 
-  // 2. EV Charging Bays aligned with evSlots (cx = 113 & 227)
+  // 2. Raised Back Charger Island Curb (y = 86..124, cleanly behind the y = 126..296 drive-in zone)
+  const curbX = lvl <= 2 ? 32 : 18;
+  const curbW = w - curbX * 2;
+  const curbY = 86;
+  const curbH = 38;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+  rrect(ctx, curbX + 2, curbY + 4, curbW, curbH, 6);
+  ctx.fill();
+  const curbGrad = ctx.createLinearGradient(curbX, curbY, curbX, curbY + curbH);
+  curbGrad.addColorStop(0, '#e2e8f0');
+  curbGrad.addColorStop(0.75, '#cbd5e1');
+  curbGrad.addColorStop(1, '#94a3b8');
+  ctx.fillStyle = curbGrad;
+  rrect(ctx, curbX, curbY, curbW, curbH, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  // Clean emerald accent edge line along front face of charger curb
+  ctx.fillStyle = '#059669';
+  ctx.fillRect(curbX + 6, curbY + curbH - 3.5, curbW - 12, 2.5);
+
+  // 3. Open Drive-In EV Charging Bays (y = 128..256) with rubber wheel stops near y = 134
+  const bayCenters = lvl >= 5 ? [96, 170, 244] : lvl >= 4 ? [113, 227] : [113];
+  const bayW = lvl >= 5 ? 68 : 92;
+  const bayY = 129;
+  const bayH = 126;
+
   if (lvl === 1) {
-    // L1: Bare concrete bay outline only (no painted emerald stripes or wheel stops yet)
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
-    ctx.lineWidth = 1.6;
+    // L1: Bare concrete single bay outline + rubber wheel stop at y = 134
+    const cx = 113;
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.5)';
+    ctx.lineWidth = 1.8;
     ctx.setLineDash([6, 4]);
-    rrect(ctx, 113 - 46, 144, 92, 98, 6);
+    rrect(ctx, cx - bayW / 2, bayY, bayW, bayH, 6);
     ctx.stroke();
     ctx.setLineDash([]);
-  } else {
-    // L2+: Crisp emerald-green painted EV bay ground stripes, wheel stops & EV lightning marks
-    const bays = lvl >= 4 ? [113, 227] : [113];
-    for (const cx of bays) {
-      const bw = 92;
-      const bh = 104;
-      const bx = cx - bw / 2;
-      const by = 140;
 
-      ctx.fillStyle = 'rgba(5, 150, 105, 0.16)';
-      rrect(ctx, bx, by, bw, bh, 8);
+    // Rubber wheel stop at y = 134
+    const wsX = cx - 26;
+    const wsY = 133;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    rrect(ctx, wsX + 2, wsY + 2, 52, 7, 2.5);
+    ctx.fill();
+    ctx.fillStyle = '#1e293b';
+    rrect(ctx, wsX, wsY, 52, 7, 2.5);
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(wsX + 7, wsY + 1.5, 11, 4);
+    ctx.fillRect(wsX + 34, wsY + 1.5, 11, 4);
+  } else {
+    // L2+: Crisp emerald-green painted EV parking bay frames, rubber wheel stops near y = 134 & EV lightning emblems
+    for (const cx of bayCenters) {
+      const bx = cx - bayW / 2;
+
+      ctx.fillStyle = 'rgba(5, 150, 105, 0.14)';
+      rrect(ctx, bx, bayY, bayW, bayH, 7);
       ctx.fill();
 
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      rrect(ctx, bx, by, bw, bh, 8);
+      ctx.lineWidth = 2.8;
+      rrect(ctx, bx, bayY, bayW, bayH, 7);
       ctx.stroke();
 
       ctx.strokeStyle = '#059669';
       ctx.lineWidth = 1.8;
-      rrect(ctx, bx + 4, by + 4, bw - 8, bh - 8, 5);
+      rrect(ctx, bx + 3.5, bayY + 3.5, bayW - 7, bayH - 7, 4.5);
       ctx.stroke();
 
-      // Beveled rubber & white-striped wheel stop
-      const wsX = cx - 28;
-      const wsY = 166;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-      rrect(ctx, wsX + 2, wsY + 2.5, 56, 8, 3);
+      // Beveled black rubber & white-striped wheel stop squarely near y = 134
+      const wsW = lvl >= 5 ? 44 : 56;
+      const wsX = cx - wsW / 2;
+      const wsY = 133;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+      rrect(ctx, wsX + 1.8, wsY + 2, wsW, 7.5, 2.8);
       ctx.fill();
       ctx.fillStyle = '#1e293b';
-      rrect(ctx, wsX, wsY, 56, 8, 3);
+      rrect(ctx, wsX, wsY, wsW, 7.5, 2.8);
       ctx.fill();
       ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(wsX + 8, wsY + 1.5, 12, 5);
-      ctx.fillRect(wsX + 36, wsY + 1.5, 12, 5);
+      ctx.fillRect(wsX + 6, wsY + 1.5, 10, 4.5);
+      ctx.fillRect(wsX + wsW - 16, wsY + 1.5, 10, 4.5);
 
-      // Clean geometric EV lightning-plug pavement marking
-      const ey = 210;
-      ctx.strokeStyle = 'rgba(5, 150, 105, 0.74)';
-      ctx.lineWidth = 2.6;
+      // Clean geometric EV lightning-plug pavement marking (centered around y = 204)
+      const ey = 204;
+      const er = lvl >= 5 ? 16 : 19;
+      ctx.strokeStyle = 'rgba(5, 150, 105, 0.72)';
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(cx, ey, 19, 0, Math.PI * 2);
+      ctx.arc(cx, ey, er, 0, Math.PI * 2);
       ctx.stroke();
 
+      const scale = lvl >= 5 ? 0.84 : 1;
       ctx.fillStyle = '#059669';
       ctx.beginPath();
-      ctx.moveTo(cx + 3, ey - 13);
-      ctx.lineTo(cx - 9, ey + 1.5);
-      ctx.lineTo(cx - 0.5, ey + 1.5);
-      ctx.lineTo(cx - 3, ey + 13);
-      ctx.lineTo(cx + 9, ey - 1.5);
-      ctx.lineTo(cx + 0.5, ey - 1.5);
+      ctx.moveTo(cx + 3 * scale, ey - 13 * scale);
+      ctx.lineTo(cx - 9 * scale, ey + 1.5 * scale);
+      ctx.lineTo(cx - 0.5 * scale, ey + 1.5 * scale);
+      ctx.lineTo(cx - 3 * scale, ey + 13 * scale);
+      ctx.lineTo(cx + 9 * scale, ey - 1.5 * scale);
+      ctx.lineTo(cx + 0.5 * scale, ey - 1.5 * scale);
       ctx.closePath();
       ctx.fill();
+
+      // L8 Flagship: Subtle north-pointing entry arrow on south asphalt apron
+      if (lvl === 8) {
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.65)';
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - 9, 281);
+        ctx.lineTo(cx, 273);
+        ctx.lineTo(cx + 9, 281);
+        ctx.stroke();
+      }
     }
 
     // L2-L3: Subtle dashed future-expansion bay on right half
     if (lvl <= 3) {
-      ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.36)';
       ctx.lineWidth = 1.6;
       ctx.setLineDash([6, 4]);
-      rrect(ctx, 227 - 44, 144, 88, 96, 6);
+      rrect(ctx, 227 - 44, bayY + 2, 88, bayH - 4, 6);
       ctx.stroke();
       ctx.setLineDash([]);
     }
   }
 
-  // 3. L7-L8: Landscaped planter box, warm cedar wooden-slat driver waiting bench & bollards
+  // 4. L7-L8: Landscaped Side Planters, Warm Cedar Driver Waiting Bench & Entry Bollards
   if (lvl >= 7) {
-    // Left landscaped stone planter island with sculpted green shrubs
+    // Left landscaped stone planter island tucked safely on outer west flank (x = 18..50)
     const ix = 20;
-    const iy = 144;
-    const iw = 34;
-    const ih = 96;
+    const iy = 140;
+    const iw = 30;
+    const ih = 104;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
-    rrect(ctx, ix + 3, iy + 4, iw, ih, 12);
+    rrect(ctx, ix + 2.5, iy + 3.5, iw, ih, 10);
     ctx.fill();
     ctx.fillStyle = '#e2e8f0';
-    rrect(ctx, ix, iy, iw, ih, 12);
+    rrect(ctx, ix, iy, iw, ih, 10);
     ctx.fill();
     ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.fillStyle = '#4c3b2e';
-    rrect(ctx, ix + 4, iy + 4, iw - 8, ih - 8, 9);
+    rrect(ctx, ix + 3.5, iy + 3.5, iw - 7, ih - 7, 8);
     ctx.fill();
-    drawShrub(ctx, ix + iw / 2, iy + 27, 11.5, 7101);
-    drawShrub(ctx, ix + iw / 2, iy + 68, 12, 7102);
+    drawShrub(ctx, ix + iw / 2, iy + 28, 10.5, 7101);
+    drawShrub(ctx, ix + iw / 2, iy + 74, 11, 7102);
 
-    // Right side: compact planter + warm cedar wooden-slat driver waiting bench
-    const bx = 288;
-    const by = 144;
-    const bw = 28;
+    // Right flank: Warm cedar wooden-slat driver waiting bench (x = 290..318, y = 140..198)
+    const bx = 290;
+    const by = 140;
+    const bw = 27;
     const bh = 58;
-    // Bench shadow & steel legs
     ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-    rrect(ctx, bx + 3, by + 4, bw, bh, 4);
+    rrect(ctx, bx + 2.5, by + 3.5, bw, bh, 4);
     ctx.fill();
     ctx.fillStyle = '#334155';
     ctx.fillRect(bx + 2, by + 6, bw - 4, 4);
     ctx.fillRect(bx + 2, by + bh - 10, bw - 4, 4);
-    // Warm cedar timber slats
-    const slatW = 5.5;
-    for (let sx = bx + 2; sx < bx + bw - 3; sx += slatW + 1.5) {
+    const slatW = 5.2;
+    for (let sx = bx + 2; sx < bx + bw - 3; sx += slatW + 1.4) {
       ctx.fillStyle = '#c48a52';
       rrect(ctx, sx, by, slatW, bh, 1.5);
       ctx.fill();
@@ -3515,83 +3810,81 @@ function drawEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 
       ctx.strokeRect(sx, by, slatW, bh);
     }
 
-    // Small landscaped shrub planter below bench
+    // Small landscaped shrub planter below bench on east flank
     ctx.fillStyle = '#e2e8f0';
-    rrect(ctx, 286, 208, 32, 32, 8);
+    rrect(ctx, 289, 206, 29, 36, 8);
     ctx.fill();
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.fillStyle = '#4c3b2e';
-    rrect(ctx, 290, 212, 24, 24, 6);
+    rrect(ctx, 292.5, 209.5, 22, 29, 6);
     ctx.fill();
-    drawShrub(ctx, 302, 224, 10.5, 7103);
+    drawShrub(ctx, 303.5, 224, 9.5, 7103);
 
-    // Entry safety bollards flanking the plaza
-    drawBollard(ctx, 56, 248, '#f8fafc', '#059669', 4.8);
-    drawBollard(ctx, 284, 248, '#f8fafc', '#059669', 4.8);
+    // White-and-emerald entry safety bollards flanking outer plaza corners
+    drawBollard(ctx, 54, 256, '#f8fafc', '#059669', 4.6);
+    drawBollard(ctx, 286, 256, '#f8fafc', '#059669', 4.6);
   }
 
   // L8 Flagship: Architectural tempered-glass windbreak screens framing outer plaza flanks
   if (lvl === 8) {
-    for (const gx of [16, 319]) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.fillRect(gx + 3, 140, 6, 102);
+    for (const gx of [14, 320]) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+      ctx.fillRect(gx + 2.5, 138, 6, 108);
       ctx.fillStyle = 'rgba(186, 230, 253, 0.62)';
-      rrect(ctx, gx, 138, 6, 102, 2);
+      rrect(ctx, gx, 136, 6, 108, 2);
       ctx.fill();
       ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
-      // Steel glass clamp posts
       ctx.fillStyle = '#1e293b';
-      for (const pyPost of [140, 174, 208, 236]) {
-        ctx.fillRect(gx - 1, pyPost, 8, 4);
+      for (const pyPost of [138, 172, 206, 240]) {
+        ctx.fillRect(gx - 1, pyPost, 8, 3.8);
       }
     }
   }
 
-  // 4. Sleek White-and-Emerald DC Ultra-Fast Charging Pedestal(s)
-  // L1-L3: 1 pedestal at cx=113; L4-L8: 2 pedestals at cx=113 & cx=227 + coiled heavy charging cables
-  const pedCenters = lvl >= 4 ? [113, 227] : [113];
-  for (const cx of pedCenters) {
-    const pedW = 48;
+  // 5. Sleek White-and-Emerald DC Fast Charger Pedestal(s) cleanly along Back Curb (y = 92..120)
+  for (const cx of bayCenters) {
+    const pedW = lvl >= 5 ? 40 : 46;
     const pedH = 26;
     const pedX = cx - pedW / 2;
-    const pedY = 132;
+    const pedY = 93;
 
-    // Protective brushed-steel crash hoops
+    // Protective brushed-steel crash hoops flanking pedestal
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(pedX - 7, pedY + 4);
-    ctx.lineTo(pedX - 7, pedY + pedH - 2);
-    ctx.moveTo(pedX + pedW + 7, pedY + 4);
-    ctx.lineTo(pedX + pedW + 7, pedY + pedH - 2);
+    ctx.moveTo(pedX - 6, pedY + 4);
+    ctx.lineTo(pedX - 6, pedY + pedH - 2);
+    ctx.moveTo(pedX + pedW + 6, pedY + 4);
+    ctx.lineTo(pedX + pedW + 6, pedY + pedH - 2);
     ctx.stroke();
 
+    // Grounded drop shadow on curb
     ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    rrect(ctx, pedX + 3, pedY + 5, pedW, pedH, 6);
+    rrect(ctx, pedX + 2.5, pedY + 4, pedW, pedH, 5);
     ctx.fill();
 
-    // Heavy black DC charging cable(s) — L4+ shows thick coiled double-loop cable assembly
+    // Heavy black DC charging cable(s) holstered on pedestal sides (ready for StationScene live cable!)
     ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = lvl >= 4 ? 3.4 : 2.8;
+    ctx.lineWidth = lvl >= 4 ? 3.2 : 2.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(pedX + pedW - 2, pedY + 11);
-    ctx.bezierCurveTo(pedX + pedW + 10, pedY + 11, pedX + pedW + 11, pedY + 26, pedX + pedW - 4, pedY + 24);
+    ctx.bezierCurveTo(pedX + pedW + 9, pedY + 11, pedX + pedW + 10, pedY + 25, pedX + pedW - 4, pedY + 23);
     ctx.stroke();
     if (lvl >= 4) {
       ctx.beginPath();
       ctx.moveTo(pedX + 2, pedY + 11);
-      ctx.bezierCurveTo(pedX - 10, pedY + 11, pedX - 11, pedY + 26, pedX + 4, pedY + 24);
+      ctx.bezierCurveTo(pedX - 9, pedY + 11, pedX - 10, pedY + 25, pedX + 4, pedY + 23);
       ctx.stroke();
-      // Coiled cable loop ring on side
+      // Coiled liquid-cooled DC cable loop ring
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(pedX + pedW + 7, pedY + 19, 4.2, 0, Math.PI * 2);
+      ctx.arc(pedX + pedW + 6, pedY + 18, 3.8, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -3600,38 +3893,38 @@ function drawEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 
     pedGrad.addColorStop(0, '#ffffff');
     pedGrad.addColorStop(1, '#dce5ef');
     ctx.fillStyle = pedGrad;
-    rrect(ctx, pedX, pedY, pedW, pedH, 6);
+    rrect(ctx, pedX, pedY, pedW, pedH, 5);
     ctx.fill();
     ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
 
     // Emerald architectural side bands
     ctx.fillStyle = '#059669';
-    rrect(ctx, pedX + 2, pedY + 4, 5, pedH - 8, 2);
+    rrect(ctx, pedX + 2, pedY + 3.5, 4.5, pedH - 7, 1.8);
     ctx.fill();
-    rrect(ctx, pedX + pedW - 7, pedY + 4, 5, pedH - 8, 2);
+    rrect(ctx, pedX + pedW - 6.5, pedY + 3.5, 4.5, pedH - 7, 1.8);
     ctx.fill();
 
     // Dark recessed glass status screen & crisp emerald charge bar
     ctx.fillStyle = '#0f172a';
-    rrect(ctx, pedX + 10, pedY + 5, pedW - 20, 14, 3);
+    rrect(ctx, pedX + 9, pedY + 5, pedW - 18, 14, 2.5);
     ctx.fill();
     ctx.fillStyle = '#10b981';
-    rrect(ctx, pedX + 13, pedY + 9, pedW - 26, 4.5, 2);
+    rrect(ctx, pedX + 11.5, pedY + 8.5, pedW - 23, 4.2, 1.8);
     ctx.fill();
     ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(pedX + 13, pedY + 15.5, 10, 1.5);
+    ctx.fillRect(pedX + 11.5, pedY + 15, 9, 1.5);
   }
 
-  // L6+: Digital charge-status totem pillar centered between the two charging bays
+  // L6+: Digital charge-status totem pillar neatly mounted on left back curb flank (x = 22..46, y = 92..124)
   if (lvl >= 6) {
-    const tx = 158;
-    const ty = 136;
+    const tx = 22;
+    const ty = 92;
     const tw = 24;
-    const th = 32;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    rrect(ctx, tx + 3, ty + 4, tw, th, 4);
+    const th = 31;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    rrect(ctx, tx + 2.5, ty + 3.5, tw, th, 4);
     ctx.fill();
     const totGrad = ctx.createLinearGradient(tx, ty, tx + tw, ty + th);
     totGrad.addColorStop(0, '#334155');
@@ -3642,50 +3935,50 @@ function drawEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    // Subtle emerald top architectural cap & dual charge status LED bars (non-neon)
     ctx.fillStyle = '#059669';
-    rrect(ctx, tx + 2, ty + 2, tw - 4, 5, 1.5);
+    rrect(ctx, tx + 2, ty + 2, tw - 4, 4.5, 1.5);
     ctx.fill();
     ctx.fillStyle = '#0f172a';
-    rrect(ctx, tx + 3, ty + 9, tw - 6, 19, 2);
+    rrect(ctx, tx + 3, ty + 8.5, tw - 6, 18.5, 2);
     ctx.fill();
     ctx.fillStyle = '#10b981';
-    rrect(ctx, tx + 5, ty + 12, 12, 3.2, 1);
+    rrect(ctx, tx + 5, ty + 11, 13, 3.2, 1);
     ctx.fill();
     ctx.fillStyle = '#38bdf8';
-    rrect(ctx, tx + 5, ty + 18, 9, 3.2, 1);
+    rrect(ctx, tx + 5, ty + 17, 10, 3.2, 1);
     ctx.fill();
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(tx + 5, ty + 23.5, 14, 1.6);
+    ctx.fillRect(tx + 5, ty + 22.5, 14, 1.6);
   }
 
-  // 5. Overhead Shade Canopy & Rooftop Photovoltaic Solar Array Progression (L3+)
+  // 6. Top Overhead Canopy & Photovoltaic Solar Array Strip (strictly within y = 14..96)
   if (lvl <= 2) {
-    // Simple compact ground-mounted EV totem header sign on north pad
-    drawFasciaSign(ctx, 74, 48, 192, 30, 6, '#059669', '#047857', '#f8fafc', 'EV ŞARJ', 19, '#ffffff');
+    // L1-L2: Compact ground-mounted north EV sign header on back pad (no full canopy yet)
+    drawFasciaSign(ctx, 74, 34, 192, 30, 6, '#059669', '#047857', '#f8fafc', 'EV ŞARJ', 19, '#ffffff');
     return;
   }
 
-  const canX = lvl <= 4 ? 26 : lvl <= 7 ? 18 : 14;
-  const canY = lvl <= 4 ? 26 : lvl <= 7 ? 18 : 14;
+  const canX = lvl <= 4 ? 22 : lvl <= 7 ? 16 : 14;
+  const canY = lvl <= 4 ? 18 : 14;
   const canW = w - canX * 2;
-  const canH = lvl <= 4 ? 104 : lvl <= 7 ? 114 : 120;
-  drawMultiLayerShadow(ctx, canX, canY, canW, canH, 10, 7, 12, lvl >= 5 ? 0.92 : 0.8);
+  const canH = lvl <= 4 ? 72 : 76; // Bottom at y = 90 (cleanly above pedestals y = 93..119!)
+
+  drawMultiLayerShadow(ctx, canX, canY, canW, canH, 9, 6, 9, lvl >= 5 ? 0.9 : 0.78);
 
   const steelGrad = ctx.createLinearGradient(canX, canY, canX + canW, canY + canH);
   steelGrad.addColorStop(0, '#475569');
   steelGrad.addColorStop(0.5, '#334155');
   steelGrad.addColorStop(1, '#1e293b');
   ctx.fillStyle = steelGrad;
-  rrect(ctx, canX, canY, canW, canH, 9);
+  rrect(ctx, canX, canY, canW, canH, 8);
   ctx.fill();
 
   if (lvl <= 4) {
-    // L3-L4: Slim cantilevered brushed-steel overhead shade canopy (clean matte aluminum panels)
-    const deckX = canX + 8;
-    const deckY = canY + 8;
-    const deckW = canW - 16;
-    const deckH = canH - 42;
+    // L3-L4: Slim cantilevered brushed-aluminum overhead shade canopy
+    const deckX = canX + 7;
+    const deckY = canY + 6;
+    const deckW = canW - 14;
+    const deckH = 38;
     const aluGrad = ctx.createLinearGradient(deckX, deckY, deckX, deckY + deckH);
     aluGrad.addColorStop(0, '#e2e8f0');
     aluGrad.addColorStop(1, '#b8c4d4');
@@ -3703,107 +3996,121 @@ function drawEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, level = 
   } else {
     // L5-L8: Glulam architectural cedar subframe + monocrystalline photovoltaic solar array
     ctx.strokeStyle = '#c08752';
-    ctx.lineWidth = 3.2;
-    rrect(ctx, canX + 4, canY + 4, canW - 8, canH - 36, 6);
+    ctx.lineWidth = 3;
+    rrect(ctx, canX + 4, canY + 4, canW - 8, 44, 5);
     ctx.stroke();
 
     const cols = lvl === 8 ? 6 : 5;
-    drawSolarArray(ctx, canX + 9, canY + 9, canW - 18, canH - 44, cols, 2, 4);
+    drawSolarArray(ctx, canX + 8, canY + 7, canW - 16, 38, cols, 2, 3.5);
 
     // Warm architectural glulam cedar rafter ends peeking under canopy sides (L7-L8)
     if (lvl >= 7) {
       ctx.fillStyle = '#b8824e';
       for (const rxOff of [canX - 2, canX + canW - 4]) {
-        for (const ryOff of [30, 56, 82]) {
-          ctx.fillRect(rxOff, ryOff, 6, 8);
+        for (const ryOff of [24, 40, 56]) {
+          ctx.fillRect(rxOff, ryOff, 6, 6);
         }
       }
     }
   }
 
-  // 6. Integrated Emerald Canopy Fascia Sign
+  // Integrated Emerald Canopy Fascia Sign along south lip of top canopy (y = 60..92, strictly inside y = 14..96)
+  if (lvl === 8) {
+    // Brushed-aluminum architectural crown above flagship fascia
+    const crownGrad = ctx.createLinearGradient(canX, 55, canX, 64);
+    crownGrad.addColorStop(0, '#f8fafc');
+    crownGrad.addColorStop(0.55, '#cbd5e1');
+    crownGrad.addColorStop(1, '#94a3b8');
+    ctx.fillStyle = crownGrad;
+    rrect(ctx, canX, 56, canW, 8, 3);
+    ctx.fill();
+  }
+
   drawFasciaSign(
     ctx,
     canX,
-    102,
+    lvl <= 4 ? 60 : 62,
     canW,
-    34,
-    7,
+    30,
+    6,
     '#059669',
     '#047857',
     '#f8fafc',
     lvl <= 4 ? 'EV ŞARJ' : lvl === 8 ? 'EV ULTRA HIZLI ŞARJ' : 'EV HIZLI ŞARJ',
-    lvl === 8 ? 19 : 21,
+    lvl === 8 ? 18 : 20,
     '#ffffff'
   );
   if (lvl >= 5) {
     ctx.fillStyle = '#c8925d';
-    ctx.fillRect(canX + 4, 100, canW - 8, 3);
+    ctx.fillRect(canX + 4, 60, canW - 8, 2.5);
   }
 }
 
 function drawEvNight(ctx: CanvasRenderingContext2D, _w: number, _h: number, level = 4): void {
   const lvl = clampFacilityLevel(level);
+  const bayCenters = lvl >= 5 ? [96, 170, 244] : lvl >= 4 ? [113, 227] : [113];
 
-  // 1. Warm architectural canopy downlights (L3+) or modest pole light (L1-L2)
+  // 1. Warm architectural canopy downlights illuminating the open drive-in EV charging bays (y = 135..268)
   if (lvl <= 2) {
-    drawRadialLightPool(ctx, 113, 176, 56, 52, 'rgba(255, 248, 224, 0.44)', 'rgba(254, 243, 199, 0.14)');
+    drawRadialLightPool(ctx, 113, 186, 62, 58, 'rgba(255, 248, 224, 0.48)', 'rgba(254, 243, 199, 0.14)');
   } else {
     const lamps =
       lvl === 3
         ? [113, 227]
         : lvl === 4
-          ? [86, 170, 254]
+          ? [113, 170, 227]
           : lvl <= 7
-            ? [78, 138, 202, 262]
-            : [56, 113, 170, 227, 284];
+            ? [96, 170, 244]
+            : [64, 116, 170, 224, 276];
     for (const lx of lamps) {
       drawRadialLightPool(
         ctx,
         lx,
-        182,
-        lvl === 8 ? 64 : 58,
-        lvl === 8 ? 64 : 58,
+        186,
+        lvl === 8 ? 64 : 60,
+        lvl === 8 ? 68 : 62,
         lvl === 8 ? 'rgba(255, 248, 224, 0.62)' : 'rgba(255, 248, 224, 0.54)',
         'rgba(254, 243, 199, 0.18)'
       );
     }
   }
 
-  // 2. Subtle crisp emerald status indicators on active DC charger pedestal(s)
-  const pedCenters = lvl >= 4 ? [113, 227] : [113];
-  for (const cx of pedCenters) {
-    drawRadialLightPool(ctx, cx, 144, 24, 15, 'rgba(16, 185, 129, 0.46)', 'rgba(16, 185, 129, 0.1)');
+  // 2. Subtle crisp emerald status indicators on active DC fast charger pedestal(s) along back curb (y = 93..119)
+  const pedW = lvl >= 5 ? 40 : 46;
+  for (const cx of bayCenters) {
+    drawRadialLightPool(ctx, cx, 106, 22, 14, 'rgba(16, 185, 129, 0.46)', 'rgba(16, 185, 129, 0.1)');
     ctx.fillStyle = 'rgba(52, 211, 153, 0.9)';
-    rrect(ctx, cx - 11, 141, 22, 4.5, 2);
+    rrect(ctx, cx - (pedW - 23) / 2, 101.5, pedW - 23, 4.2, 1.8);
     ctx.fill();
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.52)';
-    rrect(ctx, cx - 22, 136, 4.5, 18, 2);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.5)';
+    rrect(ctx, cx - pedW / 2 + 2, 96.5, 4.5, 19, 1.8);
     ctx.fill();
-    rrect(ctx, cx + 17.5, 136, 4.5, 18, 2);
+    rrect(ctx, cx + pedW / 2 - 6.5, 96.5, 4.5, 19, 1.8);
     ctx.fill();
   }
 
-  // 3. Digital charge-status totem pillar subtle glow (L6-L8)
+  // 3. Digital charge-status totem pillar subtle glow on left curb flank (L6-L8)
   if (lvl >= 6) {
-    drawRadialLightPool(ctx, 170, 152, 24, 20, 'rgba(16, 185, 129, 0.36)', 'rgba(56, 189, 248, 0.1)');
+    drawRadialLightPool(ctx, 34, 108, 22, 18, 'rgba(16, 185, 129, 0.36)', 'rgba(56, 189, 248, 0.1)');
     ctx.fillStyle = 'rgba(52, 211, 153, 0.88)';
-    rrect(ctx, 163, 148, 12, 3.2, 1);
+    rrect(ctx, 27, 103, 13, 3.2, 1);
     ctx.fill();
     ctx.fillStyle = 'rgba(125, 211, 252, 0.84)';
-    rrect(ctx, 163, 154, 9, 3.2, 1);
+    rrect(ctx, 27, 109, 10, 3.2, 1);
     ctx.fill();
   }
 
-  // 4. Gentle warm accent light near waiting bench & planters (L7-L8)
+  // 4. Gentle warm accent light near cedar waiting bench & planters (L7-L8)
   if (lvl >= 7) {
-    drawRadialLightPool(ctx, 298, 176, 30, 38, 'rgba(254, 243, 199, 0.38)', 'rgba(253, 224, 130, 0.1)');
+    drawRadialLightPool(ctx, 304, 174, 28, 38, 'rgba(254, 243, 199, 0.4)', 'rgba(253, 224, 130, 0.1)');
   }
 
-  // 5. Gentle backlit sheen along canopy fascia sign (L3+)
+  // 5. Practical backlit sheen along top canopy fascia sign (y = 62..90, L3+)
   if (lvl >= 3) {
+    const fX = lvl <= 4 ? 26 : 18;
+    const fW = 340 - fX * 2;
     ctx.fillStyle = lvl === 8 ? 'rgba(236, 253, 245, 0.22)' : 'rgba(236, 253, 245, 0.15)';
-    rrect(ctx, lvl >= 5 ? 24 : 32, 105, lvl >= 5 ? 292 : 276, 26, 5);
+    rrect(ctx, fX, 64, fW, 24, 5);
     ctx.fill();
   }
 }
