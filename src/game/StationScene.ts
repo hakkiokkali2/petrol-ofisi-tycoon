@@ -223,13 +223,16 @@ interface FacilityVehicle {
   waitTimer: number;
   progress: number; // 0..1
   serviceDuration: number;
+  serviceTimer: number;
   fxTimer: number;
   baseScale: number;
   sprite: Phaser.GameObjects.Image;
+  liftShadow: Phaser.GameObjects.Ellipse | null;
   mudOverlay: Phaser.GameObjects.Image | null;
   headlight: Phaser.GameObjects.Image;
   barBg: Phaser.GameObjects.Rectangle;
   barFill: Phaser.GameObjects.Rectangle;
+  pctText: Phaser.GameObjects.Text | null;
   hitZone: Phaser.GameObjects.Zone;
   x: number;
   y: number;
@@ -300,6 +303,20 @@ interface AttendantEntity {
   homeY: number;
   assignedBay: number | null;
   bobPhase: number;
+}
+
+type ShopSpecialistRole = 'technician' | 'detailer' | 'barista';
+
+interface ShopSpecialistEntity {
+  role: ShopSpecialistRole;
+  facilityId: FacilityId;
+  sprite: Phaser.GameObjects.Image;
+  baseX: number;
+  baseY: number;
+  phase: number;
+  axis: 'x' | 'y';
+  range: number;
+  facingAngle: number;
 }
 
 interface TankerEntity {
@@ -426,6 +443,7 @@ export class StationScene extends Phaser.Scene {
   private pedestrians: PedestrianEntity[] = [];
   private ambientCars: AmbientCar[] = [];
   private attendants: AttendantEntity[] = [];
+  private shopSpecialists: ShopSpecialistEntity[] = [];
   private facilities = new Map<FacilityId, FacilityVisual>();
   private spills: OilSpillEntity[] = [];
   private particles: FloatingParticle[] = [];
@@ -486,6 +504,7 @@ export class StationScene extends Phaser.Scene {
   private staffRestBanner!: Phaser.GameObjects.Container;
   private tankHatchCbGroup!: Phaser.GameObjects.Container;
   private carWashBrushGfx!: Phaser.GameObjects.Graphics;
+  private serviceEffectGfx!: Phaser.GameObjects.Graphics;
 
   private nextVehicleId = 1;
   private nextFacilityVehicleId = 1;
@@ -503,7 +522,6 @@ export class StationScene extends Phaser.Scene {
   private ambientSpawnTimer = 0.8;
   private breakdownTimer = 42;
   private spillSpawnTimer = 26;
-  private foamTimer = 0;
   private overdriveSparkTimer = 0;
   private overdriveEmitting = false;
   private clockSec = 0;
@@ -551,6 +569,7 @@ export class StationScene extends Phaser.Scene {
     this.pedestrians = [];
     this.ambientCars = [];
     this.attendants = [];
+    this.shopSpecialists = [];
     this.facilities.clear();
     this.spills = [];
     this.particles = [];
@@ -581,6 +600,7 @@ export class StationScene extends Phaser.Scene {
     generateStationTextures(this);
     generateFacilityTextures(this);
     generateStationPropsTextures(this);
+    this.ensureSpecialistTextures();
 
     this.createDynamicLayers();
     this.createTanker();
@@ -956,6 +976,7 @@ export class StationScene extends Phaser.Scene {
     }
     this.facilities.clear();
     this.carWashBrushGfx?.destroy();
+    this.serviceEffectGfx?.destroy();
 
     for (const p of this.pumps) {
       p.sprite.destroy();
@@ -1027,6 +1048,9 @@ export class StationScene extends Phaser.Scene {
 
     for (const att of this.attendants) att.sprite.destroy();
     this.attendants = [];
+
+    for (const sp of this.shopSpecialists) sp.sprite.destroy();
+    this.shopSpecialists = [];
   }
 
   private buildLayoutWorld(destroyPrevious: boolean): void {
@@ -1121,12 +1145,35 @@ export class StationScene extends Phaser.Scene {
       car.fuelBadge.setTexture(badgeKey).setScale(cb ? 0.56 : 0.46);
     }
 
+    this.applyNightLightTone();
+
     if (this.isReduceMotion()) {
       this.trauma = 0;
       const cam = this.cameras?.main;
       if (cam && cam.width > 0 && cam.height > 0 && this.layout) {
         cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, this.layout.worldH / 2 + this.camOffsetY);
       }
+    }
+  }
+
+  private applyNightLightTone(): void {
+    const isCool = this.state?.settings?.nightLightTone === 'cool';
+    const streetTone = isCool ? 0xdbeafe : 0xffe09a;
+    const forecourtTone = isCool ? 0xe0f2fe : 0xffe8b6;
+    const facilityTone = isCool ? 0xe0f2fe : 0xfff0c8;
+
+    for (const glow of this.streetLampGlows) {
+      glow.setTint(streetTone);
+    }
+    for (const bulb of this.streetLampBulbs) {
+      bulb.setFillStyle(streetTone, bulb.fillAlpha);
+    }
+    for (const p of this.pumps) {
+      p.downlight.setTint(forecourtTone);
+    }
+    this.tirBayDownlight?.setTint(forecourtTone);
+    for (const vis of this.facilities.values()) {
+      vis.glow.setTint(facilityTone);
     }
   }
 
@@ -1294,15 +1341,6 @@ export class StationScene extends Phaser.Scene {
     for (const slot of L.facilityServiceSlots.market) {
       drawApronBox(slot.x, slot.y, 40, 24);
     }
-    for (const slot of L.facilityServiceSlots.carWash) {
-      drawApronBox(slot.x, slot.y, 40, 24);
-    }
-    for (const slot of L.facilityServiceSlots.tireService) {
-      drawApronBox(slot.x, slot.y, 40, 24);
-    }
-    for (const slot of L.facilityServiceSlots.evSlots) {
-      drawApronBox(slot.x, slot.y, 38, 24);
-    }
     for (const slot of L.facilityServiceSlots.highwayCafe) {
       drawApronBox(slot.x, slot.y, 40, 24);
     }
@@ -1392,6 +1430,36 @@ export class StationScene extends Phaser.Scene {
     ctx.moveTo(ox + fb.x + 2, oy + L.walkwayY + 7);
     ctx.lineTo(ox + fb.x + fb.w - 2, oy + L.walkwayY + 7);
     ctx.stroke();
+
+    // Open asphalt driveway cutouts for drive-in facilities (Car Wash, Tire Service & EV Charger)
+    for (const plot of L.facilityPlots) {
+      if (plot.id !== 'carWash' && plot.id !== 'tireService' && plot.id !== 'evCharger') continue;
+      const driveX = plot.bounds.x + 10;
+      const driveW = plot.bounds.w - 20;
+      const driveY = plot.bounds.y + plot.bounds.h - 2;
+      const driveBottom = L.walkwayY + 12;
+      const driveH = Math.max(4, driveBottom - driveY);
+
+      ctx.fillStyle = biome.asphaltMain;
+      ctx.fillRect(ox + driveX, oy + driveY, driveW, driveH);
+
+      // Blend matching forecourt apron tint seamlessly across the lower edge of the driveway
+      const blendTop = Math.max(driveY, apronTop);
+      if (driveBottom > blendTop) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+        ctx.fillRect(ox + driveX, oy + blendTop, driveW, driveBottom - blendTop);
+      }
+
+      // Clean recessed concrete curb edges flanking the sidewalk cutout
+      ctx.strokeStyle = biome.sidewalkBorder;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(ox + driveX, oy + L.walkwayY - 7);
+      ctx.lineTo(ox + driveX, oy + L.walkwayY + 7);
+      ctx.moveTo(ox + driveX + driveW, oy + L.walkwayY - 7);
+      ctx.lineTo(ox + driveX + driveW, oy + L.walkwayY + 7);
+      ctx.stroke();
+    }
 
     // Open asphalt forecourt — no tram-like internal guide lines so vehicles flow naturally
 
@@ -1992,8 +2060,9 @@ export class StationScene extends Phaser.Scene {
       });
     }
 
-    // Animated rotating wash brushes inside Car Wash bay(s)
-    this.carWashBrushGfx = this.add.graphics().setDepth(8);
+    // Service overlay graphics rendered strictly ABOVE drive-in facility vehicles (depth 13.6)
+    this.carWashBrushGfx = this.add.graphics().setDepth(17);
+    this.serviceEffectGfx = this.add.graphics().setDepth(17);
   }
 
   private createPumpsAndCanopy(): void {
@@ -2589,6 +2658,8 @@ export class StationScene extends Phaser.Scene {
       'car_minibus_0',
       'car_ev_0',
       'car_ev_1',
+      'car_taxi',
+      'car_van',
     ];
     const key = textures[Math.floor(Math.random() * textures.length)];
     const y = dir === -1 ? L.highwayWestY : L.highwayEastY;
@@ -2610,7 +2681,7 @@ export class StationScene extends Phaser.Scene {
 
     const sprite = this.add
       .image(x, y, key)
-      .setScale(0.47)
+      .setScale(key === 'car_van' ? 0.465 : 0.47)
       .setRotation(dir === 1 ? 0 : Math.PI)
       .setDepth(15);
 
@@ -2781,6 +2852,9 @@ export class StationScene extends Phaser.Scene {
       const removed = this.attendants.pop();
       removed?.sprite.destroy();
     }
+
+    // 4b. Sync Visible In-Shop Uniformed Specialists (technician, detailer, barista)
+    this.syncShopSpecialists();
 
     // 5. Sync Signs, Prestige Forecourt, Parking & Name
     const hasPrestige = (this.state.investments?.prestigeCanopy ?? 0) > 0;
@@ -3022,10 +3096,12 @@ export class StationScene extends Phaser.Scene {
 
   private destroyFacilityVehicle(fv: FacilityVehicle): void {
     fv.sprite.destroy();
+    fv.liftShadow?.destroy();
     fv.mudOverlay?.destroy();
     fv.headlight.destroy();
     fv.barBg.destroy();
     fv.barFill.destroy();
+    fv.pctText?.destroy();
     fv.hitZone.destroy();
   }
 
@@ -3096,6 +3172,8 @@ export class StationScene extends Phaser.Scene {
     this.overdriveGfx?.setVisible(false);
     this.reflectionGfx?.clear();
     this.reflectionGfx?.setVisible(false);
+    this.carWashBrushGfx?.clear();
+    this.serviceEffectGfx?.clear();
     this.airWaterServiceTimer = 11 + Math.random() * 4;
     this.hiddenForReveal.clear();
     this.clearGiftBoxesAndConfetti();
@@ -3274,6 +3352,7 @@ export class StationScene extends Phaser.Scene {
   private tapFacilityVehicle(fv: FacilityVehicle): void {
     if (!this.state.started || fv.stage !== 'servicing') return;
     fv.progress = Math.min(1, fv.progress + 0.3);
+    fv.serviceTimer = Math.max(0, fv.serviceDuration * (1 - fv.progress));
     fv.popScale = 0.12;
     soundEngine.playFuelTap(2);
     const pKey = fv.facility === 'carWash' ? 'p_foam' : 'p_spark';
@@ -3412,8 +3491,8 @@ export class StationScene extends Phaser.Scene {
       fuelNeeded,
     } = params;
     const spec = VEHICLE_SPECS[kind];
-    const baseScale = getVehicleBaseScale(kind);
     const texKey = this.pickTextureForKind(kind);
+    const baseScale = this.getVehicleDisplayScale(kind, texKey);
     const startPose = samplePathAtDistance(path, startDist);
     const priority = isPriorityVehicle(kind);
 
@@ -3691,25 +3770,20 @@ export class StationScene extends Phaser.Scene {
     let duration = 4.2;
     let barColor = 0x38bdf8;
     let mudOverlay: Phaser.GameObjects.Image | null = null;
-    const baseScale = 0.48;
+    let liftShadow: Phaser.GameObjects.Ellipse | null = null;
+    let pctText: Phaser.GameObjects.Text | null = null;
 
     if (facility === 'carWash') {
       const idx = Math.max(0, Math.min(this.carWashEntryPaths.length - 1, serviceSlot));
       path = this.carWashEntryPaths[idx];
-      texKey =
-        Math.random() < 0.55
-          ? `car_sedan_${Math.floor(Math.random() * 4)}`
-          : `car_suv_${Math.floor(Math.random() * 3)}`;
+      texKey = this.pickServicePassengerTexture();
       speed = 114;
       duration = Math.max(2.8, 4.4 - this.state.facilities.carWash * 0.16);
       barColor = 0x38bdf8;
     } else if (facility === 'tireService') {
       const idx = Math.max(0, Math.min(this.tireEntryPaths.length - 1, serviceSlot));
       path = this.tireEntryPaths[idx];
-      texKey =
-        Math.random() < 0.65
-          ? `car_sedan_${Math.floor(Math.random() * 4)}`
-          : `car_suv_${Math.floor(Math.random() * 3)}`;
+      texKey = this.pickServicePassengerTexture();
       speed = 112;
       duration = Math.max(3.0, 4.8 - this.state.facilities.tireService * 0.18);
       barColor = 0xf59e0b;
@@ -3719,9 +3793,10 @@ export class StationScene extends Phaser.Scene {
       texKey = `car_ev_${Math.floor(Math.random() * 2)}`;
       speed = 122;
       duration = Math.max(3.2, 5.1 - this.state.facilities.evCharger * 0.2);
-      barColor = 0x22d3ee;
+      barColor = 0x22c55e;
     }
 
+    const baseScale = texKey === 'car_van' ? 0.475 : 0.48;
     const startPose = samplePathAtDistance(path, 0);
 
     const headlight = this.add
@@ -3732,11 +3807,19 @@ export class StationScene extends Phaser.Scene {
       .setAlpha(0)
       .setDepth(29);
 
+    if (facility === 'tireService') {
+      liftShadow = this.add
+        .ellipse(startPose.x, startPose.y, 52, 28, 0x0f172a, 0.32)
+        .setRotation(startPose.angle)
+        .setVisible(false)
+        .setDepth(13.2);
+    }
+
     const sprite = this.add
       .image(startPose.x, startPose.y, texKey)
       .setScale(baseScale)
       .setRotation(startPose.angle)
-      .setDepth(18);
+      .setDepth(13.6);
 
     if (facility === 'carWash') {
       mudOverlay = this.add
@@ -3744,7 +3827,7 @@ export class StationScene extends Phaser.Scene {
         .setScale(baseScale)
         .setRotation(startPose.angle)
         .setAlpha(0.92)
-        .setDepth(18.5);
+        .setDepth(13.9);
     }
 
     const barBg = this.add
@@ -3758,6 +3841,22 @@ export class StationScene extends Phaser.Scene {
       .setOrigin(0, 0.5)
       .setVisible(false)
       .setDepth(27);
+
+    if (facility === 'evCharger') {
+      pctText = this.add
+        .text(startPose.x, startPose.y - 40, '%0', {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '9.5px',
+          fontStyle: '800',
+          color: '#86efac',
+          stroke: '#0f172a',
+          strokeThickness: 2.5,
+          resolution: this.getTextResolution(),
+        })
+        .setOrigin(0.5)
+        .setVisible(false)
+        .setDepth(27.2);
+    }
 
     const hitZone = this.add
       .zone(startPose.x, startPose.y, 44, 52)
@@ -3775,13 +3874,16 @@ export class StationScene extends Phaser.Scene {
       waitTimer: 0,
       progress: 0,
       serviceDuration: duration,
+      serviceTimer: duration,
       fxTimer: 0,
       baseScale,
       sprite,
+      liftShadow,
       mudOverlay,
       headlight,
       barBg,
       barFill,
+      pctText,
       hitZone,
       x: startPose.x,
       y: startPose.y,
@@ -3855,6 +3957,19 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
+  private getVehicleDisplayScale(kind: VehicleKind, texKey: string): number {
+    if (texKey === 'car_van') return 0.485;
+    return getVehicleBaseScale(kind);
+  }
+
+  private pickServicePassengerTexture(): string {
+    const r = Math.random();
+    if (r < 0.14) return 'car_taxi';
+    if (r < 0.26) return 'car_van';
+    if (r < 0.68) return `car_sedan_${Math.floor(Math.random() * 4)}`;
+    return `car_suv_${Math.floor(Math.random() * 3)}`;
+  }
+
   private pickTextureForKind(kind: VehicleKind): string {
     switch (kind) {
       case 'taxi':
@@ -3877,11 +3992,19 @@ export class StationScene extends Phaser.Scene {
         return `car_ev_${Math.floor(Math.random() * 2)}`;
       case 'minibus':
         return `car_minibus_${Math.floor(Math.random() * 2)}`;
-      case 'suv':
+      case 'suv': {
+        const r = Math.random();
+        if (r < 0.14) return 'car_taxi';
+        if (r < 0.26) return 'car_van';
         return `car_suv_${Math.floor(Math.random() * 3)}`;
+      }
       case 'sedan':
-      default:
+      default: {
+        const r = Math.random();
+        if (r < 0.14) return 'car_taxi';
+        if (r < 0.26) return 'car_van';
         return `car_sedan_${Math.floor(Math.random() * 4)}`;
+      }
     }
   }
 
@@ -3954,6 +4077,7 @@ export class StationScene extends Phaser.Scene {
     this.updateTanker(simDt, lightsOn);
     this.measureVehicleSeparation();
     this.updateAttendants(simDt);
+    this.updateShopSpecialists(simDt);
     this.updateBreakdowns(simDt);
     this.updateOilSpills(simDt);
     this.updateAirWaterService(simDt);
@@ -4805,10 +4929,25 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
+  private computeTireLiftFactor(fv: FacilityVehicle): number {
+    if (fv.facility !== 'tireService' || fv.stage !== 'servicing') return 0;
+    const p = Phaser.Math.Clamp(1 - fv.serviceTimer / Math.max(0.1, fv.serviceDuration), 0, 1);
+    if (p < 0.22) {
+      const t = p / 0.22;
+      return t * t * (3 - 2 * t);
+    }
+    if (p <= 0.78) {
+      return 1;
+    }
+    const t = (1 - p) / 0.22;
+    return t * t * (3 - 2 * t);
+  }
+
   private updateFacilityVehicles(simDt: number, lightsOn: boolean): void {
     const overdriveSpeedMult = this.state.overdriveTimerSec > 0 ? 1.35 : 1.0;
     const detailerSpeedMult = getFacilityServiceSpeedMultiplier(this.state);
     const isBattery = this.state.settings.quality === 'battery';
+    const reduceMotion = this.isReduceMotion();
 
     for (let i = this.facilityVehicles.length - 1; i >= 0; i--) {
       const fv = this.facilityVehicles[i];
@@ -4840,13 +4979,22 @@ export class StationScene extends Phaser.Scene {
         if (fv.dist >= fv.path.totalLength) {
           fv.stage = 'servicing';
           fv.waitTimer = 0;
+          fv.serviceTimer = fv.serviceDuration;
+          fv.fxTimer = 0.22;
           fv.angle = -Math.PI / 2;
           fv.barBg.setVisible(true);
           fv.barFill.setVisible(true);
+          if (fv.pctText) {
+            fv.pctText.setText('%0').setPosition(fv.x, fv.y - 40).setVisible(true);
+          }
+          if (fv.liftShadow) {
+            fv.liftShadow.setVisible(true);
+          }
         }
       } else if (fv.stage === 'servicing') {
         const rate = (1 / Math.max(1.2, fv.serviceDuration)) * overdriveSpeedMult * detailerSpeedMult;
         fv.progress = Math.min(1, fv.progress + rate * simDt);
+        fv.serviceTimer = Math.max(0, fv.serviceDuration * (1 - fv.progress));
 
         if (fv.mudOverlay) {
           fv.mudOverlay.setAlpha(Math.max(0, 0.92 * (1 - fv.progress)));
@@ -4855,33 +5003,54 @@ export class StationScene extends Phaser.Scene {
         if (fv.facility === 'carWash' && !isBattery) {
           fv.fxTimer -= simDt;
           if (fv.fxTimer <= 0) {
-            this.burstParticles(fv.x + (Math.random() - 0.5) * 24, fv.y - 6, 'p_foam', 2);
-            fv.fxTimer = 0.28;
+            const sweepY = fv.y + (reduceMotion ? 0 : Math.sin(this.time.now * 0.0045 + fv.serviceSlot) * 14);
+            const sideOffset = (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 7);
+            this.burstParticles(fv.x + sideOffset, sweepY, 'p_foam', 2);
+            fv.fxTimer = 0.24;
+          }
+        } else if (fv.facility === 'tireService' && !isBattery) {
+          const liftT = this.computeTireLiftFactor(fv);
+          if (liftT > 0.8) {
+            fv.fxTimer -= simDt;
+            if (fv.fxTimer <= 0) {
+              const wheelX = fv.x + (Math.random() < 0.5 ? -13 : 13);
+              const wheelY = fv.y + (Math.random() < 0.5 ? -13 : 13);
+              this.burstParticles(wheelX, wheelY, 'p_foam', 1);
+              fv.fxTimer = 0.52 + Math.random() * 0.34;
+            }
           }
         }
 
         fv.barBg.setPosition(fv.x, fv.y - 31);
         fv.barFill.setPosition(fv.x - 18, fv.y - 31);
         fv.barFill.width = Math.round(36 * fv.progress);
+        if (fv.pctText) {
+          fv.pctText.setPosition(fv.x, fv.y - 40).setText(`%${Math.round(fv.progress * 100)}`);
+        }
 
         if (fv.progress >= 1) {
           fv.stage = 'exiting';
           fv.waitTimer = 0;
+          fv.serviceTimer = 0;
           fv.barBg.setVisible(false);
           fv.barFill.setVisible(false);
+          fv.pctText?.setVisible(false);
+          fv.liftShadow?.setVisible(false);
           if (fv.mudOverlay) fv.mudOverlay.setAlpha(0);
           fv.dist = 0;
 
           if (fv.facility === 'carWash') {
             const idx = Math.max(0, Math.min(this.carWashExitPaths.length - 1, fv.serviceSlot));
             fv.path = this.carWashExitPaths[idx];
+            // Crisp white sparkle + rinse burst on wash completion
+            this.burstParticles(fv.x, fv.y - 4, 'p_foam', isBattery ? 4 : 10);
+            this.burstParticles(fv.x, fv.y - 6, 'p_spark', isBattery ? 3 : 8);
             if (this.state.started) {
               const payout = getCarWashPayout(this.state);
               addCash(this.state, payout);
               recordFacilityTransaction(this.state, 'carWash', payout, false);
               this.state.stats.carsWashed += 1;
               soundEngine.playWashBubbles();
-              this.burstParticles(fv.x, fv.y - 8, 'p_foam', isBattery ? 4 : 10);
               this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} Yıkama`, '#38bdf8');
               this.handleContractResult(
                 recordContractProgress(this.state, 'special', 1),
@@ -4928,7 +5097,7 @@ export class StationScene extends Phaser.Scene {
               this.state.stats.evCharged += 1;
               soundEngine.playEvChime();
               this.burstParticles(fv.x, fv.y - 8, 'p_spark', isBattery ? 4 : 10);
-              this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} EV Şarj`, '#22d3ee');
+              this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} EV Şarj`, '#22c55e');
               this.handleContractResult(
                 recordContractProgress(this.state, 'special', 1),
                 fv.x,
@@ -4981,19 +5150,34 @@ export class StationScene extends Phaser.Scene {
       if (fv.popScale > 0) {
         fv.popScale = Math.max(0, fv.popScale - simDt * 0.9);
       }
-      const s = fv.baseScale;
-      fv.sprite.setPosition(fv.x, fv.y);
+      const liftT = this.computeTireLiftFactor(fv);
+      const liftScale = 1 + 0.085 * liftT;
+      const s = fv.baseScale * liftScale;
+      const spriteY = fv.y - 2.5 * liftT;
+      fv.sprite.setPosition(fv.x, spriteY);
       fv.sprite.setRotation(fv.angle);
       fv.sprite.setScale(s * (1 + fv.popScale), s * (1 - fv.popScale * 0.55));
+      if (fv.liftShadow) {
+        if (fv.facility === 'tireService' && fv.stage === 'servicing') {
+          fv.liftShadow
+            .setVisible(true)
+            .setPosition(fv.x + 1.5 * liftT, fv.y + 5 * liftT)
+            .setRotation(fv.angle)
+            .setScale(1 + 0.09 * liftT)
+            .setAlpha(0.32 - 0.12 * liftT);
+        } else {
+          fv.liftShadow.setVisible(false);
+        }
+      }
       if (fv.mudOverlay) {
-        fv.mudOverlay.setPosition(fv.x, fv.y);
+        fv.mudOverlay.setPosition(fv.x, spriteY);
         fv.mudOverlay.setRotation(fv.angle);
         fv.mudOverlay.setScale(s * (1 + fv.popScale), s * (1 - fv.popScale * 0.55));
       }
       fv.hitZone.setPosition(fv.x, fv.y);
 
       fv.headlight
-        .setPosition(fv.x + Math.cos(fv.angle) * 22, fv.y + Math.sin(fv.angle) * 22)
+        .setPosition(fv.x + Math.cos(fv.angle) * 22, spriteY + Math.sin(fv.angle) * 22)
         .setRotation(fv.angle)
         .setAlpha(lightsOn ? (fv.stage === 'servicing' ? 0.25 : 0.65) : 0);
     }
@@ -5121,7 +5305,7 @@ export class StationScene extends Phaser.Scene {
 
     const kind: VehicleKind = Math.random() < 0.6 ? 'sedan' : 'suv';
     const texKey = this.pickTextureForKind(kind);
-    const baseScale = getVehicleBaseScale(kind);
+    const baseScale = this.getVehicleDisplayScale(kind, texKey);
     const path = getParkingEntryPathForLayout(L, slotIndex);
     const startPose = samplePathAtDistance(path, 0);
 
@@ -5631,6 +5815,246 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
+  private ensureSpecialistTextures(): void {
+    const makeTex = (
+      key: string,
+      draw: (ctx: CanvasRenderingContext2D, cx: number, cy: number) => void
+    ) => {
+      if (this.textures.exists(key)) return;
+      const cTex = this.textures.createCanvas(key, 36, 36);
+      if (!cTex) return;
+      const ctx = cTex.getContext();
+      ctx.clearRect(0, 0, 36, 36);
+      draw(ctx, 18, 18);
+      cTex.refresh();
+    };
+
+    const drawRounded = (
+      ctx: CanvasRenderingContext2D,
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      r: number
+    ) => {
+      const rad = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rad);
+      ctx.arcTo(x + w, y + h, x, y + h, rad);
+      ctx.arcTo(x, y + h, x, y, rad);
+      ctx.arcTo(x, y, x + w, y, rad);
+      ctx.closePath();
+    };
+
+    // Uniformed Mechanic (blue coveralls + wrench cap)
+    makeTex('staff_technician', (ctx, cx, cy) => {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
+      ctx.beginPath();
+      ctx.arc(cx + 1, cy + 2, 11.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1d4ed8';
+      drawRounded(ctx, cx - 11, cy - 8, 22, 16, 6);
+      ctx.fill();
+      // Coverall shoulder straps & silver wrench held forward-right
+      ctx.fillStyle = '#60a5fa';
+      ctx.fillRect(cx - 8, cy - 5, 3, 10);
+      ctx.fillRect(cx + 5, cy - 5, 3, 10);
+      ctx.fillStyle = '#cbd5e1';
+      drawRounded(ctx, cx + 6, cy + 4, 8, 2.8, 1.2);
+      ctx.fill();
+      // Head + mechanic cap
+      ctx.fillStyle = '#1e3a8a';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#93c5fd';
+      ctx.beginPath();
+      ctx.arc(cx + 3.2, cy, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Uniformed Detailing Specialist (teal/sky vest)
+    makeTex('staff_detailer', (ctx, cx, cy) => {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
+      ctx.beginPath();
+      ctx.arc(cx + 1, cy + 2, 11.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0f766e';
+      drawRounded(ctx, cx - 11, cy - 8, 22, 16, 6);
+      ctx.fill();
+      // Sky-blue detailing vest stripes + white buffing cloth
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(cx - 9, cy - 5, 4, 10);
+      ctx.fillRect(cx + 5, cy - 5, 4, 10);
+      ctx.fillStyle = '#f8fafc';
+      drawRounded(ctx, cx + 6, cy - 7, 5, 5, 2);
+      ctx.fill();
+      // Head + teal cap
+      ctx.fillStyle = '#0369a1';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#bae6fd';
+      ctx.beginPath();
+      ctx.arc(cx + 3.2, cy, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Uniformed Barista / Cafe Chef (warm apron)
+    makeTex('staff_barista', (ctx, cx, cy) => {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
+      ctx.beginPath();
+      ctx.arc(cx + 1, cy + 2, 11.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Crisp shirt sleeves
+      ctx.fillStyle = '#f1f5f9';
+      drawRounded(ctx, cx - 11, cy - 8, 22, 16, 6);
+      ctx.fill();
+      // Warm brown coffee apron
+      ctx.fillStyle = '#78350f';
+      drawRounded(ctx, cx - 7, cy - 7, 14, 14, 4);
+      ctx.fill();
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(cx - 5, cy - 2, 10, 2);
+      // Head + warm chef/barista cap
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(cx + 2.8, cy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  private syncShopSpecialists(): void {
+    if (!this.layout) return;
+    for (const sp of this.shopSpecialists) {
+      sp.sprite.destroy();
+    }
+    this.shopSpecialists = [];
+
+    const L = this.layout;
+    const isFacilityVisible = (id: FacilityId) =>
+      (this.state.facilities[id] ?? 0) >= 1 && !this.hiddenForReveal.has(`facility:${id}`);
+
+    // 1. Uniformed Mechanic beside Tire Service bay
+    if ((this.state.staff.technician ?? 0) >= 1 && isFacilityVisible('tireService')) {
+      const plot = L.facilityPlots.find((p) => p.id === 'tireService');
+      if (plot) {
+        const baseX = plot.bounds.x + 12;
+        const baseY = plot.y + 4;
+        const sprite = this.add
+          .image(baseX, baseY, 'staff_technician')
+          .setScale(0.56)
+          .setRotation(0)
+          .setDepth(14.5);
+        this.shopSpecialists.push({
+          role: 'technician',
+          facilityId: 'tireService',
+          sprite,
+          baseX,
+          baseY,
+          phase: 0.4,
+          axis: 'y',
+          range: 8,
+          facingAngle: 0,
+        });
+      }
+    }
+
+    // 2. Uniformed Detailing Specialist beside Car Wash bay
+    if ((this.state.staff.detailer ?? 0) >= 1 && isFacilityVisible('carWash')) {
+      const plot = L.facilityPlots.find((p) => p.id === 'carWash');
+      if (plot) {
+        const baseX = plot.bounds.x + 12;
+        const baseY = plot.y + 4;
+        const sprite = this.add
+          .image(baseX, baseY, 'staff_detailer')
+          .setScale(0.56)
+          .setRotation(0)
+          .setDepth(14.5);
+        this.shopSpecialists.push({
+          role: 'detailer',
+          facilityId: 'carWash',
+          sprite,
+          baseX,
+          baseY,
+          phase: 1.9,
+          axis: 'y',
+          range: 8,
+          facingAngle: 0,
+        });
+      }
+    }
+
+    // 3. Uniformed Barista / Chef along front sidewalk of Highway Cafe (or Market)
+    if ((this.state.staff.barista ?? 0) >= 1) {
+      const targetId: FacilityId | null = isFacilityVisible('highwayCafe')
+        ? 'highwayCafe'
+        : isFacilityVisible('market')
+          ? 'market'
+          : null;
+      const plot = targetId ? L.facilityPlots.find((p) => p.id === targetId) : undefined;
+      if (plot && targetId) {
+        const baseX = plot.x;
+        const baseY = L.walkwayY - 1;
+        const sprite = this.add
+          .image(baseX, baseY, 'staff_barista')
+          .setScale(0.56)
+          .setRotation(Math.PI / 2)
+          .setDepth(14.5);
+        this.shopSpecialists.push({
+          role: 'barista',
+          facilityId: targetId,
+          sprite,
+          baseX,
+          baseY,
+          phase: 3.1,
+          axis: 'x',
+          range: 18,
+          facingAngle: Math.PI / 2,
+        });
+      }
+    }
+  }
+
+  private updateShopSpecialists(simDt: number): void {
+    if (this.shopSpecialists.length === 0) return;
+    const reduceMotion = this.isReduceMotion();
+    const resting = this.state.staffOps.restingSec > 0;
+
+    for (const sp of this.shopSpecialists) {
+      if (reduceMotion || resting) {
+        sp.sprite.setPosition(sp.baseX, sp.baseY).setRotation(sp.facingAngle).setScale(0.56);
+        continue;
+      }
+
+      const bayBusy =
+        sp.role === 'technician'
+          ? this.facilityVehicles.some((fv) => fv.facility === 'tireService' && fv.stage === 'servicing')
+          : sp.role === 'detailer'
+            ? this.facilityVehicles.some((fv) => fv.facility === 'carWash' && fv.stage === 'servicing')
+            : this.pedestrians.some((ped) => ped.destination === sp.facilityId && ped.stage === 'shopping');
+
+      const rate = bayBusy ? 2.1 : 0.95;
+      sp.phase += simDt * rate;
+      const offset = Math.sin(sp.phase) * sp.range;
+      const vel = Math.cos(sp.phase);
+
+      if (sp.axis === 'y') {
+        sp.sprite.setPosition(sp.baseX, sp.baseY + offset);
+        sp.sprite.setRotation(sp.facingAngle + Math.sin(sp.phase * 1.5) * 0.22);
+      } else {
+        sp.sprite.setPosition(sp.baseX + offset, sp.baseY);
+        sp.sprite.setRotation(vel >= 0 ? 0.15 : Math.PI - 0.15);
+      }
+      sp.sprite.setScale(0.56 + Math.sin(sp.phase * 3) * (bayBusy ? 0.025 : 0.012));
+    }
+  }
+
   private updateBreakdowns(simDt: number): void {
     if (!this.state.started) return;
 
@@ -5876,75 +6300,141 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // 3. Active facility vehicle service indicators (Tire wrench dot & EV energy arc)
-    const evPlot = L.facilityPlots[3];
+    // 3 & 4. Drive-in Service Overlays strictly ABOVE vehicles (depth 17):
+    // Car Wash sweeping blue-and-steel gantry arch + rotating cylindrical brushes,
+    // and EV curved rubber charging cable + gliding emerald pulse dots.
+    const reduceMotion = this.isReduceMotion();
+    const cwGfx = this.carWashBrushGfx;
+    const fxGfx = this.serviceEffectGfx;
+    cwGfx.clear();
+    fxGfx.clear();
+
+    const evPlot = L.facilityPlots.find((p) => p.id === 'evCharger');
+    const isMultiWash = L.facilityServiceSlots.carWash.length > 1;
+    const brushRadius = isMultiWash ? 5.6 : 6.2;
+    const brushSpreadX = isMultiWash ? 13.8 : 15.2;
+    const gantryHalfW = isMultiWash ? 20.5 : 22.5;
+
     for (const fv of this.facilityVehicles) {
       if (fv.stage !== 'servicing') continue;
-      if (fv.facility === 'tireService') {
-        const pulse = 5 + Math.sin(this.clockSec * 9) * 2.2;
-        g.fillStyle(0xf59e0b, 0.85);
-        g.fillCircle(fv.x + 16, fv.y - 10, pulse);
-        g.lineStyle(1.6, 0xfef3c7, 0.95);
-        g.strokeCircle(fv.x + 16, fv.y - 10, pulse + 1);
-      } else if (fv.facility === 'evCharger' && evPlot) {
-        const pulse = 0.55 + Math.sin(this.clockSec * 11) * 0.38;
-        const pedX = Phaser.Math.Clamp(fv.x, evPlot.bounds.x + 16, evPlot.bounds.x + evPlot.bounds.w - 16);
-        const pedY = evPlot.bounds.y + evPlot.bounds.h - 2;
-        g.lineStyle(4, 0x083344, 0.9);
-        g.beginPath();
-        g.moveTo(pedX, pedY);
-        g.lineTo(fv.x, fv.y - 14);
-        g.strokePath();
-        g.lineStyle(2, 0x22d3ee, pulse);
-        g.beginPath();
-        g.moveTo(pedX, pedY);
-        g.lineTo((pedX + fv.x) / 2 + Math.sin(this.clockSec * 18) * 2.5, (pedY + fv.y - 14) / 2);
-        g.lineTo(fv.x, fv.y - 14);
-        g.strokePath();
-      }
-    }
 
-    // 4. Car Wash animated rotating brushes & rising foam bubbles
-    const cwGfx = this.carWashBrushGfx;
-    cwGfx.clear();
-    if (this.state.facilities.carWash > 0) {
-      const plot = L.facilityPlots[1];
-      const scrubbing = this.facilityVehicles.some(
-        (fv) => fv.facility === 'carWash' && fv.stage === 'servicing'
-      );
-      const speed = scrubbing ? 11 : 6;
-      const amp = scrubbing ? 6 : 3.5;
-      const spin = Math.sin(this.clockSec * speed) * amp;
-      const slots = L.facilityServiceSlots.carWash;
-      if (slots.length > 1) {
-        for (const slot of slots) {
-          cwGfx.fillStyle(0x38bdf8, scrubbing ? 0.68 : 0.48);
-          cwGfx.fillCircle(slot.x - 12, plot.y + 8 + spin * 0.3, 8);
-          cwGfx.fillCircle(slot.x + 12, plot.y + 8 - spin * 0.3, 8);
-          cwGfx.lineStyle(1.6, 0xe0f2fe, 0.72);
-          cwGfx.strokeCircle(slot.x - 12, plot.y + 8 + spin * 0.3, 8);
-          cwGfx.strokeCircle(slot.x + 12, plot.y + 8 - spin * 0.3, 8);
+      if (fv.facility === 'carWash') {
+        const sweepY = fv.y + (reduceMotion ? 0 : Math.sin(this.time.now * 0.0045 + fv.serviceSlot) * 14);
+        const rot = reduceMotion ? 0 : this.time.now * 0.015 + fv.serviceSlot * 1.7;
+
+        // Rotating blue-and-white cylindrical bristle brushes scrubbing left & right sides of the car
+        for (const side of [-1, 1] as const) {
+          const bx = fv.x + side * brushSpreadX;
+          const by = sweepY;
+          const spinAngle = side < 0 ? rot : -rot;
+
+          cwGfx.fillStyle(0x0f172a, 0.24);
+          cwGfx.fillCircle(bx + 1, by + 1.5, brushRadius + 0.6);
+
+          cwGfx.fillStyle(0x0284c7, 0.94);
+          cwGfx.fillCircle(bx, by, brushRadius);
+
+          // 6 alternating sky-blue and crisp white rotating bristle spokes
+          for (let k = 0; k < 6; k++) {
+            const a = spinAngle + (k * Math.PI) / 3;
+            const spokeColor = k % 2 === 0 ? 0xf8fafc : 0x7dd3fc;
+            cwGfx.lineStyle(1.7, spokeColor, 0.92);
+            cwGfx.beginPath();
+            cwGfx.moveTo(bx, by);
+            cwGfx.lineTo(bx + Math.cos(a) * (brushRadius - 0.6), by + Math.sin(a) * (brushRadius - 0.6));
+            cwGfx.strokePath();
+          }
+
+          cwGfx.lineStyle(1.1, 0xe0f2fe, 0.78);
+          cwGfx.strokeCircle(bx, by, brushRadius);
+          cwGfx.fillStyle(0x334155, 1);
+          cwGfx.fillCircle(bx, by, 2.1);
+          cwGfx.fillStyle(0xe2e8f0, 0.9);
+          cwGfx.fillCircle(bx - 0.4, by - 0.4, 0.9);
         }
-      } else {
-        cwGfx.fillStyle(0x38bdf8, scrubbing ? 0.68 : 0.48);
-        cwGfx.fillCircle(plot.x - 19, plot.y + 6 + spin * 0.35, 9.5);
-        cwGfx.fillCircle(plot.x + 19, plot.y + 6 - spin * 0.35, 9.5);
-        cwGfx.lineStyle(1.8, 0xe0f2fe, 0.74);
-        cwGfx.strokeCircle(plot.x - 19, plot.y + 6 + spin * 0.35, 9.5);
-        cwGfx.strokeCircle(plot.x + 19, plot.y + 6 - spin * 0.35, 9.5);
-      }
 
-      this.foamTimer -= simDt;
-      if (this.foamTimer <= 0 && this.state.settings.quality !== 'battery') {
-        this.burstParticles(plot.x + (Math.random() - 0.5) * 48, plot.y + 10, 'p_foam', 1);
-        this.foamTimer = scrubbing ? 0.25 : 0.52;
+        // Realistic blue-and-steel sliding overhead gantry arch spanning the car
+        cwGfx.fillStyle(0x0f172a, 0.25);
+        cwGfx.fillRoundedRect(fv.x - gantryHalfW + 1, sweepY - 2, gantryHalfW * 2, 7.5, 2.5);
+
+        // Side steel rail carriages
+        cwGfx.fillStyle(0x334155, 0.98);
+        cwGfx.fillRoundedRect(fv.x - gantryHalfW - 1.5, sweepY - 5.5, 5, 11, 1.5);
+        cwGfx.fillRoundedRect(fv.x + gantryHalfW - 3.5, sweepY - 5.5, 5, 11, 1.5);
+        cwGfx.fillStyle(0x94a3b8, 0.9);
+        cwGfx.fillRect(fv.x - gantryHalfW - 0.5, sweepY - 4, 2.2, 8);
+        cwGfx.fillRect(fv.x + gantryHalfW - 1.7, sweepY - 4, 2.2, 8);
+
+        // Brushed-steel crossbar + royal blue gantry shroud
+        cwGfx.fillStyle(0x475569, 0.98);
+        cwGfx.fillRoundedRect(fv.x - gantryHalfW, sweepY - 3.6, gantryHalfW * 2, 7.2, 2.2);
+        cwGfx.fillStyle(0xcbd5e1, 0.85);
+        cwGfx.fillRect(fv.x - gantryHalfW + 2, sweepY - 2.8, gantryHalfW * 2 - 4, 1.8);
+
+        const shroudW = Math.round(gantryHalfW * 1.24);
+        cwGfx.fillStyle(0x0369a1, 0.98);
+        cwGfx.fillRoundedRect(fv.x - shroudW / 2, sweepY - 3.2, shroudW, 6.4, 2);
+        cwGfx.fillStyle(0x38bdf8, 0.9);
+        cwGfx.fillRect(fv.x - shroudW / 2 + 2.5, sweepY - 1.4, shroudW - 5, 1.7);
+      } else if (fv.facility === 'evCharger' && evPlot) {
+        // Pedestal plug origin -> car charge port with smooth quadratic bezier dark rubber cable
+        const x0 = fv.x + 8;
+        const y0 = evPlot.bounds.y + evPlot.bounds.h * 0.36;
+        const x2 = fv.x + 5;
+        const y2 = fv.y - 4;
+        const cx = Math.max(x0, x2) + 9.5;
+        const cy = (y0 + y2) * 0.5 + 3;
+
+        const evalQuad = (t: number) => {
+          const omt = 1 - t;
+          return {
+            x: omt * omt * x0 + 2 * omt * t * cx + t * t * x2,
+            y: omt * omt * y0 + 2 * omt * t * cy + t * t * y2,
+          };
+        };
+
+        const steps = 12;
+        // Soft ground shadow beneath cable
+        fxGfx.lineStyle(3.2, 0x0f172a, 0.28);
+        fxGfx.beginPath();
+        for (let s = 0; s <= steps; s++) {
+          const pt = evalQuad(s / steps);
+          if (s === 0) fxGfx.moveTo(pt.x + 1, pt.y + 1.5);
+          else fxGfx.lineTo(pt.x + 1, pt.y + 1.5);
+        }
+        fxGfx.strokePath();
+
+        // Dark rubber charging cable (0x1e293b, 2.2px)
+        fxGfx.lineStyle(2.2, 0x1e293b, 0.98);
+        fxGfx.beginPath();
+        for (let s = 0; s <= steps; s++) {
+          const pt = evalQuad(s / steps);
+          if (s === 0) fxGfx.moveTo(pt.x, pt.y);
+          else fxGfx.lineTo(pt.x, pt.y);
+        }
+        fxGfx.strokePath();
+
+        // Matte charger plug connector caps
+        fxGfx.fillStyle(0x334155, 1);
+        fxGfx.fillCircle(x0, y0, 2.2);
+        fxGfx.fillCircle(x2, y2, 2.2);
+
+        // 2 subtle emerald energy pulse dots gliding smoothly from charger into the car
+        const baseT = reduceMotion ? 0.32 : (this.clockSec * 0.72 + fv.serviceSlot * 0.31) % 1;
+        for (let k = 0; k < 2; k++) {
+          const t = (baseT + k * 0.5) % 1;
+          const pt = evalQuad(t);
+          fxGfx.fillStyle(0x22c55e, 0.32);
+          fxGfx.fillCircle(pt.x, pt.y, 3.3);
+          fxGfx.fillStyle(0x22c55e, 0.96);
+          fxGfx.fillCircle(pt.x, pt.y, 2);
+        }
       }
     }
 
     // 5. Overdrive subtle warm golden forecourt accent lines on ground (no harsh red/yellow box)
     const odGfx = this.overdriveGfx;
     if (this.state.overdriveTimerSec > 0) {
-      const reduceMotion = this.isReduceMotion();
       const pulse = reduceMotion ? 0.42 : 0.34 + Math.sin(this.clockSec * 6) * 0.12;
       const { x, y, w, h } = L.canopyRect;
       odGfx.setVisible(true);
@@ -5975,36 +6465,40 @@ export class StationScene extends Phaser.Scene {
     }
 
     // 6. Natural wet asphalt rain sheen (no neon reflections)
-    this.updateWetReflections(nightFactor, isRain);
+    const isCool = this.state.settings.nightLightTone === 'cool';
+    this.updateWetReflections(nightFactor, isRain, isCool);
 
-    // 7. Calm, Warm Practical Nighttime Station Lighting (completely OFF during clear daylight, zero neon/spaceship glow!)
+    // 7. Calm, Realistic Practical Nighttime Station Lighting (warm amber vs cool modern LED, zero neon)
+    const streetTone = isCool ? 0xdbeafe : 0xffe09a;
+    const forecourtTone = isCool ? 0xe0f2fe : 0xffe8b6;
+    const facilityTone = isCool ? 0xe0f2fe : 0xfff0c8;
     const lampStrength = nightFactor > 0.05 ? nightFactor : isRain ? 0.12 : 0;
     for (const p of this.pumps) {
-      p.downlight.setAlpha(p.unlocked ? lampStrength * 0.16 : 0);
+      p.downlight.setTint(forecourtTone).setAlpha(p.unlocked ? lampStrength * 0.16 : 0);
       p.nightOverlay.setAlpha(p.unlocked ? lampStrength * 0.85 : 0);
     }
     const tirUnlocked = isHeavyTruckBayUnlocked(this.state);
     this.tirBayNightOverlay?.setAlpha(tirUnlocked ? lampStrength * 0.85 : 0);
-    this.tirBayDownlight?.setAlpha(tirUnlocked ? lampStrength * 0.16 : 0);
+    this.tirBayDownlight?.setTint(forecourtTone).setAlpha(tirUnlocked ? lampStrength * 0.16 : 0);
     this.tankPadNightOverlay?.setAlpha(lampStrength * 0.82);
     this.totemNightOverlay?.setAlpha(lampStrength * 0.85);
     this.comfortSignNightOverlay?.setAlpha(lampStrength * 0.82);
     this.airWaterNightOverlay?.setAlpha(this.airWaterUnlocked ? lampStrength * 0.84 : 0);
 
     for (const vis of this.facilities.values()) {
-      vis.glow.setAlpha(vis.unlocked ? lampStrength * 0.24 : 0);
+      vis.glow.setTint(facilityTone).setAlpha(vis.unlocked ? lampStrength * 0.24 : 0);
       vis.nightOverlay.setAlpha(vis.unlocked ? lampStrength * 0.86 : 0);
     }
 
     for (const glow of this.streetLampGlows) {
-      glow.setAlpha(lampStrength * 0.16);
+      glow.setTint(streetTone).setAlpha(lampStrength * 0.16);
     }
     for (const bulb of this.streetLampBulbs) {
-      bulb.setAlpha(lampStrength * 0.78);
+      bulb.setFillStyle(streetTone, lampStrength * 0.78);
     }
   }
 
-  private updateWetReflections(nightFactor: number, isRain: boolean): void {
+  private updateWetReflections(nightFactor: number, isRain: boolean, isCool = false): void {
     const L = this.layout;
     const rg = this.reflectionGfx;
     const active = isRain && this.state.settings.quality !== 'battery';
@@ -6020,7 +6514,7 @@ export class StationScene extends Phaser.Scene {
     rg.clear();
 
     // Subtle natural wet-asphalt puddle sheen (neutral sky/lamp tint, zero neon)
-    const sheenColor = nightFactor > 0.35 ? 0xfff4d6 : 0xe2e8f0;
+    const sheenColor = nightFactor > 0.35 ? (isCool ? 0xe0f2fe : 0xfff4d6) : 0xe2e8f0;
     const sheenAlpha = nightFactor > 0.35 ? 0.12 : 0.14;
     const puddles: [number, number, number, number][] = [
       [L.worldW * 0.22, L.upperExitY + 14, 46, 14],
@@ -6328,6 +6822,7 @@ export class StationScene extends Phaser.Scene {
   private refreshVisualForReveal(payload: GiftRevealPayload): void {
     if (payload.kind === 'facility') {
       this.updateFacilityVisuals(false);
+      this.syncShopSpecialists();
     } else if (payload.kind === 'pump') {
       this.updatePumpVisuals(false);
     } else if (payload.kind === 'parkingLot') {

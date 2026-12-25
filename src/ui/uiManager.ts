@@ -98,6 +98,7 @@ import type {
   FuelType,
   GameSpeed,
   InvestmentId,
+  NightLightTone,
   PricingPolicy,
   QualityPreset,
   RuntimeGameState,
@@ -1321,6 +1322,18 @@ export class UIManager {
         soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
+      } else if (action === 'set-night-light-tone') {
+        const tone: NightLightTone = btn.dataset.val === 'cool' ? 'cool' : 'warm';
+        this.state.settings.nightLightTone = tone;
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.bus.emit('settings:changed');
+        this.bus.emit('state:changed');
+        this.renderActiveTab(true);
+        this.showToast(
+          tone === 'cool' ? 'Soğuk LED gece aydınlatması seçildi' : 'Sıcak Sarı gece aydınlatması seçildi',
+          'info'
+        );
       } else if (action === 'set-weather') {
         this.state.settings.weatherMode = btn.dataset.val as WeatherMode;
         soundEngine.playUiClick();
@@ -2217,7 +2230,7 @@ export class UIManager {
       if (unlockedBrands.includes(id) || def.cost <= 0) return 'U';
       return s.cash >= def.cost ? '1' : '0';
     }).join('');
-    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}`;
+    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -3756,6 +3769,17 @@ export class UIManager {
           <div class="brand-color-grid" role="group" aria-label="İstasyon Marka Rengi">
             ${brandColorButtonsHtml}
           </div>
+        </div>
+
+        <div class="setting-row setting-col" data-card-id="settings-night-light-tone">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('lightbulb', 17)}<span>Gece Aydınlatma Tonu</span></h3>
+            <p>Sokak lambaları ve gece pompa ışıklarının rengini seç</p>
+          </div>
+          ${seg('set-night-light-tone', st.nightLightTone ?? 'warm', [
+            { val: 'warm', label: 'Sıcak Sarı' },
+            { val: 'cool', label: 'Soğuk LED' },
+          ])}
         </div>
 
         <div class="setting-row setting-col">
