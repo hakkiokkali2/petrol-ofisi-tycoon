@@ -91,6 +91,45 @@ export type FacilityId =
   | 'evCharger'
   | 'highwayCafe';
 
+export type FacilityPriceTier = 'budget' | 'normal' | 'premium';
+
+export type FacilitySubUpgradeId =
+  | 'market_sandwich'
+  | 'market_accessories'
+  | 'market_coldDrinks'
+  | 'carwash_wax'
+  | 'carwash_underbody'
+  | 'carwash_interior'
+  | 'tire_nitrogen'
+  | 'tire_oilChange'
+  | 'tire_balancing'
+  | 'ev_ultraDc'
+  | 'ev_canopyLounge'
+  | 'ev_smartGrid'
+  | 'cafe_espresso'
+  | 'cafe_bakery'
+  | 'cafe_patioHeater';
+
+export interface FacilitySubUpgradeDef {
+  id: FacilitySubUpgradeId;
+  facilityId: FacilityId;
+  name: string;
+  description: string;
+  baseCost: number;
+  costMultiplier: number;
+  maxLevel: number;
+  revenueBonusPerLevel: number;
+  flowBonusPerLevel: number;
+  nightBonusPerLevel?: number;
+  effectText: (lvl: number) => string;
+}
+
+export interface FacilityStatRecord {
+  revenue: number;
+  customers: number;
+  combos: number;
+}
+
 export interface VehicleSpec {
   kind: VehicleKind;
   label: string;
@@ -390,6 +429,9 @@ export interface SaveDataV6
   investments: Record<InvestmentId, number>;
   brandColor: BrandColorId;
   unlockedBrandColors: BrandColorId[];
+  facilitySubUpgrades: Record<FacilitySubUpgradeId, number>;
+  facilityPricing: Record<FacilityId, FacilityPriceTier>;
+  facilityStats: Record<FacilityId, FacilityStatRecord>;
 }
 
 export type SaveData = SaveDataV6;

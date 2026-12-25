@@ -7,6 +7,9 @@ import {
   CONTRACT_TEMPLATES,
   DECISION_POOL,
   DYNAMIC_EVENTS,
+  FACILITY_ID_LIST,
+  FACILITY_PRICE_POLICIES,
+  FACILITY_SUB_UPGRADES,
   FACILITY_UPGRADES,
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
@@ -24,7 +27,11 @@ import {
   STATION_EXPANSIONS,
   STATION_UPGRADES,
   VEHICLE_SPECS,
+  createInitialFacilityPricing,
+  createInitialFacilityStats,
+  createInitialFacilitySubUpgrades,
   createInitialSaveData,
+  getFacilitySubUpgradesFor,
   getParkingCapacity,
   isPriorityVehicle,
   isSpecialCustomer,
@@ -36,6 +43,8 @@ import type {
   CampaignId,
   DynamicEventId,
   FacilityId,
+  FacilityPriceTier,
+  FacilitySubUpgradeId,
   FleetContractState,
   FuelMarketTier,
   FuelType,
@@ -120,6 +129,11 @@ export function getBreakdownIntervalMultiplier(state: RuntimeGameState): number 
   return Math.round((1 + state.staff.technician * 0.18) * 1000) / 1000;
 }
 
+export function isNightTime(state: RuntimeGameState): boolean {
+  const h = state.dayTimeHours;
+  return h >= 20 || h < 6;
+}
+
 export function getSecurityNightBonus(state: RuntimeGameState): {
   patienceMult: number;
   vipWeightMult: number;
@@ -127,8 +141,7 @@ export function getSecurityNightBonus(state: RuntimeGameState): {
   isNight: boolean;
 } {
   const lvl = state.staff.security;
-  const h = state.dayTimeHours;
-  const isNight = h >= 20 || h < 6;
+  const isNight = isNightTime(state);
   return {
     patienceMult: Math.round((1 + lvl * (isNight ? 0.18 : 0.08)) * 1000) / 1000,
     vipWeightMult: Math.round((1 + lvl * 0.12) * 1000) / 1000,
@@ -375,14 +388,119 @@ export function getParkingFee(state: RuntimeGameState): number {
   return Math.max(25, Math.round(raw));
 }
 
+export function getFacilitySubUpgradeCost(id: FacilitySubUpgradeId, currentLevel: number): number {
+  const def = FACILITY_SUB_UPGRADES.find((u) => u.id === id);
+  if (!def) return 0;
+  const lvl = Math.max(0, Math.floor(Number.isFinite(currentLevel) ? currentLevel : 0));
+  return Math.round(def.baseCost * Math.pow(def.costMultiplier, lvl));
+}
+
+export function buyFacilitySubUpgrade(
+  state: RuntimeGameState,
+  id: FacilitySubUpgradeId
+): { ok: boolean; level: number; cost: number } {
+  const def = FACILITY_SUB_UPGRADES.find((u) => u.id === id);
+  if (!def) return { ok: false, level: 0, cost: 0 };
+  if (!state.facilitySubUpgrades) {
+    state.facilitySubUpgrades = createInitialFacilitySubUpgrades();
+  }
+  const current = Math.max(0, Math.floor(state.facilitySubUpgrades[id] ?? 0));
+  if ((state.facilities[def.facilityId] ?? 0) < 1) {
+    return { ok: false, level: current, cost: getFacilitySubUpgradeCost(id, current) };
+  }
+  if (current >= def.maxLevel) {
+    return { ok: false, level: current, cost: 0 };
+  }
+  const cost = getFacilitySubUpgradeCost(id, current);
+  if (state.cash < cost) {
+    return { ok: false, level: current, cost };
+  }
+  state.cash -= cost;
+  state.facilitySubUpgrades[id] = current + 1;
+  return { ok: true, level: state.facilitySubUpgrades[id], cost };
+}
+
+export function setFacilityPriceTier(
+  state: RuntimeGameState,
+  facilityId: FacilityId,
+  tier: FacilityPriceTier
+): boolean {
+  if (!FACILITY_ID_LIST.includes(facilityId)) return false;
+  if (tier !== 'budget' && tier !== 'normal' && tier !== 'premium') return false;
+  if (!state.facilityPricing) {
+    state.facilityPricing = createInitialFacilityPricing();
+  }
+  state.facilityPricing[facilityId] = tier;
+  return true;
+}
+
+export function getFacilityRevenueMultiplier(state: RuntimeGameState, facilityId: FacilityId): number {
+  const tier = state.facilityPricing?.[facilityId] ?? 'normal';
+  const priceMult = (FACILITY_PRICE_POLICIES[tier] ?? FACILITY_PRICE_POLICIES.normal).revenueMult;
+  const night = isNightTime(state);
+  let subBonus = 0;
+  for (const def of getFacilitySubUpgradesFor(facilityId)) {
+    const lvl = Math.max(0, Math.min(def.maxLevel, Math.floor(state.facilitySubUpgrades?.[def.id] ?? 0)));
+    if (lvl > 0) {
+      subBonus += def.revenueBonusPerLevel * lvl;
+      if (night && def.nightBonusPerLevel) {
+        subBonus += def.nightBonusPerLevel * lvl;
+      }
+    }
+  }
+  return Math.round(priceMult * (1 + subBonus) * 1000) / 1000;
+}
+
+export function getFacilityFlowMultiplier(state: RuntimeGameState, facilityId: FacilityId): number {
+  const tier = state.facilityPricing?.[facilityId] ?? 'normal';
+  const priceFlow = (FACILITY_PRICE_POLICIES[tier] ?? FACILITY_PRICE_POLICIES.normal).flowMult;
+  let subFlow = 0;
+  for (const def of getFacilitySubUpgradesFor(facilityId)) {
+    const lvl = Math.max(0, Math.min(def.maxLevel, Math.floor(state.facilitySubUpgrades?.[def.id] ?? 0)));
+    if (lvl > 0 && def.flowBonusPerLevel > 0) {
+      subFlow += def.flowBonusPerLevel * lvl;
+    }
+  }
+  return Math.round(priceFlow * (1 + subFlow) * 1000) / 1000;
+}
+
+export function recordFacilityTransaction(
+  state: RuntimeGameState,
+  facilityId: FacilityId,
+  amount: number,
+  isCombo = false
+): void {
+  if (!FACILITY_ID_LIST.includes(facilityId)) return;
+  if (!state.facilityStats) {
+    state.facilityStats = createInitialFacilityStats();
+  }
+  if (!state.facilityStats[facilityId]) {
+    state.facilityStats[facilityId] = { revenue: 0, customers: 0, combos: 0 };
+  }
+  const safeAmount = Number.isFinite(amount) && amount > 0 ? amount : 0;
+  const rec = state.facilityStats[facilityId];
+  rec.revenue = Math.round((rec.revenue + safeAmount) * 100) / 100;
+  rec.customers += 1;
+  if (isCombo) {
+    rec.combos += 1;
+  }
+  if (safeAmount > 0 && (state.facilities[facilityId] ?? 0) >= 1) {
+    const tier = state.facilityPricing?.[facilityId] ?? 'normal';
+    const starMult = (FACILITY_PRICE_POLICIES[tier] ?? FACILITY_PRICE_POLICIES.normal).starMult;
+    if (starMult > 1) {
+      adjustStarRating(state, (starMult - 1) * 0.1);
+    }
+  }
+}
+
 export function getPassiveIncomePerSec(state: RuntimeGameState): number {
   const parkingMarketMult = getParkingMarketBonus(state);
   const facilityBase =
-    state.facilities.market * 11 * parkingMarketMult +
-    state.facilities.carWash * 22 +
-    state.facilities.tireService * 38 +
-    state.facilities.evCharger * 64 +
-    state.facilities.highwayCafe * 105 * parkingMarketMult;
+    state.facilities.market * 11 * parkingMarketMult * getFacilityRevenueMultiplier(state, 'market') +
+    state.facilities.carWash * 22 * getFacilityRevenueMultiplier(state, 'carWash') +
+    state.facilities.tireService * 38 * getFacilityRevenueMultiplier(state, 'tireService') +
+    state.facilities.evCharger * 64 * getFacilityRevenueMultiplier(state, 'evCharger') +
+    state.facilities.highwayCafe * 105 * parkingMarketMult * getFacilityRevenueMultiplier(state, 'highwayCafe');
 
   const staffEff = getStaffEfficiencyMultiplier(state);
   const cashierTrainingMult = 1 + state.staffOps.training.cashier * 0.12;
@@ -443,7 +561,8 @@ export function getHeavyTruckRevenue(state: RuntimeGameState, liters: number): n
 export function getCarWashPayout(state: RuntimeGameState): number {
   const level = Math.max(1, state.facilities.carWash);
   const detailerMult = 1 + state.staff.detailer * 0.15;
-  const raw = (48 + level * 28) * detailerMult * getGlobalProfitMultiplier(state);
+  const facilityRevMult = getFacilityRevenueMultiplier(state, 'carWash');
+  const raw = (48 + level * 28) * detailerMult * facilityRevMult * getGlobalProfitMultiplier(state);
   return Math.max(15, Math.round(raw));
 }
 
@@ -451,11 +570,13 @@ export function getEvChargePayout(state: RuntimeGameState): number {
   const level = Math.max(1, state.facilities.evCharger);
   const detailerMult = 1 + state.staff.detailer * 0.15;
   const solarFarmEvMult = 1 + state.investments.solarFarm * 0.25;
+  const facilityRevMult = getFacilityRevenueMultiplier(state, 'evCharger');
   const raw =
     (115 + level * 58) *
     VEHICLE_SPECS.ev.revenueBonus *
     detailerMult *
     solarFarmEvMult *
+    facilityRevMult *
     getGlobalProfitMultiplier(state);
   return Math.max(40, Math.round(raw));
 }
@@ -463,7 +584,8 @@ export function getEvChargePayout(state: RuntimeGameState): number {
 export function getTireServicePayout(state: RuntimeGameState): number {
   const level = Math.max(1, state.facilities.tireService);
   const detailerMult = 1 + state.staff.detailer * 0.15;
-  const raw = (78 + level * 42) * detailerMult * getGlobalProfitMultiplier(state);
+  const facilityRevMult = getFacilityRevenueMultiplier(state, 'tireService');
+  const raw = (78 + level * 42) * detailerMult * facilityRevMult * getGlobalProfitMultiplier(state);
   return Math.max(25, Math.round(raw));
 }
 
@@ -476,7 +598,88 @@ export function getPedestrianShopPayout(
   const base = facility === 'market' ? 24 + level * 14 : 68 + level * 36;
   const baristaMult = 1 + state.staff.barista * 0.18;
   const parkingMult = getParkingMarketBonus(state, occupiedParkingCount);
-  return Math.max(10, Math.round(base * baristaMult * parkingMult * getGlobalProfitMultiplier(state)));
+  const facilityRevMult = getFacilityRevenueMultiplier(state, facility);
+  return Math.max(
+    10,
+    Math.round(base * baristaMult * parkingMult * facilityRevMult * getGlobalProfitMultiplier(state))
+  );
+}
+
+export function getFacilityIncomePerMinute(state: RuntimeGameState, facilityId: FacilityId): number {
+  const level = Math.max(0, Math.floor(state.facilities[facilityId] ?? 0));
+  if (level < 1) return 0;
+
+  const globalMult = getGlobalProfitMultiplier(state);
+  const parkingMarketMult = getParkingMarketBonus(state);
+  const revMult = getFacilityRevenueMultiplier(state, facilityId);
+  const flowMult = getFacilityFlowMultiplier(state, facilityId);
+  const expansionDef = getStationExpansionDef(state.stationExpansion);
+  const serviceSpeedMult = getFacilityServiceSpeedMultiplier(state);
+
+  let passivePerSec = 0;
+  let activePerMin = 0;
+  switch (facilityId) {
+    case 'market':
+      passivePerSec = level * 11 * parkingMarketMult * revMult * globalMult;
+      activePerMin = getPedestrianShopPayout(state, 'market') * (2.6 * expansionDef.trafficMult * flowMult);
+      break;
+    case 'carWash':
+      passivePerSec = level * 22 * revMult * globalMult;
+      activePerMin =
+        getCarWashPayout(state) * (1.8 * expansionDef.carWashSlotCount * serviceSpeedMult * flowMult);
+      break;
+    case 'tireService':
+      passivePerSec = level * 38 * revMult * globalMult;
+      activePerMin =
+        getTireServicePayout(state) * (1.5 * expansionDef.tireSlotCount * serviceSpeedMult * flowMult);
+      break;
+    case 'evCharger':
+      passivePerSec = level * 64 * revMult * globalMult;
+      activePerMin =
+        getEvChargePayout(state) * (1.4 * expansionDef.evSlotCount * serviceSpeedMult * flowMult);
+      break;
+    case 'highwayCafe':
+      passivePerSec = level * 105 * parkingMarketMult * revMult * globalMult;
+      activePerMin =
+        getPedestrianShopPayout(state, 'highwayCafe') * (2.0 * expansionDef.trafficMult * flowMult);
+      break;
+  }
+
+  return Math.max(0, Math.round(passivePerSec * 60 + activePerMin));
+}
+
+export function tryResolveCrossSellCombo(
+  state: RuntimeGameState,
+  sourceFacility: 'carWash' | 'evCharger',
+  rng?: number
+): { triggered: boolean; targetFacility: 'highwayCafe' | 'market'; amount: number } | null {
+  const roll = typeof rng === 'number' && Number.isFinite(rng) ? rng : Math.random();
+
+  if (sourceFacility === 'carWash') {
+    if ((state.facilities.highwayCafe ?? 0) < 1) return null;
+    if (roll >= 0.25) {
+      return { triggered: false, targetFacility: 'highwayCafe', amount: 0 };
+    }
+    const amount = Math.max(10, Math.round(getPedestrianShopPayout(state, 'highwayCafe') * 1.15));
+    addCash(state, amount);
+    recordFacilityTransaction(state, 'highwayCafe', amount, true);
+    return { triggered: true, targetFacility: 'highwayCafe', amount };
+  }
+
+  const hasMarket = (state.facilities.market ?? 0) >= 1;
+  const hasCafe = (state.facilities.highwayCafe ?? 0) >= 1;
+  if (!hasMarket && !hasCafe) return null;
+
+  const targetFacility: 'highwayCafe' | 'market' =
+    hasMarket && hasCafe ? (roll < 0.175 ? 'market' : 'highwayCafe') : hasMarket ? 'market' : 'highwayCafe';
+
+  if (roll >= 0.35) {
+    return { triggered: false, targetFacility, amount: 0 };
+  }
+  const amount = Math.max(10, Math.round(getPedestrianShopPayout(state, targetFacility) * 1.15));
+  addCash(state, amount);
+  recordFacilityTransaction(state, targetFacility, amount, true);
+  return { triggered: true, targetFacility, amount };
 }
 
 export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, combo: number): number {
@@ -1020,6 +1223,8 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.upgrades = { ...fresh.upgrades };
   state.staff = { ...fresh.staff };
   state.facilities = { ...fresh.facilities };
+  state.facilitySubUpgrades = { ...fresh.facilitySubUpgrades };
+  state.facilityPricing = { ...fresh.facilityPricing };
   state.investments = { ...fresh.investments };
   state.stats.branchEarned = 0;
   state.activeEvent = null;
@@ -1890,7 +2095,15 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
 
   const policyRank = (p: PricingPolicy): number => (p === 'economic' ? 0 : p === 'balanced' ? 1 : 2);
   const priceAdvantagePerMin = (policyRank(state.competitor.rivalPolicy) - policyRank(state.pricingPolicy)) * 2.2;
-  const starDriftPerMin = (getEffectiveStarRating(state) - 3.2) * 1.4;
+  let facilityPricingStarDrift = 0;
+  for (const fid of FACILITY_ID_LIST) {
+    if ((state.facilities[fid] ?? 0) >= 1) {
+      const tier = state.facilityPricing?.[fid] ?? 'normal';
+      const starMult = (FACILITY_PRICE_POLICIES[tier] ?? FACILITY_PRICE_POLICIES.normal).starMult;
+      facilityPricingStarDrift += (starMult - 1) * 0.6;
+    }
+  }
+  const starDriftPerMin = (getEffectiveStarRating(state) - 3.2) * 1.4 + facilityPricingStarDrift;
   const adSharePerMin = adBoostActive ? adTier.shareGainPerMin : 0;
   const loyaltyMods = getLoyaltyModifiers(state);
   const loyaltySharePerMin = loyaltyMods.tier * 0.55;

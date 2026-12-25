@@ -9,6 +9,10 @@ import {
   CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
+  FACILITY_ID_LIST,
+  FACILITY_PRICE_POLICIES,
+  FACILITY_SUB_UPGRADES,
+  FACILITY_SUB_UPGRADE_IDS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
   INVESTMENT_UPGRADES,
@@ -23,6 +27,7 @@ import {
   createInitialSaveData,
   createRuntimeState,
   getBrandColorTheme,
+  getFacilitySubUpgradesFor,
   getParkingCapacity,
   isPriorityVehicle,
   isSpecialCustomer,
@@ -35,6 +40,7 @@ import {
   buildStatsExportCsv,
   buildStatsExportJson,
   buildStatsSummaryText,
+  buyFacilitySubUpgrade,
   buyFacilityUpgrade,
   buyInvestmentUpgrade,
   buyStaffUpgrade,
@@ -53,7 +59,11 @@ import {
   getEffectiveStarRating,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
+  getFacilityFlowMultiplier,
+  getFacilityIncomePerMinute,
+  getFacilityRevenueMultiplier,
   getFacilityServiceSpeedMultiplier,
+  getFacilitySubUpgradeCost,
   getFuelRevenueForVehicle,
   getFuelRetailPrice,
   getFuelUnitWholesaleCost,
@@ -87,22 +97,27 @@ import {
   handleSpecialCustomerServed,
   isDualSideFuelingUnlocked,
   isHeavyTruckBayUnlocked,
+  isNightTime,
   launchCampaign,
   maybeSpawnDecision,
   pickFuelVehicleAndType,
   recordContractProgress,
+  recordFacilityTransaction,
   recordLoyaltyVisit,
   registerComboTapWithOverdrive,
   resolveDecision,
   selectOrBuyBrandColor,
   setAdBudgetLevel,
+  setFacilityPriceTier,
   setPricingPolicy,
   setShiftMode,
   stepEconomy,
   trainStaffRole,
   triggerStaffBreak,
+  tryResolveCrossSellCombo,
   upgradeLoyaltyTier,
 } from '../src/core/economy.ts';
+import { EventBus } from '../src/core/eventBus.ts';
 import {
   LEGACY_SAVE_CODE_PREFIX,
   LEGACY_V1_PRIMARY_KEY,
@@ -2963,6 +2978,316 @@ test('v12.0 Brand color customization: themes, selectOrBuyBrandColor, save round
     assert.deepEqual(importedMissingCrimson.data.unlockedBrandColors, ['crimson', 'emerald']);
   }
 });
+
+test('v14.0 Comprehensive Shop System: all 15 sub-upgrades, parent guards, night heater bonus, and income boost', () => {
+  assert.equal(FACILITY_ID_LIST.length, 5);
+  assert.equal(FACILITY_SUB_UPGRADE_IDS.length, 15);
+  assert.equal(FACILITY_SUB_UPGRADES.length, 15);
+
+  for (const fid of FACILITY_ID_LIST) {
+    const subs = getFacilitySubUpgradesFor(fid);
+    assert.equal(subs.length, 3, `${fid} must have exactly 3 sub-upgrades`);
+    for (const def of subs) {
+      assert.equal(def.maxLevel, 3);
+      assert.ok(def.baseCost > 0);
+      assert.ok(def.effectText(0).length > 0);
+      assert.ok(def.effectText(2).length > 0);
+    }
+  }
+
+  const state = createRuntimeState(createInitialSaveData('Dükkan Testi'), false);
+  state.cash = 10_000_000;
+  state.dayTimeHours = 13.0; // daytime
+
+  // Guard: cannot purchase ANY sub-upgrade when parent facility is locked (level 0)
+  for (const subId of FACILITY_SUB_UPGRADE_IDS) {
+    const blocked = buyFacilitySubUpgrade(state, subId);
+    assert.equal(blocked.ok, false, `Sub-upgrade ${subId} must be blocked when parent facility is closed`);
+    assert.equal(blocked.level, 0);
+    assert.equal(state.facilitySubUpgrades[subId], 0);
+  }
+  assert.equal(state.cash, 10_000_000);
+
+  // Live income per minute is 0 when facilities are locked
+  for (const fid of FACILITY_ID_LIST) {
+    assert.equal(getFacilityIncomePerMinute(state, fid), 0);
+  }
+
+  // Open all 5 facilities to level 1
+  for (const fid of FACILITY_ID_LIST) {
+    state.facilities[fid] = 1;
+  }
+
+  const basePassive = getPassiveIncomePerSec(state);
+  const baseMarketPayout = getPedestrianShopPayout(state, 'market');
+  const baseCarWashPayout = getCarWashPayout(state);
+  const baseTirePayout = getTireServicePayout(state);
+  const baseEvPayout = getEvChargePayout(state);
+  const baseCafePayout = getPedestrianShopPayout(state, 'highwayCafe');
+  const baseMarketIncomeMin = getFacilityIncomePerMinute(state, 'market');
+  assert.ok(baseMarketIncomeMin > 0);
+
+  // Buy all 15 sub-upgrades from 0 -> 3 and verify escalating costs & level cap
+  for (const def of FACILITY_SUB_UPGRADES) {
+    const cost0 = getFacilitySubUpgradeCost(def.id, 0);
+    const cost1 = getFacilitySubUpgradeCost(def.id, 1);
+    const cost2 = getFacilitySubUpgradeCost(def.id, 2);
+    assert.equal(cost0, def.baseCost);
+    assert.ok(cost1 > cost0);
+    assert.ok(cost2 > cost1);
+
+    const cashBefore = state.cash;
+    const r1 = buyFacilitySubUpgrade(state, def.id);
+    assert.deepEqual(r1, { ok: true, level: 1, cost: cost0 });
+    const r2 = buyFacilitySubUpgrade(state, def.id);
+    assert.deepEqual(r2, { ok: true, level: 2, cost: cost1 });
+    const r3 = buyFacilitySubUpgrade(state, def.id);
+    assert.deepEqual(r3, { ok: true, level: 3, cost: cost2 });
+    assert.equal(state.cash, cashBefore - (cost0 + cost1 + cost2));
+
+    // Capped at level 3
+    const r4 = buyFacilitySubUpgrade(state, def.id);
+    assert.deepEqual(r4, { ok: false, level: 3, cost: 0 });
+  }
+
+  // Verify insufficient cash guard on a fresh state
+  const poorState = createRuntimeState(createInitialSaveData('Bütçe Test'), false);
+  poorState.facilities.market = 1;
+  poorState.cash = 100;
+  const failPoor = buyFacilitySubUpgrade(poorState, 'market_sandwich');
+  assert.equal(failPoor.ok, false);
+  assert.equal(failPoor.cost, 450);
+  assert.equal(poorState.facilitySubUpgrades.market_sandwich, 0);
+
+  // Revenue multipliers & flow multipliers reflect maxed sub-upgrades
+  // market: 3*(0.16 + 0.20 + 0.14) = +1.50 -> 2.5x revenue; flow: 1 + 3*0.10 = 1.3x
+  assert.equal(getFacilityRevenueMultiplier(state, 'market'), 2.5);
+  assert.equal(getFacilityFlowMultiplier(state, 'market'), 1.3);
+  // carWash: 3*(0.18 + 0.22 + 0.28) = +2.04 -> 3.04x
+  assert.equal(getFacilityRevenueMultiplier(state, 'carWash'), 3.04);
+  assert.equal(getFacilityFlowMultiplier(state, 'carWash'), 1.0);
+  // tireService: 3*(0.16 + 0.24 + 0.28) = +2.04 -> 3.04x; flow: 1 + 3*0.08 = 1.24x
+  assert.equal(getFacilityRevenueMultiplier(state, 'tireService'), 3.04);
+  assert.equal(getFacilityFlowMultiplier(state, 'tireService'), 1.24);
+  // evCharger: 3*(0.20 + 0.18 + 0.26) = +1.92 -> 2.92x; flow: 1 + 3*0.12 = 1.36x
+  assert.equal(getFacilityRevenueMultiplier(state, 'evCharger'), 2.92);
+  assert.equal(getFacilityFlowMultiplier(state, 'evCharger'), 1.36);
+  // highwayCafe daytime: 3*(0.20 + 0.26 + 0.15) = +1.83 -> 2.83x; flow: 1 + 3*0.10 = 1.3x
+  assert.equal(isNightTime(state), false);
+  assert.equal(getFacilityRevenueMultiplier(state, 'highwayCafe'), 2.83);
+  assert.equal(getFacilityFlowMultiplier(state, 'highwayCafe'), 1.3);
+
+  // Nighttime heater bonus: +0.20 * 3 = +0.60 -> 2.83 + 0.60 = 3.43x!
+  state.dayTimeHours = 22.0;
+  assert.equal(isNightTime(state), true);
+  assert.equal(getFacilityRevenueMultiplier(state, 'highwayCafe'), 3.43);
+  const cafeNightPayout = getPedestrianShopPayout(state, 'highwayCafe');
+  state.dayTimeHours = 13.0;
+  const cafeDayPayout = getPedestrianShopPayout(state, 'highwayCafe');
+  assert.ok(cafeNightPayout > cafeDayPayout);
+
+  // Payouts & passive income & live estimate all increased significantly
+  assert.ok(getPassiveIncomePerSec(state) > basePassive * 2);
+  assert.ok(getPedestrianShopPayout(state, 'market') > baseMarketPayout * 2);
+  assert.ok(getCarWashPayout(state) > baseCarWashPayout * 2.5);
+  assert.ok(getTireServicePayout(state) > baseTirePayout * 2.5);
+  assert.ok(getEvChargePayout(state) > baseEvPayout * 2.5);
+  assert.ok(cafeDayPayout > baseCafePayout * 2.5);
+  assert.ok(getFacilityIncomePerMinute(state, 'market') > baseMarketIncomeMin * 2.5);
+});
+
+test('v14.0 Per-shop pricing (budget/normal/premium): flow, revenue, star effect, and policy independence', () => {
+  assert.equal(FACILITY_PRICE_POLICIES.budget.flowMult, 1.3);
+  assert.equal(FACILITY_PRICE_POLICIES.budget.revenueMult, 0.85);
+  assert.equal(FACILITY_PRICE_POLICIES.budget.starMult, 1.1);
+  assert.equal(FACILITY_PRICE_POLICIES.normal.flowMult, 1.0);
+  assert.equal(FACILITY_PRICE_POLICIES.normal.revenueMult, 1.0);
+  assert.equal(FACILITY_PRICE_POLICIES.premium.flowMult, 0.8);
+  assert.equal(FACILITY_PRICE_POLICIES.premium.revenueMult, 1.35);
+  assert.equal(FACILITY_PRICE_POLICIES.premium.starMult, 0.94);
+
+  const state = createRuntimeState(createInitialSaveData('Fiyat Testi'), false);
+  state.facilities.market = 2;
+  state.facilities.carWash = 2;
+
+  const normalMarketRev = getPedestrianShopPayout(state, 'market');
+  const normalWashRev = getCarWashPayout(state);
+
+  assert.equal(setFacilityPriceTier(state, 'market', 'budget'), true);
+  assert.equal(setFacilityPriceTier(state, 'carWash', 'premium'), true);
+  assert.equal(state.facilityPricing.market, 'budget');
+  assert.equal(state.facilityPricing.carWash, 'premium');
+  assert.equal(state.facilityPricing.highwayCafe, 'normal');
+
+  // Market budget: higher flow (1.3x), lower revenue (0.85x)
+  assert.equal(getFacilityFlowMultiplier(state, 'market'), 1.3);
+  assert.equal(getFacilityRevenueMultiplier(state, 'market'), 0.85);
+  assert.ok(getPedestrianShopPayout(state, 'market') < normalMarketRev);
+
+  // CarWash premium: lower flow (0.8x), higher revenue (1.35x)
+  assert.equal(getFacilityFlowMultiplier(state, 'carWash'), 0.8);
+  assert.equal(getFacilityRevenueMultiplier(state, 'carWash'), 1.35);
+  assert.ok(getCarWashPayout(state) > normalWashRev);
+
+  // Budget shop gently boosts star rating on transactions
+  state.starRating = 3.5;
+  recordFacilityTransaction(state, 'market', 60);
+  assert.ok(state.starRating > 3.5);
+  assert.equal(state.facilityStats.market.customers, 1);
+  assert.equal(state.facilityStats.market.revenue, 60);
+  assert.equal(state.facilityStats.market.combos, 0);
+
+  // Invalid inputs safely rejected
+  assert.equal(setFacilityPriceTier(state, 'invalid' as unknown as 'market', 'budget'), false);
+  assert.equal(setFacilityPriceTier(state, 'market', 'ultra' as unknown as 'budget'), false);
+});
+
+test('v14.0 Cross-sell combos (carWash -> cafe 25%, evCharger -> market/cafe 35%) and facilityStats tracking', () => {
+  const state = createRuntimeState(createInitialSaveData('Kombo Testi'), false);
+  state.cash = 0;
+
+  // Target closed -> returns null
+  assert.equal(tryResolveCrossSellCombo(state, 'carWash', 0.05), null);
+  assert.equal(tryResolveCrossSellCombo(state, 'evCharger', 0.05), null);
+
+  // Open highwayCafe -> carWash combo triggers at roll < 0.25, misses at roll >= 0.25
+  state.facilities.highwayCafe = 2;
+  const missWash = tryResolveCrossSellCombo(state, 'carWash', 0.25);
+  assert.deepEqual(missWash, { triggered: false, targetFacility: 'highwayCafe', amount: 0 });
+  assert.equal(state.cash, 0);
+  assert.equal(state.facilityStats.highwayCafe.combos, 0);
+
+  const expectedCafeCombo = Math.round(getPedestrianShopPayout(state, 'highwayCafe') * 1.15);
+  const hitWash = tryResolveCrossSellCombo(state, 'carWash', 0.24);
+  assert.deepEqual(hitWash, {
+    triggered: true,
+    targetFacility: 'highwayCafe',
+    amount: expectedCafeCombo,
+  });
+  assert.equal(state.cash, expectedCafeCombo);
+  assert.equal(state.facilityStats.highwayCafe.revenue, expectedCafeCombo);
+  assert.equal(state.facilityStats.highwayCafe.customers, 1);
+  assert.equal(state.facilityStats.highwayCafe.combos, 1);
+
+  // EV charger with only highwayCafe open -> targets highwayCafe at roll < 0.35
+  const missEv = tryResolveCrossSellCombo(state, 'evCharger', 0.35);
+  assert.equal(missEv?.triggered, false);
+  const hitEvCafeOnly = tryResolveCrossSellCombo(state, 'evCharger', 0.34);
+  assert.equal(hitEvCafeOnly?.triggered, true);
+  assert.equal(hitEvCafeOnly?.targetFacility, 'highwayCafe');
+  assert.equal(state.facilityStats.highwayCafe.combos, 2);
+
+  // Open market too -> EV charger splits deterministically between market and highwayCafe
+  state.facilities.market = 2;
+  const expectedMarketCombo = Math.round(getPedestrianShopPayout(state, 'market') * 1.15);
+  const hitEvMarket = tryResolveCrossSellCombo(state, 'evCharger', 0.1);
+  assert.deepEqual(hitEvMarket, {
+    triggered: true,
+    targetFacility: 'market',
+    amount: expectedMarketCombo,
+  });
+  assert.equal(state.facilityStats.market.revenue, expectedMarketCombo);
+  assert.equal(state.facilityStats.market.customers, 1);
+  assert.equal(state.facilityStats.market.combos, 1);
+
+  const hitEvCafe = tryResolveCrossSellCombo(state, 'evCharger', 0.25);
+  assert.equal(hitEvCafe?.triggered, true);
+  assert.equal(hitEvCafe?.targetFacility, 'highwayCafe');
+  assert.equal(state.facilityStats.highwayCafe.combos, 3);
+});
+
+test('v14.0 Save system backward compatibility (pre-v14 saves) + round-trip persistence + EventBus shop events', () => {
+  const state = createRuntimeState(createInitialSaveData('V14 Kayıt Testi'), false);
+  state.cash = 500_000;
+  state.facilities.market = 2;
+  state.facilities.highwayCafe = 2;
+  assert.equal(buyFacilitySubUpgrade(state, 'market_sandwich').ok, true);
+  assert.equal(buyFacilitySubUpgrade(state, 'market_sandwich').ok, true);
+  assert.equal(buyFacilitySubUpgrade(state, 'cafe_patioHeater').ok, true);
+  assert.equal(setFacilityPriceTier(state, 'market', 'budget'), true);
+  assert.equal(setFacilityPriceTier(state, 'highwayCafe', 'premium'), true);
+  recordFacilityTransaction(state, 'market', 145.5, false);
+  recordFacilityTransaction(state, 'highwayCafe', 320, true);
+
+  // Atomic storage round-trip
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(state), storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.data.facilitySubUpgrades.market_sandwich, 2);
+  assert.equal(loaded.data.facilitySubUpgrades.cafe_patioHeater, 1);
+  assert.equal(loaded.data.facilitySubUpgrades.ev_ultraDc, 0);
+  assert.equal(loaded.data.facilityPricing.market, 'budget');
+  assert.equal(loaded.data.facilityPricing.highwayCafe, 'premium');
+  assert.equal(loaded.data.facilityPricing.carWash, 'normal');
+  assert.deepEqual(loaded.data.facilityStats.market, { revenue: 145.5, customers: 1, combos: 0 });
+  assert.deepEqual(loaded.data.facilityStats.highwayCafe, { revenue: 320, customers: 1, combos: 1 });
+
+  // POT6 code export/import round-trip
+  const code = exportSaveCode(extractSaveData(state));
+  const importedCode = importSaveCode(code);
+  assert.equal(importedCode.ok, true);
+  if (importedCode.ok) {
+    assert.deepEqual(importedCode.data.facilitySubUpgrades, loaded.data.facilitySubUpgrades);
+    assert.deepEqual(importedCode.data.facilityPricing, loaded.data.facilityPricing);
+    assert.deepEqual(importedCode.data.facilityStats, loaded.data.facilityStats);
+  }
+
+  // Backward compatibility: pre-v14 v6 save missing all 3 new fields defaults cleanly
+  const preV14 = extractSaveData(createRuntimeState(createInitialSaveData('Eski V13'), false));
+  const rawLegacy = JSON.parse(JSON.stringify(preV14)) as Record<string, unknown>;
+  delete rawLegacy.facilitySubUpgrades;
+  delete rawLegacy.facilityPricing;
+  delete rawLegacy.facilityStats;
+  const importedLegacy = importSaveCode(makeEnvelope(rawLegacy));
+  assert.equal(importedLegacy.ok, true);
+  if (importedLegacy.ok) {
+    for (const subId of FACILITY_SUB_UPGRADE_IDS) {
+      assert.equal(importedLegacy.data.facilitySubUpgrades[subId], 0);
+    }
+    for (const fid of FACILITY_ID_LIST) {
+      assert.equal(importedLegacy.data.facilityPricing[fid], 'normal');
+      assert.deepEqual(importedLegacy.data.facilityStats[fid], { revenue: 0, customers: 0, combos: 0 });
+    }
+  }
+
+  // Clamping of out-of-range/corrupted v14 fields
+  const rawCorrupt = JSON.parse(JSON.stringify(preV14)) as Record<string, unknown>;
+  rawCorrupt.facilitySubUpgrades = { market_sandwich: 99, cafe_patioHeater: -5 };
+  rawCorrupt.facilityPricing = { market: 'invalid_tier', carWash: 'premium' };
+  rawCorrupt.facilityStats = { market: { revenue: -20, customers: 4.9, combos: -1 } };
+  const importedCorrupt = importSaveCode(makeEnvelope(rawCorrupt));
+  assert.equal(importedCorrupt.ok, true);
+  if (importedCorrupt.ok) {
+    assert.equal(importedCorrupt.data.facilitySubUpgrades.market_sandwich, 3);
+    assert.equal(importedCorrupt.data.facilitySubUpgrades.cafe_patioHeater, 0);
+    assert.equal(importedCorrupt.data.facilityPricing.market, 'normal');
+    assert.equal(importedCorrupt.data.facilityPricing.carWash, 'premium');
+    assert.deepEqual(importedCorrupt.data.facilityStats.market, { revenue: 0, customers: 4, combos: 0 });
+  }
+
+  // EventBus v14 events
+  const bus = new EventBus();
+  let focusedShop: string | undefined;
+  let subBoughtCount = 0;
+  let priceChangedTier = '';
+  bus.on('scene:focusUpgrade', (p) => {
+    focusedShop = p.openShopId;
+  });
+  bus.on('facility:subUpgradeBought', () => {
+    subBoughtCount += 1;
+  });
+  bus.on('facility:priceChanged', (p) => {
+    priceChangedTier = p.tier;
+  });
+  bus.emit('scene:focusUpgrade', { tab: 'facilities', selector: '#shop-market', openShopId: 'market' });
+  bus.emit('facility:subUpgradeBought', { facilityId: 'market', subId: 'market_sandwich', level: 1 });
+  bus.emit('facility:priceChanged', { facilityId: 'market', tier: 'premium' });
+  assert.equal(focusedShop, 'market');
+  assert.equal(subBoughtCount, 1);
+  assert.equal(priceChangedTier, 'premium');
+});
+
 
 
 

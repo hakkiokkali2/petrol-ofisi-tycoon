@@ -2,6 +2,8 @@ import type {
   BrandColorId,
   DynamicEventId,
   FacilityId,
+  FacilityPriceTier,
+  FacilitySubUpgradeId,
   FuelType,
   InvestmentId,
   PricingPolicy,
@@ -34,7 +36,7 @@ export interface GameEvents {
     auto: boolean;
   };
   'tanker:refillComplete': { target: FuelType | 'all'; liters: number };
-  'scene:focusUpgrade': { tab: TabId; selector: string };
+  'scene:focusUpgrade': { tab: TabId; selector: string; openShopId?: FacilityId };
   'scene:giftReveal': {
     kind: 'facility' | 'pump' | 'parkingLot' | 'airWater';
     id?: string;
@@ -43,6 +45,15 @@ export interface GameEvents {
   'facility:serviceComplete': {
     facility: 'carWash' | 'tireService' | 'evCharger' | 'market' | 'highwayCafe';
     amount: number;
+  };
+  'facility:subUpgradeBought': {
+    facilityId: FacilityId;
+    subId: FacilitySubUpgradeId;
+    level: number;
+  };
+  'facility:priceChanged': {
+    facilityId: FacilityId;
+    tier: FacilityPriceTier;
   };
   'decision:spawnBuses': number;
   'overdrive:started': void;

@@ -2,12 +2,17 @@ import {
   AD_BUDGET_TIERS,
   BRAND_COLOR_IDS,
   CAMPAIGN_DEFS,
+  FACILITY_ID_LIST,
+  FACILITY_SUB_UPGRADE_IDS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
   LOYALTY_TIERS,
   SAVE_VERSION,
   STAFF_TRAINING_MAX_LEVEL,
   createInitialCompetitorState,
+  createInitialFacilityPricing,
+  createInitialFacilityStats,
+  createInitialFacilitySubUpgrades,
   createInitialInvestments,
   createInitialLoyaltyState,
   createInitialSaveData,
@@ -19,6 +24,10 @@ import type {
   BrandColorId,
   CampaignId,
   CompetitorState,
+  FacilityId,
+  FacilityPriceTier,
+  FacilityStatRecord,
+  FacilitySubUpgradeId,
   FleetContractState,
   FpsMode,
   FontSizeMode,
@@ -240,6 +249,43 @@ function normalizeInvestments(raw: unknown): Record<InvestmentId, number> {
   };
 }
 
+function normalizeFacilityPriceTier(val: unknown): FacilityPriceTier {
+  if (val === 'budget' || val === 'normal' || val === 'premium') return val;
+  return 'normal';
+}
+
+function normalizeFacilitySubUpgrades(raw: unknown): Record<FacilitySubUpgradeId, number> {
+  const r = asRecord(raw);
+  const out = createInitialFacilitySubUpgrades();
+  for (const id of FACILITY_SUB_UPGRADE_IDS) {
+    out[id] = clampInt(r[id], 0, 0, 3);
+  }
+  return out;
+}
+
+function normalizeFacilityPricing(raw: unknown): Record<FacilityId, FacilityPriceTier> {
+  const r = asRecord(raw);
+  const out = createInitialFacilityPricing();
+  for (const id of FACILITY_ID_LIST) {
+    out[id] = normalizeFacilityPriceTier(r[id]);
+  }
+  return out;
+}
+
+function normalizeFacilityStats(raw: unknown): Record<FacilityId, FacilityStatRecord> {
+  const r = asRecord(raw);
+  const out = createInitialFacilityStats();
+  for (const id of FACILITY_ID_LIST) {
+    const entry = asRecord(r[id]);
+    out[id] = {
+      revenue: Math.round(clampFinite(entry.revenue, 0, 0) * 100) / 100,
+      customers: clampInt(entry.customers, 0, 0, 1e9),
+      combos: clampInt(entry.combos, 0, 0, 1e9),
+    };
+  }
+  return out;
+}
+
 function normalizeContract(raw: unknown): FleetContractState | null {
   if (!raw || typeof raw !== 'object') return null;
   const c = raw as Record<string, unknown>;
@@ -433,6 +479,9 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     },
     brandColor: 'crimson',
     unlockedBrandColors: ['crimson'],
+    facilitySubUpgrades: createInitialFacilitySubUpgrades(),
+    facilityPricing: createInitialFacilityPricing(),
+    facilityStats: createInitialFacilityStats(),
   };
 }
 
@@ -521,6 +570,9 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     investments,
     brandColor,
     unlockedBrandColors,
+    facilitySubUpgrades: normalizeFacilitySubUpgrades(state.facilitySubUpgrades),
+    facilityPricing: normalizeFacilityPricing(state.facilityPricing),
+    facilityStats: normalizeFacilityStats(state.facilityStats),
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -703,6 +755,9 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     investments,
     brandColor,
     unlockedBrandColors,
+    facilitySubUpgrades: normalizeFacilitySubUpgrades(record.facilitySubUpgrades),
+    facilityPricing: normalizeFacilityPricing(record.facilityPricing),
+    facilityStats: normalizeFacilityStats(record.facilityStats),
     missionIndex: clampInt(record.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(record.claimedAchievements)
       ? record.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -797,7 +852,10 @@ export function saveGameAtomic(
       'valet' in data.staff &&
       'valet' in data.staffOps.training &&
       'brandColor' in data &&
-      'unlockedBrandColors' in data
+      'unlockedBrandColors' in data &&
+      'facilitySubUpgrades' in data &&
+      'facilityPricing' in data &&
+      'facilityStats' in data
     ) {
       payloadData = data;
     } else {

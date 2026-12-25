@@ -10,6 +10,10 @@ import type {
   DynamicEventDef,
   DynamicEventId,
   FacilityId,
+  FacilityPriceTier,
+  FacilityStatRecord,
+  FacilitySubUpgradeDef,
+  FacilitySubUpgradeId,
   FuelMarketTier,
   FuelType,
   InvestmentId,
@@ -928,6 +932,262 @@ export const FACILITY_UPGRADES: UpgradeDef<FacilityId>[] = [
   },
 ];
 
+export const FACILITY_ID_LIST: readonly FacilityId[] = [
+  'market',
+  'carWash',
+  'tireService',
+  'evCharger',
+  'highwayCafe',
+];
+
+export const FACILITY_PRICE_POLICIES: Record<
+  FacilityPriceTier,
+  {
+    id: FacilityPriceTier;
+    label: string;
+    flowMult: number;
+    revenueMult: number;
+    starMult: number;
+    summary: string;
+  }
+> = {
+  budget: {
+    id: 'budget',
+    label: 'Uygun',
+    flowMult: 1.3,
+    revenueMult: 0.85,
+    starMult: 1.1,
+    summary: '+%30 Müşteri • +%10 Yıldız • -%15 Sepet',
+  },
+  normal: {
+    id: 'normal',
+    label: 'Normal',
+    flowMult: 1.0,
+    revenueMult: 1.0,
+    starMult: 1.0,
+    summary: 'Dengeli müşteri ve kâr',
+  },
+  premium: {
+    id: 'premium',
+    label: 'Yüksek',
+    flowMult: 0.8,
+    revenueMult: 1.35,
+    starMult: 0.94,
+    summary: '+%35 Sepet • -%20 Müşteri',
+  },
+};
+
+export const FACILITY_SUB_UPGRADE_IDS: readonly FacilitySubUpgradeId[] = [
+  'market_sandwich',
+  'market_accessories',
+  'market_coldDrinks',
+  'carwash_wax',
+  'carwash_underbody',
+  'carwash_interior',
+  'tire_nitrogen',
+  'tire_oilChange',
+  'tire_balancing',
+  'ev_ultraDc',
+  'ev_canopyLounge',
+  'ev_smartGrid',
+  'cafe_espresso',
+  'cafe_bakery',
+  'cafe_patioHeater',
+];
+
+export const FACILITY_SUB_UPGRADES: FacilitySubUpgradeDef[] = [
+  {
+    id: 'market_sandwich',
+    facilityId: 'market',
+    name: 'Sıcak Sandviç Dolabı',
+    description: 'Taze sandviç ve tost vitrini ile market sepet ortalamasını yükseltir.',
+    baseCost: 450,
+    costMultiplier: 2.15,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.16,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 16)} Market Geliri`),
+  },
+  {
+    id: 'market_accessories',
+    facilityId: 'market',
+    name: 'Oto Aksesuar Standı',
+    description: 'Silecek, koku ve yol aksesuarları ile yüksek kârlı ek satış sağlar.',
+    baseCost: 780,
+    costMultiplier: 2.2,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.2,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 20)} Market Geliri`),
+  },
+  {
+    id: 'market_coldDrinks',
+    facilityId: 'market',
+    name: 'Soğuk İçecek Reyonu',
+    description: 'Geniş içecek dolapları ile hem müşteri akışını hem sepet tutarını artırır.',
+    baseCost: 1150,
+    costMultiplier: 2.25,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.14,
+    flowBonusPerLevel: 0.1,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 14)} Gelir • +%${Math.round(lvl * 10)} Müşteri`,
+  },
+  {
+    id: 'carwash_wax',
+    facilityId: 'carWash',
+    name: 'Cilalı Yıkama',
+    description: 'Koruyucu parlak cila programı ile araç başı yıkama ücretini artırır.',
+    baseCost: 950,
+    costMultiplier: 2.15,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.18,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 18)} Yıkama Geliri`),
+  },
+  {
+    id: 'carwash_underbody',
+    facilityId: 'carWash',
+    name: 'Alt Takım Yıkama',
+    description: 'Yüksek basınçlı şasi yıkama nozulları ile kapsamlı temizlik paketi sunar.',
+    baseCost: 1500,
+    costMultiplier: 2.2,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.22,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 22)} Yıkama Geliri`),
+  },
+  {
+    id: 'carwash_interior',
+    facilityId: 'carWash',
+    name: 'İç Kuaför',
+    description: 'Detaylı iç mekan bakımı ve döşeme temizliği ile premium yıkama geliri üretir.',
+    baseCost: 2300,
+    costMultiplier: 2.3,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.28,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 28)} Yıkama Geliri`),
+  },
+  {
+    id: 'tire_nitrogen',
+    facilityId: 'tireService',
+    name: 'Nitrojen Hava',
+    description: 'Nitrojen dolum ünitesi ile servis talebini ve işlem başı kazancı yükseltir.',
+    baseCost: 1750,
+    costMultiplier: 2.15,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.16,
+    flowBonusPerLevel: 0.08,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 16)} Gelir • +%${Math.round(lvl * 8)} Müşteri`,
+  },
+  {
+    id: 'tire_oilChange',
+    facilityId: 'tireService',
+    name: 'Motor Yağı Değişimi',
+    description: 'Hızlı motor yağı ve filtre değişimi ile atölye cirosunu büyütür.',
+    baseCost: 2800,
+    costMultiplier: 2.25,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.24,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 24)} Servis Geliri`),
+  },
+  {
+    id: 'tire_balancing',
+    facilityId: 'tireService',
+    name: 'Balans Ayarı',
+    description: 'Hassas dijital balans makinesi ile yüksek kârlı bakım hizmetleri sunar.',
+    baseCost: 4100,
+    costMultiplier: 2.3,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.28,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 28)} Servis Geliri`),
+  },
+  {
+    id: 'ev_ultraDc',
+    facilityId: 'evCharger',
+    name: 'Ultra Hızlı DC Başlık',
+    description: 'Yüksek güçlü DC başlıklarla daha fazla elektrikli aracı hızlı şarj eder.',
+    baseCost: 3400,
+    costMultiplier: 2.2,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.2,
+    flowBonusPerLevel: 0.12,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 20)} Gelir • +%${Math.round(lvl * 12)} EV Akışı`,
+  },
+  {
+    id: 'ev_canopyLounge',
+    facilityId: 'evCharger',
+    name: 'Gölgelik & Bekleme Alanı',
+    description: 'Konforlu şarj gölgeliği ve oturma köşesi ile EV müşteri memnuniyetini artırır.',
+    baseCost: 5200,
+    costMultiplier: 2.25,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.18,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 18)} EV Geliri`),
+  },
+  {
+    id: 'ev_smartGrid',
+    facilityId: 'evCharger',
+    name: 'Akıllı Enerji Yönetimi',
+    description: 'Dinamik yük dengeleme ile şebeke verimliliğini ve şarj kâr marjını yükseltir.',
+    baseCost: 7600,
+    costMultiplier: 2.3,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.26,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 26)} EV Geliri`),
+  },
+  {
+    id: 'cafe_espresso',
+    facilityId: 'highwayCafe',
+    name: 'Taze Kahve Makinesi',
+    description: 'Özel çekirdek espresso barı ile daha fazla yolcuyu kafeye çeker.',
+    baseCost: 6000,
+    costMultiplier: 2.2,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.2,
+    flowBonusPerLevel: 0.1,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 20)} Gelir • +%${Math.round(lvl * 10)} Müşteri`,
+  },
+  {
+    id: 'cafe_bakery',
+    facilityId: 'highwayCafe',
+    name: 'Pastane & Tatlı Vitrini',
+    description: 'Sıcak poğaça ve tatlı seçenekleriyle kafe sepet tutarını belirgin artırır.',
+    baseCost: 9200,
+    costMultiplier: 2.25,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.26,
+    flowBonusPerLevel: 0,
+    effectText: (lvl) => (lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 26)} Kafe Geliri`),
+  },
+  {
+    id: 'cafe_patioHeater',
+    facilityId: 'highwayCafe',
+    name: 'Dış Mekan Isıtıcısı',
+    description: 'Serin akşam saatlerinde terası sıcak tutarak gece kafe gelirini ekstra katlar.',
+    baseCost: 13500,
+    costMultiplier: 2.35,
+    maxLevel: 3,
+    revenueBonusPerLevel: 0.15,
+    flowBonusPerLevel: 0,
+    nightBonusPerLevel: 0.2,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Kurulu Değil' : `+%${Math.round(lvl * 15)} Gelir • Gece +%${Math.round(lvl * 20)}`,
+  },
+];
+
+export function getFacilitySubUpgradesFor(facilityId: FacilityId): FacilitySubUpgradeDef[] {
+  return FACILITY_SUB_UPGRADES.filter((u) => u.facilityId === facilityId);
+}
+
 export const INVESTMENT_UPGRADES: UpgradeDef<InvestmentId>[] = [
   {
     id: 'dualSideFueling',
@@ -1639,6 +1899,46 @@ export function createInitialInvestments(): Record<InvestmentId, number> {
   };
 }
 
+export function createInitialFacilitySubUpgrades(): Record<FacilitySubUpgradeId, number> {
+  return {
+    market_sandwich: 0,
+    market_accessories: 0,
+    market_coldDrinks: 0,
+    carwash_wax: 0,
+    carwash_underbody: 0,
+    carwash_interior: 0,
+    tire_nitrogen: 0,
+    tire_oilChange: 0,
+    tire_balancing: 0,
+    ev_ultraDc: 0,
+    ev_canopyLounge: 0,
+    ev_smartGrid: 0,
+    cafe_espresso: 0,
+    cafe_bakery: 0,
+    cafe_patioHeater: 0,
+  };
+}
+
+export function createInitialFacilityPricing(): Record<FacilityId, FacilityPriceTier> {
+  return {
+    market: 'normal',
+    carWash: 'normal',
+    tireService: 'normal',
+    evCharger: 'normal',
+    highwayCafe: 'normal',
+  };
+}
+
+export function createInitialFacilityStats(): Record<FacilityId, FacilityStatRecord> {
+  return {
+    market: { revenue: 0, customers: 0, combos: 0 },
+    carWash: { revenue: 0, customers: 0, combos: 0 },
+    tireService: { revenue: 0, customers: 0, combos: 0 },
+    evCharger: { revenue: 0, customers: 0, combos: 0 },
+    highwayCafe: { revenue: 0, customers: 0, combos: 0 },
+  };
+}
+
 export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV6 {
   return {
     version: SAVE_VERSION,
@@ -1700,6 +2000,9 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     investments: createInitialInvestments(),
     brandColor: 'crimson',
     unlockedBrandColors: ['crimson'],
+    facilitySubUpgrades: createInitialFacilitySubUpgrades(),
+    facilityPricing: createInitialFacilityPricing(),
+    facilityStats: createInitialFacilityStats(),
     missionIndex: 0,
     claimedAchievements: [],
     stats: {
@@ -1798,6 +2101,27 @@ export function createRuntimeState(
     typeof rawBrand === 'string' && unlockedBrandColors.includes(rawBrand as BrandColorId)
       ? (rawBrand as BrandColorId)
       : 'crimson';
+  const facilitySubUpgrades: Record<FacilitySubUpgradeId, number> = {
+    ...defaults.facilitySubUpgrades,
+    ...(maybeV5.facilitySubUpgrades ?? {}),
+  };
+  const facilityPricing: Record<FacilityId, FacilityPriceTier> = {
+    ...defaults.facilityPricing,
+    ...(maybeV5.facilityPricing ?? {}),
+  };
+  const facilityStats: Record<FacilityId, FacilityStatRecord> = createInitialFacilityStats();
+  if (maybeV5.facilityStats) {
+    for (const fid of FACILITY_ID_LIST) {
+      const rec = maybeV5.facilityStats[fid];
+      if (rec) {
+        facilityStats[fid] = {
+          revenue: Number.isFinite(rec.revenue) ? Math.max(0, rec.revenue) : 0,
+          customers: Number.isFinite(rec.customers) ? Math.max(0, Math.floor(rec.customers)) : 0,
+          combos: Number.isFinite(rec.combos) ? Math.max(0, Math.floor(rec.combos)) : 0,
+        };
+      }
+    }
+  }
 
   return {
     ...save,
@@ -1811,6 +2135,9 @@ export function createRuntimeState(
     investments,
     brandColor,
     unlockedBrandColors,
+    facilitySubUpgrades,
+    facilityPricing,
+    facilityStats,
     stats: {
       ...defaults.stats,
       ...save.stats,
