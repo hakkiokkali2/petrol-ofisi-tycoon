@@ -6,6 +6,21 @@ import {
   generateFacilityTextures,
 } from '../assets/facilityTextures';
 import {
+  OFFICE_TEX_H,
+  OFFICE_TEX_W,
+  REAR_EV_TEX_H,
+  REAR_EV_TEX_W,
+  REAR_FAC_TEX_H,
+  REAR_FAC_TEX_W,
+  REAR_SOLAR_TEX_H,
+  REAR_SOLAR_TEX_W,
+  ensureOfficeTexture,
+  ensureRearEvTexture,
+  ensureRearFacilityTexture,
+  ensureRearSolarTextures,
+  generateRearAndOfficeBaseTextures,
+} from '../assets/rearAndOfficeTextures';
+import {
   AIR_WATER_TEX_H,
   AIR_WATER_TEX_W,
   COMFORT_SIGN_TEX_H,
@@ -47,6 +62,7 @@ import {
   getParkingCapacity,
   getParkingFee,
   getPedestrianShopPayout,
+  getRearParkTrafficMultiplier,
   getRepairBonus,
   getSecurityNightBonus,
   getSpawnIntervalSec,
@@ -72,7 +88,7 @@ import {
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
 import { formatTL } from '../core/format';
-import type { FacilityId, FuelType, RuntimeGameState, VehicleKind } from '../core/types';
+import type { FacilityId, FuelType, RearFacilityId, RuntimeGameState, VehicleKind } from '../core/types';
 import { BIOMES, getBiomeByIndex, type BiomePalette } from './biomes';
 import {
   buildFacilityEntryPathForLayout,
@@ -81,6 +97,8 @@ import {
   getBayEntryFromQueuePathForLayout,
   getBayEntryPathForLayout,
   getBayExitPathForLayout,
+  getEvEntryPathForLayout,
+  getEvExitPathForLayout,
   getParkingEntryPathForLayout,
   getParkingExitPathForLayout,
   getParkingFromPointPathForLayout,
@@ -371,6 +389,19 @@ interface FacilityVisual {
   level: number;
 }
 
+interface RearFacilityVisual {
+  id: RearFacilityId;
+  sprite: Phaser.GameObjects.Image;
+  nightOverlay: Phaser.GameObjects.Image;
+  levelBadgeBg: Phaser.GameObjects.Rectangle;
+  levelText: Phaser.GameObjects.Text;
+  glow: Phaser.GameObjects.Image;
+  shortcutZone: Phaser.GameObjects.Zone;
+  baseScale: number;
+  unlocked: boolean;
+  level: number;
+}
+
 interface OilSpillEntity {
   id: number;
   x: number;
@@ -382,7 +413,7 @@ interface OilSpillEntity {
 }
 
 interface GiftRevealPayload {
-  kind: 'facility' | 'pump' | 'parkingLot' | 'airWater';
+  kind: 'facility' | 'pump' | 'parkingLot' | 'airWater' | 'rearFacility' | 'office';
   id?: string;
   pumpIndex?: number;
 }
@@ -443,6 +474,7 @@ export class StationScene extends Phaser.Scene {
   private attendants: AttendantEntity[] = [];
   private shopSpecialists: ShopSpecialistEntity[] = [];
   private facilities = new Map<FacilityId, FacilityVisual>();
+  private rearFacilityVisuals = new Map<RearFacilityId, RearFacilityVisual>();
   private spills: OilSpillEntity[] = [];
   private particles: FloatingParticle[] = [];
   private rainDrops: RainDrop[] = [];
@@ -454,6 +486,23 @@ export class StationScene extends Phaser.Scene {
 
   private outerGrassBackdrop?: Phaser.GameObjects.Rectangle;
   private groundImage!: Phaser.GameObjects.Image;
+  private rearLandGfx?: Phaser.GameObjects.Graphics;
+  private rearLandLockedPlaque?: Phaser.GameObjects.Container;
+  private rearLandLockedZone?: Phaser.GameObjects.Zone;
+  private renderedRearLandUnlocked = false;
+  private officeSprite?: Phaser.GameObjects.Image;
+  private officeNightOverlay?: Phaser.GameObjects.Image;
+  private officeGlow?: Phaser.GameObjects.Image;
+  private officeBadgeBg?: Phaser.GameObjects.Rectangle;
+  private officeBadgeText?: Phaser.GameObjects.Text;
+  private officeShortcutZone?: Phaser.GameObjects.Zone;
+  private officeBaseScale = 1;
+  private rearSolarSprite?: Phaser.GameObjects.Image;
+  private rearSolarNightOverlay?: Phaser.GameObjects.Image;
+  private rearSolarBadgeBg?: Phaser.GameObjects.Rectangle;
+  private rearSolarBadgeText?: Phaser.GameObjects.Text;
+  private rearSolarShortcutZone?: Phaser.GameObjects.Zone;
+  private rearSolarUnlocked = false;
   private streetLampGfx?: Phaser.GameObjects.Graphics;
   private streetLampGlows: Phaser.GameObjects.Image[] = [];
   private streetLampBulbs: Phaser.GameObjects.Arc[] = [];
@@ -570,6 +619,7 @@ export class StationScene extends Phaser.Scene {
     this.attendants = [];
     this.shopSpecialists = [];
     this.facilities.clear();
+    this.rearFacilityVisuals.clear();
     this.spills = [];
     this.particles = [];
     this.rainDrops = [];
@@ -580,6 +630,7 @@ export class StationScene extends Phaser.Scene {
     this.staticShortcutZones = [];
     this.renderedBiomeIndex = -1;
     this.renderedExpansionTier = 0;
+    this.renderedRearLandUnlocked = Boolean(this.state?.rearLandUnlocked);
     this.overdriveEmitting = false;
     this.pendingBonusBuses = 0;
     this.bonusBusSpawnTimer = 0;
@@ -599,6 +650,7 @@ export class StationScene extends Phaser.Scene {
 
     generateStationTextures(this);
     generateFacilityTextures(this);
+    generateRearAndOfficeBaseTextures(this);
     generateStationPropsTextures(this);
     this.ensureSpecialistTextures();
 
@@ -644,6 +696,9 @@ export class StationScene extends Phaser.Scene {
       }),
       this.bus.on('upgrade:bought', (ev) => {
         this.syncAllVisualsFromState(true, ev.category === 'facility' ? (ev.id as FacilityId) : undefined);
+        if (ev.id === 'solarRoof' || ev.id === 'solarFarm') {
+          this.updateRearSolarVisuals(true);
+        }
         if (ev.category === 'investment') {
           const { x, y, w } = this.layout.canopyRect;
           for (let i = 0; i < 5; i++) {
@@ -654,6 +709,24 @@ export class StationScene extends Phaser.Scene {
             this.addTrauma(0.24);
           }
         }
+      }),
+      this.bus.on('office:upgraded', ({ level }) => {
+        this.updateOfficeVisuals(true);
+        const op = this.layout?.officePlot;
+        if (op && !this.hiddenForReveal.has('office')) {
+          this.burstParticles(op.x, op.y - 6, 'p_spark', 14);
+          this.spawnFloatingText(op.x, op.y - 26, `OFİS Sv.${level}!`, '#fde047', {
+            pill: true,
+            pillColor: 0xf59e0b,
+            fontSize: '14px',
+          });
+        }
+      }),
+      this.bus.on('rearLand:unlocked', () => {
+        this.handleRearLandUnlocked();
+      }),
+      this.bus.on('rearFacility:bought', ({ id }) => {
+        this.updateRearFacilityVisuals(true, id);
       }),
       this.bus.on('tanker:dispatch', ({ target, deliveries, liters }) => {
         this.startTankerDelivery(target, deliveries, liters);
@@ -689,9 +762,16 @@ export class StationScene extends Phaser.Scene {
         const vis = this.facilities.get(facilityId);
         const plot = this.layout?.facilityPlots.find((p) => p.id === facilityId);
         if (vis && vis.unlocked && plot) {
-          const targetScale = this.getFacilityLevelScale(vis.baseScale, vis.level);
-          this.popObject(vis.sprite, targetScale, targetScale);
-          this.popObject(vis.nightOverlay, targetScale, targetScale);
+          if (facilityId === 'evCharger') {
+            const evScaleX = this.layout.rearEvRect.w / REAR_EV_TEX_W;
+            const evScaleY = this.layout.rearEvRect.h / REAR_EV_TEX_H;
+            this.popObject(vis.sprite, evScaleX, evScaleY);
+            this.popObject(vis.nightOverlay, evScaleX, evScaleY);
+          } else {
+            const targetScale = this.getFacilityLevelScale(vis.baseScale, vis.level);
+            this.popObject(vis.sprite, targetScale, targetScale);
+            this.popObject(vis.nightOverlay, targetScale, targetScale);
+          }
           this.burstParticles(plot.x, plot.y - 6, 'p_spark', 6);
         }
       }),
@@ -905,14 +985,25 @@ export class StationScene extends Phaser.Scene {
     this.emitZoomChanged();
   }
 
+  private getCameraVerticalBounds(): { minY: number; maxY: number; totalH: number; centerY: number } {
+    if (!this.layout) {
+      return { minY: 0, maxY: 680, totalH: 680, centerY: 340 };
+    }
+    const minY = this.state?.rearLandUnlocked ? this.layout.rearLandRect.y - 34 : 0;
+    const maxY = this.layout.worldH;
+    const totalH = maxY - minY;
+    return { minY, maxY, totalH, centerY: (minY + maxY) / 2 };
+  }
+
   private clampCameraOffsets(): void {
     if (!this.layout || this.userZoomFactor <= 1.01) {
       this.camOffsetX = 0;
       this.camOffsetY = 0;
       return;
     }
+    const { totalH } = this.getCameraVerticalBounds();
     const maxPanX = (this.layout.worldW * (this.userZoomFactor - 1)) / (2 * this.userZoomFactor);
-    const maxPanY = (this.layout.worldH * (this.userZoomFactor - 1)) / (2 * this.userZoomFactor);
+    const maxPanY = (totalH * (this.userZoomFactor - 1)) / (2 * this.userZoomFactor);
     this.camOffsetX = Phaser.Math.Clamp(this.camOffsetX, -maxPanX, maxPanX);
     this.camOffsetY = Phaser.Math.Clamp(this.camOffsetY, -maxPanY, maxPanY);
   }
@@ -950,6 +1041,34 @@ export class StationScene extends Phaser.Scene {
     this.outerGrassBackdrop?.destroy();
     this.outerGrassBackdrop = undefined;
     this.groundImage?.destroy();
+    this.rearLandGfx?.destroy();
+    this.rearLandGfx = undefined;
+    this.rearLandLockedPlaque?.destroy();
+    this.rearLandLockedPlaque = undefined;
+    this.rearLandLockedZone?.destroy();
+    this.rearLandLockedZone = undefined;
+    this.officeSprite?.destroy();
+    this.officeSprite = undefined;
+    this.officeNightOverlay?.destroy();
+    this.officeNightOverlay = undefined;
+    this.officeGlow?.destroy();
+    this.officeGlow = undefined;
+    this.officeBadgeBg?.destroy();
+    this.officeBadgeBg = undefined;
+    this.officeBadgeText?.destroy();
+    this.officeBadgeText = undefined;
+    this.officeShortcutZone?.destroy();
+    this.officeShortcutZone = undefined;
+    this.rearSolarSprite?.destroy();
+    this.rearSolarSprite = undefined;
+    this.rearSolarNightOverlay?.destroy();
+    this.rearSolarNightOverlay = undefined;
+    this.rearSolarBadgeBg?.destroy();
+    this.rearSolarBadgeBg = undefined;
+    this.rearSolarBadgeText?.destroy();
+    this.rearSolarBadgeText = undefined;
+    this.rearSolarShortcutZone?.destroy();
+    this.rearSolarShortcutZone = undefined;
     this.streetLampGfx?.destroy();
     this.streetLampGfx = undefined;
     for (const g of this.streetLampGlows) g.destroy();
@@ -971,6 +1090,15 @@ export class StationScene extends Phaser.Scene {
       vis.shortcutZone.destroy();
     }
     this.facilities.clear();
+    for (const rvis of this.rearFacilityVisuals.values()) {
+      rvis.sprite.destroy();
+      rvis.nightOverlay.destroy();
+      rvis.levelBadgeBg.destroy();
+      rvis.levelText.destroy();
+      rvis.glow.destroy();
+      rvis.shortcutZone.destroy();
+    }
+    this.rearFacilityVisuals.clear();
     this.carWashBrushGfx?.destroy();
     this.serviceEffectGfx?.destroy();
 
@@ -1058,6 +1186,7 @@ export class StationScene extends Phaser.Scene {
     this.recomputePathsForLayout();
 
     this.drawWorldBase();
+    this.createOfficeAndRearLand();
     this.createFacilities();
     this.createPumpsAndCanopy();
     this.createRoadsideSigns();
@@ -1066,7 +1195,7 @@ export class StationScene extends Phaser.Scene {
     if (this.ambientOverlay) {
       this.ambientOverlay
         .setPosition(this.layout.worldW / 2, this.layout.worldH / 2)
-        .setSize(this.layout.worldW + 1000, this.layout.worldH + 1200);
+        .setSize(this.layout.worldW + 1000, this.layout.worldH + 1400);
     }
   }
 
@@ -1147,7 +1276,8 @@ export class StationScene extends Phaser.Scene {
       this.trauma = 0;
       const cam = this.cameras?.main;
       if (cam && cam.width > 0 && cam.height > 0 && this.layout) {
-        cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, this.layout.worldH / 2 + this.camOffsetY);
+        const { centerY } = this.getCameraVerticalBounds();
+        cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, centerY + this.camOffsetY);
       }
     }
   }
@@ -1168,8 +1298,12 @@ export class StationScene extends Phaser.Scene {
       p.downlight.setTint(forecourtTone);
     }
     this.tirBayDownlight?.setTint(forecourtTone);
+    this.officeGlow?.setTint(facilityTone);
     for (const vis of this.facilities.values()) {
       vis.glow.setTint(facilityTone);
+    }
+    for (const rvis of this.rearFacilityVisuals.values()) {
+      rvis.glow.setTint(facilityTone);
     }
   }
 
@@ -1183,13 +1317,14 @@ export class StationScene extends Phaser.Scene {
     if (!cam || !this.layout || !Number.isFinite(viewW) || !Number.isFinite(viewH) || viewW <= 0 || viewH <= 0) {
       return;
     }
-    const baseZoom = Math.min((viewW * 0.99) / this.layout.worldW, (viewH * 0.98) / this.layout.worldH);
+    const { totalH, centerY } = this.getCameraVerticalBounds();
+    const baseZoom = Math.min((viewW * 0.99) / this.layout.worldW, (viewH * 0.98) / totalH);
     if (!Number.isFinite(baseZoom) || baseZoom <= 0) return;
     this.baseCameraZoom = baseZoom;
     this.clampCameraOffsets();
     cam.setViewport(0, 0, viewW, viewH);
     cam.setZoom(this.baseCameraZoom * this.userZoomFactor);
-    cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, this.layout.worldH / 2 + this.camOffsetY);
+    cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, centerY + this.camOffsetY);
     this.updateBadgeScalesForZoom();
   }
 
@@ -1200,9 +1335,23 @@ export class StationScene extends Phaser.Scene {
     return 1.0 + ((0.92 - z) / 0.30) * 0.18;
   }
 
+  private applyPillBadgeLayout(
+    bg: Phaser.GameObjects.Rectangle,
+    text: Phaser.GameObjects.Text,
+    badgeW: number,
+    pad = 12
+  ): void {
+    const boost = this.getBadgeZoomBoost();
+    const availW = Math.max(24, badgeW - pad);
+    bg.setScale(boost);
+    text.setScale(1, 1);
+    const textFit = text.width > availW ? availW / text.width : 1;
+    text.setScale(textFit * boost, boost);
+  }
+
   private applyFacilityBadgeLayout(vis: FacilityVisual, plot: { id: FacilityId; x: number; w: number; bounds: { x: number; y: number; w: number } }): void {
     const boost = this.getBadgeZoomBoost();
-    const badgeW = Math.min(plot.w + 14, 162);
+    const badgeW = plot.id === 'evCharger' ? 186 : Math.min(plot.w + 14, 162);
     const hasShopperPill = plot.id === 'market' || plot.id === 'highwayCafe';
     const availW = badgeW - (hasShopperPill ? 16 : 12);
 
@@ -1223,6 +1372,26 @@ export class StationScene extends Phaser.Scene {
   private updateBadgeScalesForZoom(): void {
     if (!this.layout) return;
     const boost = this.getBadgeZoomBoost();
+
+    if (this.officeBadgeBg && this.officeBadgeText) {
+      const opBadgeW = Math.min(this.layout.officePlot.w + 18, 174);
+      this.applyPillBadgeLayout(this.officeBadgeBg, this.officeBadgeText, opBadgeW, 12);
+    }
+
+    this.rearLandLockedPlaque?.setScale(boost);
+
+    if (this.rearSolarBadgeBg && this.rearSolarBadgeText) {
+      const solarBadgeW = Math.min(this.layout.rearSolarRect.w, 186);
+      this.applyPillBadgeLayout(this.rearSolarBadgeBg, this.rearSolarBadgeText, solarBadgeW, 12);
+    }
+
+    for (const rfPlot of this.layout.rearFacilityPlots) {
+      const rvis = this.rearFacilityVisuals.get(rfPlot.id);
+      if (rvis) {
+        const badgeW = Math.min(rfPlot.w + 14, 182);
+        this.applyPillBadgeLayout(rvis.levelBadgeBg, rvis.levelText, badgeW, 12);
+      }
+    }
 
     for (const plot of this.layout.facilityPlots) {
       const vis = this.facilities.get(plot.id);
@@ -1247,7 +1416,8 @@ export class StationScene extends Phaser.Scene {
     depth: number,
     tab: 'station' | 'staff' | 'facilities',
     selector: string,
-    facilityId?: FacilityId
+    facilityId?: FacilityId,
+    extra?: { openOffice?: boolean; openRearLand?: boolean }
   ): Phaser.GameObjects.Zone {
     const zone = this.add
       .zone(x, y, w, h)
@@ -1258,9 +1428,9 @@ export class StationScene extends Phaser.Scene {
       if (!this.state.started || this.isAnyModalOpen()) return;
       soundEngine.playUiClick();
       if (facilityId && (this.state.facilities[facilityId] ?? 0) > 0) {
-        this.bus.emit('scene:focusUpgrade', { tab, selector, openShopId: facilityId });
+        this.bus.emit('scene:focusUpgrade', { tab, selector, openShopId: facilityId, ...extra });
       } else {
-        this.bus.emit('scene:focusUpgrade', { tab, selector });
+        this.bus.emit('scene:focusUpgrade', { tab, selector, ...extra });
       }
     });
     return zone;
@@ -1348,8 +1518,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     const fb = L.forecourtBounds;
-    const firstPlot = L.facilityPlots[0];
-    const plotTop = firstPlot ? firstPlot.bounds.y - 10 : 48;
+    const plotTop = L.officePlot.bounds.y - 10;
     const plazaBottom = L.walkwayY + 7;
     const curbBottom = L.highwayTopY - 4;
 
@@ -1364,12 +1533,10 @@ export class StationScene extends Phaser.Scene {
     rrect(ox + fb.x, oy + apronTop, fb.w, curbBottom - apronTop - 2, 12);
     ctx.fill();
 
-    // Service apron strip directly beneath Car Wash, Tire Service & EV Charger
+    // Service apron strip directly beneath Car Wash & Tire Service
     const apronH = Math.max(36, Math.round((L.upperExitY - apronTop) * 0.72));
     ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
     ctx.fillRect(ox + fb.x + 2, oy + apronTop, fb.w - 4, apronH);
-
-    // Apron strip directly beneath Car Wash, Tire Service & EV Charger (unused Market/Cafe front boxes removed)
 
     // Upper facility plaza paving (spacious sunlit promenade behind sidewalk)
     ctx.fillStyle = biome.plazaBg;
@@ -1408,15 +1575,19 @@ export class StationScene extends Phaser.Scene {
       ctx.fillRect(ox + px, oy + fenceY - 6.5, 3, 1.4);
     }
 
-    // Green landscaped planter beds between adjacent facility plots (highlights spaciousness!)
-    for (let i = 0; i < L.facilityPlots.length - 1; i++) {
-      const leftPlot = L.facilityPlots[i];
-      const rightPlot = L.facilityPlots[i + 1];
-      const gapLeft = leftPlot.bounds.x + leftPlot.bounds.w + 4;
-      const gapW = rightPlot.bounds.x - gapLeft - 4;
+    // Green landscaped planter beds between adjacent front-row buildings (Office + 4 Front Facilities)
+    const frontRowBoxes = [
+      L.officePlot.bounds,
+      ...L.facilityPlots.filter((p) => p.id !== 'evCharger').map((p) => p.bounds),
+    ];
+    for (let i = 0; i < frontRowBoxes.length - 1; i++) {
+      const leftBox = frontRowBoxes[i];
+      const rightBox = frontRowBoxes[i + 1];
+      const gapLeft = leftBox.x + leftBox.w + 4;
+      const gapW = rightBox.x - gapLeft - 4;
       if (gapW >= 14) {
-        const bedY = leftPlot.bounds.y + 8;
-        const bedH = leftPlot.bounds.h - 14;
+        const bedY = leftBox.y + 8;
+        const bedH = leftBox.h - 14;
         ctx.fillStyle = biome.curbOuter;
         rrect(ox + gapLeft - 1, oy + bedY - 1, gapW + 2, bedH + 2, 7);
         ctx.fill();
@@ -1457,9 +1628,9 @@ export class StationScene extends Phaser.Scene {
     ctx.lineTo(ox + fb.x + fb.w - 2, oy + L.walkwayY + 7);
     ctx.stroke();
 
-    // Open asphalt driveway cutouts for drive-in facilities (Car Wash, Tire Service & EV Charger)
+    // Open asphalt driveway cutouts ONLY for front-row drive-in facilities (Car Wash & Tire Service)
     for (const plot of L.facilityPlots) {
-      if (plot.id !== 'carWash' && plot.id !== 'tireService' && plot.id !== 'evCharger') continue;
+      if (plot.id !== 'carWash' && plot.id !== 'tireService') continue;
       const driveX = plot.bounds.x + 10;
       const driveW = plot.bounds.w - 20;
       const driveY = plot.bounds.y + plot.bounds.h - 2;
@@ -2101,22 +2272,604 @@ export class StationScene extends Phaser.Scene {
       this.drawCanopyFascia(biome);
     }
     this.renderedBiomeIndex = biome.index;
+    this.updateRearLandVisuals();
+  }
+
+  private getOfficeLevelScale(level: number): number {
+    const factors = [0.90, 0.95, 1.00, 1.04, 1.08];
+    const idx = Math.max(0, Math.min(factors.length - 1, Math.round(level || 1) - 1));
+    return this.officeBaseScale * factors[idx];
+  }
+
+  private getRearFacilityLevelScale(baseScale: number, level: number): number {
+    if (level <= 0) return baseScale;
+    const factors = [0.86, 0.91, 0.96, 1.00, 1.05];
+    const idx = Math.max(0, Math.min(factors.length - 1, Math.round(level) - 1));
+    return baseScale * factors[idx];
+  }
+
+  private createOfficeAndRearLand(): void {
+    const L = this.layout;
+
+    // 1. Dynamic Rear Land Pad / Ramps / Rear Road / Perimeter Fence layer (depth 2.2)
+    this.rearLandGfx = this.add.graphics().setDepth(2.2);
+
+    // 2. Locked Rear Land Tappable Plaque (visible when !state.rearLandUnlocked)
+    const plaqueX = L.worldW / 2;
+    const plaqueY = L.officePlot.bounds.y - 46;
+    const plaqueText = this.add
+      .text(0, 0, 'ARKA ARAZİ • KİLİTLİ (Ofis Sv.3)', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '13.5px',
+        fontStyle: '800',
+        color: '#f8fafc',
+        strokeThickness: 0,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5);
+    const plaqueW = Math.max(256, Math.round(plaqueText.width + 28));
+    const plaqueH = 28;
+    const plaqueBg = this.add
+      .rectangle(0, 0, plaqueW, plaqueH, 0x0b1220, 0.94)
+      .setStrokeStyle(1.5, 0xf59e0b, 0.9);
+    this.rearLandLockedPlaque = this.add
+      .container(plaqueX, plaqueY, [plaqueBg, plaqueText])
+      .setDepth(15);
+    this.rearLandLockedZone = this.addFocusShortcutZone(
+      plaqueX,
+      plaqueY,
+      plaqueW + 10,
+      plaqueH + 8,
+      15.5,
+      'facilities',
+      '[data-card-id="rear-land-unlock"]',
+      undefined,
+      { openRearLand: true }
+    );
+
+    // 3. Front Row Slot 1: Management Office (Yönetim Ofisi — Always Open from Sv.1)
+    const op = L.officePlot;
+    this.officeBaseScale = Math.min((op.w + 4) / OFFICE_TEX_W, (op.h + 10) / OFFICE_TEX_H);
+    const initialOfficeLvl = Math.max(1, Math.min(5, Math.round(this.state.officeLevel || 1)));
+    const officeTex = ensureOfficeTexture(this, initialOfficeLvl);
+    const officeScale = this.getOfficeLevelScale(initialOfficeLvl);
+
+    this.officeSprite = this.add
+      .image(op.x, op.y, officeTex.dayKey)
+      .setScale(officeScale)
+      .setDepth(6);
+    this.officeNightOverlay = this.add
+      .image(op.x, op.y, officeTex.nightKey)
+      .setScale(officeScale)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setVisible(true)
+      .setDepth(28.45);
+    this.officeGlow = this.add
+      .image(op.x, op.y + op.h * 0.34, 'p_glow')
+      .setScale(1.3, 0.58)
+      .setTint(0xfff0c8)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.4);
+
+    const opBadgeY = op.bounds.y - 12;
+    const opBadgeW = Math.min(op.w + 18, 174);
+    this.officeBadgeBg = this.add
+      .rectangle(op.x, opBadgeY, opBadgeW, 26, 0x0b1220, 0.94)
+      .setStrokeStyle(1.5, 0x22c55e, 1)
+      .setDepth(8);
+    this.officeBadgeText = this.add
+      .text(op.x, opBadgeY, `Yönetim Ofisi • Sv.${initialOfficeLvl}`, {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#ffffff',
+        strokeThickness: 0,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5)
+      .setDepth(9);
+    this.officeShortcutZone = this.addFocusShortcutZone(
+      op.x,
+      op.y,
+      op.w,
+      op.h,
+      10,
+      'station',
+      '[data-card-id="office-hq"]',
+      undefined,
+      { openOffice: true }
+    );
+
+    // 4. Relocated Rear Solar Farm (L.rearSolarRect — visible when rearLandUnlocked)
+    const sr = L.rearSolarRect;
+    const solarCx = Math.round(sr.x + sr.w / 2);
+    const solarCy = Math.round(sr.y + sr.h / 2);
+    this.rearSolarSprite = this.add
+      .image(solarCx, solarCy, 'rear_locked_pad')
+      .setScale(sr.w / REAR_FAC_TEX_W, sr.h / REAR_FAC_TEX_H)
+      .setDepth(6)
+      .setVisible(false);
+    this.rearSolarNightOverlay = this.add
+      .image(solarCx, solarCy, 'rear_solar_farm_night')
+      .setScale(sr.w / REAR_SOLAR_TEX_W, sr.h / REAR_SOLAR_TEX_H)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.45)
+      .setVisible(false);
+    const solarBadgeY = sr.y - 12;
+    const solarBadgeW = Math.min(sr.w, 186);
+    this.rearSolarBadgeBg = this.add
+      .rectangle(solarCx, solarBadgeY, solarBadgeW, 26, 0x0b1220, 0.94)
+      .setStrokeStyle(1.5, 0x64748b, 1)
+      .setDepth(8)
+      .setVisible(false);
+    this.rearSolarBadgeText = this.add
+      .text(solarCx, solarBadgeY, 'Güneş Çiftliği', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#cbd5e1',
+        strokeThickness: 0,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5)
+      .setDepth(9)
+      .setVisible(false);
+    this.rearSolarShortcutZone = this.addFocusShortcutZone(
+      solarCx,
+      solarCy,
+      sr.w,
+      sr.h,
+      10,
+      'station',
+      '[data-card-id="station-solarRoof"]'
+    );
+
+    // 5. 4 New Leveled Rear Facilities (L.rearFacilityPlots)
+    for (const rfPlot of L.rearFacilityPlots) {
+      const baseScale = Math.min((rfPlot.w + 2) / REAR_FAC_TEX_W, (rfPlot.h + 4) / REAR_FAC_TEX_H);
+
+      const sprite = this.add
+        .image(rfPlot.x, rfPlot.y, 'rear_locked_pad')
+        .setScale(baseScale)
+        .setDepth(6)
+        .setVisible(false);
+      const nightOverlay = this.add
+        .image(rfPlot.x, rfPlot.y, 'rear_locked_pad')
+        .setScale(baseScale)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setVisible(false)
+        .setDepth(28.45);
+      const glow = this.add
+        .image(rfPlot.x, rfPlot.y + rfPlot.h * 0.3, 'p_glow')
+        .setScale(1.25, 0.54)
+        .setTint(0xfff0c8)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setVisible(false)
+        .setDepth(28.4);
+
+      const badgeY = rfPlot.bounds.y - 12;
+      const badgeW = Math.min(rfPlot.w + 14, 182);
+      const levelBadgeBg = this.add
+        .rectangle(rfPlot.x, badgeY, badgeW, 26, 0x0b1220, 0.94)
+        .setStrokeStyle(1.5, 0x64748b, 1)
+        .setDepth(8)
+        .setVisible(false);
+      const levelText = this.add
+        .text(rfPlot.x, badgeY, rfPlot.label, {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '15px',
+          fontStyle: '800',
+          color: '#cbd5e1',
+          strokeThickness: 0,
+          resolution: this.getTextResolution(),
+        })
+        .setOrigin(0.5)
+        .setDepth(9)
+        .setVisible(false);
+
+      const shortcutZone = this.addFocusShortcutZone(
+        rfPlot.x,
+        rfPlot.y,
+        rfPlot.w,
+        rfPlot.h,
+        10,
+        'facilities',
+        `[data-card-id="rear-${rfPlot.id}"]`,
+        undefined,
+        { openRearLand: true }
+      );
+
+      this.rearFacilityVisuals.set(rfPlot.id, {
+        id: rfPlot.id,
+        sprite,
+        nightOverlay,
+        levelBadgeBg,
+        levelText,
+        glow,
+        shortcutZone,
+        baseScale,
+        unlocked: false,
+        level: 0,
+      });
+    }
+  }
+
+  private drawRearLandBase(): void {
+    if (!this.rearLandGfx || !this.layout) return;
+    const g = this.rearLandGfx;
+    g.clear();
+    if (!this.state.rearLandUnlocked) return;
+
+    const L = this.layout;
+    const biome = getBiomeByIndex(this.renderedBiomeIndex >= 0 ? this.renderedBiomeIndex : this.state.branchIndex);
+    const toHex = (c: string) => Phaser.Display.Color.HexStringToColor(c).color;
+    const curbColor = toHex(biome.curbOuter);
+    const plazaColor = toHex(biome.plazaBg);
+    const asphaltColor = toHex(biome.asphaltMain);
+    const sidewalkBorderColor = toHex(biome.sidewalkBorder);
+
+    const rl = L.rearLandRect;
+    const plotTop = L.officePlot.bounds.y - 10;
+    const rampW = 26;
+    const rampHalfW = rampW * 0.5;
+    const roadH = 24;
+    const roadTop = L.rearRoadY - roadH * 0.5;
+    const roadBottom = L.rearRoadY + roadH * 0.5;
+
+    // 1. Rear Land outer concrete perimeter curb joining seamlessly down to front-row plaza top
+    const totalPadH = plotTop + 4 - (rl.y - 4);
+    g.fillStyle(curbColor, 1);
+    g.fillRoundedRect(rl.x - 4, rl.y - 4, rl.w + 8, totalPadH, 14);
+
+    // 2. Matte industrial concrete/gravel complex pad (cleanly covers outer trees inside Rear Land)
+    g.fillStyle(plazaColor, 1);
+    g.fillRoundedRect(rl.x, rl.y, rl.w, plotTop + 2 - rl.y, 12);
+
+    // Subtle concrete yard expansion joints
+    g.lineStyle(1, 0x64748b, 0.16);
+    for (let gx = rl.x + 56; gx < rl.x + rl.w - 20; gx += 64) {
+      g.beginPath();
+      g.moveTo(gx, rl.y + 4);
+      g.lineTo(gx, roadTop - 2);
+      g.strokePath();
+    }
+    const midYardY = Math.round((rl.y + L.rearEvRect.y) * 0.5);
+    g.beginPath();
+    g.moveTo(rl.x + 8, midYardY);
+    g.lineTo(rl.x + rl.w - 8, midYardY);
+    g.strokePath();
+
+    // 3. Left & Right Vertical Asphalt Access Ramps connecting upperExitY up to rearRoadY
+    for (const rampCx of [L.rearEntryX, L.rearExitX]) {
+      const rx = rampCx - rampHalfW;
+      const ry = roadTop;
+      const rh = L.upperExitY + 12 - ry;
+
+      g.fillStyle(asphaltColor, 1);
+      g.fillRect(rx, ry, rampW, rh);
+
+      // Clean concrete curb shoulders along ramp edges through front plaza/walkway zone
+      const curbEndY = L.walkwayY + 7;
+      g.lineStyle(2, sidewalkBorderColor, 0.95);
+      g.beginPath();
+      g.moveTo(rx, roadBottom);
+      g.lineTo(rx, curbEndY);
+      g.moveTo(rx + rampW, roadBottom);
+      g.lineTo(rx + rampW, curbEndY);
+      g.strokePath();
+
+      // Subtle dashed lane centerline on ramp
+      g.lineStyle(1.4, 0xf8fafc, 0.36);
+      for (let dy = roadBottom + 8; dy < L.upperExitY - 8; dy += 20) {
+        g.beginPath();
+        g.moveTo(rampCx, dy);
+        g.lineTo(rampCx, Math.min(L.upperExitY - 6, dy + 10));
+        g.strokePath();
+      }
+    }
+
+    // 4. Horizontal Rear Access Road along L.rearRoadY
+    const roadLeft = L.rearEntryX - rampHalfW;
+    const roadRight = L.rearExitX + rampHalfW;
+    g.fillStyle(asphaltColor, 1);
+    g.fillRect(roadLeft, roadTop, roadRight - roadLeft, roadH);
+
+    // Subtle matte white dashed centerline along rearRoadY
+    g.lineStyle(1.4, 0xf8fafc, 0.42);
+    for (let dx = L.rearEntryX + 16; dx < L.rearExitX - 18; dx += 28) {
+      g.beginPath();
+      g.moveTo(dx, L.rearRoadY);
+      g.lineTo(Math.min(L.rearExitX - 14, dx + 14), L.rearRoadY);
+      g.strokePath();
+    }
+
+    // Asphalt apron connector between rearRoadY and EV Fast Charger stalls
+    const ev = L.rearEvRect;
+    const evApronY = ev.y + ev.h - 4;
+    if (roadTop > evApronY) {
+      g.fillStyle(asphaltColor, 1);
+      g.fillRect(ev.x + 6, evApronY, ev.w - 12, roadTop - evApronY + 2);
+    }
+
+    // Clean curb edges bordering horizontal rear road (open at EV stalls and left/right ramps)
+    g.lineStyle(1.6, sidewalkBorderColor, 0.9);
+    g.beginPath();
+    // Top curb left of EV & right of EV
+    g.moveTo(L.rearEntryX + rampHalfW, roadTop);
+    g.lineTo(ev.x + 6, roadTop);
+    g.moveTo(ev.x + ev.w - 6, roadTop);
+    g.lineTo(L.rearExitX - rampHalfW, roadTop);
+    // Bottom curb between left & right ramps
+    g.moveTo(L.rearEntryX + rampHalfW, roadBottom);
+    g.lineTo(L.rearExitX - rampHalfW, roadBottom);
+    g.strokePath();
+
+    // Low concrete divider strip along old fence line between left & right ramps (replaces old fence)
+    const divLeft = L.rearEntryX + rampHalfW + 2;
+    const divRight = L.rearExitX - rampHalfW - 2;
+    g.fillStyle(curbColor, 1);
+    g.fillRect(divLeft, plotTop - 2, divRight - divLeft, 4);
+    g.fillStyle(0xcbd5e1, 0.7);
+    g.fillRect(divLeft, plotTop - 2, divRight - divLeft, 1.2);
+
+    // 5. New Dark-Gray Steel Perimeter Fence along TOP edge of Rear Land (y = rl.y)
+    const fenceX = rl.x;
+    const fenceW = rl.w;
+    const fenceY = rl.y;
+    g.fillStyle(0x0f172a, 0.22);
+    g.fillRect(fenceX, fenceY + 2, fenceW, 3);
+    g.fillStyle(0x94a3b8, 1);
+    g.fillRect(fenceX, fenceY - 2, fenceW, 4);
+    g.fillStyle(0xcbd5e1, 1);
+    g.fillRect(fenceX, fenceY - 2, fenceW, 1.2);
+    g.fillStyle(0x475569, 0.72);
+    for (let fx = fenceX + 4; fx < fenceX + fenceW - 2; fx += 7) {
+      g.fillRect(fx, fenceY - 5, 1, 4);
+    }
+    g.fillStyle(0x334155, 1);
+    g.fillRect(fenceX, fenceY - 5.2, fenceW, 2.2);
+    g.fillStyle(0x64748b, 1);
+    g.fillRect(fenceX, fenceY - 5.4, fenceW, 0.9);
+    for (let fx = fenceX; fx <= fenceX + fenceW; fx += 28) {
+      const px = Math.min(fx, fenceX + fenceW - 3);
+      g.fillStyle(0x0f172a, 0.28);
+      g.fillRect(px + 1, fenceY - 1, 3.5, 3);
+      g.fillStyle(0x1e293b, 1);
+      g.fillRect(px - 0.5, fenceY - 6.5, 4, 5.5);
+      g.fillStyle(0x64748b, 1);
+      g.fillRect(px, fenceY - 6.5, 3, 1.4);
+    }
+  }
+
+  private updateOfficeVisuals(animateNew = false): void {
+    if (!this.layout || !this.officeSprite || !this.officeNightOverlay) return;
+    const isHidden = this.hiddenForReveal.has('office');
+    const rawLvl = Math.max(1, Math.min(5, Math.round(this.state.officeLevel || 1)));
+    const displayLvl = isHidden ? Math.max(1, rawLvl - 1) : rawLvl;
+    const { dayKey, nightKey } = ensureOfficeTexture(this, displayLvl);
+    const scale = this.getOfficeLevelScale(displayLvl);
+
+    if (isHidden) {
+      this.tweens.killTweensOf(this.officeSprite);
+      this.tweens.killTweensOf(this.officeNightOverlay);
+    }
+
+    this.officeSprite.setTexture(dayKey).setScale(scale);
+    this.officeNightOverlay.setTexture(nightKey).setScale(scale).setVisible(true);
+
+    if (animateNew && !isHidden) {
+      this.popObject(this.officeSprite, scale, scale);
+      this.popObject(this.officeNightOverlay, scale, scale);
+    }
+
+    if (this.officeBadgeText && this.officeBadgeBg) {
+      this.officeBadgeText.setText(isHidden ? 'Sürpriz!' : `Yönetim Ofisi • Sv.${rawLvl}`);
+      this.officeBadgeText.setColor('#ffffff');
+      this.officeBadgeBg.setStrokeStyle(1.5, 0x22c55e, 1);
+      const opBadgeW = Math.min(this.layout.officePlot.w + 18, 174);
+      this.applyPillBadgeLayout(this.officeBadgeBg, this.officeBadgeText, opBadgeW, 12);
+    }
+  }
+
+  private updateRearLandVisuals(): void {
+    if (!this.layout) return;
+    const unlocked = Boolean(this.state.rearLandUnlocked);
+    this.renderedRearLandUnlocked = unlocked;
+
+    this.drawRearLandBase();
+
+    this.rearLandLockedPlaque?.setVisible(!unlocked);
+    if (this.rearLandLockedZone) {
+      if (unlocked) {
+        this.rearLandLockedZone.disableInteractive();
+      } else {
+        this.rearLandLockedZone.setInteractive({ useHandCursor: true });
+      }
+    }
+
+    // Hide any perimeter trees overlapping Rear Land or rear access ramps when unlocked
+    const L = this.layout;
+    const rl = L.rearLandRect;
+    const biome = getBiomeByIndex(this.renderedBiomeIndex >= 0 ? this.renderedBiomeIndex : this.state.branchIndex);
+    for (let i = 0; i < this.perimeterTrees.length; i++) {
+      const tree = this.perimeterTrees[i];
+      const meta = this.perimeterTreeMeta[i];
+      const baseVisible = !meta.extra || biome.treeCountScale > 1.0;
+      const inRearLand =
+        tree.x >= rl.x - 10 &&
+        tree.x <= rl.x + rl.w + 10 &&
+        tree.y >= rl.y - 10 &&
+        tree.y <= rl.y + rl.h + 10;
+      const onRamp =
+        tree.y < L.upperExitY &&
+        (Math.abs(tree.x - L.rearEntryX) < 18 || Math.abs(tree.x - L.rearExitX) < 18);
+      tree.setVisible(baseVisible && !(unlocked && (inRearLand || onRamp)));
+    }
+  }
+
+  private updateRearSolarVisuals(animateNew = false): void {
+    if (!this.layout || !this.rearSolarSprite || !this.rearSolarNightOverlay) return;
+    const L = this.layout;
+    const sr = L.rearSolarRect;
+    const landOpen = Boolean(this.state.rearLandUnlocked);
+    const solarTotalLvl = (this.state.upgrades.solarRoof ?? 0) + (this.state.investments.solarFarm ?? 0);
+    const unlocked = landOpen && solarTotalLvl >= 1;
+    const wasUnlocked = this.rearSolarUnlocked;
+    this.rearSolarUnlocked = unlocked;
+
+    this.rearSolarSprite.setVisible(landOpen);
+    this.rearSolarBadgeBg?.setVisible(landOpen);
+    this.rearSolarBadgeText?.setVisible(landOpen);
+    if (this.rearSolarShortcutZone) {
+      if (landOpen) {
+        this.rearSolarShortcutZone.setInteractive({ useHandCursor: true });
+      } else {
+        this.rearSolarShortcutZone.disableInteractive();
+      }
+    }
+
+    if (!landOpen) {
+      this.rearSolarNightOverlay.setVisible(false).setAlpha(0);
+      return;
+    }
+
+    if (unlocked) {
+      const { dayKey, nightKey } = ensureRearSolarTextures(this);
+      const sx = sr.w / REAR_SOLAR_TEX_W;
+      const sy = sr.h / REAR_SOLAR_TEX_H;
+      this.rearSolarSprite.setTexture(dayKey).setScale(sx, sy);
+      this.rearSolarNightOverlay.setTexture(nightKey).setScale(sx, sy).setVisible(true);
+      if (animateNew) {
+        this.popObject(this.rearSolarSprite, sx, sy);
+        this.popObject(this.rearSolarNightOverlay, sx, sy);
+        this.burstParticles(sr.x + sr.w / 2, sr.y + sr.h / 2, 'p_spark', wasUnlocked ? 8 : 14);
+      }
+    } else {
+      this.rearSolarSprite
+        .setTexture('rear_locked_pad')
+        .setScale(sr.w / REAR_FAC_TEX_W, sr.h / REAR_FAC_TEX_H);
+      this.rearSolarNightOverlay.setVisible(false).setAlpha(0);
+    }
+
+    if (this.rearSolarBadgeBg && this.rearSolarBadgeText) {
+      this.rearSolarBadgeText.setText(unlocked ? `Güneş Çiftliği • Sv.${solarTotalLvl}` : 'Güneş Çiftliği');
+      this.rearSolarBadgeText.setColor(unlocked ? '#ffffff' : '#cbd5e1');
+      this.rearSolarBadgeBg.setStrokeStyle(1.5, unlocked ? 0x22c55e : 0x64748b, 1);
+      const solarBadgeW = Math.min(sr.w, 186);
+      this.applyPillBadgeLayout(this.rearSolarBadgeBg, this.rearSolarBadgeText, solarBadgeW, 12);
+    }
+  }
+
+  private updateRearFacilityVisuals(animateNew = false, justBoughtId?: RearFacilityId): void {
+    if (!this.layout) return;
+    const landOpen = Boolean(this.state.rearLandUnlocked);
+    for (const rfPlot of this.layout.rearFacilityPlots) {
+      const vis = this.rearFacilityVisuals.get(rfPlot.id);
+      if (!vis) continue;
+
+      const isHidden = this.hiddenForReveal.has(`rearFacility:${rfPlot.id}`);
+      const rawLvl = this.state.rearFacilities?.[rfPlot.id] ?? 0;
+      const lvl = isHidden ? 0 : rawLvl;
+      const wasUnlocked = vis.unlocked;
+
+      if (isHidden) {
+        this.tweens.killTweensOf(vis.sprite);
+        this.tweens.killTweensOf(vis.nightOverlay);
+      }
+
+      vis.level = lvl;
+      vis.unlocked = lvl > 0;
+
+      vis.sprite.setVisible(landOpen);
+      vis.glow.setVisible(landOpen);
+      vis.levelBadgeBg.setVisible(landOpen);
+      vis.levelText.setVisible(landOpen);
+      if (landOpen) {
+        vis.shortcutZone.setInteractive({ useHandCursor: true });
+      } else {
+        vis.shortcutZone.disableInteractive();
+        vis.nightOverlay.setVisible(false).setAlpha(0);
+        vis.glow.setAlpha(0);
+        continue;
+      }
+
+      if (lvl > 0) {
+        const { dayKey, nightKey } = ensureRearFacilityTexture(this, rfPlot.id, lvl);
+        const targetScale = this.getRearFacilityLevelScale(vis.baseScale, lvl);
+        vis.sprite.setTexture(dayKey).setScale(targetScale);
+        vis.nightOverlay.setTexture(nightKey).setScale(targetScale).setVisible(true);
+
+        if (animateNew && !isHidden && justBoughtId === rfPlot.id) {
+          this.popObject(vis.sprite, targetScale, targetScale);
+          this.popObject(vis.nightOverlay, targetScale, targetScale);
+          this.burstParticles(rfPlot.x, rfPlot.y, 'p_spark', wasUnlocked ? 10 : 18);
+          if (!wasUnlocked) this.addTrauma(0.24);
+        }
+      } else {
+        vis.sprite.setTexture('rear_locked_pad').setScale(vis.baseScale);
+        vis.nightOverlay.setVisible(false).setAlpha(0);
+        vis.glow.setAlpha(0);
+      }
+
+      vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${rfPlot.label} • Sv.${lvl}` : rfPlot.label);
+      vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
+      vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
+      const badgeW = Math.min(rfPlot.w + 14, 182);
+      this.applyPillBadgeLayout(vis.levelBadgeBg, vis.levelText, badgeW, 12);
+    }
+  }
+
+  private handleRearLandUnlocked(): void {
+    if (!this.layout) return;
+    this.updateRearLandVisuals();
+    this.updateFacilityVisuals(false);
+    this.updateRearSolarVisuals(false);
+    this.updateRearFacilityVisuals(false);
+    this.applyCameraFit(this.scale.width, this.scale.height);
+
+    soundEngine.playEventStart();
+    soundEngine.triggerHaptic([16, 28, 20]);
+    this.addTrauma(0.26);
+
+    const rl = this.layout.rearLandRect;
+    for (let i = 0; i < 6; i++) {
+      const sx = rl.x + 60 + ((rl.w - 120) * i) / 5;
+      const sy = rl.y + rl.h * (i % 2 === 0 ? 0.35 : 0.68);
+      this.burstParticles(sx, sy, 'p_spark', 10);
+    }
+    this.spawnFloatingText(
+      rl.x + rl.w / 2,
+      rl.y + rl.h * 0.5,
+      'ARKA ARAZİ AÇILDI!',
+      '#fde047',
+      { pill: true, pillColor: 0x22c55e, fontSize: '16px' }
+    );
   }
 
   private createFacilities(): void {
-    for (const plot of this.layout.facilityPlots) {
-      // Uniform aspect-preserving scale so 340x296 architectural art fills the plot cleanly with round circles
-      const baseScale = Math.min((plot.w + 4) / FACILITY_TEX_W, (plot.h + 10) / FACILITY_TEX_H);
+    const L = this.layout;
+    for (const plot of L.facilityPlots) {
+      const isEv = plot.id === 'evCharger';
+      // Uniform aspect-preserving scale for front facilities; wide fit for relocated Rear EV pad
+      const baseScale = isEv
+        ? Math.min(L.rearEvRect.w / REAR_EV_TEX_W, L.rearEvRect.h / REAR_EV_TEX_H)
+        : Math.min((plot.w + 4) / FACILITY_TEX_W, (plot.h + 10) / FACILITY_TEX_H);
 
       const sprite = this.add
-        .image(plot.x, plot.y, 'fac_locked')
-        .setScale(baseScale)
-        .setDepth(6);
+        .image(plot.x, plot.y, isEv ? 'rear_locked_pad' : 'fac_locked')
+        .setScale(isEv ? L.rearEvRect.w / REAR_FAC_TEX_W : baseScale, isEv ? L.rearEvRect.h / REAR_FAC_TEX_H : baseScale)
+        .setDepth(6)
+        .setVisible(!isEv || Boolean(this.state.rearLandUnlocked));
 
       // Practical nighttime interior/window/signage glow overlay (drawn above ambient night tint at depth 28.45)
       const nightOverlay = this.add
-        .image(plot.x, plot.y, 'fac_market_night')
-        .setScale(baseScale)
+        .image(plot.x, plot.y, isEv ? 'rear_ev_l1_night' : 'fac_market_night')
+        .setScale(isEv ? L.rearEvRect.w / REAR_EV_TEX_W : baseScale, isEv ? L.rearEvRect.h / REAR_EV_TEX_H : baseScale)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setAlpha(0)
         .setVisible(false)
@@ -2124,17 +2877,19 @@ export class StationScene extends Phaser.Scene {
 
       const glow = this.add
         .image(plot.x, plot.y + plot.h * 0.34, 'p_glow')
-        .setScale(1.3, 0.58)
+        .setScale(isEv ? 2.4 : 1.3, 0.58)
         .setTint(0xfff0c8)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setAlpha(0)
+        .setVisible(!isEv || Boolean(this.state.rearLandUnlocked))
         .setDepth(28.4);
 
       const badgeY = plot.bounds.y - 12;
-      const badgeW = Math.min(plot.w + 14, 162);
+      const badgeW = isEv ? 186 : Math.min(plot.w + 14, 162);
       const levelBadgeBg = this.add
         .rectangle(plot.x, badgeY, badgeW, 26, 0x0b1220, 0.94)
         .setStrokeStyle(1.5, 0x64748b, 1)
+        .setVisible(!isEv || Boolean(this.state.rearLandUnlocked))
         .setDepth(8);
 
       const levelText = this.add
@@ -2147,6 +2902,7 @@ export class StationScene extends Phaser.Scene {
           resolution: this.getTextResolution(),
         })
         .setOrigin(0.5)
+        .setVisible(!isEv || Boolean(this.state.rearLandUnlocked))
         .setDepth(9);
 
       let shopperBadgeBg: Phaser.GameObjects.Rectangle | undefined;
@@ -2180,8 +2936,12 @@ export class StationScene extends Phaser.Scene {
         10,
         'facilities',
         `[data-card-id="facility-${plot.id}"]`,
-        plot.id
+        plot.id,
+        isEv ? { openRearLand: true } : undefined
       );
+      if (isEv && !this.state.rearLandUnlocked) {
+        shortcutZone.disableInteractive();
+      }
 
       this.facilities.set(plot.id, {
         id: plot.id,
@@ -2758,11 +3518,13 @@ export class StationScene extends Phaser.Scene {
 
   private initRainPool(): void {
     const L = this.layout;
+    const topY = L.rearLandRect.y - 80;
+    const spanH = L.worldH - topY + 180;
     this.rainDrops = [];
     for (let i = 0; i < 95; i++) {
       this.rainDrops.push({
         x: -200 + Math.random() * (L.worldW + 400),
-        y: -150 + Math.random() * (L.worldH + 300),
+        y: topY + Math.random() * spanH,
         len: 12 + Math.random() * 14,
         speed: 440 + Math.random() * 210,
       });
@@ -2859,21 +3621,41 @@ export class StationScene extends Phaser.Scene {
     serviceSlot: number
   ): { x: number; y: number; carScale: number; texScale: number; pedestalY: number; bayW: number; laneW: number; bayH: number } {
     const L = this.layout;
+
+    // Relocated Rear Land side-by-side EV Fast Charger stalls (5 stalls inside L.rearEvRect)
+    if (facility === 'evCharger') {
+      const evSlots = L.facilityServiceSlots.evSlots;
+      const idx = Math.max(0, Math.min(evSlots.length - 1, serviceSlot));
+      const slot = evSlots[idx] ?? {
+        x: L.rearEvRect.x + L.rearEvRect.w * 0.5,
+        y: L.rearEvRect.y + L.rearEvRect.h * 0.62,
+      };
+      const laneW = L.rearEvRect.w / Math.max(1, evSlots.length);
+      const bayH = L.rearEvRect.h * 0.72;
+      const carScale = Phaser.Math.Clamp(Math.min(0.35, (laneW - 8) / 68, (bayH - 4) / 116), 0.28, 0.35);
+      return {
+        x: slot.x,
+        y: slot.y,
+        carScale,
+        texScale: L.rearEvRect.w / REAR_EV_TEX_W,
+        pedestalY: L.rearEvRect.y + 24,
+        bayW: L.rearEvRect.w,
+        laneW,
+        bayH,
+      };
+    }
+
     const vis = this.facilities.get(facility);
     const plot = L.facilityPlots.find((p) => p.id === facility);
     const expDef = getStationExpansionDef(this.state.stationExpansion);
     const baseSlots =
       facility === 'carWash'
         ? L.facilityServiceSlots.carWash
-        : facility === 'tireService'
-          ? L.facilityServiceSlots.tireService
-          : L.facilityServiceSlots.evSlots;
+        : L.facilityServiceSlots.tireService;
     const rawSlotCount =
       facility === 'carWash'
         ? expDef.carWashSlotCount
-        : facility === 'tireService'
-          ? expDef.tireSlotCount
-          : expDef.evSlotCount;
+        : expDef.tireSlotCount;
     const slotCount = Math.max(1, Math.min(baseSlots.length, rawSlotCount));
     const idx = Math.max(0, Math.min(slotCount - 1, serviceSlot));
 
@@ -2903,11 +3685,6 @@ export class StationScene extends Phaser.Scene {
       bayTexY = 198;
       bayTexH = 128;
       pedestalTexY = 112;
-    } else if (facility === 'evCharger') {
-      bayHalfTexW = 128;
-      bayTexY = 198;
-      bayTexH = 124;
-      pedestalTexY = 114;
     }
 
     const bayW = bayHalfTexW * 2 * texScale;
@@ -2928,17 +3705,67 @@ export class StationScene extends Phaser.Scene {
   private updateFacilityVisuals(animateNew = false, justBoughtFacility?: FacilityId): void {
     if (!this.layout) return;
     const L = this.layout;
+    const rearOpen = Boolean(this.state.rearLandUnlocked);
+
     for (const plot of L.facilityPlots) {
       const vis = this.facilities.get(plot.id);
       if (!vis) continue;
+      const isEv = plot.id === 'evCharger';
       const isHidden = this.hiddenForReveal.has(`facility:${plot.id}`);
       const rawLvl = this.state.facilities[plot.id];
       const lvl = isHidden ? 0 : rawLvl;
       const wasUnlocked = vis.unlocked;
+
       if (isHidden) {
         this.tweens.killTweensOf(vis.sprite);
         this.tweens.killTweensOf(vis.nightOverlay);
       }
+
+      if (isEv) {
+        vis.level = lvl;
+        vis.unlocked = rearOpen && lvl > 0;
+        vis.sprite.setVisible(rearOpen);
+        vis.glow.setVisible(rearOpen);
+        vis.levelBadgeBg.setVisible(rearOpen);
+        vis.levelText.setVisible(rearOpen);
+        if (rearOpen) {
+          vis.shortcutZone.setInteractive({ useHandCursor: true });
+        } else {
+          vis.shortcutZone.disableInteractive();
+          vis.nightOverlay.setVisible(false).setAlpha(0);
+          vis.glow.setAlpha(0);
+          continue;
+        }
+
+        if (lvl > 0) {
+          const evTier = Math.max(1, Math.min(5, Math.ceil((lvl * 5) / 8)));
+          const { dayKey, nightKey } = ensureRearEvTexture(this, evTier);
+          const evScaleX = L.rearEvRect.w / REAR_EV_TEX_W;
+          const evScaleY = L.rearEvRect.h / REAR_EV_TEX_H;
+          vis.sprite.setTexture(dayKey).setScale(evScaleX, evScaleY);
+          vis.nightOverlay.setTexture(nightKey).setScale(evScaleX, evScaleY).setVisible(true);
+
+          if (animateNew && !isHidden && justBoughtFacility === 'evCharger') {
+            this.popObject(vis.sprite, evScaleX, evScaleY);
+            this.popObject(vis.nightOverlay, evScaleX, evScaleY);
+            this.burstParticles(plot.x, plot.y, 'p_spark', wasUnlocked ? 10 : 18);
+            if (!wasUnlocked) this.addTrauma(0.28);
+          }
+        } else {
+          vis.sprite
+            .setTexture('rear_locked_pad')
+            .setScale(L.rearEvRect.w / REAR_FAC_TEX_W, L.rearEvRect.h / REAR_FAC_TEX_H);
+          vis.nightOverlay.setVisible(false).setAlpha(0);
+          vis.glow.setAlpha(0);
+        }
+
+        vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
+        vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
+        vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
+        this.applyFacilityBadgeLayout(vis, plot);
+        continue;
+      }
+
       vis.level = lvl;
       vis.unlocked = lvl > 0;
 
@@ -2949,7 +3776,7 @@ export class StationScene extends Phaser.Scene {
         vis.nightOverlay.setTexture(nightKey).setScale(targetScale).setVisible(true);
 
         // Keep any active drive-in vehicle synced cleanly to the upgraded building's bay geometry
-        if (plot.id === 'carWash' || plot.id === 'tireService' || plot.id === 'evCharger') {
+        if (plot.id === 'carWash' || plot.id === 'tireService') {
           for (const fv of this.facilityVehicles) {
             if (fv.facility !== plot.id || fv.stage === 'exiting') continue;
             const fit = this.getFittedFacilityBaySlot(plot.id, fv.serviceSlot);
@@ -3023,36 +3850,16 @@ export class StationScene extends Phaser.Scene {
       this.tirBayDownlight?.setAlpha(0);
     }
 
-    // 2. Sync Facilities (day texture + realistic night interior glow overlay)
+    // 2. Sync Management Office, Rear Land, Facilities, Rear Solar & Rear Facilities
+    this.updateOfficeVisuals(false);
+    this.updateRearLandVisuals();
     this.updateFacilityVisuals(animateNew, justBoughtFacility);
+    this.updateRearSolarVisuals(false);
+    this.updateRearFacilityVisuals(false);
 
-    // 3. Sync Solar Panels on Canopy Roof
+    // 3. Forecourt canopy solar panels removed (relocated to Rear Land Solar Farm)
     this.solarGroup.removeAll(true);
-    const solarLvl = this.state.upgrades.solarRoof;
-    if (solarLvl > 0) {
-      const g = this.add.graphics();
-      const count = solarLvl;
-      const panelW = 74;
-      const gap = 14;
-      const totalW = count * panelW + (count - 1) * gap;
-      const startX = L.canopyRect.x + (L.canopyRect.w - totalW) / 2;
-      const py = L.canopyRect.y - 19;
-      for (let i = 0; i < count; i++) {
-        const px = startX + i * (panelW + gap);
-        g.fillStyle(0x0c4a6e, 1);
-        g.fillRoundedRect(px, py, panelW, 11, 2);
-        g.lineStyle(1.2, 0x38bdf8, 0.9);
-        g.strokeRoundedRect(px, py, panelW, 11, 2);
-        g.lineStyle(1, 0x7dd3fc, 0.45);
-        for (let c = 1; c < 4; c++) {
-          g.beginPath();
-          g.moveTo(px + (panelW / 4) * c, py);
-          g.lineTo(px + (panelW / 4) * c, py + 11);
-          g.strokePath();
-        }
-      }
-      this.solarGroup.add(g);
-    }
+    this.solarGroup.setVisible(false);
 
     // 4. Sync Attendants (up to 8, positioned neatly along the top edge of canopy, clear of lanes)
     const targetCount = this.state.staff.attendant;
@@ -3425,6 +4232,7 @@ export class StationScene extends Phaser.Scene {
     this.applyActiveBiome();
     this.syncAllVisualsFromState(false);
     this.syncSettingsVisuals();
+    this.applyCameraFit(this.scale.width, this.scale.height);
   }
 
   private startTankerDelivery(
@@ -3990,10 +4798,28 @@ export class StationScene extends Phaser.Scene {
   }
 
   private spawnFacilityVehicle(facility: ServiceFacilityKind, serviceSlot = 0): void {
+    const L = this.layout;
+    if (facility === 'evCharger') {
+      if (!this.state.rearLandUnlocked || this.state.facilities.evCharger < 1) return;
+      if (this.tanker.stage === 'leaving') return;
+      const rampBusy =
+        (this.tanker.stage !== 'idle' && this.tanker.stage !== 'refilling' && this.tanker.y < L.upperExitY + 55) ||
+        this.facilityVehicles.some(
+          (other) =>
+            other.facility === 'evCharger' &&
+            other.stage === 'entering' &&
+            other.y > L.rearRoadY + 12 &&
+            other.dist < 240
+        );
+      if (rampBusy) return;
+    }
     if (!this.isEntranceClear(58)) return;
 
     const fit = this.getFittedFacilityBaySlot(facility, serviceSlot);
-    const path = buildFacilityEntryPathForLayout(this.layout, { x: fit.x, y: fit.y });
+    const path =
+      facility === 'evCharger'
+        ? getEvEntryPathForLayout(L, serviceSlot)
+        : buildFacilityEntryPathForLayout(L, { x: fit.x, y: fit.y });
     let texKey: string;
     let speed = 116;
     let duration = 10.5;
@@ -4242,13 +5068,14 @@ export class StationScene extends Phaser.Scene {
 
   private updateWalkInPedestrians(simDt: number): void {
     if (!this.state.started || !this.layout) return;
-    const maxPedestrians = 16 + Math.min(6, this.state.staff.barista);
+    const parkMult = Math.max(1, getRearParkTrafficMultiplier(this.state));
+    const maxPedestrians = Math.round((16 + Math.min(6, this.state.staff.barista)) * Math.min(1.5, parkMult));
     const destination = this.pickOpenShopDestination();
     if (!destination) return;
 
     this.walkInPedSpawnTimer -= simDt;
     if (this.walkInPedSpawnTimer > 0) return;
-    this.walkInPedSpawnTimer = 2.6 + Math.random() * 1.8;
+    this.walkInPedSpawnTimer = (2.6 + Math.random() * 1.8) / parkMult;
 
     if (this.pedestrians.length >= maxPedestrians) return;
 
@@ -4386,6 +5213,14 @@ export class StationScene extends Phaser.Scene {
     const targetBiome = Math.max(0, Math.min(BIOMES.length - 1, this.state.branchIndex));
     if (targetBiome !== this.renderedBiomeIndex) {
       this.applyActiveBiome();
+    }
+
+    if (Boolean(this.state.rearLandUnlocked) !== this.renderedRearLandUnlocked) {
+      this.updateRearLandVisuals();
+      this.updateFacilityVisuals(false);
+      this.updateRearSolarVisuals(false);
+      this.updateRearFacilityVisuals(false);
+      this.applyCameraFit(this.scale.width, this.scale.height);
     }
 
     const nightFactor = this.getNightFactor();
@@ -4576,10 +5411,12 @@ export class StationScene extends Phaser.Scene {
         return true;
       }
 
-      // 2a. Merge / cross-traffic yield: vertical merging vehicle yields to horizontal cruising traffic
+      // 2a. Merge / cross-traffic yield: vertical merging vehicle yields to horizontal cruising traffic (east or west)
       if (selfVertical && otherHorizontal && other.moving) {
         const approachingOrCrossing =
-          other.x <= x + other.length * 0.5 + 18 && other.x >= x - other.length - 44;
+          otherFx >= 0
+            ? other.x <= x + other.length * 0.5 + 18 && other.x >= x - other.length - 44
+            : other.x >= x - other.length * 0.5 - 18 && other.x <= x + other.length + 44;
         if (approachingOrCrossing && fwd > -6 && fwd < minGap + 14 && lat < other.length * 0.5 + 24) {
           if (canBreakMutualDeadlock) continue;
           return true;
@@ -4771,11 +5608,20 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // 3. EV Charger (2 slots in Tier 1, 3 slots in Tier 2–3, 4 slots in Tier 4)
-    if (this.state.facilities.evCharger >= 1) {
+    // 3. EV Charger (Rear Land — only spawns when Rear Land is unlocked & EV Charger >= 1)
+    if (
+      this.state.rearLandUnlocked &&
+      this.state.facilities.evCharger >= 1 &&
+      !this.hiddenForReveal.has('facility:evCharger')
+    ) {
       this.evSpawnTimer -= simDt;
       if (this.evSpawnTimer <= 0) {
-        const freeSlot = this.findFreeFacilitySlot('evCharger', expDef.evSlotCount);
+        const evTier = Math.max(1, Math.min(5, Math.ceil((this.state.facilities.evCharger * 5) / 8)));
+        const evSlotCount = Math.min(
+          this.layout.facilityServiceSlots.evSlots.length,
+          evTier === 1 ? 2 : evTier === 2 ? 3 : evTier === 3 ? 4 : 5
+        );
+        const freeSlot = this.findFreeFacilitySlot('evCharger', evSlotCount);
         if (freeSlot !== undefined) {
           this.spawnFacilityVehicle('evCharger', freeSlot);
         }
@@ -5390,7 +6236,10 @@ export class StationScene extends Phaser.Scene {
           fv.liftShadow?.setVisible(false);
           if (fv.mudOverlay) fv.mudOverlay.setAlpha(0);
           fv.dist = 0;
-          fv.path = buildFacilityExitPathForLayout(this.layout, { x: fv.x, y: fv.y });
+          fv.path =
+            fv.facility === 'evCharger'
+              ? getEvExitPathForLayout(this.layout, fv.serviceSlot)
+              : buildFacilityExitPathForLayout(this.layout, { x: fv.x, y: fv.y });
 
           if (fv.facility === 'carWash') {
             // Crisp white sparkle + rinse burst on wash completion
@@ -5737,7 +6586,8 @@ export class StationScene extends Phaser.Scene {
     if (this.parkingSpawnTimer <= 0) {
       this.spawnDirectParkingVehicle();
       const valetMult = Math.max(1, getValetTurnoverMultiplier(this.state));
-      this.parkingSpawnTimer = (3.6 + Math.random() * 2.4) / valetMult;
+      const parkMult = Math.max(1, getRearParkTrafficMultiplier(this.state));
+      this.parkingSpawnTimer = (3.6 + Math.random() * 2.4) / (valetMult * parkMult);
     }
   }
 
@@ -6797,13 +7647,13 @@ export class StationScene extends Phaser.Scene {
         cwGfx.fillStyle(0x38bdf8, 0.9);
         cwGfx.fillRect(fv.x - shroudW / 2 + 2, sweepY - beamH * 0.18, Math.max(2, shroudW - 4), Math.max(1.0, beamH * 0.24));
       } else if (fv.facility === 'evCharger' && evPlot) {
-        // Pedestal plug origin (dynamically fitted to building scale) -> car charge port with curved rubber cable
-        const x0 = fv.x + Math.max(4, 16 * fv.baseScale);
-        const y0 = fv.pedestalY;
-        const x2 = fv.x + Math.max(3, 10 * fv.baseScale);
-        const y2 = fv.y - Math.max(3, 9 * fv.baseScale);
-        const cx = Math.max(x0, x2) + Math.max(4.5, 18 * fv.baseScale);
-        const cy = (y0 + y2) * 0.5 + 2.5;
+        // Rear Land EV Charger pedestal -> car charge port with curved dark rubber cable
+        const x0 = fv.x + 6;
+        const y0 = L.rearEvRect.y + 24;
+        const x2 = fv.x + 4;
+        const y2 = fv.y - 4;
+        const cx = Math.max(x0, x2) + 8;
+        const cy = (y0 + y2) * 0.5 + 2;
 
         const evalQuad = (t: number) => {
           const omt = 1 - t;
@@ -6905,9 +7755,21 @@ export class StationScene extends Phaser.Scene {
     this.comfortSignNightOverlay?.setAlpha(lampStrength * 0.82);
     this.airWaterNightOverlay?.setAlpha(this.airWaterUnlocked ? lampStrength * 0.84 : 0);
 
+    const rearOpen = Boolean(this.state.rearLandUnlocked);
+    this.officeGlow?.setTint(facilityTone).setAlpha(lampStrength * 0.24);
+    this.officeNightOverlay?.setAlpha(lampStrength * 0.86);
+    this.rearSolarNightOverlay?.setAlpha(rearOpen && this.rearSolarUnlocked ? lampStrength * 0.84 : 0);
+
     for (const vis of this.facilities.values()) {
-      vis.glow.setTint(facilityTone).setAlpha(vis.unlocked ? lampStrength * 0.24 : 0);
-      vis.nightOverlay.setAlpha(vis.unlocked ? lampStrength * 0.86 : 0);
+      const active = vis.unlocked && (vis.id !== 'evCharger' || rearOpen);
+      vis.glow.setTint(facilityTone).setAlpha(active ? lampStrength * 0.24 : 0);
+      vis.nightOverlay.setAlpha(active ? lampStrength * 0.86 : 0);
+    }
+
+    for (const rvis of this.rearFacilityVisuals.values()) {
+      const active = rearOpen && rvis.unlocked;
+      rvis.glow.setTint(facilityTone).setAlpha(active ? lampStrength * 0.22 : 0);
+      rvis.nightOverlay.setAlpha(active ? lampStrength * 0.86 : 0);
     }
 
     for (const glow of this.streetLampGlows) {
@@ -7002,13 +7864,14 @@ export class StationScene extends Phaser.Scene {
 
     rg.lineStyle(1.4, 0xbae6fd, 0.42);
     rg.beginPath();
+    const rainRespawnTop = this.state.rearLandUnlocked ? L.rearLandRect.y - 80 : -120;
     for (let i = 0; i < activeCount; i++) {
       const drop = this.rainDrops[i];
       drop.x -= drop.speed * 0.22 * dt;
       drop.y += drop.speed * dt;
       if (drop.y > L.worldH + 120 || drop.x < -220) {
         drop.x = -100 + Math.random() * (L.worldW + 320);
-        drop.y = -120 - Math.random() * 60;
+        drop.y = rainRespawnTop - Math.random() * 60;
       }
       rg.moveTo(drop.x, drop.y);
       rg.lineTo(drop.x - drop.len * 0.22, drop.y + drop.len);
@@ -7156,8 +8019,9 @@ export class StationScene extends Phaser.Scene {
   private updateCameraShake(dt: number): void {
     const cam = this.cameras?.main;
     if (!cam || !this.layout || cam.width <= 0 || cam.height <= 0) return;
+    const { centerY } = this.getCameraVerticalBounds();
     const baseCx = this.layout.worldW / 2 + this.camOffsetX;
-    const baseCy = this.layout.worldH / 2 + this.camOffsetY;
+    const baseCy = centerY + this.camOffsetY;
     if (this.isReduceMotion() || this.trauma <= 0.001) {
       this.trauma = 0;
       cam.centerOn(baseCx, baseCy);
@@ -7227,6 +8091,8 @@ export class StationScene extends Phaser.Scene {
 
   private getGiftRevealKey(payload: GiftRevealPayload): string {
     if (payload.kind === 'facility') return `facility:${payload.id ?? ''}`;
+    if (payload.kind === 'rearFacility') return `rearFacility:${payload.id ?? ''}`;
+    if (payload.kind === 'office') return 'office';
     if (payload.kind === 'pump') return `pump:${payload.pumpIndex ?? -1}`;
     if (payload.kind === 'parkingLot') return 'parkingLot';
     return 'airWater';
@@ -7234,6 +8100,8 @@ export class StationScene extends Phaser.Scene {
 
   private getGiftBoxScale(kind: GiftRevealPayload['kind']): number {
     if (kind === 'facility') return 1.22;
+    if (kind === 'rearFacility') return 1.18;
+    if (kind === 'office') return 1.22;
     if (kind === 'pump') return 1.08;
     if (kind === 'parkingLot') return 1.25;
     if (kind === 'airWater') return 0.96;
@@ -7244,6 +8112,10 @@ export class StationScene extends Phaser.Scene {
     if (payload.kind === 'facility') {
       this.updateFacilityVisuals(false);
       this.syncShopSpecialists();
+    } else if (payload.kind === 'rearFacility') {
+      this.updateRearFacilityVisuals(false);
+    } else if (payload.kind === 'office') {
+      this.updateOfficeVisuals(false);
     } else if (payload.kind === 'pump') {
       this.updatePumpVisuals(false);
     } else if (payload.kind === 'parkingLot') {
@@ -7289,6 +8161,13 @@ export class StationScene extends Phaser.Scene {
     if (payload.kind === 'facility') {
       const plot = L.facilityPlots.find((p) => p.id === payload.id);
       return plot ? { x: plot.x, y: plot.y } : null;
+    }
+    if (payload.kind === 'rearFacility') {
+      const rfPlot = L.rearFacilityPlots.find((p) => p.id === payload.id);
+      return rfPlot ? { x: rfPlot.x, y: rfPlot.y } : null;
+    }
+    if (payload.kind === 'office') {
+      return { x: L.officePlot.x, y: L.officePlot.y };
     }
     if (payload.kind === 'pump') {
       const idx = payload.pumpIndex ?? -1;
@@ -7404,12 +8283,34 @@ export class StationScene extends Phaser.Scene {
     if (entry.payload.kind === 'facility' && entry.payload.id) {
       const vis = this.facilities.get(entry.payload.id as FacilityId);
       if (vis) {
-        const targetScale = this.getFacilityLevelScale(vis.baseScale, Math.max(1, vis.level));
-        this.playRevealPopIn(vis.sprite, targetScale);
-        if (vis.nightOverlay.visible) {
-          this.playRevealPopIn(vis.nightOverlay, targetScale);
+        if (entry.payload.id === 'evCharger' && this.layout) {
+          const evScaleX = this.layout.rearEvRect.w / REAR_EV_TEX_W;
+          const evScaleY = this.layout.rearEvRect.h / REAR_EV_TEX_H;
+          this.playRevealPopIn(vis.sprite, evScaleX, evScaleY);
+          if (vis.nightOverlay.visible) {
+            this.playRevealPopIn(vis.nightOverlay, evScaleX, evScaleY);
+          }
+        } else {
+          const targetScale = this.getFacilityLevelScale(vis.baseScale, Math.max(1, vis.level));
+          this.playRevealPopIn(vis.sprite, targetScale);
+          if (vis.nightOverlay.visible) {
+            this.playRevealPopIn(vis.nightOverlay, targetScale);
+          }
         }
       }
+    } else if (entry.payload.kind === 'rearFacility' && entry.payload.id) {
+      const rvis = this.rearFacilityVisuals.get(entry.payload.id as RearFacilityId);
+      if (rvis) {
+        const targetScale = this.getRearFacilityLevelScale(rvis.baseScale, Math.max(1, rvis.level));
+        this.playRevealPopIn(rvis.sprite, targetScale);
+        if (rvis.nightOverlay.visible) {
+          this.playRevealPopIn(rvis.nightOverlay, targetScale);
+        }
+      }
+    } else if (entry.payload.kind === 'office') {
+      const targetScale = this.getOfficeLevelScale(this.state.officeLevel);
+      if (this.officeSprite) this.playRevealPopIn(this.officeSprite, targetScale);
+      if (this.officeNightOverlay) this.playRevealPopIn(this.officeNightOverlay, targetScale);
     } else if (entry.payload.kind === 'pump') {
       const idx = entry.payload.pumpIndex ?? -1;
       const pump = this.pumps[idx];

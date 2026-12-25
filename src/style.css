@@ -4993,6 +4993,727 @@ body.reduce-motion .shop-perf-bar-fill {
   transition: none;
 }
 
+/* ==========================================================================
+   v17.0: MANAGEMENT OFFICE HQ, OFFICE GATES, REAR LAND, FINANCE, REVIEWS, PATCH NOTES
+   ========================================================================== */
+.office-hq-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(150deg, var(--amber-soft) 0%, var(--bg-surface) 44%);
+  border: 1.5px solid var(--amber-border);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.office-hq-card.is-ready {
+  border-color: var(--amber);
+}
+
+.office-hq-card.is-maxed {
+  background: linear-gradient(150deg, var(--emerald-soft) 0%, var(--bg-surface) 46%);
+  border-color: var(--emerald-border);
+}
+
+.office-hq-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.office-hq-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.office-hq-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1.25;
+  max-width: 100%;
+}
+
+.office-hq-card.is-maxed .office-hq-badge {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald-text);
+}
+
+.office-hq-desc {
+  margin: 0;
+}
+
+.office-caps-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.office-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-cap-pill strong {
+  color: var(--text-main);
+  font-weight: 800;
+}
+
+.office-next-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.office-next-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  color: var(--text-main);
+}
+
+.office-unlocks-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.office-unlock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-text);
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.office-upgrade-btn {
+  min-block-size: 38px;
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.office-max-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.office-max-banner {
+  flex: 1 1 180px;
+  margin: 0;
+}
+
+/* Town Hall Office Lock Pill */
+.office-gate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.65rem;
+  font-weight: 800;
+  line-height: 1.25;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.office-gate-pill.is-rear-lock {
+  background: var(--indigo-soft);
+  border-color: var(--indigo-border);
+  color: var(--indigo);
+}
+
+.upgrade-card.is-expansion-capped .buy-btn {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+  max-inline-size: 132px;
+}
+
+/* Rear Land Unlock Banner & Rear Facilities */
+.rear-land-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(150deg, var(--indigo-soft) 0%, var(--bg-surface) 48%);
+  border: 1.5px solid var(--indigo-border);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.rear-land-banner.is-ready {
+  border-color: var(--amber);
+  background: linear-gradient(150deg, var(--amber-soft) 0%, var(--bg-surface) 48%);
+}
+
+.rear-land-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rear-land-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.rear-land-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--indigo-soft);
+  border: 1px solid var(--indigo-border);
+  color: var(--indigo);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rear-land-banner.is-ready .rear-land-icon {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
+.rear-land-title {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--text-main);
+  line-height: 1.2;
+}
+
+.rear-land-price-tag {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--amber-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.rear-land-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.rear-land-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.rear-land-buy-btn {
+  min-block-size: 38px;
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.card-icon-emerald {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald-text);
+}
+
+/* Finance & Investment Loan Card (Stats Tab) */
+.finance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-xs);
+  min-width: 0;
+}
+
+.finance-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.finance-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.finance-kpi span {
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.finance-kpi strong {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.finance-kpi.is-positive {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+}
+
+.finance-kpi.is-positive strong {
+  color: var(--emerald-text);
+}
+
+.finance-kpi.is-negative {
+  background: var(--crimson-soft);
+  border-color: var(--border-accent);
+}
+
+.finance-kpi.is-negative strong {
+  color: var(--crimson-text);
+}
+
+.finance-kpi.is-margin {
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+}
+
+.finance-kpi.is-margin strong {
+  color: var(--blue);
+}
+
+.finance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.finance-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.finance-col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.finance-col.is-income .finance-col-head strong {
+  color: var(--emerald-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.finance-col.is-expense .finance-col-head strong {
+  color: var(--crimson-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.finance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.69rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.finance-row strong {
+  color: var(--text-main);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.finance-loan-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.finance-loan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.finance-loan-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.loan-offers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.loan-offer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.loan-offer-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.loan-offer-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.75rem;
+  color: var(--text-main);
+}
+
+.loan-principal-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.67rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-offer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-offer-meta strong {
+  color: var(--text-secondary);
+}
+
+.loan-take-btn {
+  min-block-size: 38px;
+  min-inline-size: 80px;
+  padding: 6px 11px;
+  font-size: 0.73rem;
+  white-space: nowrap;
+}
+
+.loan-active-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+}
+
+.loan-active-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--text-main);
+}
+
+.loan-rate-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.66rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-active-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-active-meta strong {
+  color: var(--text-main);
+  font-weight: 800;
+}
+
+.loan-repay-btn {
+  width: 100%;
+  min-block-size: 38px;
+  padding: 6px 12px;
+  font-size: 0.75rem;
+}
+
+/* Live Customer Reviews (Stats Tab) */
+.review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-xs);
+  min-width: 0;
+}
+
+.review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.review-author-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.review-author {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.review-tag-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.64rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.review-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.review-stars-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.review-star {
+  display: inline-flex;
+  color: var(--border-strong);
+}
+
+.review-star.is-filled {
+  color: var(--amber);
+}
+
+.review-stars-num {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--amber-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.review-text {
+  margin: 0;
+  font-size: 0.73rem;
+  line-height: 1.38;
+  color: var(--text-secondary);
+}
+
+/* Patch Notes Card (Settings Tab) */
+.patch-notes-card {
+  gap: 8px;
+}
+
+.patch-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.patch-note-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.patch-note-entry.is-latest {
+  border-color: var(--amber-border);
+  background: linear-gradient(155deg, var(--amber-soft) 0%, var(--bg-panel) 40%);
+}
+
+.patch-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.patch-version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.patch-version-pill.is-latest {
+  background: var(--crimson);
+  border-color: var(--crimson-dark);
+  color: #ffffff;
+}
+
+.patch-note-date {
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.patch-note-title {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-main);
+  line-height: 1.25;
+}
+
+.patch-note-items {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.71rem;
+  line-height: 1.38;
+  color: var(--text-secondary);
+}
+
+.patch-note-items li {
+  overflow-wrap: break-word;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shop-perf-bar-fill {
     transition: none;
@@ -5033,6 +5754,31 @@ body.reduce-motion .shop-perf-bar-fill {
   .shop-detail-title {
     font-size: 0.8rem;
   }
+
+  .finance-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .office-upgrade-btn,
+  .rear-land-buy-btn {
+    width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .loan-offer-row {
+    grid-template-columns: 1fr;
+  }
+
+  .loan-take-btn {
+    width: 100%;
+  }
+
+  .upgrade-card.is-expansion-capped .buy-btn {
+    font-size: 0.69rem;
+    padding: 5px 7px;
+    max-inline-size: 110px;
+  }
 }
 
 @media (forced-colors: active) {
@@ -5042,6 +5788,11 @@ body.reduce-motion .shop-perf-bar-fill {
   .subtab-bar,
   .upgrade-card,
   .expansion-card,
+  .office-hq-card,
+  .rear-land-banner,
+  .finance-card,
+  .review-card,
+  .patch-note-entry,
   .camera-reset-btn,
   .fuel-card,
   .contract-card,

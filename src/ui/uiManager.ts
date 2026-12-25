@@ -14,8 +14,16 @@ import {
   FUEL_TYPES,
   FUEL_TYPE_LIST,
   INVESTMENT_UPGRADES,
+  LOAN_OFFERS,
   LOYALTY_TIERS,
+  OFFICE_LEVEL_DEFS,
+  OFFICE_MAX_LEVEL,
+  PATCH_NOTES,
   PRICING_POLICIES,
+  REAR_FACILITY_IDS,
+  REAR_FACILITY_UPGRADES,
+  REAR_LAND_COST,
+  REAR_LAND_REQUIRED_OFFICE,
   SHIFT_MODES,
   STAFF_TRAINING_MAX_LEVEL,
   STAFF_UPGRADES,
@@ -23,6 +31,7 @@ import {
   STATION_UPGRADES,
   getBrandColorTheme,
   getFacilitySubUpgradesFor,
+  getOfficeLevelDef,
 } from '../core/config';
 import {
   acceptContract,
@@ -32,9 +41,15 @@ import {
   buyFacilitySubUpgrade,
   buyFacilityUpgrade,
   buyInvestmentUpgrade,
+  buyOfficeUpgrade,
+  buyRearFacilityUpgrade,
+  buyRearLand,
   buyStaffUpgrade,
   buyStationUpgrade,
   canBuyInvestment,
+  canBuyOfficeUpgrade,
+  canBuyRearFacilityUpgrade,
+  canBuyRearLand,
   canExpandStation,
   claimAchievement,
   claimActiveMission,
@@ -44,18 +59,28 @@ import {
   getAirWaterReputationBonus,
   getAvailableContracts,
   getBranchMultiplier,
+  getCustomerReviews,
   getEffectiveStarRating,
   getFacilityIncomePerMinute,
   getFacilitySubUpgradeCost,
+  getFinanceSummary,
   getFuelRetailPrice,
   getInstantRotationCost,
   getMaxFuelCapacity,
   getMaxPumpsAllowed,
   getMaxStaffAllowed,
+  getOfficeUpgradeCost,
   getParkingCapacity,
   getParkingMarketBonus,
   getPassiveIncomePerSec,
+  getRearFacilityCost,
   getRequiredExpansionTierForStaff,
+  getRequiredOfficeLevelForExpansion,
+  getRequiredOfficeLevelForFacilityLevel,
+  getRequiredOfficeLevelForInvestment,
+  getRequiredOfficeLevelForPump,
+  getRequiredOfficeLevelForRearFacilityLevel,
+  getRequiredOfficeLevelForStationUpgrade,
   getStaffEfficiencyMultiplier,
   getStaffTrainingCost,
   getTankerRefillQuote,
@@ -66,12 +91,14 @@ import {
   isDualSideFuelingUnlocked,
   isHeavyTruckBayUnlocked,
   launchCampaign,
+  repayLoanEarly,
   resolveDecision,
   selectOrBuyBrandColor,
   setAdBudgetLevel,
   setFacilityPriceTier,
   setPricingPolicy,
   setShiftMode,
+  takeLoan,
   trainStaffRole,
   triggerStaffBreak,
   upgradeLoyaltyTier,
@@ -101,6 +128,7 @@ import type {
   NightLightTone,
   PricingPolicy,
   QualityPreset,
+  RearFacilityId,
   RuntimeGameState,
   SaveData,
   ShiftMode,
@@ -634,12 +662,24 @@ export class UIManager {
     });
 
     this.bus.on('scene:focusUpgrade', (payload) => {
-      const { tab, selector, openShopId } = payload;
+      const { openShopId, openOffice, openRearLand } = payload;
       if (!this.state.started) return;
       soundEngine.playUiClick();
       soundEngine.triggerHaptic(10);
-      if (tab === 'facilities') {
-        if (openShopId && (this.state.facilities[openShopId] ?? 0) >= 1) {
+
+      const targetTab: TabId = openOffice ? 'station' : openRearLand ? 'facilities' : payload.tab;
+      const targetSelector =
+        payload.selector ||
+        (openOffice
+          ? '[data-card-id="office-hq"]'
+          : openRearLand
+            ? this.state.rearLandUnlocked
+              ? '#rear-land-section'
+              : '[data-card-id="rear-land-unlock"]'
+            : '');
+
+      if (targetTab === 'facilities') {
+        if (!openRearLand && openShopId && (this.state.facilities[openShopId] ?? 0) >= 1) {
           this.selectedShopId = openShopId;
         } else {
           this.selectedShopId = null;
@@ -647,36 +687,44 @@ export class UIManager {
       } else {
         this.selectedShopId = null;
       }
-      if (tab === 'station') {
-        if (
-          selector.includes('policy-section') ||
-          selector.includes('fuel-market-section') ||
-          selector.includes('contracts-section')
+
+      if (targetTab === 'station') {
+        if (openOffice || targetSelector.includes('office-hq') || targetSelector.includes('office-section')) {
+          this.stationSubTab = 'growth';
+        } else if (
+          targetSelector.includes('policy-section') ||
+          targetSelector.includes('fuel-market-section') ||
+          targetSelector.includes('contracts-section')
         ) {
           this.stationSubTab = 'ops';
         } else if (
-          selector.includes('expansion-section') ||
-          selector.includes('investments-section') ||
-          selector.includes('station-') ||
-          selector.includes('upgrade-') ||
-          selector.includes('investment-')
+          targetSelector.includes('expansion-section') ||
+          targetSelector.includes('investments-section') ||
+          targetSelector.includes('station-') ||
+          targetSelector.includes('upgrade-') ||
+          targetSelector.includes('investment-')
         ) {
           this.stationSubTab = 'growth';
         } else if (
-          selector.includes('competitor-section') ||
-          selector.includes('loyalty-section')
+          targetSelector.includes('competitor-section') ||
+          targetSelector.includes('loyalty-section')
         ) {
           this.stationSubTab = 'market';
         }
       }
-      this.openModal(tab);
+      this.openModal(targetTab);
 
       requestAnimationFrame(() => {
         const target =
-          this.tabContentEl.querySelector<HTMLElement>(selector) ??
-          (selector.includes('parkingLot')
+          (targetSelector ? this.tabContentEl.querySelector<HTMLElement>(targetSelector) : null) ??
+          (openOffice ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="office-hq"]') : null) ??
+          (openRearLand
+            ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="rear-land-unlock"]') ??
+              this.tabContentEl.querySelector<HTMLElement>('#rear-land-section')
+            : null) ??
+          (targetSelector.includes('parkingLot')
             ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="upgrade-parkingLot"]')
-            : selector.includes('airWater')
+            : targetSelector.includes('airWater')
               ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="upgrade-airWater"]')
               : null);
         if (!target) return;
@@ -979,10 +1027,87 @@ export class UIManager {
           this.bus.emit('policy:changed', policy);
           this.bus.emit('state:changed');
         }
+      } else if (action === 'buy-office') {
+        const res = buyOfficeUpgrade(this.state);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic([12, 20, 12]);
+          this.bus.emit('office:upgraded', { level: res.level });
+          this.bus.emit('state:changed');
+          this.showToast(
+            `Yönetim Ofisi yükseldi: Sv.${res.level}/${OFFICE_MAX_LEVEL} • ${res.def?.name ?? ''}`,
+            'gold'
+          );
+          this.renderActiveTab(true);
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Yönetim ofisi yükseltilemedi.', 'warn');
+        }
+      } else if (action === 'buy-rear-land') {
+        const res = buyRearLand(this.state);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic([14, 24, 14]);
+          this.closeModal();
+          this.bus.emit('rearLand:unlocked');
+          this.bus.emit('state:changed');
+          this.showToast('Arka Arazi satın alındı! EV Şarj ve 4 yeni arka tesis açıldı.', 'gold');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Arka arazi satın alınamadı.', 'warn');
+        }
+      } else if (action === 'buy-rear-facility') {
+        const id = btn.dataset.id as RearFacilityId;
+        const prevLevel = this.state.rearFacilities?.[id] ?? 0;
+        const res = buyRearFacilityUpgrade(this.state, id);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          if (prevLevel === 0 && res.level === 1) {
+            this.bus.emit('scene:giftReveal', { kind: 'rearFacility', id });
+            this.closeModal();
+          }
+          this.bus.emit('rearFacility:bought', { id, level: res.level });
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          if (res.reason) this.showToast(res.reason, 'warn');
+        }
+      } else if (action === 'take-loan') {
+        const offerId = btn.dataset.id ?? '';
+        const res = takeLoan(this.state, offerId);
+        if (res.ok && res.offer) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(12);
+          this.bus.emit('loan:changed');
+          this.bus.emit('state:changed');
+          this.showToast(
+            `${res.offer.name} hesabına aktarıldı (+${formatTL(res.offer.principal)}).`,
+            'gold'
+          );
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Kredi çekilemedi.', 'warn');
+        }
+      } else if (action === 'repay-loan') {
+        const res = repayLoanEarly(this.state);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('loan:changed');
+          this.bus.emit('state:changed');
+          this.showToast(`Kredi borcu erken kapatıldı (-${formatTL(res.paid)}).`, 'success');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Kredi erken kapatılamadı.', 'warn');
+        }
       } else if (action === 'expand-station') {
         const check = canExpandStation(this.state);
         if (!check.canExpand || !check.next) {
           soundEngine.playError();
+          if (check.officeLocked && check.requiredOfficeLevel) {
+            this.showToast(`Saha büyütme için Ofis Sv.${check.requiredOfficeLevel} gerekli.`, 'warn');
+          }
           return;
         }
         const next = check.next;
@@ -1002,7 +1127,12 @@ export class UIManager {
               this.bus.emit('state:changed');
             } else {
               soundEngine.playError();
-              this.showToast('Saha büyütülemedi — yeterli bakiye veya seviye kontrolü.', 'warn');
+              this.showToast(
+                res.requiredOfficeLevel
+                  ? `Saha büyütme için Ofis Sv.${res.requiredOfficeLevel} gerekli.`
+                  : 'Saha büyütülemedi — yeterli bakiye veya seviye kontrolü.',
+                'warn'
+              );
             }
           }
         );
@@ -2094,12 +2224,22 @@ export class UIManager {
 
   private computeTabSignature(): string {
     const s = this.state;
+    const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(s.officeLevel ?? 1)));
     if (s.activeTab === 'station') {
+      const officeCheck = canBuyOfficeUpgrade(s);
+      const officeCost = getOfficeUpgradeCost(officeLvl);
+      const officeAff = officeCheck.isMax ? 'M' : officeCheck.ok ? '1' : '0';
+      const officePctBucket =
+        !officeCheck.isMax && officeCost > 0
+          ? Math.min(20, Math.floor((s.cash / officeCost) * 20))
+          : 20;
       const maxPumpsAllowed = getMaxPumpsAllowed(s);
       const afford = STATION_UPGRADES.map((u) => {
         const lvl = s.upgrades[u.id];
         const effMax = u.id === 'pumps' ? Math.min(u.maxLevel, maxPumpsAllowed) : u.maxLevel;
         if (lvl >= u.maxLevel) return 'M';
+        const reqOff = getRequiredOfficeLevelForStationUpgrade(u.id, lvl + 1);
+        if (officeLvl < reqOff) return `O${reqOff}`;
         if (lvl >= effMax) return 'C';
         return s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
@@ -2107,6 +2247,7 @@ export class UIManager {
         const lvl = s.investments[u.id] ?? 0;
         if (lvl >= u.maxLevel) return 'M';
         const check = canBuyInvestment(s, u.id);
+        if (check.requiredOfficeLevel !== undefined) return `O${check.requiredOfficeLevel}`;
         if (check.requiredTier !== undefined) return `T${check.requiredTier}`;
         return check.ok ? '1' : '0';
       }).join('');
@@ -2138,11 +2279,11 @@ export class UIManager {
       const nextLoyalty = LOYALTY_TIERS[s.loyalty.tier + 1];
       const loyAff = nextLoyalty ? (s.cash >= nextLoyalty.upgradeCost ? '1' : '0') : 'M';
       const expCheck = canExpandStation(s);
-      const expAff = expCheck.next ? (expCheck.canExpand ? '1' : '0') : 'M';
+      const expAff = expCheck.next ? (expCheck.officeLocked ? 'O' : expCheck.canExpand ? '1' : '0') : 'M';
       const expPctBucket = expCheck.next
         ? Math.min(20, Math.floor((s.cash / Math.max(1, expCheck.next.cost)) * 20))
         : 20;
-      return `st|sub:${this.stationSubTab}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
+      return `st|sub:${this.stationSubTab}|off:${officeLvl}:${officeAff}:${officePctBucket}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
@@ -2164,12 +2305,16 @@ export class UIManager {
       const rotCost = getInstantRotationCost(s);
       const canRot = s.cash >= rotCost ? '1' : '0';
       const resting = s.staffOps.restingSec > 0 ? '1' : '0';
-      return `sf|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}`;
+      return `sf|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}`;
     }
     if (s.activeTab === 'facilities') {
       const afford = FACILITY_UPGRADES.map((u) => {
         const lvl = s.facilities[u.id];
-        return lvl >= u.maxLevel ? 'M' : s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+        if (lvl >= u.maxLevel) return 'M';
+        if (u.id === 'evCharger' && lvl === 0 && !s.rearLandUnlocked) return 'R';
+        const reqOff = getRequiredOfficeLevelForFacilityLevel(lvl + 1);
+        if (officeLvl < reqOff) return `O${reqOff}`;
+        return s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
       const pricingSig = FACILITY_ID_LIST.map((id) => (s.facilityPricing?.[id] ?? 'normal')[0]).join('');
       const subSig = FACILITY_ID_LIST.flatMap((fid) => getFacilitySubUpgradesFor(fid))
@@ -2211,7 +2356,21 @@ export class UIManager {
           : s.cash >= getUpgradeCost(airWaterDef, airWaterLvl)
             ? '1'
             : '0';
-      return `fc|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|${Object.values(s.facilities).join(',')}`;
+      const rearLandCheck = canBuyRearLand(s);
+      const rearLandSig = `${s.rearLandUnlocked ? 1 : 0}:${rearLandCheck.ok ? 1 : 0}`;
+      const rearFacSig = REAR_FACILITY_IDS.map((id) => {
+        const check = canBuyRearFacilityUpgrade(s, id);
+        const stateTag =
+          check.level >= check.maxLevel
+            ? 'M'
+            : check.requiredOfficeLevel !== undefined
+              ? `O${check.requiredOfficeLevel}`
+              : check.ok
+                ? '1'
+                : '0';
+        return `${check.level}${stateTag}`;
+      }).join(',');
+      return `fc|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(getEffectiveStarRating(s) * 10);
@@ -2221,7 +2380,13 @@ export class UIManager {
         return rec ? `${Math.round(rec.revenue)}:${rec.customers}:${rec.combos}` : '0:0:0';
       }).join(',');
       const facLvlsSig = FACILITY_ID_LIST.map((id) => s.facilities[id] ?? 0).join(',');
-      return `stat|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}`;
+      const rearLvlsSig = REAR_FACILITY_IDS.map((id) => s.rearFacilities?.[id] ?? 0).join(',');
+      const loanActive = Boolean(s.loan?.active && s.loan.remaining > 0.5);
+      const loanRemBucket = loanActive ? Math.round((s.loan?.remaining ?? 0) / 100) : 0;
+      const loanCanRepay = loanActive && s.cash >= Math.ceil(s.loan.remaining) ? 1 : 0;
+      const finance = getFinanceSummary(s);
+      const netProfitBucket = Math.round(finance.netProfitPerMin / 50);
+      return `stat|off:${officeLvl}|rl:${s.rearLandUnlocked ? 1 : 0}|pp:${s.pricingPolicy}|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}|rf:${rearLvlsSig}|ln:${loanActive ? 1 : 0}:${loanRemBucket}:${loanCanRepay}|np:${netProfitBucket}`;
     }
     const unlockedBrands = Array.isArray(s.unlockedBrandColors) ? s.unlockedBrandColors : ['crimson'];
     const brandAff = BRAND_COLOR_IDS.map((id) => {
@@ -2230,7 +2395,7 @@ export class UIManager {
       if (unlockedBrands.includes(id) || def.cost <= 0) return 'U';
       return s.cash >= def.cost ? '1' : '0';
     }).join('');
-    return `set|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
+    return `set|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -2273,6 +2438,7 @@ export class UIManager {
 
   private buildStationTab(): string {
     const expCheck = canExpandStation(this.state);
+    const officeCheck = canBuyOfficeUpgrade(this.state);
     const comp = this.state.competitor;
 
     const subTabBarHtml = `
@@ -2298,7 +2464,7 @@ export class UIManager {
         >
           ${iconSvg('growth', 14)}
           <span>Gelişim</span>
-          ${expCheck.canExpand ? '<span class="subtab-dot is-gold" aria-hidden="true"></span>' : ''}
+          ${expCheck.canExpand || officeCheck.ok ? '<span class="subtab-dot is-gold" aria-hidden="true"></span>' : ''}
         </button>
         <button
           type="button"
@@ -2555,9 +2721,119 @@ export class UIManager {
   }
 
   private buildStationGrowthSubTab(): string {
+    const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
+    const officeDef = getOfficeLevelDef(officeLevel);
+    const officeCheck = canBuyOfficeUpgrade(this.state);
+    const nextOfficeDef = officeCheck.next;
+    const officeCost = getOfficeUpgradeCost(officeLevel);
+    const officePct =
+      nextOfficeDef && officeCost > 0
+        ? Math.max(0, Math.min(100, (this.state.cash / officeCost) * 100))
+        : 100;
+
+    const officeStepperHtml = OFFICE_LEVEL_DEFS.map((lvlDef) => {
+      const stateCls =
+        lvlDef.level < officeLevel
+          ? 'is-done'
+          : lvlDef.level === officeLevel
+            ? 'is-current'
+            : nextOfficeDef && lvlDef.level === nextOfficeDef.level
+              ? 'is-next'
+              : '';
+      return `
+        <div class="exp-step ${stateCls}">
+          <span class="exp-step-dot">${lvlDef.level}</span>
+          <span class="exp-step-label">Sv.${lvlDef.level}</span>
+        </div>
+      `;
+    }).join('');
+
+    const officeSectionHtml = `
+      <div id="office-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('building', 15)} Yönetim Ofisi</h2>
+          <span class="section-hint">Sv.${officeLevel}/${OFFICE_MAX_LEVEL} • Ana Merkez</span>
+        </div>
+        <article class="office-hq-card ${officeCheck.ok ? 'is-ready' : ''} ${officeCheck.isMax ? 'is-maxed' : ''}" data-card-id="office-hq">
+          <div class="office-hq-top">
+            <div class="office-hq-title-wrap">
+              <span class="office-hq-badge">${iconSvg('crown', 12)} Sv.${officeLevel}/${OFFICE_MAX_LEVEL} • ${escapeHtml(officeDef.name)}</span>
+            </div>
+            <div class="expansion-stepper office-stepper" aria-label="Yönetim Ofisi Sv.${officeLevel} / ${OFFICE_MAX_LEVEL}">
+              ${officeStepperHtml}
+            </div>
+          </div>
+
+          <p class="card-desc office-hq-desc">${escapeHtml(officeDef.description)}</p>
+
+          <div class="office-caps-row">
+            <span class="office-cap-pill">Maks. Saha: <strong>T${officeDef.maxExpansionTier}</strong></span>
+            <span class="office-cap-pill">Maks. Pompa: <strong>${officeDef.maxPumps}</strong></span>
+            <span class="office-cap-pill">Maks. Dükkan: <strong>Sv.${officeDef.maxFacilityLevel}</strong></span>
+            <span class="office-cap-pill">Personel: <strong>x${officeDef.staffCapMult}</strong></span>
+          </div>
+
+          ${
+            officeLevel < OFFICE_MAX_LEVEL && nextOfficeDef
+              ? `
+            <div class="office-next-box">
+              <div class="office-next-head">
+                <strong>Sonraki Seviye: ${escapeHtml(nextOfficeDef.name)}</strong>
+                <span class="expansion-next-cost">${formatTL(officeCost)}</span>
+              </div>
+              <div class="office-unlocks-list">
+                ${nextOfficeDef.unlocks
+                  .map((u) => `<span class="office-unlock-pill">${iconSvg('check', 11)} ${escapeHtml(u)}</span>`)
+                  .join('')}
+              </div>
+              <div class="expansion-action-row">
+                <div class="expansion-progress-wrap">
+                  <div class="fuel-bar-track expansion-bar-track">
+                    <div class="fuel-bar-fill ${officeCheck.ok ? 'tone-ok' : 'tone-gold'}" style="width:${officePct.toFixed(1)}%"></div>
+                  </div>
+                  <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, officeCost))} / ${formatTL(officeCost)}</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn ${officeCheck.ok ? 'btn-gold' : 'btn-secondary'} office-upgrade-btn"
+                  data-action="buy-office"
+                  ${!officeCheck.ok ? 'disabled' : ''}
+                >
+                  ${iconSvg('building', 14)}
+                  <span>Ofisi Yükselt (${formatTL(officeCost)})</span>
+                </button>
+              </div>
+            </div>
+          `
+              : `
+            <div class="office-max-row">
+              <div class="expansion-max-banner office-max-banner">
+                ${iconSvg('crown', 15)}
+                <span>Genel Merkez Kulesi maksimum seviyede! Tüm tesis ve personel limitleri açık.</span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-secondary office-upgrade-btn is-maxed"
+                data-action="buy-office"
+                disabled
+              >
+                ${iconSvg('check', 14)}
+                <span>Maksimum</span>
+              </button>
+            </div>
+          `
+          }
+        </article>
+      </div>
+    `;
+
     const expCheck = canExpandStation(this.state);
     const curExp = expCheck.current;
     const nextExp = expCheck.next;
+    const expReqOffice = nextExp
+      ? (expCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForExpansion(nextExp.tier))
+      : 1;
+    const expOfficeLocked = Boolean(nextExp && (expCheck.officeLocked || officeLevel < expReqOffice));
     const expPct = nextExp ? Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100)) : 100;
     const curTrafficBonusPct = Math.round((curExp.trafficMult - 1) * 100);
     const curProfitBonusPct = Math.round((curExp.profitMult - 1) * 100);
@@ -2584,7 +2860,7 @@ export class UIManager {
           <h2 class="section-title">${iconSvg('expand', 15)} İstasyon Büyütme</h2>
           <span class="section-hint">${escapeHtml(curExp.shortLabel)} / 4</span>
         </div>
-        <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''}">
+        <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''} ${expOfficeLocked ? 'is-office-locked' : ''}">
           <div class="expansion-top">
             <div class="expansion-title-wrap">
               <span class="expansion-tier-pill">${escapeHtml(curExp.shortLabel)}</span>
@@ -2617,6 +2893,11 @@ export class UIManager {
                   .map((hl) => `<span class="expansion-hl-chip">${iconSvg('check', 11)} ${escapeHtml(hl)}</span>`)
                   .join('')}
               </div>
+              ${
+                expOfficeLocked
+                  ? `<div class="office-gate-pill">${iconSvg('building', 12)} <span>Ofis Sv.${expReqOffice} Gerekli</span></div>`
+                  : ''
+              }
               <div class="expansion-action-row">
                 <div class="expansion-progress-wrap">
                   <div class="fuel-bar-track expansion-bar-track">
@@ -2630,8 +2911,14 @@ export class UIManager {
                   data-action="expand-station"
                   ${!expCheck.canExpand ? 'disabled' : ''}
                 >
-                  ${iconSvg('expand', 14)}
-                  <span>${expCheck.canExpand ? `Büyüt • ${formatTL(nextExp.cost)}` : formatTL(nextExp.cost)}</span>
+                  ${iconSvg(expOfficeLocked ? 'building' : 'expand', 14)}
+                  <span>${
+                    expOfficeLocked
+                      ? `Ofis Sv.${expReqOffice} Gerekli`
+                      : expCheck.canExpand
+                        ? `Büyüt • ${formatTL(nextExp.cost)}`
+                        : formatTL(nextExp.cost)
+                  }</span>
                 </button>
               </div>
             </div>
@@ -2647,9 +2934,9 @@ export class UIManager {
       </div>
     `;
 
-    const maxPumpsAllowed = getMaxPumpsAllowed(this.state);
     const dualSideUnlocked = isDualSideFuelingUnlocked(this.state);
     const heavyTruckUnlocked = isHeavyTruckBayUnlocked(this.state);
+    const expMaxPumps = curExp.maxPumps;
     const stationCardsHtml = STATION_UPGRADES.map((def) => {
       if (def.id === 'parkingLot') {
         return this.buildParkingLotCard('station');
@@ -2658,18 +2945,23 @@ export class UIManager {
         return this.buildAirWaterCard('station');
       }
       const lvl = this.state.upgrades[def.id];
-      const effectiveMax = def.id === 'pumps' ? Math.min(def.maxLevel, maxPumpsAllowed) : def.maxLevel;
+      const nextLevel = lvl + 1;
       const maxed = lvl >= def.maxLevel;
-      const cappedByExpansion = def.id === 'pumps' && !maxed && lvl >= effectiveMax;
-      const requiredTier = lvl === 4 ? 2 : 3;
+      const reqOffice =
+        def.id === 'pumps'
+          ? getRequiredOfficeLevelForPump(nextLevel)
+          : getRequiredOfficeLevelForStationUpgrade(def.id, nextLevel);
+      const officeLocked = !maxed && officeLevel < reqOffice;
+      const cappedByExpansion = def.id === 'pumps' && !maxed && !officeLocked && lvl >= expMaxPumps;
+      const requiredTier = nextLevel <= 4 ? 1 : nextLevel === 5 ? 2 : 3;
       const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
+      const canBuy = !maxed && !officeLocked && !cappedByExpansion && this.state.cash >= cost;
       const effectLabel =
         def.id === 'pumps'
           ? `${lvl} / ${def.maxLevel} Pompa Adası${dualSideUnlocked ? ` (${lvl * 2} Dolum Şeridi)` : ''}`
           : def.effectText(lvl);
       return `
-        <article class="upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="station-${def.id}">
+        <article class="upgrade-card ${cappedByExpansion || officeLocked ? 'is-expansion-capped' : ''}" data-card-id="station-${def.id}">
           <div class="card-icon">${iconSvg(def.icon, 20)}</div>
           <div class="card-info">
             <div class="card-head">
@@ -2679,9 +2971,11 @@ export class UIManager {
             <p class="card-desc">${def.description}</p>
             <div class="card-effect">${effectLabel}</div>
             ${
-              cappedByExpansion
-                ? `<div class="pump-lock-hint">${iconSvg('expand', 11)} <span>${lvl + 1}. pompa için Saha Sv.${requiredTier} gerekli</span></div>`
-                : ''
+              officeLocked
+                ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
+                : cappedByExpansion
+                  ? `<div class="pump-lock-hint">${iconSvg('expand', 11)} <span>${nextLevel}. pompa için Saha Sv.${requiredTier} gerekli</span></div>`
+                  : ''
             }
           </div>
           <button
@@ -2694,9 +2988,11 @@ export class UIManager {
             ${
               maxed
                 ? `${iconSvg('check', 15)} <span>MAKS</span>`
-                : cappedByExpansion
-                  ? `<span>Saha Sv.${requiredTier}</span>`
-                  : `<span>${formatTL(cost)}</span>`
+                : officeLocked
+                  ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
+                  : cappedByExpansion
+                    ? `<span>Saha Sv.${requiredTier}</span>`
+                    : `<span>${formatTL(cost)}</span>`
             }
           </button>
         </article>
@@ -2707,14 +3003,16 @@ export class UIManager {
       const lvl = this.state.investments[def.id] ?? 0;
       const maxed = lvl >= def.maxLevel;
       const invCheck = canBuyInvestment(this.state, def.id);
-      const tierLocked = !maxed && invCheck.requiredTier !== undefined;
+      const reqOffice = invCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForInvestment(def.id);
+      const officeLocked = !maxed && officeLevel < reqOffice;
+      const tierLocked = !maxed && !officeLocked && invCheck.requiredTier !== undefined;
       const cost = invCheck.cost;
       const canBuy = !maxed && invCheck.ok;
       const isFeatured =
         (def.id === 'dualSideFueling' && !dualSideUnlocked) ||
         (def.id === 'heavyTruckBay' && !heavyTruckUnlocked);
       return `
-        <article class="upgrade-card investment-card ${lvl > 0 ? 'is-built' : ''} ${tierLocked ? 'is-expansion-capped' : ''} ${isFeatured ? 'is-featured-investment' : ''}" data-card-id="investment-${def.id}">
+        <article class="upgrade-card investment-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked || tierLocked ? 'is-expansion-capped' : ''} ${isFeatured ? 'is-featured-investment' : ''}" data-card-id="investment-${def.id}">
           <div class="card-icon card-icon-investment">${iconSvg(def.icon, 20)}</div>
           <div class="card-info">
             <div class="card-head">
@@ -2724,9 +3022,11 @@ export class UIManager {
             <p class="card-desc">${def.description}</p>
             <div class="card-effect">${def.effectText(lvl)}</div>
             ${
-              tierLocked
-                ? `<div class="pump-lock-hint">${iconSvg('expand', 12)} <span>Saha Sv.${invCheck.requiredTier} gerekli</span></div>`
-                : ''
+              officeLocked
+                ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
+                : tierLocked
+                  ? `<div class="pump-lock-hint">${iconSvg('expand', 12)} <span>Saha Sv.${invCheck.requiredTier} gerekli</span></div>`
+                  : ''
             }
           </div>
           <button
@@ -2739,9 +3039,11 @@ export class UIManager {
             ${
               maxed
                 ? `${iconSvg('check', 15)} <span>MAKS</span>`
-                : tierLocked
-                  ? `<span>Saha Sv.${invCheck.requiredTier}</span>`
-                  : `<span>${formatTL(cost)}</span>`
+                : officeLocked
+                  ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
+                  : tierLocked
+                    ? `<span>Saha Sv.${invCheck.requiredTier}</span>`
+                    : `<span>${formatTL(cost)}</span>`
             }
           </button>
         </article>
@@ -2749,6 +3051,8 @@ export class UIManager {
     }).join('');
 
     return `
+      ${officeSectionHtml}
+
       ${expansionSectionHtml}
 
       <div class="panel-section">
@@ -2983,12 +3287,18 @@ export class UIManager {
       })
       .join('');
 
+    const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
     const cardsHtml = STAFF_UPGRADES.map((def) => {
       const lvl = this.state.staff[def.id];
       const effectiveMax = Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
       const maxed = lvl >= def.maxLevel;
       const cappedByExpansion = !maxed && lvl >= effectiveMax;
       const reqTier = cappedByExpansion ? getRequiredExpansionTierForStaff(def.id, lvl + 1) : null;
+      const needsHigherOffice =
+        cappedByExpansion &&
+        (reqTier === null || reqTier <= this.state.stationExpansion) &&
+        officeLvl < OFFICE_MAX_LEVEL;
+      const nextOfficeForStaff = Math.min(OFFICE_MAX_LEVEL, officeLvl + 1);
       const cost = getUpgradeCost(def, lvl);
       const canBuy = !maxed && !cappedByExpansion && this.state.cash >= cost;
 
@@ -3016,9 +3326,11 @@ export class UIManager {
             <div class="staff-card-meta">
               <div class="card-effect">${def.effectText(lvl)}</div>
               ${
-                cappedByExpansion && reqTier !== null
-                  ? `<div class="pump-lock-hint staff-lock-hint">${iconSvg('expand', 11)} <span>Saha Sv.${reqTier} gerekli</span></div>`
-                  : ''
+                needsHigherOffice
+                  ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${nextOfficeForStaff} Gerekli</span></div>`
+                  : cappedByExpansion && reqTier !== null
+                    ? `<div class="pump-lock-hint staff-lock-hint">${iconSvg('expand', 11)} <span>Saha Sv.${reqTier} gerekli</span></div>`
+                    : ''
               }
             </div>
             <div class="staff-card-actions">
@@ -3032,9 +3344,11 @@ export class UIManager {
                 ${
                   maxed
                     ? `${iconSvg('check', 14)} <span>MAKS</span>`
-                    : cappedByExpansion && reqTier !== null
-                      ? `<span>Saha Sv.${reqTier}</span>`
-                      : `<span>${formatTL(cost)}</span>`
+                    : needsHigherOffice
+                      ? `<span>Ofis Sv.${nextOfficeForStaff} Gerekli</span>`
+                      : cappedByExpansion && reqTier !== null
+                        ? `<span>Saha Sv.${reqTier}</span>`
+                        : `<span>${formatTL(cost)}</span>`
                 }
               </button>
               <button
@@ -3277,16 +3591,21 @@ export class UIManager {
       this.selectedShopId = null;
     }
 
+    const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
+
     const cardsHtml = FACILITY_UPGRADES.map((def) => {
       const lvl = Math.max(0, Math.floor(this.state.facilities[def.id] ?? 0));
       const maxed = lvl >= def.maxLevel;
       const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && this.state.cash >= cost;
       const isNew = lvl === 0;
+      const rearLandLocked = def.id === 'evCharger' && isNew && !this.state.rearLandUnlocked;
+      const reqOffice = !maxed ? getRequiredOfficeLevelForFacilityLevel(lvl + 1) : 1;
+      const officeLocked = !maxed && !rearLandLocked && officeLevel < reqOffice;
+      const canBuy = !maxed && !rearLandLocked && !officeLocked && this.state.cash >= cost;
 
       if (isNew) {
         return `
-          <article class="upgrade-card" data-card-id="facility-${def.id}">
+          <article class="upgrade-card ${rearLandLocked || officeLocked ? 'is-expansion-capped' : ''}" data-card-id="facility-${def.id}">
             <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 22)}</div>
             <div class="card-info">
               <div class="card-head">
@@ -3295,6 +3614,13 @@ export class UIManager {
               </div>
               <p class="card-desc">${def.description}</p>
               <div class="card-effect">${def.effectText(lvl)}</div>
+              ${
+                rearLandLocked
+                  ? `<div class="office-gate-pill is-rear-lock">${iconSvg('expand', 11)} <span>Arka Arazi Gerekli</span></div>`
+                  : officeLocked
+                    ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
+                    : ''
+              }
             </div>
             <button
               type="button"
@@ -3303,7 +3629,13 @@ export class UIManager {
               data-id="${def.id}"
               ${!canBuy ? 'disabled' : ''}
             >
-              <span class="buy-btn-label">İnşa Et</span><span class="buy-btn-cost">${formatTL(cost)}</span>
+              ${
+                rearLandLocked
+                  ? `<span class="buy-btn-label">Arka Arazi</span><span class="buy-btn-cost">Gerekli</span>`
+                  : officeLocked
+                    ? `<span class="buy-btn-label">Ofis Sv.${reqOffice}</span><span class="buy-btn-cost">Gerekli</span>`
+                    : `<span class="buy-btn-label">İnşa Et</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+              }
             </button>
           </article>
         `;
@@ -3320,7 +3652,7 @@ export class UIManager {
       const subMaxTotal = subDefs.reduce((sum, sub) => sum + sub.maxLevel, 0);
 
       return `
-        <article class="upgrade-card facility-built-card is-built" data-card-id="facility-${def.id}">
+        <article class="upgrade-card facility-built-card is-built ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="facility-${def.id}">
           <div class="facility-card-top">
             <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 21)}</div>
             <div class="card-info">
@@ -3334,6 +3666,11 @@ export class UIManager {
                 <span class="facility-pill is-price-${tier}">${policy.label}</span>
                 <span class="facility-pill">Alt Ürün: ${subTotal}/${subMaxTotal}</span>
               </div>
+              ${
+                officeLocked
+                  ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
+                  : ''
+              }
             </div>
           </div>
           <div class="facility-card-actions">
@@ -3356,7 +3693,9 @@ export class UIManager {
               ${
                 maxed
                   ? `${iconSvg('check', 15)} <span>MAKS</span>`
-                  : `<span>Yükselt (${formatTL(cost)})</span>`
+                  : officeLocked
+                    ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
+                    : `<span>Yükselt (${formatTL(cost)})</span>`
               }
             </button>
           </div>
@@ -3367,6 +3706,116 @@ export class UIManager {
     const parkingCardHtml = this.buildParkingLotCard('facility');
     const airWaterCardHtml = this.buildAirWaterCard('facility');
 
+    const rearIconMap: Record<RearFacilityId, string> = {
+      fuelSilo: 'reserve',
+      driverRest: 'lounge',
+      detailGarage: 'detailer',
+      greenPark: 'sparkles',
+    };
+
+    let rearLandSectionContentHtml = '';
+    if (!this.state.rearLandUnlocked) {
+      const rearCheck = canBuyRearLand(this.state);
+      const rearOfficeLocked = officeLevel < REAR_LAND_REQUIRED_OFFICE;
+      const rearPct = Math.max(0, Math.min(100, (this.state.cash / Math.max(1, REAR_LAND_COST)) * 100));
+      rearLandSectionContentHtml = `
+        <article class="rear-land-banner ${rearCheck.ok ? 'is-ready' : ''} ${rearOfficeLocked ? 'is-office-locked' : ''}" data-card-id="rear-land-unlock">
+          <div class="rear-land-head">
+            <div class="rear-land-title-wrap">
+              <span class="rear-land-icon">${iconSvg('expand', 18)}</span>
+              <div>
+                <h3 class="rear-land-title">Arka Arazi Satın Al</h3>
+                <span class="rear-land-price-tag">${formatTL(REAR_LAND_COST)}</span>
+              </div>
+            </div>
+            ${
+              rearOfficeLocked
+                ? `<span class="office-gate-pill">${iconSvg('building', 11)} Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} Gerekli</span>`
+                : `<span class="office-unlock-pill">${iconSvg('check', 11)} Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} Hazır</span>`
+            }
+          </div>
+          <p class="rear-land-desc">
+            Dükkanların arkasındaki geniş araziyi satın al: Gerçekçi yan yana EV Şarj İstasyonları, Güneş Çiftliği ve 4 yeni tesisin kilidini açar.
+          </p>
+          <div class="rear-land-highlights">
+            <span class="expansion-hl-chip">${iconSvg('ev', 11)} EV Hızlı Şarj</span>
+            <span class="expansion-hl-chip">${iconSvg('reserve', 11)} Ana Yakıt Silosu</span>
+            <span class="expansion-hl-chip">${iconSvg('lounge', 11)} TIR Dinlenme</span>
+            <span class="expansion-hl-chip">${iconSvg('detailer', 11)} VIP Detay Garajı</span>
+            <span class="expansion-hl-chip">${iconSvg('sparkles', 11)} Yeşil Park</span>
+          </div>
+          <div class="expansion-action-row">
+            <div class="expansion-progress-wrap">
+              <div class="fuel-bar-track expansion-bar-track">
+                <div class="fuel-bar-fill ${rearCheck.ok ? 'tone-ok' : 'tone-gold'}" style="width:${rearPct.toFixed(1)}%"></div>
+              </div>
+              <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, REAR_LAND_COST))} / ${formatTL(REAR_LAND_COST)}</span>
+            </div>
+            <button
+              type="button"
+              class="btn ${rearCheck.ok ? 'btn-gold' : 'btn-secondary'} rear-land-buy-btn"
+              data-action="buy-rear-land"
+              ${!rearCheck.ok ? 'disabled' : ''}
+            >
+              ${iconSvg(rearOfficeLocked ? 'building' : 'expand', 14)}
+              <span>${
+                rearOfficeLocked
+                  ? `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} Gerekli`
+                  : `Satın Al (${formatTL(REAR_LAND_COST)})`
+              }</span>
+            </button>
+          </div>
+        </article>
+      `;
+    } else {
+      const rearCardsHtml = REAR_FACILITY_IDS.map((rid) => {
+        const def = REAR_FACILITY_UPGRADES.find((u) => u.id === rid);
+        if (!def) return '';
+        const check = canBuyRearFacilityUpgrade(this.state, rid);
+        const lvl = check.level;
+        const maxed = lvl >= def.maxLevel;
+        const reqOffice = !maxed ? getRequiredOfficeLevelForRearFacilityLevel(lvl + 1) : 3;
+        const officeLocked = !maxed && officeLevel < reqOffice;
+        const cost = getRearFacilityCost(rid, lvl);
+        const canBuy = check.ok;
+        const iconName = rearIconMap[rid] ?? 'building';
+        return `
+          <article class="upgrade-card rear-facility-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="rear-${def.id}">
+            <div class="card-icon card-icon-emerald">${iconSvg(iconName, 21)}</div>
+            <div class="card-info">
+              <div class="card-head">
+                <h3>${escapeHtml(def.name)}</h3>
+                <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+              </div>
+              <p class="card-desc">${escapeHtml(def.description)}</p>
+              <div class="card-effect">${escapeHtml(def.effectText(lvl))}</div>
+              ${
+                officeLocked
+                  ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
+                  : ''
+              }
+            </div>
+            <button
+              type="button"
+              class="buy-btn buy-btn-stacked ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+              data-action="buy-rear-facility"
+              data-id="${def.id}"
+              ${!canBuy ? 'disabled' : ''}
+            >
+              ${
+                maxed
+                  ? `${iconSvg('check', 15)} <span>Maks</span>`
+                  : officeLocked
+                    ? `<span class="buy-btn-label">Ofis Sv.${reqOffice}</span><span class="buy-btn-cost">Gerekli</span>`
+                    : `<span class="buy-btn-label">${lvl === 0 ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+              }
+            </button>
+          </article>
+        `;
+      }).join('');
+      rearLandSectionContentHtml = `<div class="cards-grid">${rearCardsHtml}</div>`;
+    }
+
     return `
       <div class="panel-section">
         <div class="section-row">
@@ -3374,6 +3823,14 @@ export class UIManager {
           <span class="section-hint">Açılan her tesis sahnede anında inşa edilir</span>
         </div>
         <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
+      </div>
+
+      <div id="rear-land-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('expand', 15)} Arka Arazi Kompleksi</h2>
+          <span class="section-hint">${this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
+        </div>
+        ${rearLandSectionContentHtml}
       </div>
     `;
   }
@@ -3385,10 +3842,13 @@ export class UIManager {
       return this.buildFacilitiesTab();
     }
 
+    const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
     const lvl = Math.max(1, Math.min(def.maxLevel, Math.floor(this.state.facilities[facilityId] ?? 1)));
     const maxed = lvl >= def.maxLevel;
     const cost = getUpgradeCost(def, lvl);
-    const canBuy = !maxed && this.state.cash >= cost;
+    const reqOffice = !maxed ? getRequiredOfficeLevelForFacilityLevel(lvl + 1) : 1;
+    const officeLocked = !maxed && officeLevel < reqOffice;
+    const canBuy = !maxed && !officeLocked && this.state.cash >= cost;
 
     const perMin = getFacilityIncomePerMinute(this.state, facilityId);
     const stats = this.state.facilityStats?.[facilityId] ?? { revenue: 0, customers: 0, combos: 0 };
@@ -3499,6 +3959,11 @@ export class UIManager {
             <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
           </div>
           <p class="card-desc">Her seviyede dükkan binası büyür ve yeni detaylar kazanır.</p>
+          ${
+            officeLocked
+              ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
+              : ''
+          }
           <div class="shop-level-row">
             <div class="card-effect">${escapeHtml(def.effectText(lvl))}</div>
             <button
@@ -3511,7 +3976,9 @@ export class UIManager {
               ${
                 maxed
                   ? `${iconSvg('check', 15)} <span>Maks</span>`
-                  : `<span>Yükselt (${formatTL(cost)})</span>`
+                  : officeLocked
+                    ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
+                    : `<span>Yükselt (${formatTL(cost)})</span>`
               }
             </button>
           </div>
@@ -3619,6 +4086,105 @@ export class UIManager {
       })
       .join('');
 
+    const finance = getFinanceSummary(this.state);
+    const isProfitable = finance.netProfitPerMin >= 0;
+    const netProfitStr = `${isProfitable ? '+' : '-'}${formatTL(Math.abs(finance.netProfitPerMin))}/dk`;
+    const marginStr =
+      finance.marginPct <= -100
+        ? '%-100+'
+        : `%${this.formatPercentTr(Math.min(100, finance.marginPct))}`;
+
+    const loan = this.state.loan;
+    const hasActiveLoan = Boolean(loan?.active && loan.remaining > 0.5);
+    const loanBlockHtml = hasActiveLoan
+      ? (() => {
+          const activeOffer = LOAN_OFFERS.find((o) => o.id === loan.offerId);
+          const remainingCeil = Math.ceil(loan.remaining);
+          const paidRatio = Math.max(
+            0,
+            Math.min(100, ((loan.totalRepay - loan.remaining) / Math.max(1, loan.totalRepay)) * 100)
+          );
+          const canRepay = this.state.cash >= remainingCeil;
+          return `
+            <div class="loan-active-box">
+              <div class="loan-active-head">
+                <strong>${escapeHtml(activeOffer?.name ?? 'Aktif Yatırım Kredisi')}</strong>
+                <span class="loan-rate-pill">${formatTL(loan.paymentPerMin)}/dk taksit</span>
+              </div>
+              <div class="loan-active-meta">
+                <span>Kalan Borç: <strong>${formatTL(remainingCeil)}</strong></span>
+                <span>Ödenen: <strong>%${Math.round(paidRatio)}</strong></span>
+              </div>
+              <div class="fuel-bar-track loan-progress-track">
+                <div class="fuel-bar-fill tone-gold" style="width:${paidRatio.toFixed(1)}%"></div>
+              </div>
+              <button
+                type="button"
+                class="btn ${canRepay ? 'btn-gold' : 'btn-secondary'} loan-repay-btn"
+                data-action="repay-loan"
+                ${!canRepay ? 'disabled' : ''}
+              >
+                ${iconSvg('check', 14)}
+                <span>Erken Kapat (${formatTL(remainingCeil)})</span>
+              </button>
+            </div>
+          `;
+        })()
+      : `
+        <div class="loan-offers-list">
+          ${LOAN_OFFERS.map(
+            (offer) => `
+              <div class="loan-offer-row">
+                <div class="loan-offer-info">
+                  <div class="loan-offer-title-row">
+                    <strong>${escapeHtml(offer.name)}</strong>
+                    <span class="loan-principal-pill">${formatTL(offer.principal)}</span>
+                  </div>
+                  <div class="loan-offer-meta">
+                    <span>Geri Ödeme: <strong>${formatTL(offer.totalRepay)}</strong></span>
+                    <span>•</span>
+                    <span>Taksit: <strong>${formatTL(offer.paymentPerMin)}/dk</strong></span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-gold loan-take-btn"
+                  data-action="take-loan"
+                  data-id="${offer.id}"
+                >
+                  <span>Kredi Çek</span>
+                </button>
+              </div>
+            `
+          ).join('')}
+        </div>
+      `;
+
+    const reviews = getCustomerReviews(this.state);
+    const reviewsHtml = reviews
+      .map((r) => {
+        const starsCount = Math.max(1, Math.min(5, Math.round(r.stars)));
+        const starsSvg = Array.from({ length: 5 }, (_, idx) =>
+          `<span class="review-star ${idx < starsCount ? 'is-filled' : ''}">${iconSvg('star', 12)}</span>`
+        ).join('');
+        return `
+          <article class="review-card">
+            <div class="review-head">
+              <div class="review-author-wrap">
+                <strong class="review-author">${escapeHtml(r.author)}</strong>
+                <span class="review-tag-pill">${escapeHtml(r.tag)}</span>
+              </div>
+              <div class="review-rating" aria-label="${starsCount} / 5 yıldız">
+                <span class="review-stars-icons">${starsSvg}</span>
+                <span class="review-stars-num">${starsCount}/5</span>
+              </div>
+            </div>
+            <p class="review-text">${escapeHtml(r.text)}</p>
+          </article>
+        `;
+      })
+      .join('');
+
     return `
       <div class="panel-section">
         ${renderIncomeChartSvg(this.state.stats.incomeHistory)}
@@ -3648,6 +4214,63 @@ export class UIManager {
           <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${getEffectiveStarRating(this.state).toFixed(1).replace('.', ',')}</strong></div>
           <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
         </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('coin', 15)} Finans &amp; Net Kâr/Zarar</h2>
+          <span class="section-hint">Canlı dakikalık bilanço</span>
+        </div>
+        <article class="finance-card" data-card-id="stats-finance">
+          <div class="finance-summary-strip">
+            <div class="finance-kpi ${isProfitable ? 'is-positive' : 'is-negative'}">
+              <span>Net Kâr</span>
+              <strong>${netProfitStr}</strong>
+            </div>
+            <div class="finance-kpi is-margin">
+              <span>Kâr Marjı</span>
+              <strong>${marginStr}</strong>
+            </div>
+          </div>
+
+          <div class="finance-grid">
+            <div class="finance-col is-income">
+              <div class="finance-col-head">
+                <span>Gelirler</span>
+                <strong>${formatTL(finance.grossIncomePerMin)}/dk</strong>
+              </div>
+              <div class="finance-row"><span>Yakıt</span><strong>${formatTL(finance.fuelIncomePerMin)}</strong></div>
+              <div class="finance-row"><span>Dükkanlar</span><strong>${formatTL(finance.shopIncomePerMin)}</strong></div>
+              <div class="finance-row"><span>Otopark</span><strong>${formatTL(finance.parkingIncomePerMin)}</strong></div>
+              <div class="finance-row"><span>Arka Tesisler</span><strong>${formatTL(finance.rearIncomePerMin)}</strong></div>
+            </div>
+            <div class="finance-col is-expense">
+              <div class="finance-col-head">
+                <span>Giderler</span>
+                <strong>${formatTL(finance.totalExpensePerMin)}/dk</strong>
+              </div>
+              <div class="finance-row"><span>Personel Maaşı</span><strong>${formatTL(finance.staffWagePerMin)}</strong></div>
+              <div class="finance-row"><span>Reklam</span><strong>${formatTL(finance.adSpendPerMin)}</strong></div>
+              <div class="finance-row"><span>Kredi Taksiti</span><strong>${formatTL(finance.loanPaymentPerMin)}</strong></div>
+            </div>
+          </div>
+
+          <div class="finance-loan-section">
+            <div class="finance-loan-head">
+              <strong>${iconSvg('card', 14)} Opsiyonel Yatırım Kredisi</strong>
+              <span class="section-hint">${hasActiveLoan ? 'Gelirden otomatik kesilir' : 'İsteğe bağlı sermaye'}</span>
+            </div>
+            ${loanBlockHtml}
+          </div>
+        </article>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('star', 15)} Canlı Müşteri Yorumları</h2>
+          <span class="section-hint">${reviews.length} güncel değerlendirme</span>
+        </div>
+        <div class="review-list" data-card-id="stats-reviews">${reviewsHtml}</div>
       </div>
 
       <div class="panel-section">
@@ -3991,6 +4614,29 @@ export class UIManager {
               ${iconSvg('upload', 17)}
               <span>Kayıt Kodu Yükle</span>
             </button>
+          </div>
+        </div>
+
+        <div class="setting-row setting-col patch-notes-card" data-card-id="settings-patch-notes">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('clipboard', 17)}<span>Güncelleme Notları</span></h3>
+            <p>Petrol Ofisi Tycoon son sürüm yenilikleri ve değişiklik özeti</p>
+          </div>
+          <div class="patch-notes-list">
+            ${PATCH_NOTES.map(
+              (entry, idx) => `
+                <article class="patch-note-entry ${idx === 0 ? 'is-latest' : ''}">
+                  <div class="patch-note-head">
+                    <span class="patch-version-pill ${idx === 0 ? 'is-latest' : ''}">${escapeHtml(entry.version)}</span>
+                    <span class="patch-note-date">${escapeHtml(entry.date)}</span>
+                  </div>
+                  <h4 class="patch-note-title">${escapeHtml(entry.title)}</h4>
+                  <ul class="patch-note-items">
+                    ${entry.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}
+                  </ul>
+                </article>
+              `
+            ).join('')}
           </div>
         </div>
 
