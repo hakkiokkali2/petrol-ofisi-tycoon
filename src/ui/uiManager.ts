@@ -1115,6 +1115,9 @@ export class UIManager {
       const target = e.target as HTMLElement;
       const isBackdrop = target === this.mgmtModalEl;
       const closeBtn = target.closest<HTMLButtonElement>('button[data-action="close-modal"]');
+      if (isBackdrop && !closeBtn && performance.now() - this.modalOpenedAtMs < 380) {
+        return;
+      }
       if (isBackdrop || closeBtn) {
         soundEngine.unlock();
         soundEngine.playUiClick();
@@ -2643,12 +2646,15 @@ export class UIManager {
     this.showZReportModal(next);
   }
 
+  private modalOpenedAtMs = 0;
+
   private openModal(tab: TabId): void {
     if (tab !== 'facilities') {
       this.selectedShopId = null;
     }
     this.state.activeTab = tab;
     this.modalOpen = true;
+    this.modalOpenedAtMs = performance.now();
     const tabMeta = TABS.find((t) => t.id === tab) ?? TABS[0];
     this.mgmtModalTitleEl.textContent = tabMeta.label;
     this.mgmtModalIconEl.innerHTML = iconSvg(tabMeta.icon, 16);
