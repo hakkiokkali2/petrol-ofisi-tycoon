@@ -1,13 +1,15 @@
 import Phaser from 'phaser';
 
 /**
- * Petrol Ofisi Tycoon v19.0 — 2.5D Hospitality Complex, New Rare Vehicles
- * & Illustrated 16-Vehicle Showroom Gallery Renderer.
+ * Petrol Ofisi Tycoon v19.0 — Hay Day / Cozy Tycoon 2.5D Front-Facing Oblique
+ * Hospitality Plaza (Motel, 24h Drive-Thru Diner, Raised Octagonal Helipad),
+ * 2.5D 3/4 Side-Profile VIP Helicopter & 8 Scene Vehicles, plus the preserved
+ * Illustrated 16-Vehicle Showroom Gallery Renderer.
  *
- * Architectural language: grounded Turkish highway realism (warm travertine,
- * brushed steel, terracotta & slate roofs, cedar timber, soft multi-layer AO
- * shadows from top-left sun, warm practical golden interior glow at night).
- * All top-down vehicles face +X (East / 0 rad) to align cleanly with Phaser paths.
+ * Perspective: ~40 deg front-facing oblique architectural diorama with crisp
+ * 1.4-1.9px storybook outlines (#2b241d / #1e293b), warm wood/travertine/brick/
+ * terracotta materials, sunlit bottom-right cast shadows, and warm golden
+ * interior night glow (ADD blend). ZERO emojis, ZERO neon!
  */
 
 export const MOTEL_TEX_W = 280;
@@ -52,8 +54,11 @@ export type GalleryVehicleId =
   | 'classic_club'
   | 'helicopter';
 
+const INK_WARM = '#2b241d';
+const INK_COOL = '#1e293b';
+
 // ============================================================================
-// 1. SHARED CANVAS & ARCHITECTURAL PRIMITIVES
+// 1. SHARED 2.5D HAY DAY DIORAMA PRIMITIVES
 // ============================================================================
 
 function clampLevel(level: number, min = 1, max = 5): number {
@@ -109,30 +114,7 @@ function rrect(
   ctx.closePath();
 }
 
-function drawMultiLayerShadow(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-  dx = 7,
-  dy = 9,
-  strength = 1
-): void {
-  ctx.save();
-  // Broad directional daylight shadow (sun from top-left)
-  ctx.fillStyle = `rgba(15, 23, 42, ${(0.13 * strength).toFixed(3)})`;
-  rrect(ctx, x + dx, y + dy, w, h, r + 2);
-  ctx.fill();
-  // Tighter ambient occlusion contact shadow
-  ctx.fillStyle = `rgba(15, 23, 42, ${(0.21 * strength).toFixed(3)})`;
-  rrect(ctx, x + Math.max(2, dx * 0.36), y + Math.max(2.5, dy * 0.38), w, h, r);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawSpeckleTexture(
+function drawSpeckle(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -150,244 +132,10 @@ function drawSpeckleTexture(
   for (let i = 0; i < count; i++) {
     const gx = x + rand() * w;
     const gy = y + rand() * h;
-    const size = 1 + rand() * 1.8;
+    const sz = 1 + rand() * 1.8;
     ctx.fillStyle = colors[Math.floor(rand() * colors.length)];
-    ctx.fillRect(gx, gy, size, size * (0.7 + rand() * 0.5));
+    ctx.fillRect(gx, gy, sz, sz * (0.7 + rand() * 0.5));
   }
-  ctx.restore();
-}
-
-function drawConcretePad(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-  seed: number,
-  warm = true
-): void {
-  ctx.save();
-  // Subtle perimeter shadow
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
-  rrect(ctx, x + 2, y + 3, w, h, r);
-  ctx.fill();
-
-  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
-  if (warm) {
-    grad.addColorStop(0, '#ddd6cb');
-    grad.addColorStop(0.55, '#cfc7ba');
-    grad.addColorStop(1, '#beb5a7');
-  } else {
-    grad.addColorStop(0, '#d6dce3');
-    grad.addColorStop(0.55, '#c5cdd7');
-    grad.addColorStop(1, '#b3bcc8');
-  }
-  ctx.fillStyle = grad;
-  rrect(ctx, x, y, w, h, r);
-  ctx.fill();
-
-  ctx.save();
-  rrect(ctx, x, y, w, h, r);
-  ctx.clip();
-  drawSpeckleTexture(
-    ctx,
-    x,
-    y,
-    w,
-    h,
-    seed,
-    Math.floor((w * h) / 220),
-    ['rgba(255,255,255,0.22)', 'rgba(71,85,105,0.12)', 'rgba(120,113,108,0.12)']
-  );
-
-  // Concrete slab expansion joints
-  ctx.strokeStyle = 'rgba(71, 85, 105, 0.18)';
-  ctx.lineWidth = 1;
-  const cols = Math.max(2, Math.round(w / 56));
-  const rows = Math.max(2, Math.round(h / 54));
-  for (let i = 1; i < cols; i++) {
-    const sx = x + (w * i) / cols;
-    ctx.beginPath();
-    ctx.moveTo(sx, y + 2);
-    ctx.lineTo(sx, y + h - 2);
-    ctx.stroke();
-  }
-  for (let j = 1; j < rows; j++) {
-    const sy = y + (h * j) / rows;
-    ctx.beginPath();
-    ctx.moveTo(x + 2, sy);
-    ctx.lineTo(x + w - 2, sy);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Curb edge & sunlit top-left bevel
-  ctx.strokeStyle = 'rgba(71, 85, 105, 0.36)';
-  ctx.lineWidth = 1.4;
-  rrect(ctx, x + 0.7, y + 0.7, w - 1.4, h - 1.4, r);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x + r, y + 1.4);
-  ctx.lineTo(x + w - r, y + 1.4);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawRoofSlab(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-  topColor: string,
-  bottomColor: string,
-  parapetColor: string,
-  seed: number,
-  dx = 7,
-  dy = 9,
-  strength = 0.9
-): void {
-  drawMultiLayerShadow(ctx, x, y, w, h, r, dx, dy, strength);
-  ctx.save();
-  // Outer parapet casing
-  ctx.fillStyle = parapetColor;
-  rrect(ctx, x, y, w, h, r);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.34)';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  // Inner roof field
-  const inset = 4;
-  const g = ctx.createLinearGradient(x, y, x + w, y + h);
-  g.addColorStop(0, topColor);
-  g.addColorStop(1, bottomColor);
-  ctx.fillStyle = g;
-  rrect(ctx, x + inset, y + inset, w - inset * 2, h - inset * 2, Math.max(2, r - 2));
-  ctx.fill();
-
-  drawSpeckleTexture(
-    ctx,
-    x + inset,
-    y + inset,
-    w - inset * 2,
-    h - inset * 2,
-    seed,
-    Math.floor((w * h) / 260),
-    ['rgba(255,255,255,0.12)', 'rgba(15,23,42,0.11)']
-  );
-
-  // Top-left sunlit parapet lip
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(x + r, y + 1.2);
-  ctx.lineTo(x + w - r, y + 1.2);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawTerracottaRoof(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-  dx = 7,
-  dy = 9
-): void {
-  drawMultiLayerShadow(ctx, x, y, w, h, r, dx, dy, 0.92);
-  ctx.save();
-  const midY = y + h * 0.48;
-
-  // North sunlit slope
-  const northG = ctx.createLinearGradient(x, y, x, midY);
-  northG.addColorStop(0, '#c2653b');
-  northG.addColorStop(1, '#a94f2a');
-  ctx.fillStyle = northG;
-  rrect(ctx, x, y, w, h, r);
-  ctx.fill();
-
-  // South shaded slope
-  ctx.save();
-  rrect(ctx, x, y, w, h, r);
-  ctx.clip();
-  const southG = ctx.createLinearGradient(x, midY, x, y + h);
-  southG.addColorStop(0, '#9a4321');
-  southG.addColorStop(1, '#7c3216');
-  ctx.fillStyle = southG;
-  ctx.fillRect(x, midY, w, y + h - midY);
-
-  // Subtle terracotta tile rib lines
-  ctx.strokeStyle = 'rgba(67, 20, 7, 0.24)';
-  ctx.lineWidth = 1;
-  for (let tx = x + 7; tx < x + w - 4; tx += 7) {
-    ctx.beginPath();
-    ctx.moveTo(tx, y + 2);
-    ctx.lineTo(tx, y + h - 2);
-    ctx.stroke();
-  }
-  // Horizontal course hints
-  ctx.strokeStyle = 'rgba(254, 215, 170, 0.14)';
-  for (let ty = y + 9; ty < y + h - 5; ty += 9) {
-    ctx.beginPath();
-    ctx.moveTo(x + 2, ty);
-    ctx.lineTo(x + w - 2, ty);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Ridge cap
-  ctx.fillStyle = '#d98254';
-  rrect(ctx, x + 6, midY - 2.6, w - 12, 5.2, 2.5);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(67, 20, 7, 0.35)';
-  ctx.lineWidth = 0.9;
-  ctx.stroke();
-
-  // Eave outline
-  ctx.strokeStyle = 'rgba(67, 20, 7, 0.48)';
-  ctx.lineWidth = 1.3;
-  rrect(ctx, x, y, w, h, r);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawGlassReflection(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  alpha = 0.26
-): void {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-  ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-  ctx.beginPath();
-  ctx.moveTo(x + w * 0.14, y);
-  ctx.lineTo(x + w * 0.34, y);
-  ctx.lineTo(x + w * 0.08, y + h);
-  ctx.lineTo(x - w * 0.08, y + h);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = `rgba(255, 255, 255, ${(alpha * 0.52).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.moveTo(x + w * 0.45, y);
-  ctx.lineTo(x + w * 0.54, y);
-  ctx.lineTo(x + w * 0.28, y + h);
-  ctx.lineTo(x + w * 0.2, y + h);
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }
 
@@ -414,1721 +162,1820 @@ function drawRadialLightPool(
   ctx.restore();
 }
 
-function drawShrub(
+function drawCastShadow(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  skewX = 16,
+  dropY = 11,
+  alpha = 0.25
+): void {
+  ctx.save();
+  ctx.fillStyle = `rgba(30, 22, 14, ${alpha})`;
+  ctx.beginPath();
+  ctx.moveTo(x + 4, y + h);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x + w + skewX, y + h + dropY);
+  ctx.lineTo(x + skewX + 2, y + h + dropY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawGroundPad(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
   r: number,
   seed: number,
-  blossoms = false
+  mode: 'grass' | 'stone' | 'asphalt'
+): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(28, 22, 14, 0.16)';
+  rrect(ctx, x + 3, y + 4, w, h, r);
+  ctx.fill();
+
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  if (mode === 'grass') {
+    g.addColorStop(0, '#8cc85a');
+    g.addColorStop(0.55, '#72b044');
+    g.addColorStop(1, '#589333');
+  } else if (mode === 'stone') {
+    g.addColorStop(0, '#ebe2d3');
+    g.addColorStop(0.55, '#dad0be');
+    g.addColorStop(1, '#c5b8a3');
+  } else {
+    g.addColorStop(0, '#475569');
+    g.addColorStop(0.55, '#3b485b');
+    g.addColorStop(1, '#2f3a4a');
+  }
+  ctx.fillStyle = g;
+  rrect(ctx, x, y, w, h, r);
+  ctx.fill();
+
+  ctx.save();
+  rrect(ctx, x, y, w, h, r);
+  ctx.clip();
+  drawSpeckle(
+    ctx,
+    x,
+    y,
+    w,
+    h,
+    seed,
+    Math.floor((w * h) / 220),
+    mode === 'grass'
+      ? ['rgba(217,249,157,0.26)', 'rgba(42,84,26,0.16)', 'rgba(134,200,76,0.22)']
+      : mode === 'stone'
+        ? ['rgba(255,255,255,0.26)', 'rgba(110,96,78,0.14)', 'rgba(180,165,142,0.18)']
+        : ['rgba(255,255,255,0.06)', 'rgba(15,23,42,0.2)']
+  );
+  if (mode === 'stone') {
+    ctx.strokeStyle = 'rgba(100, 88, 72, 0.18)';
+    ctx.lineWidth = 1;
+    for (let sy = y + 16; sy < y + h - 6; sy += 16) {
+      ctx.beginPath();
+      ctx.moveTo(x + 4, sy);
+      ctx.lineTo(x + w - 4, sy);
+      ctx.stroke();
+    }
+    for (let sx = x + 28; sx < x + w - 12; sx += 28) {
+      ctx.beginPath();
+      ctx.moveTo(sx, y + 4);
+      ctx.lineTo(sx, y + h - 4);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = mode === 'grass' ? '#436e28' : mode === 'stone' ? '#7a6c5a' : '#64748b';
+  ctx.lineWidth = 1.6;
+  rrect(ctx, x, y, w, h, r);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function draw25DTree(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  scale = 1,
+  seed = 1901,
+  warm = false
 ): void {
   const rand = createRng(seed);
+  const s = scale;
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.fillStyle = 'rgba(28, 22, 14, 0.24)';
   ctx.beginPath();
-  ctx.ellipse(cx + r * 0.24, cy + r * 0.28, r * 1.02, r * 0.9, 0.2, 0, Math.PI * 2);
+  ctx.ellipse(bx + 6 * s, by + 2 * s, 13 * s, 5 * s, 0.12, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#2d5a27';
+  const tw = 5 * s;
+  const th = 14 * s;
+  ctx.fillStyle = '#6f4524';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.3;
   ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.moveTo(bx - tw * 0.6, by + 1 * s);
+  ctx.lineTo(bx - tw * 0.36, by - th);
+  ctx.lineTo(bx + tw * 0.36, by - th);
+  ctx.lineTo(bx + tw * 0.6, by + 1 * s);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  const cy = by - th - 7 * s;
+  const puffs: [number, number, number, string][] = warm
+    ? [
+        [5.5 * s, 2.5 * s, 9.5 * s, '#3b6b2b'],
+        [-6 * s, 2.5 * s, 9.2 * s, '#4d8633'],
+        [0, 4 * s, 10 * s, '#41762d'],
+        [4.5 * s, -4 * s, 8.8 * s, '#5f9e3c'],
+        [-4.5 * s, -4.5 * s, 9 * s, '#76b648'],
+        [0, -8 * s, 8.4 * s, '#8dc95a'],
+      ]
+    : [
+        [5.5 * s, 2.5 * s, 9.5 * s, '#2e5d2c'],
+        [-6 * s, 2.5 * s, 9.2 * s, '#3d7736'],
+        [0, 4 * s, 10 * s, '#346830'],
+        [4.5 * s, -4 * s, 8.8 * s, '#4c8d3f'],
+        [-4.5 * s, -4.5 * s, 9 * s, '#63a64b'],
+        [0, -8 * s, 8.4 * s, '#7dc05c'],
+      ];
+
+  ctx.fillStyle = INK_WARM;
+  for (const [ox, oy, rad] of puffs) {
+    ctx.beginPath();
+    ctx.arc(bx + ox, cy + oy, rad + 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const [ox, oy, rad, col] of puffs) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(bx + ox, cy + oy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(236, 252, 203, 0.56)';
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.arc(bx - (2 + rand() * 7) * s, cy - (2 + rand() * 8) * s, (1.4 + rand() * 0.9) * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function draw25DShrub(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  r = 8,
+  blossoms = false
+): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(28, 22, 14, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(bx + 2.5, by + 2, r * 1.05, r * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2 + rand() * 0.45;
-    const dist = r * (0.28 + rand() * 0.24);
-    const lr = r * (0.4 + rand() * 0.2);
-    const sunSide = Math.cos(a + Math.PI * 0.75);
-    ctx.fillStyle = sunSide > 0.2 ? '#4d8b3b' : sunSide > -0.35 ? '#3d7430' : '#2f5e28';
+  const blobs: [number, number, number, string][] = [
+    [r * 0.4, 0, r * 0.65, '#356a2c'],
+    [-r * 0.42, 0.4, r * 0.64, '#488635'],
+    [0, -r * 0.26, r * 0.74, '#62a445'],
+    [-r * 0.2, -r * 0.44, r * 0.44, '#84c258'],
+  ];
+  ctx.fillStyle = INK_WARM;
+  for (const [ox, oy, br] of blobs) {
     ctx.beginPath();
-    ctx.arc(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist, lr, 0, Math.PI * 2);
+    ctx.arc(bx + ox, by - r * 0.34 + oy, br + 1.2, 0, Math.PI * 2);
     ctx.fill();
   }
-
-  for (let i = 0; i < 3; i++) {
-    ctx.fillStyle = i === 0 ? '#78b856' : '#63a346';
+  for (const [ox, oy, br, col] of blobs) {
+    ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.arc(
-      cx - r * (0.14 + rand() * 0.32),
-      cy - r * (0.14 + rand() * 0.32),
-      r * (0.22 + rand() * 0.14),
-      0,
-      Math.PI * 2
-    );
+    ctx.arc(bx + ox, by - r * 0.34 + oy, br, 0, Math.PI * 2);
     ctx.fill();
   }
-
   if (blossoms) {
-    const colors = ['#fef3c7', '#fed7aa', '#fca5a5'];
+    const cols = ['#fef08a', '#fda4af', '#fed7aa'];
     for (let i = 0; i < 4; i++) {
-      const a = rand() * Math.PI * 2;
-      const d = rand() * r * 0.52;
-      ctx.fillStyle = colors[i % colors.length];
+      ctx.fillStyle = cols[i % cols.length];
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 1.4, 0, Math.PI * 2);
+      ctx.arc(bx - r * 0.45 + i * r * 0.3, by - r * 0.5 + (i % 2) * 2.5, 1.6, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   ctx.restore();
 }
 
-function drawCedarBench(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): void {
+function drawFlowerbox(ctx: CanvasRenderingContext2D, x: number, y: number, w: number): void {
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-  rrect(ctx, x + 2, y + 3, w, h, 2);
+  ctx.fillStyle = '#a64d2b';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.1;
+  rrect(ctx, x, y, w, 5, 1.3);
   ctx.fill();
-
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(x + 4, y + 1, 3, h - 2);
-  ctx.fillRect(x + w - 7, y + 1, 3, h - 2);
-
-  const g = ctx.createLinearGradient(x, y, x, y + h);
-  g.addColorStop(0, '#d2995f');
-  g.addColorStop(1, '#9f6632');
-  ctx.fillStyle = g;
-  rrect(ctx, x, y, w, h, 2);
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(69, 26, 3, 0.35)';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.moveTo(x + 1, y + h * 0.36);
-  ctx.lineTo(x + w - 1, y + h * 0.36);
-  ctx.moveTo(x + 1, y + h * 0.68);
-  ctx.lineTo(x + w - 1, y + h * 0.68);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawHvacUnit(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): void {
-  ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-  rrect(ctx, x + 2.5, y + 3, w, h, 3);
-  ctx.fill();
-
-  const g = ctx.createLinearGradient(x, y, x + w, y + h);
-  g.addColorStop(0, '#e2e8f0');
-  g.addColorStop(1, '#94a3b8');
-  ctx.fillStyle = g;
-  rrect(ctx, x, y, w, h, 3);
-  ctx.fill();
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 1;
   ctx.stroke();
 
-  const fanR = Math.min(w, h) * 0.3;
-  const cx = x + w * 0.5;
-  const cy = y + h * 0.5;
-  ctx.fillStyle = '#334155';
-  ctx.beginPath();
-  ctx.arc(cx, cy, fanR, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 4;
+  const count = Math.max(3, Math.floor(w / 5));
+  for (let i = 0; i < count; i++) {
+    const fx = x + 2.2 + (i / (count - 1)) * (w - 4.4);
+    ctx.fillStyle = i % 2 === 0 ? '#4d8b35' : '#6cb048';
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(a) * fanR * 0.85, cy - Math.sin(a) * fanR * 0.85);
-    ctx.lineTo(cx + Math.cos(a) * fanR * 0.85, cy + Math.sin(a) * fanR * 0.85);
-    ctx.stroke();
+    ctx.arc(fx, y - 0.8, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = i % 3 === 0 ? '#f87171' : i % 3 === 1 ? '#fde047' : '#fb923c';
+    ctx.beginPath();
+    ctx.arc(fx, y - 1.8, 1.3, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }
 
-function drawSkylight(
+function draw25DWindow(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
   h: number,
-  panes = 3
+  opts?: {
+    arched?: boolean;
+    flowerbox?: boolean;
+    balcony?: boolean;
+    frameColor?: string;
+    mullions?: number;
+  }
 ): void {
+  const arched = opts?.arched ?? false;
+  const frameCol = opts?.frameColor ?? '#f6efe4';
+  const mullions = opts?.mullions ?? 2;
+
   ctx.save();
-  ctx.fillStyle = '#475569';
-  rrect(ctx, x - 2, y - 2, w + 4, h + 4, 3);
-  ctx.fill();
-
-  const g = ctx.createLinearGradient(x, y, x + w, y + h);
-  g.addColorStop(0, '#7dd3fc');
-  g.addColorStop(0.45, '#3b82f6');
-  g.addColorStop(1, '#1e3a5f');
-  ctx.fillStyle = g;
-  rrect(ctx, x, y, w, h, 2);
-  ctx.fill();
-
-  drawGlassReflection(ctx, x, y, w, h, 0.28);
-
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 1.2;
-  for (let i = 1; i < panes; i++) {
-    const px = x + (w * i) / panes;
+  ctx.fillStyle = frameCol;
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.25;
+  if (arched) {
+    const r = w / 2;
     ctx.beginPath();
-    ctx.moveTo(px, y);
-    ctx.lineTo(px, y + h);
+    ctx.arc(x + r, y + r, r, Math.PI, 0);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
+  } else {
+    rrect(ctx, x, y, w, h, 1.8);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  const pad = 2;
+  const gx = x + pad;
+  const gy = y + pad;
+  const gw = Math.max(2, w - pad * 2);
+  const gh = Math.max(2, h - pad * 2);
+
+  const glassG = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
+  glassG.addColorStop(0, '#9ad4ee');
+  glassG.addColorStop(0.5, '#5594ba');
+  glassG.addColorStop(1, '#285476');
+  ctx.fillStyle = glassG;
+
+  ctx.save();
+  if (arched) {
+    const r = gw / 2;
+    ctx.beginPath();
+    ctx.arc(gx + r, gy + r, r, Math.PI, 0);
+    ctx.lineTo(gx + gw, gy + gh);
+    ctx.lineTo(gx, gy + gh);
+    ctx.closePath();
+  } else {
+    rrect(ctx, gx, gy, gw, gh, 1);
+  }
+  ctx.fill();
+  ctx.clip();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+  ctx.beginPath();
+  ctx.moveTo(gx + gw * 0.14, gy);
+  ctx.lineTo(gx + gw * 0.42, gy);
+  ctx.lineTo(gx + gw * 0.08, gy + gh);
+  ctx.lineTo(gx - gw * 0.14, gy + gh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = frameCol;
+  ctx.lineWidth = 1.1;
+  if (mullions >= 2) {
+    for (let i = 1; i < mullions; i++) {
+      const mx = gx + (gw * i) / mullions;
+      ctx.beginPath();
+      ctx.moveTo(mx, gy);
+      ctx.lineTo(mx, gy + gh);
+      ctx.stroke();
+    }
+  }
+  if (h >= 15) {
+    ctx.beginPath();
+    ctx.moveTo(gx, y + h * 0.52);
+    ctx.lineTo(gx + gw, y + h * 0.52);
+    ctx.stroke();
+  }
+
+  // Sill
+  ctx.fillStyle = '#d4c5b2';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1;
+  rrect(ctx, x - 1.5, y + h - 1, w + 3, 3.2, 1);
+  ctx.fill();
+  ctx.stroke();
+
+  if (opts?.balcony) {
+    // Warm wooden balcony railing
+    const bx = x - 3.5;
+    const bw = w + 7;
+    const by = y + h - 6;
+    ctx.fillStyle = '#9a6132';
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.1;
+    ctx.fillRect(bx, by, bw, 2.4);
+    ctx.strokeRect(bx, by, bw, 2.4);
+    ctx.fillRect(bx, by + 6, bw, 2.2);
+    ctx.strokeRect(bx, by + 6, bw, 2.2);
+    for (let rx = bx + 3.5; rx < bx + bw - 2; rx += 4.5) {
+      ctx.beginPath();
+      ctx.moveTo(rx, by + 2);
+      ctx.lineTo(rx, by + 6);
+      ctx.stroke();
+    }
+  }
+
+  if (opts?.flowerbox) {
+    drawFlowerbox(ctx, x - 1, y + h + 0.5, w + 2);
   }
   ctx.restore();
 }
 
-function drawPatioUmbrella(
+function drawPitchedRoof(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number,
-  primary: string,
-  stripe: string
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  style: 'terracotta' | 'slate',
+  overhang = 8,
+  taper = 16
 ): void {
+  const lx = x - overhang;
+  const rx = x + w + overhang;
+  const topY = y;
+  const botY = y + h;
+
   ctx.save();
-  // Cast shadow SE
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+  ctx.fillStyle = 'rgba(28, 20, 14, 0.28)';
+  ctx.fillRect(x, botY - 1, w, 5.5);
+
+  const rg = ctx.createLinearGradient(lx, topY, lx, botY);
+  if (style === 'terracotta') {
+    rg.addColorStop(0, '#dd7a4e');
+    rg.addColorStop(0.5, '#c25830');
+    rg.addColorStop(1, '#9c3e1e');
+  } else {
+    rg.addColorStop(0, '#62768c');
+    rg.addColorStop(0.5, '#46596e');
+    rg.addColorStop(1, '#2f3f52');
+  }
+  ctx.fillStyle = rg;
   ctx.beginPath();
-  ctx.arc(cx + 3.5, cy + 4.5, r, 0, Math.PI * 2);
+  ctx.moveTo(lx + taper, topY);
+  ctx.lineTo(rx - taper, topY);
+  ctx.lineTo(rx, botY);
+  ctx.lineTo(lx, botY);
+  ctx.closePath();
   ctx.fill();
 
-  // 8-wedge octagonal canopy
-  for (let i = 0; i < 8; i++) {
-    const a0 = (i * Math.PI) / 4;
-    const a1 = ((i + 1) * Math.PI) / 4;
-    ctx.fillStyle = i % 2 === 0 ? primary : stripe;
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = style === 'terracotta' ? 'rgba(78, 28, 12, 0.34)' : 'rgba(226, 232, 240, 0.2)';
+  ctx.lineWidth = 1.05;
+  const step = style === 'terracotta' ? 9 : 13;
+  const n = Math.max(7, Math.round((rx - lx) / step));
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const tx = lx + taper + (rx - lx - taper * 2) * t;
+    const bx = lx + (rx - lx) * t;
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r);
-    ctx.lineTo(cx + Math.cos(a1) * r, cy + Math.sin(a1) * r);
+    ctx.moveTo(tx, topY);
+    ctx.lineTo(bx, botY);
+    ctx.stroke();
+  }
+  if (style === 'terracotta') {
+    ctx.strokeStyle = 'rgba(255, 226, 198, 0.24)';
+    for (let ry = topY + 7; ry < botY - 2; ry += 7) {
+      ctx.beginPath();
+      ctx.moveTo(lx, ry);
+      ctx.lineTo(rx, ry);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = style === 'terracotta' ? INK_WARM : INK_COOL;
+  ctx.lineWidth = 1.75;
+  ctx.beginPath();
+  ctx.moveTo(lx + taper, topY);
+  ctx.lineTo(rx - taper, topY);
+  ctx.lineTo(rx, botY);
+  ctx.lineTo(lx, botY);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Ridge cap
+  ctx.fillStyle = style === 'terracotta' ? '#e8966b' : '#94a3b8';
+  rrect(ctx, lx + taper - 2, topY - 2.3, rx - lx - taper * 2 + 4, 4.8, 2);
+  ctx.fill();
+  ctx.strokeStyle = style === 'terracotta' ? INK_WARM : INK_COOL;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawStripedAwning(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  colA: string,
+  colB: string
+): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(24, 18, 12, 0.24)';
+  ctx.fillRect(x + 2, y + h - 1, w - 4, 4.5);
+
+  const stripes = Math.max(5, Math.round(w / 9));
+  const sw = w / stripes;
+  for (let i = 0; i < stripes; i++) {
+    const sx = x + i * sw;
+    ctx.fillStyle = i % 2 === 0 ? colA : colB;
+    ctx.beginPath();
+    ctx.moveTo(sx, y);
+    ctx.lineTo(sx + sw, y);
+    ctx.lineTo(sx + sw, y + h - 2);
+    ctx.quadraticCurveTo(sx + sw * 0.5, y + h + 2.2, sx, y + h - 2);
     ctx.closePath();
     ctx.fill();
   }
-  // Subtle shading gradient over canopy
-  const shade = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-  shade.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
-  shade.addColorStop(1, 'rgba(15, 23, 42, 0.24)');
-  ctx.fillStyle = shade;
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.3;
+  ctx.strokeRect(x, y, w, h - 1.5);
+  ctx.restore();
+}
+
+function drawPatioUmbrella25D(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  baseY: number,
+  r: number,
+  colA: string,
+  colB: string
+): void {
+  ctx.save();
+  // Cast ground shadow
+  ctx.fillStyle = 'rgba(28, 22, 14, 0.24)';
   ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.ellipse(cx + 5, baseY + 2, r * 0.95, r * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Center cap finial
-  ctx.fillStyle = '#475569';
+  // Small round bistro table & pole
+  ctx.fillStyle = '#8c552b';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.2;
+  ctx.fillRect(cx - 1.5, baseY - 14, 3, 15);
+  ctx.fillStyle = '#e7dfd2';
   ctx.beginPath();
-  ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
+  ctx.ellipse(cx, baseY - 4, r * 0.55, r * 0.25, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // 2.5D sloped conical striped umbrella canopy
+  const topY = baseY - 22;
+  const eaveY = baseY - 13;
+  const wedges = 6;
+  for (let i = 0; i < wedges; i++) {
+    const x0 = cx - r + (2 * r * i) / wedges;
+    const x1 = cx - r + (2 * r * (i + 1)) / wedges;
+    ctx.fillStyle = i % 2 === 0 ? colA : colB;
+    ctx.beginPath();
+    ctx.moveTo(cx, topY);
+    ctx.lineTo(x1, eaveY);
+    ctx.quadraticCurveTo((x0 + x1) / 2, eaveY + 3, x0, eaveY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(cx, topY);
+  ctx.lineTo(cx + r, eaveY);
+  ctx.quadraticCurveTo(cx, eaveY + 4, cx - r, eaveY);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Finial knob
+  ctx.fillStyle = '#eab308';
+  ctx.beginPath();
+  ctx.arc(cx, topY - 1, 1.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
-function drawSignPlate(
+function drawSignPlaque(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   w: number,
   h: number,
-  bg: string,
+  bgTop: string,
+  bgBot: string,
   border: string,
   label: string,
-  textColor: string,
-  fontSize = 9
+  fontSize = 9,
+  textColor = '#fffbeb'
 ): void {
+  const x = cx - w / 2;
+  const y = cy - h / 2;
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-  rrect(ctx, cx - w / 2 + 1.5, cy - h / 2 + 2, w, h, 3);
+  ctx.fillStyle = 'rgba(20, 16, 12, 0.28)';
+  rrect(ctx, x + 1.5, y + 2, w, h, 3);
   ctx.fill();
 
-  ctx.fillStyle = bg;
-  rrect(ctx, cx - w / 2, cy - h / 2, w, h, 3);
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, bgTop);
+  g.addColorStop(1, bgBot);
+  ctx.fillStyle = g;
+  rrect(ctx, x, y, w, h, 3);
   ctx.fill();
   ctx.strokeStyle = border;
-  ctx.lineWidth = 1.1;
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
   ctx.fillStyle = textColor;
-  ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+  ctx.font = `800 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, cx, cy + 0.5);
+  ctx.fillText(label, cx, cy + 0.6);
+  ctx.restore();
+}
+
+function drawWarmWindowGlow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  intensity = 0.88
+): void {
+  ctx.save();
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, `rgba(254, 243, 199, ${(0.95 * intensity).toFixed(2)})`);
+  g.addColorStop(0.55, `rgba(253, 224, 138, ${(0.88 * intensity).toFixed(2)})`);
+  g.addColorStop(1, `rgba(251, 191, 36, ${(0.76 * intensity).toFixed(2)})`);
+  ctx.fillStyle = g;
+  rrect(ctx, x, y, w, h, 2);
+  ctx.fill();
+  drawRadialLightPool(
+    ctx,
+    x + w * 0.5,
+    y + h * 0.72,
+    Math.max(15, w * 1.15),
+    Math.max(13, h * 0.95),
+    `rgba(253, 224, 138, ${(0.42 * intensity).toFixed(2)})`,
+    `rgba(245, 158, 11, ${(0.14 * intensity).toFixed(2)})`
+  );
   ctx.restore();
 }
 
 // ============================================================================
-// 2. V19 BASE STRUCTURES (Locked Pad, Supply Ramp, Staff Lounge, Helicopter)
+// 2. V19 BASE STRUCTURES (Locked Pad, Supply Ramp, Staff Lounge)
 // ============================================================================
 
 function drawV19LockedPad(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  drawConcretePad(ctx, 10, 10, w - 20, h - 20, 10, 19001, false);
+  drawGroundPad(ctx, 10, 12, w - 20, h - 22, 16, 19001, 'grass');
 
-  ctx.save();
-  // Surveyed inner dashed construction perimeter
-  ctx.strokeStyle = 'rgba(71, 85, 105, 0.46)';
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash([8, 6]);
-  rrect(ctx, 24, 22, w - 48, h - 44, 6);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Subtle architectural diagonal hatch in center zone
-  ctx.save();
-  rrect(ctx, 30, 28, w - 60, h - 56, 4);
-  ctx.clip();
-  ctx.strokeStyle = 'rgba(100, 116, 139, 0.11)';
-  ctx.lineWidth = 1.2;
-  for (let i = -h; i < w + h; i += 18) {
+  const rand = createRng(19002);
+  const cols = ['#fef08a', '#fed7aa', '#fbcfe8', '#ffffff'];
+  for (let i = 0; i < 20; i++) {
+    ctx.fillStyle = cols[i % cols.length];
     ctx.beginPath();
-    ctx.moveTo(i, 24);
-    ctx.lineTo(i - h, h - 24);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Four corner L-brackets (architectural survey pins)
-  const corners: [number, number, number, number][] = [
-    [22, 20, 1, 1],
-    [w - 22, 20, -1, 1],
-    [22, h - 20, 1, -1],
-    [w - 22, h - 20, -1, -1],
-  ];
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 2.4;
-  for (const [cx, cy, dx, dy] of corners) {
-    ctx.beginPath();
-    ctx.moveTo(cx + dx * 14, cy);
-    ctx.lineTo(cx, cy);
-    ctx.lineTo(cx, cy + dy * 14);
-    ctx.stroke();
-
-    ctx.fillStyle = '#d97706';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 2.6, 0, Math.PI * 2);
+    ctx.arc(28 + rand() * (w - 56), 28 + rand() * (h - 54), 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Subtle center datum cross
-  const midX = w / 2;
-  const midY = h / 2;
-  ctx.strokeStyle = 'rgba(71, 85, 105, 0.42)';
+  const stakes: [number, number][] = [
+    [34, 40],
+    [w - 34, 40],
+    [w - 34, h - 26],
+    [34, h - 26],
+  ];
+
+  ctx.save();
+  ctx.strokeStyle = '#c8a165';
+  ctx.lineWidth = 2.1;
+  for (let i = 0; i < 4; i++) {
+    const [x1, y1] = stakes[i];
+    const [x2, y2] = stakes[(i + 1) % 4];
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2 + (y1 === y2 ? 5 : 2);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1 - 12);
+    ctx.quadraticCurveTo(mx, my - 10, x2, y2 - 12);
+    ctx.stroke();
+  }
+
+  for (const [sx, sy] of stakes) {
+    ctx.fillStyle = 'rgba(28, 22, 14, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(sx + 4, sy + 1, 6, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#9a6539';
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.4;
+    rrect(ctx, sx - 3.5, sy - 18, 7, 19, 1.5);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  const cx = w / 2;
+  const cy = h / 2 + 8;
+  ctx.fillStyle = '#7c4c27';
+  ctx.strokeStyle = INK_WARM;
   ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(midX, midY, 16, 0, Math.PI * 2);
-  ctx.moveTo(midX - 24, midY);
-  ctx.lineTo(midX + 24, midY);
-  ctx.moveTo(midX, midY - 24);
-  ctx.lineTo(midX, midY + 24);
-  ctx.stroke();
+  ctx.fillRect(cx - 3, cy - 2, 6, 18);
+  ctx.strokeRect(cx - 3, cy - 2, 6, 18);
+  drawSignPlaque(ctx, cx, cy - 8, 96, 22, '#b97b45', '#955d2f', INK_WARM, 'TESİS ARSASI', 9.5, '#fffbeb');
+  draw25DShrub(ctx, 50, h - 26, 7.5, true);
+  draw25DShrub(ctx, w - 50, 42, 7.5, false);
   ctx.restore();
 }
 
 function drawSupplyRampDay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  // Apron concrete slab
-  drawConcretePad(ctx, 6, 6, w - 12, h - 12, 7, 19101, false);
+  drawGroundPad(ctx, 6, 46, w - 12, h - 52, 8, 19101, 'stone');
 
-  // Yellow-black dock apron alignment markings (south loading bay zone)
-  ctx.save();
-  ctx.fillStyle = 'rgba(217, 119, 6, 0.16)';
-  ctx.fillRect(22, 62, w - 44, 28);
-  ctx.strokeStyle = '#d97706';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(22, 62);
-  ctx.lineTo(22, 90);
-  ctx.moveTo(w - 22, 62);
-  ctx.lineTo(w - 22, 90);
+  const bx = 22;
+  const bw = w - 44;
+  const by = 24;
+  const bh = 46;
+  drawCastShadow(ctx, bx, by, bw, bh, 12, 8, 0.24);
+
+  // Standing steel & cream loading dock shed
+  const wg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+  wg.addColorStop(0, '#f1f5f9');
+  wg.addColorStop(1, '#cbd5e1');
+  ctx.fillStyle = wg;
+  rrect(ctx, bx, by, bw, bh, 3);
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Hazard warning strip along dock lip
-  const lipY = 54;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(18, lipY, w - 36, 7);
-  ctx.clip();
-  ctx.fillStyle = '#eab308';
-  ctx.fillRect(18, lipY, w - 36, 7);
-  ctx.fillStyle = '#1e293b';
-  for (let hx = 10; hx < w; hx += 12) {
-    ctx.beginPath();
-    ctx.moveTo(hx, lipY);
-    ctx.lineTo(hx + 6, lipY);
-    ctx.lineTo(hx + 2, lipY + 7);
-    ctx.lineTo(hx - 4, lipY + 7);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
+  drawPitchedRoof(ctx, bx, by - 16, bw, 18, 'slate', 6, 10);
 
-  // Raised steel-edged dock platform
-  drawRoofSlab(ctx, 16, 14, w - 32, 42, 5, '#94a3b8', '#78869a', '#cbd5e1', 19102, 5, 6, 0.85);
-
-  // Corrugated steel canopy awning over dock bay
-  drawMultiLayerShadow(ctx, 32, 10, 116, 26, 4, 4, 6, 0.72);
-  const awG = ctx.createLinearGradient(32, 10, 32, 36);
-  awG.addColorStop(0, '#475569');
-  awG.addColorStop(0.5, '#334155');
-  awG.addColorStop(1, '#1e293b');
-  ctx.fillStyle = awG;
-  rrect(ctx, 32, 10, 116, 26, 4);
+  // Rolled steel cargo bay door
+  ctx.fillStyle = '#475569';
+  rrect(ctx, bx + 28, by + 10, bw - 56, 35, 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.25)';
-  ctx.lineWidth = 1;
-  for (let rx = 40; rx < 144; rx += 8) {
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+  for (let ly = by + 15; ly < by + 42; ly += 5) {
     ctx.beginPath();
-    ctx.moveTo(rx, 11);
-    ctx.lineTo(rx, 35);
-    ctx.stroke();
-  }
-  // Amber trim stripe on canopy fascia
-  ctx.fillStyle = '#d97706';
-  ctx.fillRect(34, 33, 112, 3);
-
-  // Heavy rubber dock bumpers along lip
-  for (const bx of [36, 74, 104, 140]) {
-    ctx.fillStyle = '#1e293b';
-    rrect(ctx, bx, 57, 14, 6, 2);
-    ctx.fill();
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 0.8;
+    ctx.moveTo(bx + 30, ly);
+    ctx.lineTo(bx + bw - 30, ly);
     ctx.stroke();
   }
 
-  // Stacked wooden Euro-pallets with cargo boxes on dock platform
-  const pallets: [number, number, string][] = [
-    [24, 36, '#b45309'],
-    [126, 36, '#0f766e'],
-    [146, 37, '#9a3412'],
-  ];
-  for (const [px, py, boxColor] of pallets) {
-    // Wood pallet base
-    ctx.fillStyle = '#a16207';
-    rrect(ctx, px, py, 16, 15, 2);
+  // Raised concrete loading ledge with yellow hazard stripes
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(bx - 4, by + bh - 3, bw + 8, 6);
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(bx - 4, by + bh - 3, bw + 8, 6);
+
+  // Stacked wooden freight crates on dock apron
+  for (const [cx, cy, col] of [
+    [28, 72, '#b45309'],
+    [136, 72, '#9a3412'],
+  ] as const) {
+    ctx.fillStyle = col;
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.2;
+    rrect(ctx, cx, cy, 16, 14, 1.5);
     ctx.fill();
-    ctx.strokeStyle = '#713f12';
-    ctx.lineWidth = 0.8;
     ctx.stroke();
-    // Stacked freight carton
-    ctx.fillStyle = boxColor;
-    rrect(ctx, px + 2, py + 2, 12, 10, 1.5);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.fillRect(px + 3, py + 3, 10, 2);
-    // Tape cross
     ctx.fillStyle = '#e7d5b5';
-    ctx.fillRect(px + 7, py + 2, 2, 10);
+    ctx.fillRect(cx + 6.5, cy + 1, 3, 12);
   }
-
-  // Yellow steel safety bollards
-  for (const [bx, by] of [
-    [18, 63],
-    [w - 18, 63],
-    [18, 88],
-    [w - 18, 88],
-  ]) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
-    ctx.beginPath();
-    ctx.arc(bx + 1.5, by + 2, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#eab308';
-    ctx.beginPath();
-    ctx.arc(bx, by, 3.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.arc(bx, by, 1.6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
 }
 
 function drawSupplyRampNight(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
-  // Overhead dock floodlight spilling warm practical illumination onto apron & pallets
-  drawRadialLightPool(
-    ctx,
-    w * 0.5,
-    56,
-    74,
-    38,
-    'rgba(254, 240, 180, 0.62)',
-    'rgba(245, 158, 11, 0.18)'
-  );
-  // Two bright floodlight fixtures under awning edge
-  for (const lx of [64, 116]) {
-    ctx.fillStyle = '#fffbeb';
-    rrect(ctx, lx - 6, 33, 12, 3, 1.5);
-    ctx.fill();
-    drawRadialLightPool(
-      ctx,
-      lx,
-      40,
-      26,
-      18,
-      'rgba(254, 249, 195, 0.72)',
-      'rgba(251, 191, 36, 0.16)'
-    );
-  }
-  // Subtle amber safety beacon dots at outer bollards
-  for (const bx of [18, w - 18]) {
-    drawRadialLightPool(ctx, bx, 63, 12, 12, 'rgba(251, 191, 36, 0.55)', 'rgba(245, 158, 11, 0.12)');
+  drawRadialLightPool(ctx, w * 0.5, 58, 66, 32, 'rgba(254, 240, 180, 0.6)', 'rgba(245, 158, 11, 0.16)');
+  for (const lx of [60, w - 60]) {
+    drawRadialLightPool(ctx, lx, 36, 22, 16, 'rgba(254, 249, 195, 0.72)', 'rgba(251, 191, 36, 0.16)');
   }
 }
 
 function drawStaffLoungeDay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  drawConcretePad(ctx, 6, 6, w - 12, h - 12, 8, 19201, true);
+  drawGroundPad(ctx, 6, 48, w - 12, h - 54, 10, 19201, 'grass');
 
-  // Front stone patio walkway strip
-  ctx.save();
-  ctx.fillStyle = '#b9ab96';
-  rrect(ctx, 18, 68, w - 36, 22, 4);
+  const bx = 24;
+  const bw = w - 48;
+  const by = 30;
+  const bh = 44;
+  drawCastShadow(ctx, bx, by, bw, bh, 12, 8, 0.24);
+
+  const wg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+  wg.addColorStop(0, '#fcf5e8');
+  wg.addColorStop(1, '#e2d2ba');
+  ctx.fillStyle = wg;
+  rrect(ctx, bx, by, bw, bh, 4);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(120, 113, 108, 0.3)';
-  ctx.lineWidth = 0.9;
-  for (let px = 34; px < w - 24; px += 18) {
-    ctx.beginPath();
-    ctx.moveTo(px, 68);
-    ctx.lineTo(px, 90);
-    ctx.stroke();
-  }
-
-  // Cozy staff break pavilion roof (slate + warm timber trim)
-  drawRoofSlab(ctx, 20, 14, w - 40, 52, 6, '#58677a', '#3f4d60', '#c8925a', 19202, 6, 8, 0.88);
-
-  // Architectural skylight over coffee corner
-  drawSkylight(ctx, 34, 24, 48, 22, 2);
-
-  // Compact AC unit on right roof
-  drawHvacUnit(ctx, 102, 25, 22, 18);
-
-  // South recessed coffee service window ledge + locker door trim
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(32, 63, 44, 4);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(34, 63.5, 40, 2.5);
-  // Warm timber counter sill
-  ctx.fillStyle = '#b45309';
-  ctx.fillRect(30, 66, 48, 3);
-
-  // Steel locker entrance door mat on right
-  ctx.fillStyle = '#334155';
-  rrect(ctx, 96, 64, 24, 5, 1.5);
-  ctx.fill();
-  ctx.fillStyle = '#475569';
-  rrect(ctx, 98, 70, 20, 7, 2);
-  ctx.fill();
-
-  // Outdoor slatted cedar break bench & small round coffee table
-  drawCedarBench(ctx, 26, 75, 44, 11);
-
-  // Bistro table with two tiny coffee cups
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-  ctx.beginPath();
-  ctx.arc(82.5, 81.5, 7.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#e7dfd3';
-  ctx.beginPath();
-  ctx.arc(81, 80, 7, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 0.9;
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.6;
   ctx.stroke();
-  // Two white mugs with dark coffee
-  for (const [mx, my] of [
-    [78.5, 78.5],
-    [83.5, 81.5],
-  ]) {
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(mx, my, 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#451a03';
-    ctx.beginPath();
-    ctx.arc(mx, my, 1.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
 
-  // Potted Mediterranean shrubs flanking corners
-  drawShrub(ctx, 18, 78, 8.5, 19211, true);
-  drawShrub(ctx, w - 18, 78, 8.5, 19212, false);
-  ctx.restore();
+  drawPitchedRoof(ctx, bx, by - 20, bw, 22, 'terracotta', 7, 12);
+  draw25DWindow(ctx, bx + 12, by + 12, 34, 22, { flowerbox: true });
+  // Wooden door
+  ctx.fillStyle = '#8c4f2b';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.3;
+  rrect(ctx, bx + bw - 34, by + 12, 20, 32, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Outdoor wooden bench
+  ctx.fillStyle = '#b4743e';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.2;
+  rrect(ctx, bx + 10, by + bh + 6, 36, 8, 2);
+  ctx.fill();
+  ctx.stroke();
+  draw25DShrub(ctx, 18, 78, 7.5, true);
+  draw25DShrub(ctx, w - 18, 78, 7.5, false);
 }
 
 function drawStaffLoungeNight(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
-  // Warm golden interior glow from skylight
-  drawRadialLightPool(
-    ctx,
-    58,
-    35,
-    34,
-    22,
-    'rgba(253, 224, 130, 0.62)',
-    'rgba(245, 158, 11, 0.16)'
-  );
-  // Warm glow spilling out of coffee service window over bench & table
-  drawRadialLightPool(
-    ctx,
-    56,
-    72,
-    46,
-    26,
-    'rgba(254, 240, 180, 0.7)',
-    'rgba(245, 158, 11, 0.2)'
-  );
-  ctx.fillStyle = '#fef3c7';
-  ctx.fillRect(34, 63, 40, 3);
-  // Soft porch light above locker door
-  drawRadialLightPool(
-    ctx,
-    108,
-    70,
-    22,
-    16,
-    'rgba(254, 243, 199, 0.52)',
-    'rgba(245, 158, 11, 0.14)'
-  );
+  drawWarmWindowGlow(ctx, 38, 44, 30, 18, 0.9);
+  drawRadialLightPool(ctx, 84, 72, 46, 22, 'rgba(254, 240, 180, 0.62)', 'rgba(245, 158, 11, 0.16)');
+}
+
+// ============================================================================
+// 3. 2.5D 3/4 SIDE-PROFILE VIP HELICOPTER & 8 SCENE VEHICLES (Facing +X)
+// ============================================================================
+
+function drawVehicleShadow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number
+): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(20, 24, 30, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSceneWheel(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  style: 'alloy' | 'whitewall' | 'gold' | 'heavy' | 'spoke' = 'alloy'
+): void {
+  ctx.save();
+  // Dark rubber tire
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  if (style === 'whitewall') {
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const rimR = style === 'heavy' ? r * 0.56 : r * 0.58;
+  ctx.fillStyle =
+    style === 'gold' ? '#eab308' : style === 'heavy' ? '#94a3b8' : style === 'spoke' ? '#cbd5e1' : '#e2e8f0';
+  ctx.beginPath();
+  ctx.arc(cx, cy, rimR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // Spokes
+  ctx.strokeStyle = style === 'gold' ? '#854d0e' : '#475569';
+  ctx.lineWidth = style === 'spoke' ? 0.85 : 1.1;
+  const spokes = style === 'spoke' ? 6 : 5;
+  for (let i = 0; i < spokes; i++) {
+    const a = (i * Math.PI * 2) / spokes;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * rimR * 0.88, cy + Math.sin(a) * rimR * 0.88);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawHelicopterBodyDay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cy = h / 2;
+  // 2.5D 3/4 side-profile VIP helicopter facing RIGHT (+X), rotor mast near (78, 46)
   ctx.save();
+  // Soft ground shadow ellipse
+  drawVehicleShadow(ctx, 84, 88, 52, 9);
 
-  // Soft ground contact shadow (offset slightly SE)
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
-  ctx.beginPath();
-  ctx.ellipse(w * 0.56 + 4, cy + 7, 52, 23, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(w * 0.25 + 4, cy + 7, 26, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Landing skids (dark titanium tubes protruding slightly on port/starboard)
+  // Far & near angled titanium landing skids with twin diagonal struts
   ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(64, cy - 23);
-  ctx.lineTo(132, cy - 23);
-  ctx.quadraticCurveTo(138, cy - 23, 141, cy - 19);
-  ctx.moveTo(64, cy + 23);
-  ctx.lineTo(132, cy + 23);
-  ctx.quadraticCurveTo(138, cy + 23, 141, cy + 19);
+  ctx.moveTo(56, 84);
+  ctx.lineTo(124, 84);
+  ctx.quadraticCurveTo(132, 84, 136, 78);
   ctx.stroke();
-
-  // Skid highlight & cross struts
   ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1.1;
   ctx.beginPath();
-  ctx.moveTo(68, cy - 24);
-  ctx.lineTo(130, cy - 24);
-  ctx.moveTo(68, cy + 22);
-  ctx.lineTo(130, cy + 22);
+  ctx.moveTo(58, 82.8);
+  ctx.lineTo(123, 82.8);
   ctx.stroke();
 
+  // Diagonal skid struts into lower fuselage
   ctx.strokeStyle = '#1e293b';
-  ctx.lineWidth = 2.4;
-  for (const sx of [80, 116]) {
-    ctx.beginPath();
-    ctx.moveTo(sx, cy - 23);
-    ctx.lineTo(sx, cy - 14);
-    ctx.moveTo(sx, cy + 23);
-    ctx.lineTo(sx, cy + 14);
-    ctx.stroke();
-  }
-
-  // Horizontal tail stabilizers with endplate winglets
-  const stabG = ctx.createLinearGradient(0, cy - 19, 0, cy + 19);
-  stabG.addColorStop(0, '#f8fafc');
-  stabG.addColorStop(0.5, '#cbd5e1');
-  stabG.addColorStop(1, '#1e3a5f');
-  ctx.fillStyle = stabG;
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.moveTo(26, cy - 18);
-  ctx.lineTo(36, cy - 17);
-  ctx.lineTo(38, cy + 17);
-  ctx.lineTo(26, cy + 18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 1;
+  ctx.moveTo(72, 83);
+  ctx.lineTo(78, 70);
+  ctx.moveTo(110, 83);
+  ctx.lineTo(114, 70);
   ctx.stroke();
 
-  // Vertical tail fin edge & anti-torque tail rotor fairing (rear left)
-  ctx.fillStyle = '#1e3a5f';
-  rrect(ctx, 8, cy - 4, 24, 8, 3);
-  ctx.fill();
-  // Tail rotor disc blur on port side
-  ctx.fillStyle = 'rgba(203, 213, 225, 0.55)';
-  rrect(ctx, 9, cy - 14, 5, 11, 2);
-  ctx.fill();
-  ctx.strokeStyle = '#eab308';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(11.5, cy - 14);
-  ctx.lineTo(11.5, cy - 4);
-  ctx.stroke();
-
-  // Tapered tail boom
-  const boomG = ctx.createLinearGradient(0, cy - 9, 0, cy + 9);
-  boomG.addColorStop(0, '#f8fafc');
+  // Tapered tail boom extending left to swept vertical tail fin & shrouded Fenestron tail rotor
+  const boomG = ctx.createLinearGradient(12, 46, 12, 66);
+  boomG.addColorStop(0, '#ffffff');
   boomG.addColorStop(0.55, '#e2e8f0');
   boomG.addColorStop(1, '#1e3a5f');
   ctx.fillStyle = boomG;
   ctx.beginPath();
-  ctx.moveTo(14, cy - 3.5);
-  ctx.lineTo(74, cy - 10);
-  ctx.lineTo(74, cy + 10);
-  ctx.lineTo(14, cy + 3.5);
+  ctx.moveTo(20, 52);
+  ctx.lineTo(66, 48);
+  ctx.lineTo(66, 65);
+  ctx.lineTo(22, 60);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // Sculpted VIP Fuselage (Pearl White + Executive Navy lower flank)
-  const hullG = ctx.createLinearGradient(0, cy - 20, 0, cy + 20);
+  // Swept vertical tail fin with shrouded circular Fenestron rotor
+  const finG = ctx.createLinearGradient(8, 30, 26, 64);
+  finG.addColorStop(0, '#1e3a5f');
+  finG.addColorStop(0.55, '#2b4f7c');
+  finG.addColorStop(1, '#0f2340');
+  ctx.fillStyle = finG;
+  ctx.beginPath();
+  ctx.moveTo(11, 31);
+  ctx.lineTo(22, 31);
+  ctx.lineTo(28, 56);
+  ctx.lineTo(18, 63);
+  ctx.lineTo(12, 57);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Shrouded tail rotor ring + cross blades
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(19, 53, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.arc(19, 53, 5.8, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(15, 53);
+  ctx.lineTo(23, 53);
+  ctx.moveTo(19, 49);
+  ctx.lineTo(19, 57);
+  ctx.stroke();
+
+  // Small horizontal tail stabilizer fin
+  ctx.fillStyle = '#cbd5e1';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  rrect(ctx, 32, 53, 12, 4.2, 1.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Sculpted VIP executive fuselage (Pearl White top + Executive Navy belly)
+  const hullG = ctx.createLinearGradient(58, 38, 58, 76);
   hullG.addColorStop(0, '#ffffff');
-  hullG.addColorStop(0.42, '#f1f5f9');
-  hullG.addColorStop(0.74, '#cbd5e1');
-  hullG.addColorStop(1, '#1e3a5f');
+  hullG.addColorStop(0.45, '#f1f5f9');
+  hullG.addColorStop(0.68, '#1e3a5f');
+  hullG.addColorStop(1, '#0f2340');
   ctx.fillStyle = hullG;
   ctx.beginPath();
-  ctx.moveTo(64, cy - 11);
-  ctx.bezierCurveTo(78, cy - 20, 118, cy - 21, 138, cy - 11);
-  ctx.quadraticCurveTo(148, cy - 5, 148, cy);
-  ctx.quadraticCurveTo(148, cy + 5, 138, cy + 11);
-  ctx.bezierCurveTo(118, cy + 21, 78, cy + 20, 64, cy + 11);
+  ctx.moveTo(60, 49);
+  ctx.bezierCurveTo(72, 37, 114, 37, 134, 49);
+  ctx.quadraticCurveTo(148, 57, 146, 66);
+  ctx.quadraticCurveTo(143, 75, 122, 75);
+  ctx.lineTo(74, 75);
+  ctx.quadraticCurveTo(59, 74, 58, 62);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
 
-  // Deep executive navy sweeping cheatline + champagne gold pinstripe
-  ctx.strokeStyle = '#1e3a5f';
-  ctx.lineWidth = 2.6;
+  // Champagne-gold sweeping luxury cheatline
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = 2.1;
   ctx.beginPath();
-  ctx.moveTo(22, cy - 3);
-  ctx.quadraticCurveTo(76, cy - 14, 126, cy - 12);
-  ctx.moveTo(22, cy + 3);
-  ctx.quadraticCurveTo(76, cy + 14, 126, cy + 12);
+  ctx.moveTo(24, 56.5);
+  ctx.quadraticCurveTo(86, 62, 140, 62);
   ctx.stroke();
 
-  ctx.strokeStyle = '#d4a359';
-  ctx.lineWidth = 1.1;
+  // Crisp fuselage ink outline
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.7;
   ctx.beginPath();
-  ctx.moveTo(26, cy - 1.2);
-  ctx.quadraticCurveTo(76, cy - 11.5, 122, cy - 10);
-  ctx.moveTo(26, cy + 1.2);
-  ctx.quadraticCurveTo(76, cy + 11.5, 122, cy + 10);
+  ctx.moveTo(60, 49);
+  ctx.bezierCurveTo(72, 37, 114, 37, 134, 49);
+  ctx.quadraticCurveTo(148, 57, 146, 66);
+  ctx.quadraticCurveTo(143, 75, 122, 75);
+  ctx.lineTo(74, 75);
+  ctx.quadraticCurveTo(59, 74, 58, 62);
+  ctx.closePath();
   ctx.stroke();
 
-  // Wrap-around dark tinted cockpit canopy (facing right / east)
-  const glassG = ctx.createLinearGradient(118, cy - 14, 144, cy + 14);
-  glassG.addColorStop(0, '#7dd3fc');
-  glassG.addColorStop(0.32, '#1e3a5f');
+  // Panoramic wrap-around dark-tinted cockpit canopy
+  const glassG = ctx.createLinearGradient(112, 41, 144, 62);
+  glassG.addColorStop(0, '#93c5fd');
+  glassG.addColorStop(0.35, '#1e3a5f');
   glassG.addColorStop(1, '#0b1528');
   ctx.fillStyle = glassG;
   ctx.beginPath();
-  ctx.moveTo(116, cy - 13);
-  ctx.quadraticCurveTo(136, cy - 13, 143, cy - 4);
-  ctx.quadraticCurveTo(145, cy, 143, cy + 4);
-  ctx.quadraticCurveTo(136, cy + 13, 116, cy + 13);
-  ctx.quadraticCurveTo(122, cy, 116, cy - 13);
+  ctx.moveTo(114, 43);
+  ctx.quadraticCurveTo(134, 45, 142, 57);
+  ctx.lineTo(140, 60);
+  ctx.lineTo(114, 59);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.3;
   ctx.stroke();
 
-  // Center cockpit mullion bar
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(120, cy);
-  ctx.lineTo(144, cy);
-  ctx.stroke();
-
-  // Twin-turbine upper cowling & exhaust shrouds
-  const cowlG = ctx.createLinearGradient(72, cy - 10, 72, cy + 10);
-  cowlG.addColorStop(0, '#f8fafc');
-  cowlG.addColorStop(0.5, '#cbd5e1');
-  cowlG.addColorStop(1, '#64748b');
-  ctx.fillStyle = cowlG;
-  rrect(ctx, 72, cy - 9.5, 42, 19, 8);
-  ctx.fill();
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  // Dual steel exhaust outlets facing slightly rear-outboard
-  for (const ey of [cy - 6.5, cy + 3.5]) {
-    ctx.fillStyle = '#334155';
-    rrect(ctx, 68, ey, 8, 3.2, 1.4);
+  // Two executive passenger cabin windows
+  for (const wx of [76, 95]) {
+    const wg = ctx.createLinearGradient(wx, 45, wx, 58);
+    wg.addColorStop(0, '#93c5fd');
+    wg.addColorStop(1, '#1e3a5f');
+    ctx.fillStyle = wg;
+    rrect(ctx, wx, 46, 15, 12, 3.5);
     ctx.fill();
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // Crisp window glint
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.fillRect(wx + 2.5, 48, 4, 8);
   }
 
-  // Central rotor mast mount ring
-  ctx.fillStyle = '#475569';
-  ctx.beginPath();
-  ctx.arc(96, cy, 6.2, 0, Math.PI * 2);
-  ctx.fill();
+  // Twin-turbine upper cowling & exhaust port
   ctx.fillStyle = '#cbd5e1';
-  ctx.beginPath();
-  ctx.arc(96, cy, 3.2, 0, Math.PI * 2);
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.4;
+  rrect(ctx, 68, 34, 34, 10, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#334155';
+  rrect(ctx, 64, 36.5, 7, 4.5, 1.5);
   ctx.fill();
 
-  // Aviation position nav lights (port red, starboard green, tail white)
+  // Central rotor mast hub aligned cleanly near (78, 48) -> rotor spins smoothly above cabin!
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.4;
+  ctx.fillRect(75.5, 28, 5, 10);
+  ctx.strokeRect(75.5, 28, 5, 10);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.beginPath();
+  ctx.arc(78, 28, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Aviation nav lights (nose landing lamp + tail red beacon)
+  ctx.fillStyle = '#fef3c7';
+  ctx.beginPath();
+  ctx.arc(143, 66, 2.2, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = '#ef4444';
   ctx.beginPath();
-  ctx.arc(32, cy - 17, 2, 0, Math.PI * 2);
+  ctx.arc(14, 32, 2.2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#22c55e';
-  ctx.beginPath();
-  ctx.arc(32, cy + 17, 2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f8fafc';
-  ctx.beginPath();
-  ctx.arc(10, cy, 1.8, 0, Math.PI * 2);
-  ctx.fill();
+
+  void w;
+  void h;
   ctx.restore();
 }
 
-function drawHelicopterBodyNight(ctx: CanvasRenderingContext2D, _w: number, h: number): void {
-  const cy = h / 2;
-  // Soft warm executive cabin cockpit glow
-  drawRadialLightPool(
-    ctx,
-    126,
-    cy,
-    22,
-    14,
-    'rgba(254, 240, 180, 0.55)',
-    'rgba(251, 191, 36, 0.14)'
-  );
-  // Subtle nose landing searchlight cone facing east
+function drawHelicopterBodyNight(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Warm golden executive cockpit & cabin window glow
+  drawWarmWindowGlow(ctx, 115, 45, 24, 14, 0.85);
+  drawWarmWindowGlow(ctx, 77, 47, 13, 10, 0.82);
+  drawWarmWindowGlow(ctx, 96, 47, 13, 10, 0.82);
+
+  // Soft forward warm landing searchlight cone
   ctx.save();
-  const beam = ctx.createLinearGradient(142, cy, 156, cy);
-  beam.addColorStop(0, 'rgba(254, 249, 195, 0.72)');
-  beam.addColorStop(1, 'rgba(254, 249, 195, 0)');
-  ctx.fillStyle = beam;
+  const beamG = ctx.createLinearGradient(142, 66, 156, 76);
+  beamG.addColorStop(0, 'rgba(254, 249, 195, 0.72)');
+  beamG.addColorStop(1, 'rgba(254, 249, 195, 0)');
+  ctx.fillStyle = beamG;
   ctx.beginPath();
-  ctx.moveTo(143, cy - 3);
-  ctx.lineTo(156, cy - 14);
-  ctx.lineTo(156, cy + 14);
-  ctx.lineTo(143, cy + 3);
+  ctx.moveTo(143, 64);
+  ctx.lineTo(156, 56);
+  ctx.lineTo(156, 82);
+  ctx.lineTo(143, 68);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
 
-  // Nav light subtle halos
-  drawRadialLightPool(ctx, 32, cy - 17, 10, 10, 'rgba(239, 68, 68, 0.7)', 'rgba(239, 68, 68, 0.15)');
-  drawRadialLightPool(ctx, 32, cy + 17, 10, 10, 'rgba(34, 197, 94, 0.7)', 'rgba(34, 197, 94, 0.15)');
-  drawRadialLightPool(ctx, 10, cy, 9, 9, 'rgba(255, 255, 255, 0.75)', 'rgba(226, 232, 240, 0.15)');
+  // Tail red anti-collision beacon glow
+  drawRadialLightPool(ctx, 14, 32, 11, 11, 'rgba(252, 165, 165, 0.8)', 'rgba(239, 68, 68, 0.22)');
 }
 
 function drawHelicopterRotor(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const cx = w / 2;
   const cy = h / 2;
-  const maxR = Math.min(w, h) * 0.47;
-
+  const r = w * 0.45;
   ctx.save();
-  // Subtle aerodynamic sweep disc ring
-  const discG = ctx.createRadialGradient(cx, cy, maxR * 0.25, cx, cy, maxR);
-  discG.addColorStop(0, 'rgba(15, 23, 42, 0.02)');
-  discG.addColorStop(0.78, 'rgba(15, 23, 42, 0.09)');
-  discG.addColorStop(0.95, 'rgba(226, 232, 240, 0.18)');
-  discG.addColorStop(1, 'rgba(226, 232, 240, 0)');
+  // Subtle motion blur rotor disc ring
+  const discG = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r);
+  discG.addColorStop(0, 'rgba(203, 213, 225, 0.04)');
+  discG.addColorStop(0.75, 'rgba(148, 163, 184, 0.14)');
+  discG.addColorStop(0.95, 'rgba(234, 179, 8, 0.16)');
+  discG.addColorStop(1, 'rgba(148, 163, 184, 0)');
   ctx.fillStyle = discG;
   ctx.beginPath();
-  ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4 carbon-fiber blades with faint motion trail wedges
+  // 4 sculpted carbon-composite rotor blades with yellow safety tips
   for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2;
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(a);
-
-    // Subtle swept motion-blur trail behind blade
-    const trailG = ctx.createLinearGradient(0, -14, 0, 0);
-    trailG.addColorStop(0, 'rgba(30, 41, 59, 0)');
-    trailG.addColorStop(1, 'rgba(30, 41, 59, 0.18)');
-    ctx.fillStyle = trailG;
-    ctx.beginPath();
-    ctx.moveTo(10, -2);
-    ctx.lineTo(maxR - 2, -12);
-    ctx.lineTo(maxR - 2, 0);
-    ctx.lineTo(10, 0);
-    ctx.closePath();
+    ctx.rotate((i * Math.PI) / 2);
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1;
+    rrect(ctx, 4, -3.2, r - 6, 6.4, 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Main dark carbon blade
-    const bladeG = ctx.createLinearGradient(0, -3.2, 0, 3.2);
-    bladeG.addColorStop(0, '#475569');
-    bladeG.addColorStop(0.45, '#1e293b');
-    bladeG.addColorStop(1, '#0f172a');
-    ctx.fillStyle = bladeG;
-    rrect(ctx, 7, -3.2, maxR - 8, 6.4, 2.2);
-    ctx.fill();
-
-    // Leading edge highlight
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.32)';
-    ctx.fillRect(10, 1.5, maxR - 14, 1.1);
-
-    // Aviation yellow safety tip band
+    // High-vis amber blade tip
     ctx.fillStyle = '#eab308';
-    ctx.fillRect(maxR - 9, -3.1, 5.5, 6.2);
+    ctx.fillRect(r - 12, -2.6, 8, 5.2);
     ctx.restore();
   }
 
-  // Brushed steel central rotor hub & pitch links
-  ctx.fillStyle = '#1e293b';
+  // Central machined titanium rotor hub cap
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 8, 0, Math.PI * 2);
   ctx.fill();
-
-  const hubG = ctx.createRadialGradient(cx - 2, cy - 2, 1, cx, cy, 8);
-  hubG.addColorStop(0, '#e2e8f0');
-  hubG.addColorStop(0.6, '#94a3b8');
-  hubG.addColorStop(1, '#334155');
-  ctx.fillStyle = hubG;
+  ctx.stroke();
+  ctx.fillStyle = '#cbd5e1';
   ctx.beginPath();
-  ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
   ctx.fill();
-
-  ctx.fillStyle = '#0f172a';
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2 + Math.PI / 4;
-    ctx.beginPath();
-    ctx.arc(cx + Math.cos(a) * 4.4, cy + Math.sin(a) * 4.4, 1.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
   ctx.restore();
 }
 
-// ============================================================================
-// 3. 8 BRAND-NEW EAST-FACING TOP-DOWN 2.5D VEHICLES (128 x 68)
-// ============================================================================
+// --- 8 Scene Vehicles (128 x 68, Crisp 2.5D 3/4 Side-Profile Facing RIGHT +X) ---
 
-function drawTopDownWheels(
-  ctx: CanvasRenderingContext2D,
-  frontX: number,
-  rearX: number,
-  halfH: number,
-  cy: number,
-  w = 18,
-  h = 7
-): void {
-  ctx.fillStyle = '#0c1018';
-  const ys = [cy - halfH - 2, cy + halfH - h + 2];
-  for (const x of [rearX, frontX]) {
-    for (const y of ys) {
-      rrect(ctx, x - w / 2, y, w, h, 3);
-      ctx.fill();
-    }
-  }
-}
+function drawTopDownCamper(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Cozy 2.5D retro cream & sage-teal RV campervan facing +X
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 57, 50, 7.5);
 
-function drawTopDownCamper(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cy = h / 2;
-  // Drop shadow
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.44)';
-  rrect(ctx, 10, 14, w - 16, h - 22, 14);
-  ctx.fill();
-
-  drawTopDownWheels(ctx, w - 30, 32, 26, cy, 19, 7.5);
-
-  // Cream/warm-sand RV body
-  const bodyG = ctx.createLinearGradient(0, 10, 0, h - 10);
-  bodyG.addColorStop(0, '#fcfaf4');
-  bodyG.addColorStop(0.5, '#ede4d3');
-  bodyG.addColorStop(1, '#b8ac96');
-  ctx.fillStyle = bodyG;
-  rrect(ctx, 8, 11, w - 18, h - 22, 13);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-
-  // Coastal teal stripe along both flanks
-  ctx.fillStyle = '#0d9488';
-  ctx.fillRect(14, 14, w - 40, 4.5);
-  ctx.fillRect(14, h - 18.5, w - 40, 4.5);
-  ctx.fillStyle = '#d97706';
-  ctx.fillRect(14, 19, w - 44, 1.8);
-  ctx.fillRect(14, h - 20.8, w - 44, 1.8);
-
-  // Rolled side awning tube on starboard flank
-  ctx.fillStyle = '#cbd5e1';
-  rrect(ctx, 20, h - 13, 66, 3.6, 1.5);
-  ctx.fill();
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 0.8;
-  ctx.stroke();
-
-  // Cab windshield (front = right)
-  const glassG = ctx.createLinearGradient(w - 36, 16, w - 18, h - 16);
-  glassG.addColorStop(0, '#7dd3fc');
-  glassG.addColorStop(0.35, '#1e3a5f');
-  glassG.addColorStop(1, '#0b1528');
-  ctx.fillStyle = glassG;
-  rrect(ctx, w - 34, 17, 15, h - 34, 5);
-  ctx.fill();
-
-  // Side cab mirrors
-  ctx.fillStyle = '#334155';
-  rrect(ctx, w - 26, 7, 7, 5, 2);
-  ctx.fill();
-  rrect(ctx, w - 26, h - 12, 7, 5, 2);
-  ctx.fill();
-
-  // Roof AC unit
-  ctx.fillStyle = '#f8fafc';
-  rrect(ctx, 56, cy - 11, 20, 22, 5);
-  ctx.fill();
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
-  ctx.fillStyle = '#64748b';
-  rrect(ctx, 61, cy - 6, 10, 12, 2);
-  ctx.fill();
-
-  // Translucent skylight hatch toward rear
-  ctx.fillStyle = '#cbd5e1';
-  rrect(ctx, 26, cy - 9, 18, 18, 4);
-  ctx.fill();
-  ctx.fillStyle = '#38bdf8';
-  rrect(ctx, 29, cy - 6, 12, 12, 2.5);
-  ctx.fill();
-  drawGlassReflection(ctx, 29, cy - 6, 12, 12, 0.32);
-
-  // Rear ladder & chrome bumper bar
-  ctx.fillStyle = '#94a3b8';
-  rrect(ctx, 6, cy - 11, 4, 22, 1.5);
-  ctx.fill();
-
-  // Headlights & Taillights
-  ctx.fillStyle = '#fef9c3';
-  rrect(ctx, w - 14, 16, 5, 10, 2);
-  ctx.fill();
-  rrect(ctx, w - 14, h - 26, 5, 10, 2);
-  ctx.fill();
-  ctx.fillStyle = '#ef4444';
-  rrect(ctx, 8, 15, 4.5, 10, 2);
-  ctx.fill();
-  rrect(ctx, 8, h - 25, 4.5, 10, 2);
-  ctx.fill();
-}
-
-function drawTopDownBeetle(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2;
-  // Soft rounded shadow
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.42)';
-  ctx.beginPath();
-  ctx.ellipse(cx + 2, cy + 4, 48, 25, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  drawTopDownWheels(ctx, w - 34, 34, 24, cy, 16, 6.5);
-
-  // Prominent classic bulbous fenders (4 corners)
-  const fenderG = ctx.createLinearGradient(0, 10, 0, h - 10);
-  fenderG.addColorStop(0, '#93c5fd');
-  fenderG.addColorStop(0.5, '#3b82f6');
-  fenderG.addColorStop(1, '#1d4ed8');
-  ctx.fillStyle = fenderG;
-  for (const fx of [33, w - 33]) {
-    for (const fy of [16, h - 16]) {
-      ctx.beginPath();
-      ctx.ellipse(fx, fy, 17, 7.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Dark narrow running boards between fenders
+  // Rear spare wheel mounted on back door
   ctx.fillStyle = '#1e293b';
-  ctx.fillRect(46, 11.5, 36, 4);
-  ctx.fillRect(46, h - 15.5, 36, 4);
+  rrect(ctx, 9, 32, 6, 15, 2);
+  ctx.fill();
 
-  // Curvy iconic Beetle main body
-  const bodyG = ctx.createLinearGradient(0, 13, 0, h - 13);
-  bodyG.addColorStop(0, '#bfdbfe');
-  bodyG.addColorStop(0.42, '#60a5fa');
-  bodyG.addColorStop(0.82, '#2563eb');
-  bodyG.addColorStop(1, '#1e3a8a');
-  ctx.fillStyle = bodyG;
+  // Main RV camper body with cab-over sleeping alcove
+  const bg = ctx.createLinearGradient(0, 14, 0, 54);
+  bg.addColorStop(0, '#fffdf7');
+  bg.addColorStop(0.55, '#f2e8d5');
+  bg.addColorStop(0.56, '#2d7a73');
+  bg.addColorStop(1, '#1d5a55');
+  ctx.fillStyle = bg;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, 48, 21, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Warm cream vintage side accents
-  ctx.fillStyle = '#fef3c7';
-  rrect(ctx, 42, 16.5, 44, 3.2, 1.5);
-  ctx.fill();
-  rrect(ctx, 42, h - 19.7, 44, 3.2, 1.5);
-  ctx.fill();
-
-  // Curved front windshield
-  const glassG = ctx.createLinearGradient(cx + 8, 18, cx + 22, h - 18);
-  glassG.addColorStop(0, '#bae6fd');
-  glassG.addColorStop(0.4, '#1e3a5f');
-  glassG.addColorStop(1, '#0b1528');
-  ctx.fillStyle = glassG;
-  ctx.beginPath();
-  ctx.ellipse(cx + 14, cy, 11, 14, 0, -Math.PI * 0.45, Math.PI * 0.45);
-  ctx.quadraticCurveTo(cx + 8, cy, cx + 14, cy - 14);
+  ctx.moveTo(15, 22);
+  ctx.quadraticCurveTo(15, 15, 24, 15);
+  ctx.lineTo(94, 15);
+  ctx.quadraticCurveTo(106, 15, 108, 24);
+  ctx.lineTo(102, 27);
+  ctx.lineTo(114, 34);
+  ctx.quadraticCurveTo(118, 38, 118, 49);
+  ctx.lineTo(115, 53);
+  ctx.lineTo(16, 53);
+  ctx.quadraticCurveTo(14, 53, 14, 48);
   ctx.closePath();
   ctx.fill();
 
-  // Domed rounded Beetle roof
-  const roofG = ctx.createRadialGradient(cx - 4, cy - 4, 2, cx - 2, cy, 22);
-  roofG.addColorStop(0, '#dbeafe');
-  roofG.addColorStop(0.6, '#60a5fa');
-  roofG.addColorStop(1, '#2563eb');
-  ctx.fillStyle = roofG;
-  ctx.beginPath();
-  ctx.ellipse(cx - 4, cy, 18, 13.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Warm terracotta retro side stripe
+  ctx.fillStyle = '#d97706';
+  ctx.fillRect(15, 36, 98, 3.5);
 
-  // Small oval rear window + split cooling louvers
-  ctx.fillStyle = '#0f1e36';
-  ctx.beginPath();
-  ctx.ellipse(cx - 24, cy, 5, 8.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+  // Rolled striped awning cylinder along roofline
+  ctx.fillStyle = '#b91c1c';
+  ctx.strokeStyle = INK_WARM;
   ctx.lineWidth = 1.2;
-  for (let ly = cy - 7; ly <= cy + 7; ly += 3.5) {
+  rrect(ctx, 22, 13, 64, 4.5, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Windshield & cab window
+  const glG = ctx.createLinearGradient(88, 24, 110, 38);
+  glG.addColorStop(0, '#bae6fd');
+  glG.addColorStop(1, '#2a5a7c');
+  ctx.fillStyle = glG;
+  ctx.beginPath();
+  ctx.moveTo(90, 26);
+  ctx.lineTo(103, 26);
+  ctx.lineTo(111, 35);
+  ctx.lineTo(90, 35);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Cozy camper side windows + door seam
+  for (const wx of [24, 52]) {
+    ctx.fillStyle = glG;
+    rrect(ctx, wx, 22, 20, 11, 2.5);
+    ctx.fill();
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  // Alcove tiny window
+  ctx.fillStyle = glG;
+  rrect(ctx, 84, 18, 13, 6, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Headlight & taillight
+  ctx.fillStyle = '#fef3c7';
+  rrect(ctx, 113, 41, 4.5, 6, 1.5);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  rrect(ctx, 14, 41, 3.5, 7, 1);
+  ctx.fill();
+
+  drawSceneWheel(ctx, 35, 53, 9.5, 'alloy');
+  drawSceneWheel(ctx, 97, 53, 9.5, 'alloy');
+  ctx.restore();
+}
+
+function drawTopDownBeetle(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Iconic sunny warm mustard-gold & cream classic Beetle facing +X
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 56, 44, 7.5);
+
+  const bg = ctx.createLinearGradient(0, 16, 0, 54);
+  bg.addColorStop(0, '#fcd34d');
+  bg.addColorStop(0.55, '#eab308');
+  bg.addColorStop(1, '#b45309');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(18, 49);
+  ctx.quadraticCurveTo(18, 34, 34, 29);
+  ctx.bezierCurveTo(44, 15, 78, 15, 90, 29);
+  ctx.quadraticCurveTo(108, 31, 112, 46);
+  ctx.lineTo(110, 52);
+  ctx.lineTo(20, 52);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  // Rounded arched classic glass windows
+  const glG = ctx.createLinearGradient(40, 20, 88, 34);
+  glG.addColorStop(0, '#bae6fd');
+  glG.addColorStop(1, '#2a5a7c');
+  ctx.fillStyle = glG;
+  ctx.beginPath();
+  ctx.moveTo(41, 31);
+  ctx.quadraticCurveTo(64, 18, 86, 31);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  // Window pillar divider
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(64, 21);
+  ctx.lineTo(64, 32);
+  ctx.stroke();
+
+  // Cream lower fender sweep & chrome trim bar
+  ctx.strokeStyle = '#fef3c7';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(26, 39);
+  ctx.lineTo(104, 39);
+  ctx.stroke();
+
+  // Chrome front & rear bumpers
+  ctx.fillStyle = '#e2e8f0';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.1;
+  rrect(ctx, 108, 45, 7, 4.5, 2);
+  ctx.fill();
+  ctx.stroke();
+  rrect(ctx, 14, 45, 7, 4.5, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Iconic round frog-eye headlight
+  ctx.fillStyle = '#fef9c3';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(107, 38, 3.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  drawSceneWheel(ctx, 37, 52, 9.5, 'whitewall');
+  drawSceneWheel(ctx, 92, 52, 9.5, 'whitewall');
+  ctx.restore();
+}
+
+function drawTopDownSupercar(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Low-slung crimson-red exotic supercar facing +X with rear spoiler & gold rims
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 56, 51, 7);
+
+  // Carbon rear wing spoiler
+  ctx.fillStyle = '#1e293b';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(14, 26);
+  ctx.lineTo(28, 28);
+  ctx.lineTo(25, 32);
+  ctx.lineTo(12, 30);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillRect(20, 30, 3, 7);
+
+  // Sculpted low wedge crimson chassis
+  const bg = ctx.createLinearGradient(0, 22, 0, 54);
+  bg.addColorStop(0, '#f87171');
+  bg.addColorStop(0.35, '#dc2626');
+  bg.addColorStop(1, '#881337');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(15, 48);
+  ctx.lineTo(17, 34);
+  ctx.lineTo(44, 31);
+  ctx.quadraticCurveTo(64, 21, 88, 31);
+  ctx.lineTo(112, 38);
+  ctx.quadraticCurveTo(118, 42, 117, 49);
+  ctx.lineTo(112, 53);
+  ctx.lineTo(18, 53);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Sleek jet-fighter dark canopy glass
+  const glG = ctx.createLinearGradient(52, 24, 92, 36);
+  glG.addColorStop(0, '#93c5fd');
+  glG.addColorStop(0.45, '#1e3a5f');
+  glG.addColorStop(1, '#0f172a');
+  ctx.fillStyle = glG;
+  ctx.beginPath();
+  ctx.moveTo(46, 33);
+  ctx.quadraticCurveTo(66, 23, 91, 34);
+  ctx.lineTo(86, 36);
+  ctx.lineTo(48, 36);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Sculpted carbon side air intake scoop
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.moveTo(46, 40);
+  ctx.lineTo(64, 41);
+  ctx.lineTo(60, 48);
+  ctx.lineTo(48, 48);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sharp LED blade headlight & red taillight
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.moveTo(106, 40);
+  ctx.lineTo(115, 42);
+  ctx.lineTo(113, 45);
+  ctx.lineTo(104, 43);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#fb7185';
+  ctx.fillRect(15, 37, 3.5, 5);
+
+  drawSceneWheel(ctx, 35, 52, 9.2, 'gold');
+  drawSceneWheel(ctx, 94, 52, 9.2, 'gold');
+  ctx.restore();
+}
+
+function drawTopDownRally(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Championship cobalt-blue & gold rally car facing +X with big wing, roof scoop & mudflaps
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 56, 46, 7.5);
+
+  // Rear rally wing
+  ctx.fillStyle = '#1d4ed8';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.3;
+  rrect(ctx, 16, 20, 14, 5, 1.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Muscular hatchback rally body
+  const bg = ctx.createLinearGradient(0, 20, 0, 54);
+  bg.addColorStop(0, '#3b82f6');
+  bg.addColorStop(0.5, '#1d4ed8');
+  bg.addColorStop(1, '#1e3a8a');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(19, 49);
+  ctx.lineTo(22, 24);
+  ctx.lineTo(72, 22);
+  ctx.lineTo(90, 33);
+  ctx.lineTo(110, 36);
+  ctx.quadraticCurveTo(115, 40, 114, 51);
+  ctx.lineTo(19, 52);
+  ctx.closePath();
+  ctx.fill();
+
+  // Gold championship livery slash
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.moveTo(22, 42);
+  ctx.lineTo(112, 42);
+  ctx.lineTo(112, 46);
+  ctx.lineTo(20, 46);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(19, 49);
+  ctx.lineTo(22, 24);
+  ctx.lineTo(72, 22);
+  ctx.lineTo(90, 33);
+  ctx.lineTo(110, 36);
+  ctx.quadraticCurveTo(115, 40, 114, 51);
+  ctx.lineTo(19, 52);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Roof air scoop
+  ctx.fillStyle = '#f8fafc';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.1;
+  rrect(ctx, 56, 18.5, 12, 4, 1.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Side windows & windshield
+  const glG = ctx.createLinearGradient(32, 24, 86, 36);
+  glG.addColorStop(0, '#bae6fd');
+  glG.addColorStop(1, '#1e3a5f');
+  ctx.fillStyle = glG;
+  ctx.beginPath();
+  ctx.moveTo(31, 26);
+  ctx.lineTo(71, 25);
+  ctx.lineTo(85, 34);
+  ctx.lineTo(31, 34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // White racing door number plate "07"
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1;
+  rrect(ctx, 54, 36, 18, 12, 1.5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '800 8px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('07', 63, 42.5);
+
+  // Quad rally fog lights on nose
+  ctx.fillStyle = '#fef9c3';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(113, 42, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // White rally mudflaps
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(24, 49, 4, 6);
+  ctx.fillRect(80, 49, 4, 6);
+
+  drawSceneWheel(ctx, 36, 52, 9.5, 'gold');
+  drawSceneWheel(ctx, 92, 52, 9.5, 'gold');
+  ctx.restore();
+}
+
+function drawTopDownLimousine(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Ultra-long obsidian-black VIP stretch limousine facing +X with chrome trim
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 56, 56, 7);
+
+  const bg = ctx.createLinearGradient(0, 22, 0, 54);
+  bg.addColorStop(0, '#475569');
+  bg.addColorStop(0.28, '#1e293b');
+  bg.addColorStop(0.65, '#0f172a');
+  bg.addColorStop(1, '#020617');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(8, 49);
+  ctx.lineTo(10, 35);
+  ctx.lineTo(24, 33);
+  ctx.lineTo(34, 24);
+  ctx.lineTo(90, 24);
+  ctx.lineTo(102, 33);
+  ctx.lineTo(118, 36);
+  ctx.quadraticCurveTo(122, 39, 121, 50);
+  ctx.lineTo(118, 53);
+  ctx.lineTo(10, 53);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Glossy roof specular line & chrome beltline
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(14, 39);
+  ctx.lineTo(116, 39);
+  ctx.stroke();
+
+  // Privacy-tinted long executive window bank with chrome dividers
+  const glG = ctx.createLinearGradient(30, 26, 98, 36);
+  glG.addColorStop(0, '#64748b');
+  glG.addColorStop(0.45, '#1e293b');
+  glG.addColorStop(1, '#0b1120');
+  ctx.fillStyle = glG;
+  ctx.beginPath();
+  ctx.moveTo(28, 34);
+  ctx.lineTo(36, 26);
+  ctx.lineTo(88, 26);
+  ctx.lineTo(99, 34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  for (const px of [50, 68, 84]) {
     ctx.beginPath();
-    ctx.moveTo(22, ly);
-    ctx.lineTo(31, ly);
+    ctx.moveTo(px, 26);
+    ctx.lineTo(px, 34);
     ctx.stroke();
   }
 
-  // Chrome bumpers (front & rear)
+  // Headlight, chrome grille & taillight
+  ctx.fillStyle = '#fef9c3';
+  rrect(ctx, 115, 39, 5, 5, 1.5);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  rrect(ctx, 9, 39, 4, 6, 1);
+  ctx.fill();
+
+  drawSceneWheel(ctx, 28, 53, 8.8, 'alloy');
+  drawSceneWheel(ctx, 100, 53, 8.8, 'alloy');
+  ctx.restore();
+}
+
+function drawTopDownMotorcycle(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Crisp burnt-crimson & chrome sport-tourer motorcycle facing +X with rider
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 57, 36, 6.5);
+
+  // Rear & front spoked wheels
+  drawSceneWheel(ctx, 37, 50, 10.5, 'spoke');
+  drawSceneWheel(ctx, 91, 50, 10.5, 'spoke');
+
+  // Chrome dual exhaust muffler & engine block
+  ctx.fillStyle = '#cbd5e1';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  rrect(ctx, 34, 46, 28, 5, 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#475569';
+  rrect(ctx, 56, 38, 18, 12, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Front telescopic fork
   ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(w - 22, cy, 17, -0.58, 0.58);
+  ctx.moveTo(78, 25);
+  ctx.lineTo(91, 50);
   ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(22, cy, 17, Math.PI - 0.58, Math.PI + 0.58);
-  ctx.stroke();
-
-  // Iconic round vintage headlamps on front fenders
-  for (const hy of [17, h - 17]) {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(w - 20, hy, 4.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fef9c3';
-    ctx.beginPath();
-    ctx.arc(w - 19, hy, 3.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Small teardrop taillights
-  ctx.fillStyle = '#ef4444';
-  for (const ty of [18, h - 18]) {
-    rrect(ctx, 18, ty - 2.5, 5, 5, 2);
-    ctx.fill();
-  }
-}
-
-function drawTopDownSupercar(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2;
-
-  // Low aggressive drop shadow
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.48)';
-  rrect(ctx, 10, 14, w - 16, h - 22, 18);
-  ctx.fill();
-
-  drawTopDownWheels(ctx, w - 31, 32, 25, cy, 20, 7.5);
-
-  // Aerodynamic crimson metallic wedge body
-  const bodyG = ctx.createLinearGradient(0, 10, 0, h - 10);
-  bodyG.addColorStop(0, '#f87171');
-  bodyG.addColorStop(0.28, '#dc2626');
-  bodyG.addColorStop(0.75, '#991b1b');
-  bodyG.addColorStop(1, '#450a0a');
-  ctx.fillStyle = bodyG;
-  ctx.beginPath();
-  ctx.moveTo(12, 16);
-  ctx.quadraticCurveTo(46, 10, 96, 12);
-  ctx.quadraticCurveTo(118, 14, 121, cy);
-  ctx.quadraticCurveTo(118, h - 14, 96, h - 12);
-  ctx.quadraticCurveTo(46, h - 10, 12, h - 16);
-  ctx.quadraticCurveTo(8, cy, 12, 16);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Sculpted dark carbon side air intakes
-  ctx.fillStyle = '#0f172a';
-  ctx.beginPath();
-  ctx.moveTo(46, 13);
-  ctx.lineTo(66, 16);
-  ctx.lineTo(58, 20);
-  ctx.lineTo(42, 18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(46, h - 13);
-  ctx.lineTo(66, h - 16);
-  ctx.lineTo(58, h - 20);
-  ctx.lineTo(42, h - 18);
-  ctx.closePath();
-  ctx.fill();
-
-  // Raked teardrop cockpit windshield
-  const glassG = ctx.createLinearGradient(cx + 4, 18, cx + 28, h - 18);
-  glassG.addColorStop(0, '#7dd3fc');
-  glassG.addColorStop(0.35, '#1e293b');
-  glassG.addColorStop(1, '#020617');
-  ctx.fillStyle = glassG;
-  ctx.beginPath();
-  ctx.moveTo(cx + 2, 20);
-  ctx.quadraticCurveTo(cx + 22, 19, cx + 31, cy);
-  ctx.quadraticCurveTo(cx + 22, h - 19, cx + 2, h - 20);
-  ctx.closePath();
-  ctx.fill();
-
-  // Low dark cabin roof
-  ctx.fillStyle = '#0f172a';
-  rrect(ctx, cx - 10, 21, 18, h - 42, 6);
-  ctx.fill();
-
-  // Glass mid-engine bay cover with twin intake plenums
-  ctx.fillStyle = '#1e293b';
-  rrect(ctx, 24, 21, 28, h - 42, 5);
-  ctx.fill();
-  ctx.fillStyle = '#991b1b';
-  ctx.fillRect(28, 25, 20, 4.5);
-  ctx.fillRect(28, h - 29.5, 20, 4.5);
-  // Slatted engine louvers
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
-  ctx.lineWidth = 1.2;
-  for (let lx = 28; lx <= 48; lx += 5) {
-    ctx.beginPath();
-    ctx.moveTo(lx, 23);
-    ctx.lineTo(lx, h - 23);
-    ctx.stroke();
-  }
-
-  // Carbon-fiber rear GT wing with endplates
-  ctx.fillStyle = '#0f172a';
-  rrect(ctx, 9, 13, 8, h - 26, 2);
-  ctx.fill();
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(10, 14, 2.2, h - 28);
-  ctx.fillStyle = '#dc2626';
-  ctx.fillRect(8, 12, 10, 2.5);
-  ctx.fillRect(8, h - 14.5, 10, 2.5);
-
-  // Sharp swept LED headlights & crimson rear light blade
-  ctx.fillStyle = '#f8fafc';
-  ctx.beginPath();
-  ctx.moveTo(w - 22, 15);
-  ctx.lineTo(w - 11, 19);
-  ctx.lineTo(w - 14, 23);
-  ctx.lineTo(w - 24, 18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(w - 22, h - 15);
-  ctx.lineTo(w - 11, h - 19);
-  ctx.lineTo(w - 14, h - 23);
-  ctx.lineTo(w - 24, h - 18);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(10, 20, 2.8, h - 40);
-}
-
-function drawTopDownRally(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2;
-
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.44)';
-  rrect(ctx, 12, 15, w - 20, h - 24, 14);
-  ctx.fill();
-
-  drawTopDownWheels(ctx, w - 33, 33, 25, cy, 19, 8);
-
-  // Cobalt blue wide-body motorsport hatch
-  const bodyG = ctx.createLinearGradient(0, 11, 0, h - 11);
-  bodyG.addColorStop(0, '#60a5fa');
-  bodyG.addColorStop(0.45, '#1d4ed8');
-  bodyG.addColorStop(1, '#1e3a8a');
-  ctx.fillStyle = bodyG;
-  rrect(ctx, 11, 12, w - 22, h - 24, 13);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-
-  // White & championship gold motorsport livery stripes
-  ctx.save();
-  rrect(ctx, 11, 12, w - 22, h - 24, 13);
-  ctx.clip();
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(14, 14, 34, 6);
-  ctx.fillRect(14, h - 20, 34, 6);
-  ctx.fillStyle = '#eab308';
-  ctx.beginPath();
-  ctx.moveTo(44, 12);
-  ctx.lineTo(58, 12);
-  ctx.lineTo(48, 22);
-  ctx.lineTo(36, 22);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(44, h - 12);
-  ctx.lineTo(58, h - 12);
-  ctx.lineTo(48, h - 22);
-  ctx.lineTo(36, h - 22);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Hood intercooler air scoop
-  ctx.fillStyle = '#0f172a';
-  rrect(ctx, cx + 26, cy - 8, 14, 16, 3);
-  ctx.fill();
-  ctx.strokeStyle = '#93c5fd';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  // Windshield
-  const glassG = ctx.createLinearGradient(cx + 6, 17, cx + 22, h - 17);
-  glassG.addColorStop(0, '#7dd3fc');
-  glassG.addColorStop(0.4, '#1e3a5f');
-  glassG.addColorStop(1, '#0b1528');
-  ctx.fillStyle = glassG;
-  rrect(ctx, cx + 7, 18, 16, h - 36, 4);
-  ctx.fill();
-
-  // White rally roof panel + roof vent scoop
-  ctx.fillStyle = '#f1f5f9';
-  rrect(ctx, 26, 19, 44, h - 38, 6);
-  ctx.fill();
-  ctx.fillStyle = '#1e293b';
-  rrect(ctx, cx - 2, cy - 5, 10, 10, 2);
-  ctx.fill();
-
-  // Rear hatchback rally wing
-  ctx.fillStyle = '#1e3a8a';
-  rrect(ctx, 11, 14, 10, h - 28, 2.5);
-  ctx.fill();
-  ctx.fillStyle = '#eab308';
-  ctx.fillRect(11, 14, 10, 3);
-  ctx.fillRect(11, h - 17, 10, 3);
-
-  // 4 signature front rally pod spotlights mounted on the nose!
-  for (const py of [cy - 10, cy - 3.5, cy + 3.5, cy + 10]) {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(w - 11, py, 3.1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fef9c3';
-    ctx.beginPath();
-    ctx.arc(w - 10.4, py, 2.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Headlights & Taillights
-  ctx.fillStyle = '#fef9c3';
-  rrect(ctx, w - 15, 15, 5, 8, 2);
-  ctx.fill();
-  rrect(ctx, w - 15, h - 23, 5, 8, 2);
-  ctx.fill();
-  ctx.fillStyle = '#ef4444';
-  rrect(ctx, 11, 16, 4.5, 9, 2);
-  ctx.fill();
-  rrect(ctx, 11, h - 25, 4.5, 9, 2);
-  ctx.fill();
-}
-
-function drawTopDownLimousine(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cy = h / 2;
-
-  // Extra-long stretched drop shadow
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
-  rrect(ctx, 5, 15, w - 8, h - 24, 14);
-  ctx.fill();
-
-  drawTopDownWheels(ctx, w - 24, 24, 24, cy, 18, 7);
-
-  // Sleek obsidian-black stretch body
-  const bodyG = ctx.createLinearGradient(0, 12, 0, h - 12);
-  bodyG.addColorStop(0, '#475569');
-  bodyG.addColorStop(0.28, '#1e293b');
-  bodyG.addColorStop(0.7, '#0f172a');
-  bodyG.addColorStop(1, '#020617');
-  ctx.fillStyle = bodyG;
-  rrect(ctx, 4, 13, w - 8, h - 26, 13);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Brushed chrome grille nose & trim lines
-  ctx.fillStyle = '#cbd5e1';
-  rrect(ctx, w - 7, cy - 11, 3.2, 22, 1.5);
-  ctx.fill();
-
-  // Front windshield
-  const glassG = ctx.createLinearGradient(w - 40, 18, w - 24, h - 18);
-  glassG.addColorStop(0, '#64748b');
-  glassG.addColorStop(0.45, '#1e293b');
-  glassG.addColorStop(1, '#020617');
-  ctx.fillStyle = glassG;
-  rrect(ctx, w - 40, 18, 14, h - 36, 4);
-  ctx.fill();
-
-  // Rear window
-  ctx.fillStyle = '#0f172a';
-  rrect(ctx, 18, 19, 11, h - 38, 3);
-  ctx.fill();
-
-  // Stretched glossy roof with silver pillar accents & rear executive sunroof
-  const roofG = ctx.createLinearGradient(0, 18, 0, h - 18);
-  roofG.addColorStop(0, '#334155');
-  roofG.addColorStop(0.5, '#1e293b');
-  roofG.addColorStop(1, '#0f172a');
-  ctx.fillStyle = roofG;
-  rrect(ctx, 29, 18, w - 68, h - 36, 5);
-  ctx.fill();
-
-  // Silver chrome B & C pillar roof-rail accents
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(31, 18.5);
-  ctx.lineTo(w - 41, 18.5);
-  ctx.moveTo(31, h - 18.5);
-  ctx.lineTo(w - 41, h - 18.5);
-  ctx.stroke();
-
-  // Subtle executive sunroof
-  ctx.fillStyle = '#020617';
-  rrect(ctx, 42, 23, 22, h - 46, 3.5);
-  ctx.fill();
-  drawGlassReflection(ctx, 42, 23, 22, h - 46, 0.22);
-
-  // Crisp LED headlights & sleek taillights
-  ctx.fillStyle = '#f8fafc';
-  rrect(ctx, w - 10, 16, 4.5, 9, 2);
-  ctx.fill();
-  rrect(ctx, w - 10, h - 25, 4.5, 9, 2);
-  ctx.fill();
-  ctx.fillStyle = '#ef4444';
-  rrect(ctx, 4.5, 16, 4, 9.5, 1.5);
-  ctx.fill();
-  rrect(ctx, 4.5, h - 25.5, 4, 9.5, 1.5);
-  ctx.fill();
-}
-
-function drawTopDownMotorcycle(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2;
-
-  // Compact drop shadow
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.42)';
-  ctx.beginPath();
-  ctx.ellipse(cx + 2, cy + 4, 38, 15, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Front & rear tires
-  ctx.fillStyle = '#0f172a';
-  rrect(ctx, 22, cy - 5.5, 22, 11, 5);
-  ctx.fill();
-  rrect(ctx, 84, cy - 4.5, 22, 9, 4.5);
-  ctx.fill();
-
-  // Twin gleaming chrome exhaust pipes flanking rear tire
-  ctx.fillStyle = '#cbd5e1';
-  rrect(ctx, 24, cy - 11.5, 34, 4.2, 2);
-  ctx.fill();
-  rrect(ctx, 24, cy + 7.3, 34, 4.2, 2);
-  ctx.fill();
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 0.8;
-  ctx.strokeRect(24, cy - 11.5, 34, 4.2);
-  ctx.strokeRect(24, cy + 7.3, 34, 4.2);
-
-  // Dark touring saddlebags
-  ctx.fillStyle = '#1e293b';
-  rrect(ctx, 30, cy - 13, 20, 6.5, 2.5);
-  ctx.fill();
-  rrect(ctx, 30, cy + 6.5, 20, 6.5, 2.5);
-  ctx.fill();
-
-  // Sculpted burgundy/gunmetal teardrop fuel tank & front fairing
-  const tankG = ctx.createLinearGradient(0, cy - 11, 0, cy + 11);
-  tankG.addColorStop(0, '#f87171');
-  tankG.addColorStop(0.5, '#991b1b');
-  tankG.addColorStop(1, '#450a0a');
-  ctx.fillStyle = tankG;
-  ctx.beginPath();
-  ctx.ellipse(72, cy, 18, 9.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Smoked touring windshield fairing
-  const fairG = ctx.createLinearGradient(82, cy - 10, 96, cy + 10);
-  fairG.addColorStop(0, '#93c5fd');
-  fairG.addColorStop(0.5, '#1e3a5f');
-  fairG.addColorStop(1, '#0f172a');
-  ctx.fillStyle = fairG;
-  ctx.beginPath();
-  ctx.moveTo(82, cy - 11);
-  ctx.quadraticCurveTo(96, cy - 8, 98, cy);
-  ctx.quadraticCurveTo(96, cy + 8, 82, cy + 11);
-  ctx.closePath();
-  ctx.fill();
-
-  // Wide cruiser handlebars
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(77, cy - 18);
-  ctx.quadraticCurveTo(84, cy - 8, 84, cy);
-  ctx.quadraticCurveTo(84, cy + 8, 77, cy + 18);
-  ctx.stroke();
-
-  // Rider seen from top-down (dark armored jacket, arms gripping bars, pearl-white helmet)
-  ctx.fillStyle = '#1e293b';
-  ctx.beginPath();
-  ctx.ellipse(58, cy, 13, 13, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // Rider arms extending to grips
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 4.6;
-  ctx.beginPath();
-  ctx.moveTo(62, cy - 10);
-  ctx.lineTo(78, cy - 16);
-  ctx.moveTo(62, cy + 10);
-  ctx.lineTo(78, cy + 16);
-  ctx.stroke();
-  // Glossy pearl-white helmet with dark visor facing east
-  const helmG = ctx.createRadialGradient(60, cy - 3, 2, 62, cy, 9.5);
-  helmG.addColorStop(0, '#ffffff');
-  helmG.addColorStop(0.7, '#cbd5e1');
-  helmG.addColorStop(1, '#475569');
-  ctx.fillStyle = helmG;
-  ctx.beginPath();
-  ctx.ellipse(62, cy, 9.5, 8.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#0f172a';
-  ctx.beginPath();
-  ctx.arc(67, cy, 5.2, -0.85, 0.85);
-  ctx.fill();
-
-  // Bright single headlamp & ruby taillight
-  ctx.fillStyle = '#fef9c3';
-  ctx.beginPath();
-  ctx.ellipse(104, cy, 3.2, 4.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ef4444';
-  rrect(ctx, 21, cy - 3, 3.5, 6, 1.5);
-  ctx.fill();
-}
-
-function drawTopDownSupplyTruck(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cy = h / 2;
-
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.45)';
-  rrect(ctx, 9, 14, w - 14, h - 22, 10);
-  ctx.fill();
-
-  drawTopDownWheels(ctx, w - 26, 30, 26, cy, 19, 7.5);
-
-  // Crisp white corrugated logistics cargo box (rear/center)
-  const boxG = ctx.createLinearGradient(0, 10, 0, h - 10);
-  boxG.addColorStop(0, '#ffffff');
-  boxG.addColorStop(0.65, '#e2e8f0');
-  boxG.addColorStop(1, '#94a3b8');
-  ctx.fillStyle = boxG;
-  rrect(ctx, 10, 10, 74, h - 20, 5);
-  ctx.fill();
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Corrugated cargo roof ribs
-  ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
-  ctx.lineWidth = 1.4;
-  for (let rx = 18; rx < 80; rx += 9) {
-    ctx.beginPath();
-    ctx.moveTo(rx, 13);
-    ctx.lineTo(rx, h - 13);
-    ctx.stroke();
-  }
-
-  // Amber & navy logistics roof stripe
-  ctx.fillStyle = '#f59e0b';
-  ctx.fillRect(14, 13, 66, 4.5);
-  ctx.fillRect(14, h - 17.5, 66, 4.5);
-  ctx.fillStyle = '#1e3a5f';
-  ctx.fillRect(14, 18, 66, 2.2);
-  ctx.fillRect(14, h - 20.2, 66, 2.2);
-
-  // Rear steel roll-up bumper step
-  ctx.fillStyle = '#475569';
-  rrect(ctx, 6, 14, 5, h - 28, 2);
-  ctx.fill();
-
-  // Cab chassis gap connector
-  ctx.fillStyle = '#1e293b';
-  ctx.fillRect(83, 18, 5, h - 36);
-
-  // Forward cab (white + amber accent)
-  const cabG = ctx.createLinearGradient(0, 13, 0, h - 13);
-  cabG.addColorStop(0, '#f8fafc');
-  cabG.addColorStop(0.6, '#e2e8f0');
-  cabG.addColorStop(1, '#94a3b8');
-  ctx.fillStyle = cabG;
-  rrect(ctx, 87, 13, 33, h - 26, 8);
-  ctx.fill();
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Amber roof air fairing on cab
-  ctx.fillStyle = '#f59e0b';
-  rrect(ctx, 89, 17, 10, h - 34, 4);
-  ctx.fill();
-
-  // Broad curved cab windshield
-  const glassG = ctx.createLinearGradient(102, 17, 116, h - 17);
-  glassG.addColorStop(0, '#7dd3fc');
-  glassG.addColorStop(0.4, '#1e3a5f');
-  glassG.addColorStop(1, '#0b1528');
-  ctx.fillStyle = glassG;
-  rrect(ctx, 103, 17, 12, h - 34, 4);
-  ctx.fill();
-
-  // Extended commercial side mirrors
-  ctx.fillStyle = '#1e293b';
-  rrect(ctx, 104, 6, 7, 5.5, 2);
-  ctx.fill();
-  rrect(ctx, 104, h - 11.5, 7, 5.5, 2);
-  ctx.fill();
-
-  // Headlights & Taillights
-  ctx.fillStyle = '#fef9c3';
-  rrect(ctx, 116, 16, 4.5, 10, 2);
-  ctx.fill();
-  rrect(ctx, 116, h - 26, 4.5, 10, 2);
-  ctx.fill();
-  ctx.fillStyle = '#ef4444';
-  rrect(ctx, 9, 15, 4, 10, 1.5);
-  ctx.fill();
-  rrect(ctx, 9, h - 25, 4, 10, 1.5);
-  ctx.fill();
-}
-
-function drawTopDownClassicClub(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2;
-
-  ctx.fillStyle = 'rgba(3, 8, 18, 0.42)';
-  rrect(ctx, 12, 16, w - 20, h - 24, 16);
-  ctx.fill();
-
-  drawTopDownWheels(ctx, w - 32, 32, 23, cy, 17, 6.5);
-
-  // Pastel mint/turquoise 1960s roadster body
-  const bodyG = ctx.createLinearGradient(0, 13, 0, h - 13);
-  bodyG.addColorStop(0, '#99f6e4');
-  bodyG.addColorStop(0.45, '#2dd4bf');
-  bodyG.addColorStop(0.85, '#0d9488');
-  bodyG.addColorStop(1, '#115e59');
-  ctx.fillStyle = bodyG;
-  rrect(ctx, 10, 14, w - 20, h - 28, 15);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-  ctx.lineWidth = 1.7;
-  ctx.stroke();
-
-  // Cream vintage hood accent & side spear
-  ctx.fillStyle = '#fefce8';
-  rrect(ctx, cx + 18, cy - 8, 30, 16, 5);
-  ctx.fill();
-
-  // Open-top convertible cockpit tub
-  ctx.fillStyle = '#5c3a21';
-  rrect(ctx, 34, 19, 44, h - 38, 7);
-  ctx.fill();
-
-  // Twin quilted tan-leather bucket seats
-  const seatG = ctx.createLinearGradient(44, 22, 62, 22);
-  seatG.addColorStop(0, '#d69e66');
-  seatG.addColorStop(1, '#a96b38');
-  ctx.fillStyle = seatG;
-  rrect(ctx, 42, 22, 18, 10, 4);
-  ctx.fill();
-  rrect(ctx, 42, h - 32, 18, 10, 4);
-  ctx.fill();
-
-  // Folded cream convertible soft-top boot behind seats
-  ctx.fillStyle = '#f5f0e1';
-  rrect(ctx, 31, 20, 10, h - 40, 4);
-  ctx.fill();
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = INK_COOL;
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Walnut dashboard & thin wood-rim steering wheel (port/left seat)
-  ctx.fillStyle = '#78350f';
-  ctx.fillRect(72, 20, 5, h - 40);
-  ctx.strokeStyle = '#d97706';
-  ctx.lineWidth = 1.8;
+  // Sculpted crimson fairing, teardrop fuel tank & tail cowl
+  const bg = ctx.createLinearGradient(0, 24, 0, 44);
+  bg.addColorStop(0, '#ef4444');
+  bg.addColorStop(0.5, '#b91c1c');
+  bg.addColorStop(1, '#7f1d1d');
+  ctx.fillStyle = bg;
   ctx.beginPath();
-  ctx.arc(67, 27, 4.8, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Swept chrome-framed windshield
-  ctx.strokeStyle = '#f1f5f9';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.moveTo(74, 19);
-  ctx.quadraticCurveTo(84, cy, 74, h - 19);
-  ctx.stroke();
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(75.5, 20);
-  ctx.quadraticCurveTo(85, cy, 75.5, h - 20);
-  ctx.stroke();
-
-  // Chrome bumpers
-  ctx.fillStyle = '#e2e8f0';
-  rrect(ctx, w - 12, 16, 4, h - 32, 2);
+  ctx.moveTo(28, 35);
+  ctx.lineTo(48, 36);
+  ctx.quadraticCurveTo(64, 27, 82, 30);
+  ctx.lineTo(94, 37);
+  ctx.lineTo(84, 43);
+  ctx.lineTo(54, 42);
+  ctx.lineTo(30, 39);
+  ctx.closePath();
   ctx.fill();
-  rrect(ctx, 8, 16, 4, h - 32, 2);
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Tinted sport windscreen & bright round headlight
+  ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(78, 27);
+  ctx.quadraticCurveTo(87, 22, 92, 31);
+  ctx.lineTo(82, 31);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.arc(92, 36, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Stylized leather rider jacket & glossy touring helmet
+  ctx.fillStyle = '#1e293b';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(58, 28, 12, 7.5, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // Rider helmet + dark visor
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(67, 17, 6.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(70, 17, 4.2, -0.6, 0.6);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTopDownSupplyTruck(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Sturdy white-and-navy Petrol Ofisi logistics cargo box truck facing +X
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 57, 54, 7.5);
+
+  // Rear corrugated freight box
+  const boxG = ctx.createLinearGradient(0, 12, 0, 48);
+  boxG.addColorStop(0, '#ffffff');
+  boxG.addColorStop(0.7, '#f1f5f9');
+  boxG.addColorStop(1, '#cbd5e1');
+  ctx.fillStyle = boxG;
+  rrect(ctx, 10, 13, 74, 36, 3);
   ctx.fill();
 
-  // Classic round headlights & chrome-bezel taillights
-  for (const hy of [19, h - 19]) {
-    ctx.fillStyle = '#fef9c3';
+  // Petrol Ofisi crimson & warm amber logistics stripe along box
+  ctx.fillStyle = '#c81e1e';
+  ctx.fillRect(11, 31, 72, 7);
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(11, 38, 72, 3);
+
+  // Subtle vertical box panel ribs
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
+  ctx.lineWidth = 0.9;
+  for (let rx = 24; rx < 80; rx += 14) {
     ctx.beginPath();
-    ctx.arc(w - 13, hy, 3.6, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(rx, 14);
+    ctx.lineTo(rx, 48);
+    ctx.stroke();
   }
-  ctx.fillStyle = '#ef4444';
-  rrect(ctx, 10, 17, 4, 7, 2);
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.6;
+  rrect(ctx, 10, 13, 74, 36, 3);
+  ctx.stroke();
+
+  // Dark steel chassis frame rail connecting box & cab
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(14, 48, 96, 5);
+
+  // Forward cab-over truck cabin
+  const cabG = ctx.createLinearGradient(86, 18, 86, 52);
+  cabG.addColorStop(0, '#f8fafc');
+  cabG.addColorStop(0.6, '#e2e8f0');
+  cabG.addColorStop(1, '#1e3a5f');
+  ctx.fillStyle = cabG;
+  ctx.beginPath();
+  ctx.moveTo(86, 20);
+  ctx.lineTo(106, 20);
+  ctx.quadraticCurveTo(116, 22, 118, 35);
+  ctx.lineTo(118, 51);
+  ctx.lineTo(86, 51);
+  ctx.closePath();
   ctx.fill();
-  rrect(ctx, 10, h - 24, 4, 7, 2);
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Cab windshield & door window
+  const glG = ctx.createLinearGradient(92, 22, 114, 36);
+  glG.addColorStop(0, '#bae6fd');
+  glG.addColorStop(1, '#2a5a7c');
+  ctx.fillStyle = glG;
+  ctx.beginPath();
+  ctx.moveTo(92, 23);
+  ctx.lineTo(108, 23);
+  ctx.lineTo(114, 34);
+  ctx.lineTo(92, 34);
+  ctx.closePath();
   ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Chrome bumper & bright headlight
+  ctx.fillStyle = '#fef9c3';
+  rrect(ctx, 114, 41, 4.5, 5.5, 1);
+  ctx.fill();
+  ctx.fillStyle = '#cbd5e1';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.1;
+  rrect(ctx, 114, 47, 6, 4.5, 1.5);
+  ctx.fill();
+  ctx.stroke();
+
+  drawSceneWheel(ctx, 30, 53, 9.8, 'heavy');
+  drawSceneWheel(ctx, 51, 53, 9.8, 'heavy');
+  drawSceneWheel(ctx, 100, 53, 9.8, 'heavy');
+  ctx.restore();
+}
+
+function drawTopDownClassicClub(ctx: CanvasRenderingContext2D, _w: number, _h: number): void {
+  // Vintage British-racing-emerald & cream 1960s grand tourer coupe facing +X
+  ctx.save();
+  drawVehicleShadow(ctx, 64, 56, 48, 7.2);
+
+  // Cream hardtop cabin roof
+  ctx.fillStyle = '#f8f2e4';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(30, 35);
+  ctx.quadraticCurveTo(42, 21, 74, 23);
+  ctx.lineTo(86, 35);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Long sculpted emerald-green classic coupe body
+  const bg = ctx.createLinearGradient(0, 30, 0, 54);
+  bg.addColorStop(0, '#10b981');
+  bg.addColorStop(0.45, '#047857');
+  bg.addColorStop(1, '#064e3b');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(14, 49);
+  ctx.quadraticCurveTo(14, 34, 28, 34);
+  ctx.lineTo(106, 34);
+  ctx.quadraticCurveTo(116, 36, 116, 48);
+  ctx.lineTo(113, 52);
+  ctx.lineTo(16, 52);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Cabin glass window
+  const glG = ctx.createLinearGradient(36, 24, 80, 35);
+  glG.addColorStop(0, '#bae6fd');
+  glG.addColorStop(1, '#1e3a5f');
+  ctx.fillStyle = glG;
+  ctx.beginPath();
+  ctx.moveTo(36, 34);
+  ctx.quadraticCurveTo(46, 24, 72, 25);
+  ctx.lineTo(82, 34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Gleaming chrome side spear & bumpers
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(20, 41);
+  ctx.lineTo(109, 41);
+  ctx.stroke();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.1;
+  rrect(ctx, 112, 45, 7, 4.5, 2);
+  ctx.fill();
+  ctx.stroke();
+  rrect(ctx, 10, 45, 7, 4.5, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Round chrome-rimmed headlight
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.arc(112, 39, 3.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  drawSceneWheel(ctx, 35, 52, 9.2, 'whitewall');
+  drawSceneWheel(ctx, 94, 52, 9.2, 'whitewall');
+  ctx.restore();
 }
 
 export function generateV19BaseTextures(scene: Phaser.Scene): void {
@@ -2155,597 +2002,499 @@ export function generateV19BaseTextures(scene: Phaser.Scene): void {
 }
 
 // ============================================================================
-// 4. HOSPITALITY COMPLEX PROGRESSIVE TEXTURES (Motel, Diner, Helipad)
+// 4. HOSPITALITY PLAZA (Motel Lv.1-5, Diner Lv.1-5, Helipad Lv.1-3)
 // ============================================================================
 
-// --- 4A. MOTEL (280 x 200, Sv.1..Sv.5) ---
+// --- 4A. MOTEL / BOUTIQUE HIGHWAY HOTEL (280 x 200) ---
 
 function drawMotelDay(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
-  const lvl = clampLevel(level, 1, 5);
-  drawConcretePad(ctx, 8, 8, w - 16, h - 16, 10, 19300 + lvl, true);
+  drawGroundPad(ctx, 8, 122, w - 16, h - 130, 14, 19300 + level, 'grass');
 
-  // Painted guest parking bays along south apron
-  ctx.save();
-  ctx.fillStyle = '#475569';
-  rrect(ctx, 18, 146, w - 36, 38, 5);
+  const cx = w / 2;
+  const baseY = 166;
+
+  // Stone arrival forecourt walkway
+  ctx.fillStyle = '#e5dac8';
+  ctx.strokeStyle = '#7a6c5a';
+  ctx.lineWidth = 1.4;
+  rrect(ctx, 36, baseY - 4, w - 72, 24, 6);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(241, 245, 249, 0.72)';
-  ctx.lineWidth = 1.6;
-  const stalls = lvl <= 2 ? 4 : 5;
-  for (let i = 1; i < stalls; i++) {
-    const sx = 24 + ((w - 48) * i) / stalls;
-    ctx.beginPath();
-    ctx.moveTo(sx, 150);
-    ctx.lineTo(sx, 180);
+  ctx.stroke();
+
+  if (level <= 2) {
+    // Sv.1-2: Cozy 1-story terracotta roadside motel cabin with arched guest doors & flowerboxes
+    const bw = level === 1 ? 182 : 202;
+    const bh = level === 1 ? 66 : 74;
+    const bx = cx - bw / 2;
+    const by = baseY - bh;
+
+    drawCastShadow(ctx, bx, by, bw, bh, 18, 11, 0.25);
+
+    const wg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+    wg.addColorStop(0, '#fcf6ea');
+    wg.addColorStop(0.65, '#ede0ca');
+    wg.addColorStop(1, '#d8c5a8');
+    ctx.fillStyle = wg;
+    rrect(ctx, bx, by, bw, bh, 4);
+    ctx.fill();
+    ctx.fillStyle = '#c1b29c';
+    ctx.fillRect(bx + 1, baseY - 10, bw - 2, 9);
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.8;
+    rrect(ctx, bx, by, bw, bh, 4);
     ctx.stroke();
-  }
-  ctx.restore();
 
-  if (lvl === 1) {
-    // 4-room single-story roadside motel with terracotta roof & walkway overhang
-    // Covered room walkway strip
-    ctx.fillStyle = '#e7dfd3';
-    rrect(ctx, 32, 114, w - 64, 18, 3);
-    ctx.fill();
-    for (let i = 0; i < 4; i++) {
-      const rx = 44 + i * 48;
-      // Room door & small window sill
-      ctx.fillStyle = '#78350f';
-      ctx.fillRect(rx, 114, 12, 4);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(rx + 16, 114, 18, 3.5);
-    }
+    drawPitchedRoof(ctx, bx, by - 36, bw, 40, 'terracotta', 10, 18);
 
-    drawTerracottaRoof(ctx, 28, 32, w - 56, 84, 7, 7, 9);
-    drawSignPlate(ctx, w / 2, 118, 66, 15, '#1e293b', '#d97706', 'MOTEL', '#fef3c7', 9.5);
-    drawShrub(ctx, 24, 132, 9.5, 19311, false);
-    drawShrub(ctx, w - 24, 132, 9.5, 19312, true);
-    return;
-  }
-
-  if (lvl === 2) {
-    // 6-room upgraded wing + covered reception portico & brick accents
-    // Main 6-room wing
-    drawTerracottaRoof(ctx, 24, 24, w - 48, 76, 7, 7, 9);
-    // Brick parapet accent bands
-    ctx.fillStyle = '#9a3412';
-    ctx.fillRect(28, 97, w - 56, 4);
-
-    // Walkway strip with 6 room bays
-    ctx.fillStyle = '#e7dfd3';
-    rrect(ctx, 28, 100, w - 56, 18, 3);
-    ctx.fill();
-    for (let i = 0; i < 6; i++) {
-      const rx = 34 + i * 35;
-      ctx.fillStyle = '#78350f';
-      ctx.fillRect(rx, 100, 9, 4);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(rx + 12, 100, 14, 3.5);
-    }
-
-    // Covered travertine reception portico extending forward on left
-    drawRoofSlab(ctx, 26, 100, 74, 42, 5, '#e7dfd3', '#cfc5b4', '#9a3412', 19321, 5, 7, 0.85);
-    drawSignPlate(ctx, 63, 121, 56, 14, '#1e293b', '#d97706', 'MOTEL', '#fef3c7', 9);
-    drawCedarBench(ctx, 128, 126, 48, 11);
-    drawShrub(ctx, 196, 130, 10, 19322, true);
-    drawShrub(ctx, 236, 130, 10, 19323, false);
-    return;
-  }
-
-  if (lvl === 3) {
-    // 2-story travertine-and-glass highway hotel with balconies & landscaped entryway
-    // Lower ground floor podium & balcony terrace
-    drawRoofSlab(ctx, 22, 24, w - 44, 106, 8, '#e6ded0', '#cfc4b2', '#b8aa95', 19331, 6, 8, 0.85);
-    // 5 guest balcony bays along south facade
-    for (let i = 0; i < 5; i++) {
-      const bx = 34 + i * 44;
-      ctx.fillStyle = '#1e3a5f';
-      rrect(ctx, bx, 110, 34, 14, 2);
+    // 3 cozy guest rooms with doors & shuttered windows
+    const roomStep = (bw - 24) / 3;
+    for (let i = 0; i < 3; i++) {
+      const rx = bx + 12 + i * roomStep;
+      // Arched timber door
+      ctx.fillStyle = '#8c4f2b';
+      ctx.strokeStyle = INK_WARM;
+      ctx.lineWidth = 1.3;
+      rrect(ctx, rx + 4, baseY - 34, 16, 34, 3);
       ctx.fill();
-      drawGlassReflection(ctx, bx, 110, 34, 14, 0.25);
-      // Balcony balustrade
-      ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(bx - 1, 125);
-      ctx.lineTo(bx + 35, 125);
       ctx.stroke();
+      // Guest window with flowerbox
+      draw25DWindow(ctx, rx + 25, baseY - 34, 24, 22, { flowerbox: true });
+    }
+    if (level === 2) {
+      drawStripedAwning(ctx, bx + 4, by + 16, bw - 8, 11, '#b91c1c', '#fef3c7');
     }
 
-    // Elevated 2nd-story slate roof volume
-    drawRoofSlab(ctx, 28, 22, w - 56, 84, 7, '#64748b', '#475569', '#e6ded0', 19332, 9, 12, 0.96);
-    drawSkylight(ctx, 46, 38, 76, 30, 3);
-    drawHvacUnit(ctx, 152, 36, 36, 26);
-    drawHvacUnit(ctx, 196, 36, 36, 26);
+    drawSignPlaque(ctx, cx, by - 12, 76, 17, '#991b1b', '#6b1212', '#f59e0b', 'MOTEL', 9.5);
+    draw25DTree(ctx, 24, 168, 0.85, 19311, true);
+    draw25DTree(ctx, w - 24, 168, 0.85, 19312, false);
+    draw25DShrub(ctx, bx - 6, baseY + 2, 8.5, true);
+    draw25DShrub(ctx, bx + bw + 6, baseY + 2, 8.5, true);
+  } else if (level <= 4) {
+    // Sv.3-4: 2-story warm limestone & cedar highway motel/hotel with wooden balconies
+    const bw = level === 3 ? 210 : 222;
+    const bh = level === 3 ? 102 : 112;
+    const bx = cx - bw / 2;
+    const by = baseY - bh;
 
-    // Reception arrival canopy
-    drawRoofSlab(ctx, w / 2 - 42, 118, 84, 26, 5, '#475569', '#334155', '#e2e8f0', 19333, 4, 6, 0.8);
-    drawSignPlate(ctx, w / 2, 131, 62, 14, '#0f172a', '#d97706', 'MOTEL', '#fef3c7', 9);
-    drawShrub(ctx, 36, 136, 9, 19334, true);
-    drawShrub(ctx, w - 36, 136, 9, 19335, true);
-    return;
-  }
+    drawCastShadow(ctx, bx, by, bw, bh, 20, 12, 0.27);
 
-  if (lvl === 4) {
-    // 2-story boutique hotel with glowing courtyard terrace & canopy entrance
-    // Warm stone courtyard terrace in center-south
-    ctx.fillStyle = '#d6c8b4';
-    rrect(ctx, 88, 92, 104, 52, 5);
+    const wg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+    wg.addColorStop(0, '#fbf5e9');
+    wg.addColorStop(0.6, '#eadcc6');
+    wg.addColorStop(1, '#d3c0a2');
+    ctx.fillStyle = wg;
+    rrect(ctx, bx, by, bw, bh, 4);
     ctx.fill();
-    // Timber pergola slats over courtyard
-    ctx.strokeStyle = '#9a5b2d';
-    ctx.lineWidth = 2.6;
-    for (let px = 96; px <= 184; px += 11) {
-      ctx.beginPath();
-      ctx.moveTo(px, 96);
-      ctx.lineTo(px, 124);
-      ctx.stroke();
-    }
 
-    // U-shaped boutique hotel wings (north main + west & east wings)
-    drawRoofSlab(ctx, 20, 18, w - 40, 76, 7, '#58677a', '#3f4d60', '#e7dfd3', 19341, 8, 11, 0.95);
-    drawRoofSlab(ctx, 20, 82, 66, 56, 6, '#64748b', '#475569', '#e7dfd3', 19342, 6, 8, 0.88);
-    drawRoofSlab(ctx, w - 86, 82, 66, 56, 6, '#64748b', '#475569', '#e7dfd3', 19343, 6, 8, 0.88);
+    // Story ledge cornice
+    ctx.fillStyle = '#c8925a';
+    ctx.fillRect(bx - 3, by + 50, bw + 6, 5.5);
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.3;
+    ctx.strokeRect(bx - 3, by + 50, bw + 6, 5.5);
 
-    // Roof details
-    drawSkylight(ctx, 42, 32, 72, 28, 3);
-    drawSkylight(ctx, 166, 32, 72, 28, 3);
-    drawHvacUnit(ctx, 124, 34, 32, 24);
-
-    // Courtyard patio umbrellas & manicured planters
-    drawPatioUmbrella(ctx, 114, 116, 13, '#fef3c7', '#b45309');
-    drawPatioUmbrella(ctx, 166, 116, 13, '#fef3c7', '#b45309');
-
-    // Architectural porte-cochère entrance canopy
-    drawRoofSlab(ctx, w / 2 - 44, 126, 88, 22, 5, '#334155', '#1e293b', '#d4a359', 19344, 4, 6, 0.85);
-    drawSignPlate(ctx, w / 2, 137, 64, 14, '#0f172a', '#d4a359', 'MOTEL', '#fef3c7', 9.5);
-
-    drawShrub(ctx, 32, 142, 8.5, 19345, true);
-    drawShrub(ctx, w - 32, 142, 8.5, 19346, true);
-    return;
-  }
-
-  // Lv.5: 3-story flagship modern Turkish highway hotel with glass facade, rooftop lounge deck & OTEL sign!
-  // Ground lobby podium & landscaped arrival plaza
-  drawRoofSlab(ctx, 16, 18, w - 32, 118, 9, '#d6cec0', '#bfb5a4', '#f1ece3', 19351, 7, 9, 0.88);
-
-  // Second-floor glass curtain-wall mid-volume
-  drawRoofSlab(ctx, 24, 16, w - 48, 98, 8, '#3b5169', '#243547', '#e2e8f0', 19352, 10, 13, 0.96);
-
-  // South glass facade balcony bands
-  for (let i = 0; i < 6; i++) {
-    const gx = 32 + i * 36;
-    ctx.fillStyle = '#0ea5e9';
-    rrect(ctx, gx, 104, 28, 12, 2);
-    ctx.fill();
-    drawGlassReflection(ctx, gx, 104, 28, 12, 0.34);
-    ctx.strokeStyle = '#f8fafc';
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(gx, 104, 28, 12);
-  }
-
-  // 3rd-story penthouse crown + rooftop timber lounge deck
-  drawRoofSlab(ctx, 38, 14, w - 76, 78, 7, '#475569', '#334155', '#f8fafc', 19353, 10, 14, 1.0);
-
-  // Timber rooftop lounge deck on east side of crown
-  const deckG = ctx.createLinearGradient(132, 22, 232, 84);
-  deckG.addColorStop(0, '#c8925a');
-  deckG.addColorStop(1, '#9a6434');
-  ctx.fillStyle = deckG;
-  rrect(ctx, 134, 22, 98, 62, 5);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(69, 26, 3, 0.25)';
-  ctx.lineWidth = 0.8;
-  for (let dy = 28; dy < 82; dy += 6) {
-    ctx.beginPath();
-    ctx.moveTo(136, dy);
-    ctx.lineTo(230, dy);
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.8;
+    rrect(ctx, bx, by, bw, bh, 4);
     ctx.stroke();
+
+    drawPitchedRoof(ctx, bx, by - 34, bw, 38, 'terracotta', 10, 20);
+
+    // 2nd floor guest rooms with warm wooden balconies & flowerboxes
+    const cols = 4;
+    const span = (bw - 26) / cols;
+    for (let i = 0; i < cols; i++) {
+      const wx = bx + 13 + i * span + 5;
+      draw25DWindow(ctx, wx, by + 13, span - 12, 30, { balcony: true, flowerbox: true });
+    }
+
+    // Ground floor side guest windows + central glazed lobby portico
+    draw25DWindow(ctx, bx + 16, by + 66, 38, 28, { flowerbox: true });
+    draw25DWindow(ctx, bx + bw - 54, by + 66, 38, 28, { flowerbox: true });
+    draw25DWindow(ctx, cx - 32, by + 64, 64, baseY - (by + 64), {
+      arched: true,
+      frameColor: '#d4a359',
+      mullions: 3,
+    });
+    drawStripedAwning(ctx, cx - 38, by + 56, 76, 12, '#991b1b', '#fef3c7');
+
+    drawSignPlaque(
+      ctx,
+      cx,
+      by - 12,
+      level === 3 ? 98 : 82,
+      17,
+      '#1e3a5f',
+      '#0f2340',
+      '#eab308',
+      level === 3 ? 'OTOYOL MOTEL' : 'OTEL',
+      9.5
+    );
+    draw25DTree(ctx, 20, 170, 0.9, 19321, false);
+    draw25DTree(ctx, w - 20, 170, 0.9, 19322, true);
+    draw25DShrub(ctx, cx - 48, baseY + 3, 8, true);
+    draw25DShrub(ctx, cx + 48, baseY + 3, 8, true);
+  } else {
+    // Sv.5: Majestic 3-story sunlit boutique highway hotel with wooden balconies,
+    // rooftop lounge terrace, grand glass lobby portico & OTEL roof sign!
+    const bw = 228;
+    const bh = 128;
+    const bx = cx - bw / 2;
+    const by = baseY - bh;
+
+    drawCastShadow(ctx, bx, by, bw, bh, 22, 13, 0.3);
+
+    // Rooftop lounge terrace visible atop 3rd floor (sun umbrellas + greenery + OTEL crest sign!)
+    ctx.fillStyle = '#e6dac6';
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.5;
+    rrect(ctx, bx + 6, by - 12, bw - 12, 14, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    drawPatioUmbrella25D(ctx, bx + 42, by - 4, 15, '#c2410c', '#fef3c7');
+    drawPatioUmbrella25D(ctx, bx + bw - 42, by - 4, 15, '#0f766e', '#fef3c7');
+    draw25DShrub(ctx, bx + 18, by - 4, 6.5, true);
+    draw25DShrub(ctx, bx + bw - 18, by - 4, 6.5, true);
+
+    // Main 3-story cream travertine & warm timber hotel body
+    const wg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+    wg.addColorStop(0, '#fdf8ee');
+    wg.addColorStop(0.55, '#ece0cb');
+    wg.addColorStop(1, '#d3c1a4');
+    ctx.fillStyle = wg;
+    rrect(ctx, bx, by, bw, bh, 4);
+    ctx.fill();
+
+    // Warm timber vertical framing pilasters
+    ctx.fillStyle = '#a16230';
+    for (const px of [bx + 6, bx + bw - 12]) {
+      ctx.fillRect(px, by + 2, 6, bh - 4);
+    }
+
+    // 3 story floor ledges
+    for (const fy of [by + 40, by + 80]) {
+      ctx.fillStyle = '#c8925a';
+      ctx.fillRect(bx - 3, fy, bw + 6, 5);
+      ctx.strokeStyle = INK_WARM;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(bx - 3, fy, bw + 6, 5);
+    }
+
+    // Rooftop parapet trim
+    ctx.fillStyle = '#f2e8d6';
+    rrect(ctx, bx - 4, by - 3, bw + 8, 7, 2);
+    ctx.fill();
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.85;
+    rrect(ctx, bx, by, bw, bh, 4);
+    ctx.stroke();
+
+    // Floor 3 & Floor 2: 4 boutique suites per story with wooden balconies & flowerboxes
+    const cols = 4;
+    const span = (bw - 28) / cols;
+    for (const rowY of [by + 9, by + 48]) {
+      for (let i = 0; i < cols; i++) {
+        const wx = bx + 14 + i * span + 4;
+        draw25DWindow(ctx, wx, rowY, span - 10, 24, { balcony: true, flowerbox: true });
+      }
+    }
+
+    // Ground floor grand glass-and-brass arched lobby portico + crimson welcome runner
+    ctx.fillStyle = '#991b1b';
+    rrect(ctx, cx - 12, baseY - 2, 24, 22, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - 10, baseY, 20, 18);
+
+    draw25DWindow(ctx, bx + 16, by + 92, 42, 26, { arched: true, flowerbox: true });
+    draw25DWindow(ctx, bx + bw - 58, by + 92, 42, 26, { arched: true, flowerbox: true });
+
+    // Projecting lobby stone portico
+    ctx.fillStyle = '#f4ecde';
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.5;
+    rrect(ctx, cx - 40, by + 84, 80, baseY - (by + 84), 3);
+    ctx.fill();
+    ctx.stroke();
+    draw25DWindow(ctx, cx - 28, by + 90, 56, baseY - (by + 90), {
+      arched: true,
+      frameColor: '#d4a359',
+      mullions: 3,
+    });
+    // Brass hotel canopy trim
+    ctx.fillStyle = '#1e3a5f';
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 1.3;
+    rrect(ctx, cx - 44, by + 81, 88, 9, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bold rooftop OTEL emblem sign
+    drawSignPlaque(ctx, cx, by - 14, 84, 18, '#172554', '#0b1536', '#eab308', 'OTEL', 10.5, '#fef3c7');
+
+    draw25DTree(ctx, 18, 170, 0.92, 19331, true);
+    draw25DTree(ctx, w - 18, 170, 0.92, 19332, false);
+    draw25DShrub(ctx, cx - 50, baseY + 3, 8, true);
+    draw25DShrub(ctx, cx + 50, baseY + 3, 8, true);
   }
-  // Rooftop lounge parasols
-  drawPatioUmbrella(ctx, 160, 42, 12.5, '#f8fafc', '#1e3a5f');
-  drawPatioUmbrella(ctx, 204, 42, 12.5, '#f8fafc', '#1e3a5f');
-  drawPatioUmbrella(ctx, 182, 68, 12.5, '#fef3c7', '#b45309');
-
-  // West penthouse glass atrium skylight
-  drawSkylight(ctx, 48, 24, 74, 38, 3);
-  drawHvacUnit(ctx, 50, 66, 26, 18);
-
-  // Grand flagship glass-and-steel arrival canopy
-  drawRoofSlab(ctx, w / 2 - 52, 120, 104, 26, 6, '#1e293b', '#0f172a', '#d4a359', 19354, 5, 7, 0.9);
-  drawGlassReflection(ctx, w / 2 - 46, 124, 92, 18, 0.2);
-
-  // Crisp architectural OTEL roof sign
-  drawSignPlate(ctx, 88, 80, 62, 16, '#0f172a', '#d4a359', 'OTEL', '#fef3c7', 10.5);
-
-  // Lush corner planters
-  drawShrub(ctx, 26, 136, 10, 19355, true);
-  drawShrub(ctx, w - 26, 136, 10, 19356, true);
 }
 
 function drawMotelNight(ctx: CanvasRenderingContext2D, w: number, _h: number, level: number): void {
-  const lvl = clampLevel(level, 1, 5);
-
-  if (lvl === 1) {
-    // 4 cozy room window glows + fascia light
+  const cx = w / 2;
+  const baseY = 166;
+  if (level <= 2) {
+    const bw = level === 1 ? 182 : 202;
+    const bx = cx - bw / 2;
+    const roomStep = (bw - 24) / 3;
+    for (let i = 0; i < 3; i++) {
+      const rx = bx + 12 + i * roomStep;
+      drawWarmWindowGlow(ctx, rx + 27, baseY - 32, 20, 18, 0.9);
+    }
+    drawRadialLightPool(ctx, cx, baseY + 6, 70, 22, 'rgba(254, 240, 180, 0.56)', 'rgba(245, 158, 11, 0.14)');
+  } else if (level <= 4) {
+    const bw = level === 3 ? 210 : 222;
+    const bh = level === 3 ? 102 : 112;
+    const bx = cx - bw / 2;
+    const by = baseY - bh;
+    const span = (bw - 26) / 4;
     for (let i = 0; i < 4; i++) {
-      const rx = 56 + i * 48;
-      ctx.fillStyle = i % 2 === 0 ? '#fde68a' : '#fbbf24';
-      ctx.fillRect(rx, 114, 18, 4);
-      drawRadialLightPool(
-        ctx,
-        rx + 9,
-        122,
-        24,
-        16,
-        'rgba(253, 224, 130, 0.52)',
-        'rgba(245, 158, 11, 0.14)'
-      );
+      const wx = bx + 13 + i * span + 7;
+      drawWarmWindowGlow(ctx, wx, by + 15, span - 16, 26, 0.88);
     }
-    drawRadialLightPool(ctx, w / 2, 118, 40, 14, 'rgba(254, 243, 199, 0.56)', 'rgba(251, 191, 36, 0.14)');
-    return;
-  }
-
-  if (lvl === 2) {
-    for (let i = 0; i < 6; i++) {
-      const rx = 46 + i * 35;
-      ctx.fillStyle = i % 2 === 0 ? '#fde68a' : '#fbbf24';
-      ctx.fillRect(rx, 100, 14, 4);
-      drawRadialLightPool(
-        ctx,
-        rx + 7,
-        108,
-        18,
-        14,
-        'rgba(253, 224, 130, 0.48)',
-        'rgba(245, 158, 11, 0.12)'
-      );
+    drawWarmWindowGlow(ctx, bx + 18, by + 68, 34, 24, 0.85);
+    drawWarmWindowGlow(ctx, bx + bw - 52, by + 68, 34, 24, 0.85);
+    drawWarmWindowGlow(ctx, cx - 28, by + 68, 56, 38, 0.95);
+    drawRadialLightPool(ctx, cx, baseY + 8, 76, 24, 'rgba(254, 240, 180, 0.62)', 'rgba(245, 158, 11, 0.16)');
+  } else {
+    const bw = 228;
+    const bh = 128;
+    const bx = cx - bw / 2;
+    const by = baseY - bh;
+    const span = (bw - 28) / 4;
+    // Glowing warm guest suites across upper 2 stories
+    for (const rowY of [by + 11, by + 50]) {
+      for (let i = 0; i < 4; i++) {
+        const wx = bx + 14 + i * span + 6;
+        drawWarmWindowGlow(ctx, wx, rowY, span - 14, 20, 0.9);
+      }
     }
-    drawRadialLightPool(ctx, 63, 128, 44, 24, 'rgba(254, 240, 180, 0.66)', 'rgba(245, 158, 11, 0.18)');
-    return;
+    // Ground floor grand lobby + flanking arches
+    drawWarmWindowGlow(ctx, bx + 18, by + 94, 38, 22, 0.88);
+    drawWarmWindowGlow(ctx, bx + bw - 56, by + 94, 38, 22, 0.88);
+    drawWarmWindowGlow(ctx, cx - 26, by + 92, 52, 34, 0.98);
+    // Warm rooftop OTEL terrace glow
+    drawRadialLightPool(ctx, cx, by - 14, 52, 16, 'rgba(254, 243, 199, 0.64)', 'rgba(245, 158, 11, 0.16)');
+    drawRadialLightPool(ctx, cx, baseY + 10, 82, 26, 'rgba(254, 240, 180, 0.68)', 'rgba(245, 158, 11, 0.18)');
   }
-
-  if (lvl === 3) {
-    // 5 glowing balcony suites + skylight + reception canopy downlights
-    for (let i = 0; i < 5; i++) {
-      const bx = 34 + i * 44;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(253, 224, 130, 0.9)' : 'rgba(251, 191, 36, 0.85)';
-      rrect(ctx, bx + 2, 112, 30, 10, 2);
-      ctx.fill();
-      drawRadialLightPool(
-        ctx,
-        bx + 17,
-        122,
-        26,
-        18,
-        'rgba(253, 224, 130, 0.52)',
-        'rgba(245, 158, 11, 0.14)'
-      );
-    }
-    drawRadialLightPool(ctx, 84, 53, 44, 24, 'rgba(253, 224, 130, 0.45)', 'rgba(245, 158, 11, 0.12)');
-    drawRadialLightPool(ctx, w / 2, 136, 54, 24, 'rgba(254, 243, 199, 0.68)', 'rgba(245, 158, 11, 0.18)');
-    return;
-  }
-
-  if (lvl === 4) {
-    // Glowing courtyard terrace + skylights + entrance canopy
-    drawRadialLightPool(ctx, w / 2, 112, 64, 38, 'rgba(253, 224, 130, 0.62)', 'rgba(245, 158, 11, 0.18)');
-    for (const sx of [78, 202]) {
-      drawRadialLightPool(ctx, sx, 46, 44, 24, 'rgba(253, 224, 130, 0.48)', 'rgba(245, 158, 11, 0.12)');
-    }
-    for (const wx of [48, w - 48]) {
-      drawRadialLightPool(ctx, wx, 136, 28, 16, 'rgba(254, 240, 180, 0.54)', 'rgba(245, 158, 11, 0.14)');
-    }
-    drawRadialLightPool(ctx, w / 2, 140, 56, 22, 'rgba(254, 249, 195, 0.72)', 'rgba(251, 191, 36, 0.18)');
-    return;
-  }
-
-  // Lv.5: Flagship hotel warm illuminated suites, rooftop lounge lanterns, atrium glow & OTEL sign wash
-  for (let i = 0; i < 6; i++) {
-    const gx = 32 + i * 36;
-    ctx.fillStyle = i % 3 === 1 ? 'rgba(251, 191, 36, 0.88)' : 'rgba(254, 240, 180, 0.92)';
-    rrect(ctx, gx + 2, 105, 24, 10, 2);
-    ctx.fill();
-    drawRadialLightPool(
-      ctx,
-      gx + 14,
-      114,
-      24,
-      18,
-      'rgba(253, 224, 130, 0.56)',
-      'rgba(245, 158, 11, 0.14)'
-    );
-  }
-  // West atrium skylight golden glow
-  drawRadialLightPool(ctx, 85, 43, 48, 30, 'rgba(253, 224, 130, 0.56)', 'rgba(245, 158, 11, 0.14)');
-  // Rooftop lounge warm bistro pools
-  for (const [lx, ly] of [
-    [160, 42],
-    [204, 42],
-    [182, 68],
-  ]) {
-    drawRadialLightPool(ctx, lx, ly, 26, 22, 'rgba(254, 240, 180, 0.58)', 'rgba(245, 158, 11, 0.16)');
-  }
-  // Grand porte-cochère entrance downlight pool + OTEL sign highlight
-  drawRadialLightPool(ctx, w / 2, 136, 68, 28, 'rgba(254, 249, 195, 0.74)', 'rgba(251, 191, 36, 0.2)');
-  drawRadialLightPool(ctx, 88, 80, 38, 14, 'rgba(254, 243, 199, 0.6)', 'rgba(245, 158, 11, 0.14)');
 }
 
-// --- 4B. DINER / 24 SAAT LOKANTA (280 x 200, Sv.1..Sv.5) ---
+// --- 4B. 24H DRIVE-THRU HIGHWAY DINER (280 x 200) ---
 
 function drawDinerDay(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
-  const lvl = clampLevel(level, 1, 5);
-  drawConcretePad(ctx, 8, 8, w - 16, h - 16, 10, 19400 + lvl, true);
+  drawGroundPad(ctx, 8, 118, w - 16, h - 126, 14, 19400 + level, 'stone');
 
-  if (lvl === 1) {
-    // Cozy roadside köfte/çorba pavilion with striped awning & pickup window
-    drawRoofSlab(ctx, 48, 30, 184, 88, 7, '#64748b', '#475569', '#d6c8b4', 19411, 7, 9, 0.9);
-    // Stainless kitchen exhaust flue
-    ctx.fillStyle = '#cbd5e1';
-    ctx.beginPath();
-    ctx.arc(82, 54, 11, 0, Math.PI * 2);
+  const baseY = 154;
+  // Drive-Thru lane on right side for Sv.4-5
+  const hasDriveThru = level >= 4;
+  if (hasDriveThru) {
+    ctx.save();
+    ctx.fillStyle = '#3b485b';
+    rrect(ctx, w - 66, 98, 52, 90, 8);
     ctx.fill();
-    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // Crisp white Drive-Thru directional lane arrow
+    ctx.strokeStyle = 'rgba(254, 243, 199, 0.78)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(82, 54, 6, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Terracotta & cream striped pickup awning
-    drawMultiLayerShadow(ctx, 64, 112, 152, 20, 3, 3, 5, 0.7);
-    for (let i = 0; i < 12; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#b45309' : '#f8f4ec';
-      ctx.fillRect(64 + i * 12.66, 112, 12.8, 20);
-    }
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(64, 112, 152, 20);
-
-    drawCedarBench(ctx, 66, 146, 56, 13);
-    drawCedarBench(ctx, 158, 146, 56, 13);
-    drawSignPlate(ctx, w / 2, 74, 78, 16, '#1e293b', '#d97706', 'LOKANTA', '#fef3c7', 9.5);
-    drawShrub(ctx, 30, 148, 10, 19412, true);
-    drawShrub(ctx, w - 30, 148, 10, 19413, false);
-    return;
+    ctx.moveTo(w - 40, 176);
+    ctx.lineTo(w - 40, 154);
+    ctx.moveTo(w - 46, 161);
+    ctx.lineTo(w - 40, 153);
+    ctx.lineTo(w - 34, 161);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  if (lvl === 2) {
-    // Expanded timber-and-glass lokanta + outdoor picnic tables + Drive-Thru lane markings
-    // Drive-Thru asphalt lane along right flank
-    ctx.save();
-    ctx.fillStyle = '#475569';
-    rrect(ctx, 204, 16, 54, h - 32, 8);
-    ctx.fill();
-    ctx.strokeStyle = '#f8fafc';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([6, 6]);
+  const bw = hasDriveThru ? 168 : level >= 2 ? 188 : 146;
+  const bh = level >= 4 ? 86 : level >= 2 ? 74 : 62;
+  const bx = hasDriveThru ? 26 : (w - bw) / 2;
+  const by = baseY - bh;
+  const bCx = bx + bw / 2;
+
+  drawCastShadow(ctx, bx, by, bw, bh, 16, 11, 0.26);
+
+  // Cozy brick kitchen chimney on left with subtle rising steam curl
+  ctx.fillStyle = '#a15337';
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.4;
+  rrect(ctx, bx + 16, by - 46, 15, 28, 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.beginPath();
+  ctx.arc(bx + 24, by - 51, 4, 0, Math.PI * 2);
+  ctx.arc(bx + 29, by - 57, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Warm cedar-timber & cream plaster restaurant walls
+  const wg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+  wg.addColorStop(0, '#fcf3e3');
+  wg.addColorStop(0.55, '#e8cfa9');
+  wg.addColorStop(1, '#c89e6d');
+  ctx.fillStyle = wg;
+  rrect(ctx, bx, by, bw, bh, 4);
+  ctx.fill();
+
+  // Horizontal warm wood siding strips on upper wall
+  ctx.strokeStyle = 'rgba(110, 62, 24, 0.24)';
+  ctx.lineWidth = 1;
+  for (let sy = by + 10; sy < baseY - 20; sy += 8) {
     ctx.beginPath();
-    ctx.moveTo(231, 26);
-    ctx.lineTo(231, h - 26);
+    ctx.moveTo(bx + 2, sy);
+    ctx.lineTo(bx + bw - 2, sy);
     ctx.stroke();
-    ctx.setLineDash([]);
-    // Lane directional arrow
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+  }
+  // Brick wainscoting base
+  ctx.fillStyle = '#a85134';
+  ctx.fillRect(bx + 1, baseY - 18, bw - 2, 17);
+
+  ctx.strokeStyle = INK_WARM;
+  ctx.lineWidth = 1.8;
+  rrect(ctx, bx, by, bw, bh, 4);
+  ctx.stroke();
+
+  // Pitched roof (terracotta for Sv.1-3, warm cedar-trimmed slate with clerestory skylight for Sv.4-5)
+  if (level <= 3) {
+    drawPitchedRoof(ctx, bx, by - 36, bw, 40, 'terracotta', 10, 18);
+  } else {
+    drawPitchedRoof(ctx, bx, by - 38, bw, 42, 'terracotta', 10, 18);
+    // Clerestory roof skylight window on upper dining gable
+    draw25DWindow(ctx, bCx - 34, by - 28, 68, 16, { frameColor: '#f5efe6', mullions: 4 });
+  }
+
+  // Wide glowing glass dining hall windows + entrance door
+  if (level === 1) {
+    draw25DWindow(ctx, bx + 16, baseY - 40, 52, 26, { flowerbox: true, mullions: 3 });
+    drawStripedAwning(ctx, bx + 12, baseY - 48, 60, 11, '#b91c1c', '#fef3c7');
+    ctx.fillStyle = '#7c4422';
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.4;
+    rrect(ctx, bx + bw - 44, baseY - 38, 24, 38, 3);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Tall panoramic dining hall windows flanking glass door
+    const sideW = Math.min(48, (bw - 56) / 2);
+    draw25DWindow(ctx, bx + 12, by + 30, sideW, 38, { mullions: 2, flowerbox: true });
+    draw25DWindow(ctx, bx + bw - 12 - sideW, by + 30, sideW, 38, { mullions: 2, flowerbox: true });
+    // Center glazed restaurant entrance
+    draw25DWindow(ctx, bCx - 16, baseY - 46, 32, 46, { frameColor: '#7c4422', mullions: 2 });
+    drawStripedAwning(ctx, bx + 8, by + 18, bw - 16, 13, '#b91c1c', '#fef3c7');
+  }
+
+  // Sv.4-5: Drive-Thru canopy & glowing pickup window projecting over right lane!
+  if (hasDriveThru) {
+    const dtX = bx + bw - 2;
+    const dtY = by + 34;
+    const dtW = 54;
+    // Steel support pillar on far right of Drive-Thru lane
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(dtX + dtW - 8, dtY + 8, 5, baseY - (dtY + 8) + 2);
+    ctx.strokeRect(dtX + dtW - 8, dtY + 8, 5, baseY - (dtY + 8) + 2);
+
+    // Drive-Thru pickup service window jutting on right wall
+    draw25DWindow(ctx, dtX - 8, dtY + 14, 18, 22, { frameColor: '#fef3c7', mullions: 1 });
+    // Drive-Thru overhang canopy roof
+    const canG = ctx.createLinearGradient(dtX, dtY, dtX, dtY + 14);
+    canG.addColorStop(0, '#c25830');
+    canG.addColorStop(1, '#8c3518');
+    ctx.fillStyle = canG;
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(231, 154);
-    ctx.lineTo(223, 142);
-    ctx.lineTo(239, 142);
+    ctx.moveTo(dtX, dtY);
+    ctx.lineTo(dtX + dtW - 4, dtY + 3);
+    ctx.lineTo(dtX + dtW, dtY + 13);
+    ctx.lineTo(dtX, dtY + 13);
     ctx.closePath();
     ctx.fill();
-    ctx.restore();
+    ctx.stroke();
 
-    // Main lokanta building
-    drawRoofSlab(ctx, 22, 22, 174, 92, 7, '#58677a', '#3f4d60', '#c8925a', 19421, 7, 9, 0.92);
-    drawSkylight(ctx, 42, 38, 68, 28, 3);
-    drawHvacUnit(ctx, 144, 38, 34, 26);
+    drawSignPlaque(ctx, dtX + dtW * 0.5, dtY + 7, 46, 11, '#0f766e', '#115e59', '#fef3c7', 'AL-GÖTÜR', 6.2);
+  }
 
-    // Timber outdoor deck with 2 picnic tables
-    ctx.fillStyle = '#c28d57';
-    rrect(ctx, 24, 118, 168, 56, 5);
-    ctx.fill();
-    for (const tx of [68, 148]) {
-      drawCedarBench(ctx, tx - 22, 128, 44, 8);
-      drawCedarBench(ctx, tx - 22, 156, 44, 8);
-      ctx.fillStyle = '#7c471f';
-      rrect(ctx, tx - 24, 139, 48, 14, 2);
-      ctx.fill();
+  // Sunlit front patio dining terrace with striped umbrellas!
+  if (level >= 2) {
+    const umbCount = level >= 5 ? 3 : level >= 3 ? 2 : 1;
+    const startX = bx + 26;
+    const step = umbCount === 1 ? 0 : (bw - 52) / (umbCount - 1);
+    for (let i = 0; i < umbCount; i++) {
+      drawPatioUmbrella25D(
+        ctx,
+        startX + i * step,
+        baseY + 28,
+        14.5,
+        i % 2 === 0 ? '#b91c1c' : '#d97706',
+        '#fef3c7'
+      );
     }
-
-    drawSignPlate(ctx, 108, 96, 78, 16, '#1e293b', '#d97706', 'LOKANTA', '#fef3c7', 9.5);
-    return;
-  }
-
-  if (lvl === 3) {
-    // Modern 24h highway restaurant with curved Drive-Thru lane, order menu board & service window
-    // Curved Drive-Thru asphalt lane wrapping east & north
-    ctx.save();
-    ctx.strokeStyle = '#3f4959';
-    ctx.lineWidth = 42;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(238, 176);
-    ctx.lineTo(238, 44);
-    ctx.quadraticCurveTo(238, 24, 212, 24);
-    ctx.lineTo(36, 24);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([7, 7]);
-    ctx.beginPath();
-    ctx.moveTo(238, 174);
-    ctx.lineTo(238, 44);
-    ctx.quadraticCurveTo(238, 24, 212, 24);
-    ctx.lineTo(42, 24);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-
-    // Order menu board stand on upper-east turn
-    ctx.fillStyle = '#1e293b';
-    rrect(ctx, 206, 46, 12, 24, 2.5);
+  } else {
+    // Picnic bench at Sv.1
+    ctx.fillStyle = '#a16230';
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.2;
+    rrect(ctx, bCx - 24, baseY + 16, 48, 9, 2);
     ctx.fill();
-    ctx.fillStyle = '#fef3c7';
-    ctx.fillRect(214, 49, 3, 18);
-
-    // Modern highway restaurant slab
-    drawRoofSlab(ctx, 20, 48, 188, 94, 8, '#58677a', '#3f4d60', '#e7dfd3', 19431, 8, 10, 0.94);
-    drawSkylight(ctx, 36, 62, 80, 32, 3);
-    drawHvacUnit(ctx, 146, 62, 36, 26);
-
-    // Protruding Drive-Thru service window canopy on east wall
-    drawRoofSlab(ctx, 202, 92, 22, 38, 4, '#b45309', '#92400e', '#fef3c7', 19432, 3, 5, 0.78);
-
-    // Front glass dining veranda
-    ctx.fillStyle = '#d6c8b4';
-    rrect(ctx, 26, 142, 174, 34, 5);
-    ctx.fill();
-    drawPatioUmbrella(ctx, 64, 160, 12.5, '#f8f4ec', '#b45309');
-    drawPatioUmbrella(ctx, 114, 160, 12.5, '#f8f4ec', '#b45309');
-    drawPatioUmbrella(ctx, 164, 160, 12.5, '#f8f4ec', '#b45309');
-
-    drawSignPlate(ctx, 108, 122, 86, 16, '#0f172a', '#d97706', '24 SAAT', '#fef3c7', 9.5);
-    return;
-  }
-
-  if (lvl === 4) {
-    // Full-scale brick & glass bistro with patio umbrellas, double Drive-Thru & skylight roof
-    // Drive-Thru lane on east side
-    ctx.save();
-    ctx.fillStyle = '#3f4959';
-    rrect(ctx, 206, 14, 56, h - 28, 9);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(212, 22);
-    ctx.lineTo(212, h - 22);
-    ctx.stroke();
-    ctx.restore();
-
-    // Brick-parapet bistro building
-    drawRoofSlab(ctx, 18, 18, 184, 106, 8, '#475569', '#334155', '#9a3412', 19441, 8, 11, 0.95);
-    drawSkylight(ctx, 34, 32, 96, 40, 4);
-    drawHvacUnit(ctx, 148, 34, 36, 26);
-    drawHvacUnit(ctx, 148, 70, 36, 24);
-
-    // Double Drive-Thru window canopies along east side
-    drawRoofSlab(ctx, 198, 34, 24, 30, 4, '#b45309', '#92400e', '#f8fafc', 19442, 3, 5, 0.8);
-    drawRoofSlab(ctx, 198, 82, 24, 30, 4, '#b45309', '#92400e', '#f8fafc', 19443, 3, 5, 0.8);
-
-    // Travertine patio terrace on south with 3 parasols & planters
-    ctx.fillStyle = '#dfd5c6';
-    rrect(ctx, 22, 126, 178, 52, 6);
-    ctx.fill();
-    drawPatioUmbrella(ctx, 56, 152, 14.5, '#fef3c7', '#9a3412');
-    drawPatioUmbrella(ctx, 110, 152, 14.5, '#fef3c7', '#9a3412');
-    drawPatioUmbrella(ctx, 164, 152, 14.5, '#fef3c7', '#9a3412');
-
-    drawSignPlate(ctx, 108, 104, 88, 16, '#0f172a', '#d97706', 'LOKANTA', '#fef3c7', 10);
-    drawShrub(ctx, 26, 174, 8.5, 19444, true);
-    drawShrub(ctx, 194, 174, 8.5, 19445, true);
-    return;
-  }
-
-  // Lv.5: Flagship 24h Highway Gourmet Restaurant with timber slats, warm glass atrium, full Drive-Thru canopy & bustling terrace!
-  // Drive-Thru lane on east side
-  ctx.save();
-  ctx.fillStyle = '#334155';
-  rrect(ctx, 204, 12, 58, h - 24, 9);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(248, 250, 252, 0.6)';
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash([7, 7]);
-  ctx.beginPath();
-  ctx.moveTo(234, 20);
-  ctx.lineTo(234, h - 20);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-
-  // Main architectural gourmet hall with warm timber-slat surround
-  drawRoofSlab(ctx, 16, 16, 184, 108, 9, '#3f4d60', '#273446', '#c8925a', 19451, 9, 12, 0.98);
-
-  // Expansive glass conservatory atrium roof
-  drawSkylight(ctx, 30, 28, 114, 52, 5);
-  // Warm timber architectural roof slats framing right side
-  ctx.strokeStyle = '#c8925a';
-  ctx.lineWidth = 2.4;
-  for (let sy = 30; sy <= 78; sy += 8) {
-    ctx.beginPath();
-    ctx.moveTo(152, sy);
-    ctx.lineTo(188, sy);
     ctx.stroke();
   }
 
-  // Full-length steel-and-glass Drive-Thru canopy spanning the lane!
-  drawRoofSlab(ctx, 196, 26, 62, 92, 6, '#334155', '#1e293b', '#d4a359', 19452, 5, 7, 0.88);
-  drawGlassReflection(ctx, 204, 34, 46, 76, 0.22);
-  drawSignPlate(ctx, 227, 72, 48, 13, '#0f172a', '#d4a359', 'DRIVE', '#fef3c7', 7.5);
+  const label =
+    level === 1 ? 'KÖFTECİ' : level === 2 ? 'LOKANTA' : level <= 4 ? 'OTOYOL DİNER' : '24 SAAT DİNER';
+  drawSignPlaque(ctx, bCx, by - 12, level >= 4 ? 104 : 84, 17, '#991b1b', '#6b1212', '#eab308', label, 9);
 
-  // Bustling travertine gourmet terrace along south front
-  ctx.fillStyle = '#e6ddd0';
-  rrect(ctx, 18, 124, 182, 56, 7);
-  ctx.fill();
-  drawPatioUmbrella(ctx, 44, 152, 13.5, '#fef3c7', '#b45309');
-  drawPatioUmbrella(ctx, 88, 152, 13.5, '#f8fafc', '#1e3a5f');
-  drawPatioUmbrella(ctx, 132, 152, 13.5, '#fef3c7', '#b45309');
-  drawPatioUmbrella(ctx, 174, 152, 13.5, '#f8fafc', '#1e3a5f');
-
-  // Flagship fascia signage
-  drawSignPlate(ctx, 108, 104, 96, 17, '#0f172a', '#d4a359', 'LOKANTA 24H', '#fef3c7', 9.5);
-  drawShrub(ctx, 24, 174, 9, 19453, true);
-  drawShrub(ctx, 194, 174, 9, 19454, true);
+  draw25DShrub(ctx, 16, 158, 8, true);
+  if (!hasDriveThru) draw25DShrub(ctx, w - 16, 158, 8, true);
 }
 
 function drawDinerNight(ctx: CanvasRenderingContext2D, w: number, _h: number, level: number): void {
-  const lvl = clampLevel(level, 1, 5);
+  const baseY = 154;
+  const hasDriveThru = level >= 4;
+  const bw = hasDriveThru ? 168 : level >= 2 ? 188 : 146;
+  const bh = level >= 4 ? 86 : level >= 2 ? 74 : 62;
+  const bx = hasDriveThru ? 26 : (w - bw) / 2;
+  const by = baseY - bh;
+  const bCx = bx + bw / 2;
 
-  if (lvl === 1) {
-    drawRadialLightPool(ctx, w / 2, 132, 72, 28, 'rgba(254, 240, 180, 0.68)', 'rgba(245, 158, 11, 0.2)');
-    drawRadialLightPool(ctx, w / 2, 74, 42, 16, 'rgba(254, 243, 199, 0.5)', 'rgba(245, 158, 11, 0.12)');
-    return;
+  if (level === 1) {
+    drawWarmWindowGlow(ctx, bx + 18, baseY - 38, 48, 22, 0.92);
+  } else {
+    const sideW = Math.min(48, (bw - 56) / 2);
+    drawWarmWindowGlow(ctx, bx + 14, by + 32, sideW - 4, 34, 0.92);
+    drawWarmWindowGlow(ctx, bx + bw - 10 - sideW, by + 32, sideW - 4, 34, 0.92);
+    drawWarmWindowGlow(ctx, bCx - 14, baseY - 44, 28, 42, 0.95);
   }
-
-  if (lvl === 2) {
-    drawRadialLightPool(ctx, 76, 52, 42, 24, 'rgba(253, 224, 130, 0.5)', 'rgba(245, 158, 11, 0.14)');
-    drawRadialLightPool(ctx, 108, 138, 72, 32, 'rgba(254, 240, 180, 0.62)', 'rgba(245, 158, 11, 0.18)');
-    drawRadialLightPool(ctx, 224, 96, 26, 40, 'rgba(254, 243, 199, 0.4)', 'rgba(245, 158, 11, 0.1)');
-    return;
+  if (hasDriveThru) {
+    // Glowing Drive-Thru pickup window + warm under-canopy light pool over right lane!
+    const dtX = bx + bw - 2;
+    drawWarmWindowGlow(ctx, dtX - 6, by + 50, 14, 18, 0.95);
+    drawRadialLightPool(ctx, dtX + 26, by + 62, 34, 22, 'rgba(254, 243, 199, 0.72)', 'rgba(245, 158, 11, 0.18)');
+    drawWarmWindowGlow(ctx, bCx - 32, by - 26, 64, 12, 0.72);
   }
-
-  if (lvl === 3) {
-    drawRadialLightPool(ctx, 76, 78, 48, 26, 'rgba(253, 224, 130, 0.52)', 'rgba(245, 158, 11, 0.14)');
-    // Order menu board backlight & drive-thru service window pool
-    drawRadialLightPool(ctx, 218, 58, 22, 18, 'rgba(254, 249, 195, 0.72)', 'rgba(251, 191, 36, 0.18)');
-    drawRadialLightPool(ctx, 222, 110, 28, 24, 'rgba(254, 240, 180, 0.64)', 'rgba(245, 158, 11, 0.18)');
-    for (const ux of [64, 114, 164]) {
-      drawRadialLightPool(ctx, ux, 160, 24, 20, 'rgba(253, 224, 130, 0.52)', 'rgba(245, 158, 11, 0.14)');
-    }
-    return;
-  }
-
-  if (lvl === 4) {
-    drawRadialLightPool(ctx, 82, 52, 58, 30, 'rgba(253, 224, 130, 0.58)', 'rgba(245, 158, 11, 0.16)');
-    for (const wy of [49, 97]) {
-      drawRadialLightPool(ctx, 220, wy, 28, 22, 'rgba(254, 240, 180, 0.66)', 'rgba(245, 158, 11, 0.18)');
-    }
-    for (const ux of [56, 110, 164]) {
-      drawRadialLightPool(ctx, ux, 152, 28, 22, 'rgba(254, 240, 180, 0.56)', 'rgba(245, 158, 11, 0.16)');
-    }
-    return;
-  }
-
-  // Lv.5: Warm glowing glass atrium, Drive-Thru canopy downlights & festive outdoor dining lanterns
-  drawRadialLightPool(ctx, 87, 54, 68, 36, 'rgba(253, 224, 130, 0.68)', 'rgba(245, 158, 11, 0.2)');
-  drawRadialLightPool(ctx, 228, 72, 40, 56, 'rgba(254, 249, 195, 0.66)', 'rgba(251, 191, 36, 0.18)');
-  drawRadialLightPool(ctx, 108, 104, 52, 16, 'rgba(254, 243, 199, 0.62)', 'rgba(245, 158, 11, 0.16)');
-  for (const ux of [44, 88, 132, 174]) {
-    drawRadialLightPool(ctx, ux, 152, 26, 22, 'rgba(254, 240, 180, 0.6)', 'rgba(245, 158, 11, 0.16)');
-  }
+  // Cozy golden dining terrace glow
+  drawRadialLightPool(ctx, bCx, baseY + 14, 72, 26, 'rgba(254, 240, 180, 0.6)', 'rgba(245, 158, 11, 0.16)');
 }
 
-// --- 4C. HELIPAD (220 x 180, Sv.1..Sv.3) ---
+// --- 4C. RAISED OCTAGONAL 2.5D HELIPAD (220 x 180, Lv.1-3) ---
 
 function traceOctagon(
   ctx: CanvasRenderingContext2D,
@@ -2753,258 +2502,222 @@ function traceOctagon(
   cy: number,
   rx: number,
   ry: number
-): void {
-  ctx.beginPath();
+): [number, number][] {
+  const pts: [number, number][] = [];
   for (let i = 0; i < 8; i++) {
     const a = (i * Math.PI) / 4 + Math.PI / 8;
-    const px = cx + Math.cos(a) * rx;
-    const py = cy + Math.sin(a) * ry;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
+    pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
   }
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < 8; i++) ctx.lineTo(pts[i][0], pts[i][1]);
   ctx.closePath();
+  return pts;
 }
 
 function drawHelipadDay(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
-  const lvl = clampLevel(level, 1, 3);
-  const cx = lvl === 3 ? w * 0.54 : w * 0.5;
-  const cy = lvl === 3 ? h * 0.52 : h * 0.5;
-  const rx = lvl === 3 ? 74 : 78;
-  const ry = lvl === 3 ? 64 : 68;
+  // Lush Hay Day lawn surrounding raised helipad platform
+  drawGroundPad(ctx, 8, 16, w - 16, h - 24, 16, 19500 + level, 'grass');
 
-  // Base gravel/asphalt shoulder pad
-  drawConcretePad(ctx, 8, 8, w - 16, h - 16, 12, 19500 + lvl, false);
-
-  // Lv.3: Plush crimson VIP carpet walkway leading south/east toward hospitality complex
-  if (lvl === 3) {
-    ctx.save();
-    ctx.fillStyle = '#991b1b';
-    rrect(ctx, cx - 16, cy + ry - 8, 32, h - (cy + ry) + 2, 2);
-    ctx.fill();
-    ctx.strokeStyle = '#d4a359';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(cx - 13, cy + ry - 6);
-    ctx.lineTo(cx - 13, h - 8);
-    ctx.moveTo(cx + 13, cy + ry - 6);
-    ctx.lineTo(cx + 13, h - 8);
-    ctx.stroke();
-    // Brushed brass stanchion posts
-    for (const py of [cy + ry + 2, h - 12]) {
-      for (const px of [cx - 18, cx + 18]) {
-        ctx.fillStyle = '#d4a359';
-        ctx.beginPath();
-        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-
-  // Octagonal concrete landing pad shadow
-  ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-  traceOctagon(ctx, cx + 4, cy + 5, rx + 2, ry + 2);
-  ctx.fill();
-
-  // Reinforced concrete octagon slab
-  const padG = ctx.createLinearGradient(cx - rx, cy - ry, cx + rx, cy + ry);
-  padG.addColorStop(0, '#788496');
-  padG.addColorStop(0.5, '#64748b');
-  padG.addColorStop(1, '#475569');
-  ctx.fillStyle = padG;
-  traceOctagon(ctx, cx, cy, rx, ry);
-  ctx.fill();
+  const cx = w / 2 + 4;
+  const cy = h / 2 + 8;
+  const rx = 74;
+  const ry = 46;
+  const dropH = 16;
 
   ctx.save();
-  traceOctagon(ctx, cx, cy, rx, ry);
-  ctx.clip();
-  drawSpeckleTexture(
-    ctx,
-    cx - rx,
-    cy - ry,
-    rx * 2,
-    ry * 2,
-    19510 + lvl,
-    180,
-    ['rgba(255,255,255,0.12)', 'rgba(15,23,42,0.16)']
-  );
-  // Subtle concrete joint cross
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.18)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(cx - rx, cy);
-  ctx.lineTo(cx + rx, cy);
-  ctx.moveTo(cx, cy - ry);
-  ctx.lineTo(cx, cy + ry);
+  // Cast ground shadow beneath raised octagonal platform
+  ctx.fillStyle = 'rgba(24, 30, 20, 0.28)';
+  traceOctagon(ctx, cx + 6, cy + dropH + 5, rx + 2, ry + 2);
+  ctx.fill();
+
+  // Extruded 2.5D front stone/concrete drop wall (bevel edge of octagon!)
+  const wallG = ctx.createLinearGradient(cx - rx, cy, cx + rx, cy + dropH);
+  wallG.addColorStop(0, '#cbd5e1');
+  wallG.addColorStop(0.55, '#94a3b8');
+  wallG.addColorStop(1, '#64748b');
+  ctx.fillStyle = wallG;
+  traceOctagon(ctx, cx, cy + dropH, rx, ry);
+  ctx.fill();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.7;
   ctx.stroke();
+
+  // Vertical bevel seam lines on front stone drop wall
+  const topPts = traceOctagon(ctx, cx, cy, rx, ry);
+  // Top brushed concrete octagonal landing deck
+  const deckG = ctx.createLinearGradient(cx - rx, cy - ry, cx + rx, cy + ry);
+  deckG.addColorStop(0, '#64748b');
+  deckG.addColorStop(0.5, '#4c5c70');
+  deckG.addColorStop(1, '#394657');
+  ctx.fillStyle = deckG;
+  ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+  drawSpeckle(ctx, cx - rx, cy - ry, rx * 2, ry * 2, 19510 + level, 120, [
+    'rgba(255,255,255,0.08)',
+    'rgba(15,23,42,0.18)',
+  ]);
   ctx.restore();
 
-  // Beveled concrete safety curb outline
-  ctx.strokeStyle = lvl >= 2 ? '#e2e8f0' : '#cbd5e1';
-  ctx.lineWidth = 2.4;
+  // Outer stone curb bezel around deck
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 3.2;
+  traceOctagon(ctx, cx, cy, rx - 2, ry - 1.5);
+  ctx.stroke();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.7;
   traceOctagon(ctx, cx, cy, rx, ry);
   ctx.stroke();
 
-  // Crisp aviation yellow touchdown circle (double ring on Lv.3)
-  ctx.strokeStyle = '#eab308';
-  ctx.lineWidth = lvl === 3 ? 5.5 : 5;
+  // Connect front octagon corners downward onto extruded drop wall
+  ctx.strokeStyle = 'rgba(30, 41, 59, 0.55)';
+  ctx.lineWidth = 1.2;
+  for (const idx of [0, 1, 2, 3]) {
+    const [px, py] = topPts[idx];
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px, py + dropH);
+    ctx.stroke();
+  }
+
+  // Crisp oblique yellow landing circle & bold painted H
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.64, ry * 0.64, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, 46, 28, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  if (lvl === 3) {
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx * 0.76, ry * 0.76, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // Bold high-contrast white aviation 'H'
   ctx.fillStyle = '#f8fafc';
-  const hw = 30;
-  const hh = 36;
-  const bar = 8;
-  ctx.fillRect(cx - hw / 2, cy - hh / 2, bar, hh);
-  ctx.fillRect(cx + hw / 2 - bar, cy - hh / 2, bar, hh);
-  ctx.fillRect(cx - hw / 2, cy - bar / 2, hw, bar);
+  ctx.fillRect(cx - 17, cy - 16, 7.5, 32);
+  ctx.fillRect(cx + 9.5, cy - 16, 7.5, 32);
+  ctx.fillRect(cx - 14, cy - 3.5, 28, 7);
 
-  // Corner tie-down rings (Lv.1+)
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 1.4;
-  for (const [dx, dy] of [
-    [-34, -28],
-    [34, -28],
-    [-34, 28],
-    [34, 28],
-  ]) {
+  // Corner approach beacons on mini pedestals
+  for (const [bx, by] of topPts) {
+    ctx.fillStyle = '#334155';
     ctx.beginPath();
-    ctx.arc(cx + dx, cy + dy, 2.4, 0, Math.PI * 2);
+    ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(bx, by - 1, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Front stairs ascending the extruded octagonal bevel wall (Sv.2 concrete, Sv.3 red carpet!)
+  const stX = cx - 18;
+  const stY = cy + ry - 3;
+  const stW = 36;
+  const stH = dropH + 10;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.5;
+  rrect(ctx, stX, stY, stW, stH, 2);
+  ctx.fill();
+  ctx.stroke();
+  for (let sy = stY + 5; sy < stY + stH - 2; sy += 5) {
+    ctx.beginPath();
+    ctx.moveTo(stX + 1, sy);
+    ctx.lineTo(stX + stW - 1, sy);
+    ctx.stroke();
+  }
+  if (level >= 3) {
+    // VIP crimson carpet runner down the front stairs with gold brass rails!
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(stX + 8, stY - 2, stW - 16, stH + 3);
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(stX + 6, stY - 4);
+    ctx.lineTo(stX + 6, stY + stH);
+    ctx.moveTo(stX + stW - 6, stY - 4);
+    ctx.lineTo(stX + stW - 6, stY + stH);
     ctx.stroke();
   }
 
-  // Lv.2+: Perimeter approach light housings, steel safety railing & striped windsock pole!
-  if (lvl >= 2) {
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4 + Math.PI / 8;
-      const lx = cx + Math.cos(a) * (rx - 4);
-      const ly = cy + Math.sin(a) * (ry - 4);
-      ctx.fillStyle = '#1e293b';
-      ctx.beginPath();
-      ctx.arc(lx, ly, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = lvl === 3 ? '#d4a359' : '#eab308';
-      ctx.beginPath();
-      ctx.arc(lx, ly, 2.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Steel safety railing along upper edge
-    ctx.strokeStyle = '#eab308';
-    ctx.lineWidth = 2.2;
+  // Standing striped orange-and-white windsock on tall pole (left edge)
+  const wx = 26;
+  const wy = 98;
+  ctx.fillStyle = 'rgba(20, 24, 18, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(wx + 4, wy + 2, 6, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(wx, wy);
+  ctx.lineTo(wx, wy - 44);
+  ctx.stroke();
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  // Fluttering orange/white windsock cone
+  for (let i = 0; i < 4; i++) {
+    const sx = wx + 2 + i * 5;
+    const h0 = 7 - i * 1.1;
+    const h1 = 7 - (i + 1) * 1.1;
+    ctx.fillStyle = i % 2 === 0 ? '#ea580c' : '#f8fafc';
     ctx.beginPath();
-    ctx.moveTo(cx - 34, cy - ry - 5);
-    ctx.lineTo(cx + 34, cy - ry - 5);
-    ctx.stroke();
-
-    // Orange-and-white striped windsock on pole (top-right corner)
-    const wx = w - 26;
-    const wy = 28;
-    // Windsock shadow
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-    ctx.beginPath();
-    ctx.moveTo(wx + 3, wy + 5);
-    ctx.lineTo(wx - 15, wy + 13);
-    ctx.lineTo(wx - 13, wy + 18);
-    ctx.lineTo(wx + 5, wy + 8);
+    ctx.moveTo(sx, wy - 44 - h0 / 2 + i * 0.6);
+    ctx.lineTo(sx + 5, wy - 44 - h1 / 2 + (i + 1) * 0.6);
+    ctx.lineTo(sx + 5, wy - 44 + h1 / 2 + (i + 1) * 0.6);
+    ctx.lineTo(sx, wy - 44 + h0 / 2 + i * 0.6);
     ctx.closePath();
     ctx.fill();
-    // Pole mast
+  }
+
+  // Sv.2-3: VIP glass-and-steel shelter pavilion at top edge behind helipad
+  if (level >= 2) {
+    const px = cx - 44;
+    const py = 12;
+    const pw = 88;
+    const ph = 28;
     ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(wx, wy, 3.2, 0, Math.PI * 2);
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.5;
+    rrect(ctx, px, py + 8, pw, ph - 6, 3);
     ctx.fill();
-    // Striped conical windsock streaming SW
-    const segs = 4;
-    for (let s = 0; s < segs; s++) {
-      const t0 = s / segs;
-      const t1 = (s + 1) / segs;
-      const x0 = wx - t0 * 18;
-      const y0 = wy + t0 * 9;
-      const x1 = wx - t1 * 18;
-      const y1 = wy + t1 * 9;
-      const r0 = 4.2 - t0 * 2.2;
-      const r1 = 4.2 - t1 * 2.2;
-      ctx.fillStyle = s % 2 === 0 ? '#ea580c' : '#f8fafc';
-      ctx.beginPath();
-      ctx.moveTo(x0, y0 - r0);
-      ctx.lineTo(x1, y1 - r1);
-      ctx.lineTo(x1, y1 + r1);
-      ctx.lineTo(x0, y0 + r0);
-      ctx.closePath();
-      ctx.fill();
+    ctx.stroke();
+    draw25DWindow(ctx, px + 8, py + 11, pw - 16, ph - 11, { frameColor: '#334155', mullions: 4 });
+    drawPitchedRoof(ctx, px, py - 2, pw, 12, 'slate', 5, 8);
+    if (level >= 3) {
+      drawSignPlaque(ctx, cx, py + 5, 76, 12, '#172554', '#0b1536', '#eab308', 'VIP HELİPORT', 7);
     }
   }
 
-  // Lv.3: Sleek glass VIP reception shelter in top-left corner
-  if (lvl === 3) {
-    drawRoofSlab(ctx, 14, 14, 52, 44, 6, '#334155', '#1e293b', '#d4a359', 19531, 4, 6, 0.88);
-    drawSkylight(ctx, 20, 20, 40, 22, 2);
-    drawSignPlate(ctx, 40, 49, 32, 11, '#0f172a', '#d4a359', 'VIP', '#fef3c7', 7.5);
+  // Ornamental greenery framing lawn corners
+  draw25DShrub(ctx, 26, h - 24, 8, true);
+  draw25DShrub(ctx, w - 26, h - 24, 8, true);
+  if (level >= 3) {
+    draw25DTree(ctx, w - 22, 66, 0.72, 19531, false);
   }
   ctx.restore();
 }
 
 function drawHelipadNight(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
-  const lvl = clampLevel(level, 1, 3);
-  const cx = lvl === 3 ? w * 0.54 : w * 0.5;
-  const cy = lvl === 3 ? h * 0.52 : h * 0.5;
-  const rx = lvl === 3 ? 74 : 78;
-  const ry = lvl === 3 ? 64 : 68;
+  const cx = w / 2 + 4;
+  const cy = h / 2 + 8;
+  const rx = 74;
+  const ry = 46;
 
-  // Soft pad floodlight wash over central H
-  drawRadialLightPool(
-    ctx,
-    cx,
-    cy,
-    54,
-    46,
-    'rgba(254, 249, 195, 0.36)',
-    'rgba(251, 191, 36, 0.1)'
-  );
-
-  if (lvl >= 2) {
-    // 8 perimeter aviation guidance beacons (soft emerald & warm amber aviation spec)
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4 + Math.PI / 8;
-      const lx = cx + Math.cos(a) * (rx - 4);
-      const ly = cy + Math.sin(a) * (ry - 4);
-      const isAmber = i % 2 === 0;
-      drawRadialLightPool(
-        ctx,
-        lx,
-        ly,
-        14,
-        14,
-        isAmber ? 'rgba(253, 224, 130, 0.78)' : 'rgba(134, 239, 172, 0.72)',
-        isAmber ? 'rgba(245, 158, 11, 0.18)' : 'rgba(16, 185, 129, 0.14)'
-      );
-      ctx.fillStyle = '#fffbeb';
-      ctx.beginPath();
-      ctx.arc(lx, ly, 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Windsock top spotlight
-    drawRadialLightPool(ctx, w - 30, 32, 18, 16, 'rgba(254, 243, 199, 0.54)', 'rgba(245, 158, 11, 0.12)');
+  // Radiant golden-amber perimeter approach beacons around octagonal deck
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 + Math.PI / 8;
+    const bx = cx + Math.cos(a) * rx;
+    const by = cy + Math.sin(a) * ry;
+    drawRadialLightPool(ctx, bx, by, 14, 12, 'rgba(254, 240, 138, 0.88)', 'rgba(245, 158, 11, 0.22)');
   }
-
-  if (lvl === 3) {
-    // VIP reception shelter warm golden glow
-    drawRadialLightPool(ctx, 40, 36, 36, 30, 'rgba(253, 224, 130, 0.66)', 'rgba(245, 158, 11, 0.18)');
-    // VIP crimson carpet walkway bollard pools
-    for (const px of [cx - 18, cx + 18]) {
-      drawRadialLightPool(ctx, px, h - 12, 16, 14, 'rgba(254, 240, 180, 0.62)', 'rgba(245, 158, 11, 0.14)');
+  // Soft warm deck flood wash over yellow H
+  drawRadialLightPool(ctx, cx, cy, 52, 30, 'rgba(254, 243, 199, 0.32)', 'rgba(251, 191, 36, 0.08)');
+  if (level >= 2) {
+    drawWarmWindowGlow(ctx, cx - 34, 24, 68, 14, 0.85);
+  }
+  if (level >= 3) {
+    // Warm walkway pools flanking red-carpeted grand stairs
+    for (const sx of [cx - 18, cx + 18]) {
+      drawRadialLightPool(ctx, sx, cy + ry + 14, 16, 14, 'rgba(254, 240, 180, 0.72)', 'rgba(245, 158, 11, 0.18)');
     }
   }
 }
