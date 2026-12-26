@@ -403,6 +403,44 @@ export class SoundEngine {
     this.playTone('sfx', 1174.66 * jitter, 0.24, 'sine', 0.22, 0.12);
   }
 
+  public playHelicopterRotor(): void {
+    // Rhythmic soft low-frequency rotor chop pulses
+    const jitter = 0.96 + Math.random() * 0.08;
+    const baseFreq = 98 * jitter;
+    for (let i = 0; i < 5; i++) {
+      const delay = i * 0.085;
+      const peak = i === 2 ? 0.19 : 0.14;
+      this.playTone('sfx', baseFreq + i * 3, 0.072, 'triangle', peak, delay, baseFreq * 0.78);
+      this.playTone('sfx', baseFreq * 2.02, 0.055, 'sine', peak * 0.45, delay + 0.01, baseFreq * 1.65);
+    }
+  }
+
+  public playCashRegisterChime(): void {
+    // Bright metallic cash-drawer bell chime for checkout & diner sales
+    const jitter = 0.98 + Math.random() * 0.04;
+    this.playTone('sfx', 659.25 * jitter, 0.09, 'triangle', 0.18, 0);
+    this.playTone('sfx', 987.77 * jitter, 0.14, 'sine', 0.2, 0.045);
+    this.playTone('sfx', 1318.51 * jitter, 0.24, 'sine', 0.19, 0.095);
+    this.playTone('sfx', 2637.02 * jitter, 0.18, 'sine', 0.08, 0.105);
+  }
+
+  public playCatalogUnlock(): void {
+    // Celebratory ascending 4-note discovery fanfare for vehicle catalog unlock
+    this.playTone('ui', 523.25, 0.11, 'triangle', 0.17, 0);
+    this.playTone('ui', 659.25, 0.12, 'triangle', 0.18, 0.06);
+    this.playTone('ui', 783.99, 0.14, 'sine', 0.19, 0.12);
+    this.playTone('ui', 1046.5, 0.28, 'sine', 0.22, 0.185);
+    this.playTone('ui', 1567.98, 0.22, 'sine', 0.1, 0.21);
+  }
+
+  public playTruckUnload(): void {
+    // Soft hydraulic cargo ramp thud + pneumatic latch release
+    const jitter = 0.97 + Math.random() * 0.06;
+    this.playTone('sfx', 142 * jitter, 0.15, 'triangle', 0.2, 0, 86 * jitter);
+    this.playTone('sfx', 210 * jitter, 0.11, 'sine', 0.14, 0.11, 148 * jitter);
+    this.playTone('sfx', 540 * jitter, 0.08, 'sine', 0.11, 0.19, 720 * jitter);
+  }
+
   public playError(): void {
     this.playTone('ui', 220, 0.11, 'sine', 0.16, 0, 185);
   }

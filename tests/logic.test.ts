@@ -9,6 +9,9 @@ import {
   CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
+  DYNAMIC_EVENTS,
+  EAST_WING_REQUIRED_OFFICE_LEVEL,
+  EAST_WING_UNLOCK_COST,
   FACILITY_ID_LIST,
   FACILITY_PRICE_POLICIES,
   FACILITY_SUB_UPGRADES,
@@ -17,6 +20,8 @@ import {
   FUEL_MARKET_TIERS,
   FUEL_THEFT_BASE_REWARD,
   FUEL_TYPE_LIST,
+  HOSPITALITY_FACILITY_DEFS,
+  HOSPITALITY_FACILITY_IDS,
   INVESTMENT_UPGRADES,
   LOAN_OFFERS,
   LOYALTY_TIERS,
@@ -30,11 +35,17 @@ import {
   REAR_LAND_REQUIRED_OFFICE,
   SEASON_DEFS,
   SEASON_ORDER,
+  STAFF_DEFS,
   STAFF_EXPANSION_CAPS,
   STAFF_TRAINING_BASE_COST,
   STAFF_UPGRADES,
   STATION_EXPANSIONS,
   STATION_UPGRADES,
+  SUPPLY_DEFS,
+  SUPPLY_IDS,
+  TURKISH_STAFF_NAMES,
+  VEHICLE_CATALOG_DEFS,
+  VEHICLE_CATALOG_IDS,
   VEHICLE_SPECS,
   createInitialSaveData,
   createRuntimeState,
@@ -50,18 +61,23 @@ import {
   addCash,
   adjustMarketShare,
   adjustStarRating,
+  applySupplyDelivery,
   awardFuelTheftCaught,
   buildStatsExportCsv,
   buildStatsExportJson,
   buildStatsSummaryText,
+  buyEastWing,
   buyFacilitySubUpgrade,
   buyFacilityUpgrade,
+  buyHospitalityUpgrade,
   buyInvestmentUpgrade,
   buyOfficeUpgrade,
   buyRearFacilityUpgrade,
   buyRearLand,
   buyStaffUpgrade,
   buyStationUpgrade,
+  canBuyEastWing,
+  canBuyHospitalityUpgrade,
   canBuyInvestment,
   canBuyOfficeUpgrade,
   canBuyRearFacilityUpgrade,
@@ -69,8 +85,10 @@ import {
   canExpandStation,
   canExpandToNextBranch,
   computeFuelTheftReward,
+  consumeSupply,
   expandStation,
   expandToNextBranch,
+  finalizeDailyZReport,
   getAirWaterFee,
   getAirWaterReputationBonus,
   getAvailableContracts,
@@ -79,6 +97,7 @@ import {
   getCarWashPayout,
   getCurrentSeason,
   getCustomerReviews,
+  getDinerOrderPayout,
   getEffectiveStarRating,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
@@ -93,6 +112,8 @@ import {
   getFuelUnitWholesaleCost,
   getGlobalProfitMultiplier,
   getHeavyTruckRevenue,
+  getHelipadVipPayout,
+  getHospitalityUpgradeCost,
   getInstantRotationCost,
   getLoyaltyModifiers,
   getMarketShareModifiers,
@@ -100,6 +121,8 @@ import {
   getMaxFuelCapacity,
   getMaxPumpsAllowed,
   getMaxStaffAllowed,
+  getMotelCapacity,
+  getMotelNightlyRate,
   getOfficeUpgradeCost,
   getPassiveIncomePerSec,
   getParkingFee,
@@ -116,13 +139,16 @@ import {
   getRequiredOfficeLevelForPump,
   getRequiredOfficeLevelForRearFacilityLevel,
   getRequiredOfficeLevelForStationUpgrade,
+  getRosterRoleSpeedMultiplier,
   getSecurityNightBonus,
   getSpawnIntervalSec,
   getSpillCleanBonus,
   getStaffEfficiencyMultiplier,
+  getStaffPromoteCost,
   getStaffTrainingCost,
   getStarRatingModifiers,
   getStationExpansionDef,
+  getSupplyOrderQuote,
   getTankerRefillQuote,
   getTapTipAmount,
   getTireServicePayout,
@@ -134,12 +160,16 @@ import {
   isGodMode,
   isHeavyTruckBayUnlocked,
   isNightTime,
+  isSupplyEmpty,
   launchCampaign,
   maybeSpawnDecision,
   pickFuelVehicleAndType,
+  promoteStaffMember,
   recordContractProgress,
+  recordDailyMetric,
   recordFacilityTransaction,
   recordLoyaltyVisit,
+  recordVehicleCatalogVisit,
   registerComboTapWithOverdrive,
   repayLoanEarly,
   resolveDecision,
@@ -148,14 +178,19 @@ import {
   setFacilityPriceTier,
   setPricingPolicy,
   setShiftMode,
+  settleMotelDawnCheckouts,
+  shouldAutoOrderSupply,
   spendCash,
   stepEconomy,
+  stepStaffRoster,
+  syncStaffRosterWithCounts,
   takeLoan,
   trainStaffRole,
   triggerStaffBreak,
   tryResolveCrossSellCombo,
   upgradeLoyaltyTier,
 } from '../src/core/economy.ts';
+import { soundEngine } from '../src/core/audio.ts';
 import { EventBus } from '../src/core/eventBus.ts';
 import {
   LEGACY_SAVE_CODE_PREFIX,
@@ -2405,8 +2440,9 @@ test('v5.0 4 new staff roles, expansion-scaled staff caps, and staff economy hoo
     'detailer',
     'barista',
     'valet',
+    'warehouseClerk',
   ];
-  assert.equal(STAFF_UPGRADES.length, 9);
+  assert.equal(STAFF_UPGRADES.length, 10);
   for (const id of allRoles) {
     assert.ok(STAFF_UPGRADES.some((u) => u.id === id), `Missing STAFF_UPGRADES entry for ${id}`);
     assert.equal(STAFF_EXPANSION_CAPS[id].length, 4);
@@ -2772,6 +2808,7 @@ test('Legacy v4/v5 storage (primary & backup), POT4:/POT5: migration to v6, and 
     detailer: 5,
     barista: 6,
     valet: 3,
+    warehouseClerk: 0,
   };
   stateV6.upgrades.parkingLot = 4;
   stateV6.staffOps.training.security = 3;
@@ -4438,10 +4475,11 @@ test('v18.0 Expanded Rear Land paths, fuel theft rewards, rear service bonuses, 
   assert.ok(getRearFacilityServiceReward(rt, 'greenPark') > 0);
 
   // PATCH_NOTES v18.0 exists and contains zero emojis
-  assert.equal(PATCH_NOTES[0].version, 'v18.0');
+  const v18Note = PATCH_NOTES.find((p) => p.version === 'v18.0');
+  assert.ok(v18Note, 'PATCH_NOTES must contain v18.0');
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  assert.equal(emojiRegex.test(PATCH_NOTES[0].title), false);
-  for (const item of PATCH_NOTES[0].items) {
+  assert.equal(emojiRegex.test(v18Note.title), false);
+  for (const item of v18Note.items) {
     assert.equal(emojiRegex.test(item), false);
   }
 
@@ -4462,4 +4500,444 @@ test('v18.0 Expanded Rear Land paths, fuel theft rewards, rear service bonuses, 
     'flag:star',
     'god:true',
   ]);
+});
+
+test('v19.0 East Wing & Hospitality Plaza: gating, upgrades, motel dawn checkout, diner/helipad payouts, finance, and God Mode', () => {
+  assert.equal(EAST_WING_UNLOCK_COST, 6_500_000);
+  assert.equal(EAST_WING_REQUIRED_OFFICE_LEVEL, 4);
+  assert.deepEqual([...HOSPITALITY_FACILITY_IDS], ['motel', 'diner', 'helipad']);
+  assert.equal(HOSPITALITY_FACILITY_DEFS.motel.baseCost, 850_000);
+  assert.equal(HOSPITALITY_FACILITY_DEFS.diner.baseCost, 720_000);
+  assert.equal(HOSPITALITY_FACILITY_DEFS.helipad.baseCost, 2_400_000);
+
+  const rt = createRuntimeState(createInitialSaveData('Doğu Kanadı Test'), true);
+  rt.started = true;
+  rt.cash = 10_000_000;
+  rt.officeLevel = 3;
+  rt.rearLandUnlocked = false;
+
+  // Blocked without rearLandUnlocked
+  assert.equal(canBuyEastWing(rt).ok, false);
+  assert.equal(buyEastWing(rt).ok, false);
+
+  // Blocked without officeLevel >= 4
+  rt.rearLandUnlocked = true;
+  assert.equal(canBuyEastWing(rt).ok, false);
+
+  // Blocked without sufficient cash
+  rt.officeLevel = 4;
+  rt.cash = EAST_WING_UNLOCK_COST - 1;
+  assert.equal(canBuyEastWing(rt).ok, false);
+
+  // Unlock East Wing cleanly
+  rt.cash = 20_000_000;
+  const unlock = buyEastWing(rt);
+  assert.equal(unlock.ok, true);
+  assert.equal(rt.eastWingUnlocked, true);
+  assert.equal(rt.cash, 20_000_000 - EAST_WING_UNLOCK_COST);
+  assert.equal(canBuyEastWing(rt).ok, false);
+
+  // Motel & Diner allowed at Office Sv.4, Helipad requires Office Sv.5
+  assert.equal(canBuyHospitalityUpgrade(rt, 'motel').ok, true);
+  assert.equal(canBuyHospitalityUpgrade(rt, 'diner').ok, true);
+  const heliCheck = canBuyHospitalityUpgrade(rt, 'helipad');
+  assert.equal(heliCheck.ok, false);
+  assert.equal(heliCheck.requiredOfficeLevel, 5);
+
+  // Cost scaling & upgrade levels
+  const motelCost0 = getHospitalityUpgradeCost('motel', 0);
+  const motelCost1 = getHospitalityUpgradeCost('motel', 1);
+  assert.equal(motelCost0, 850_000);
+  assert.ok(motelCost1 > motelCost0);
+
+  assert.equal(getMotelCapacity(rt), 0);
+  assert.equal(buyHospitalityUpgrade(rt, 'motel').level, 1);
+  assert.equal(getMotelCapacity(rt), 2);
+  assert.equal(buyHospitalityUpgrade(rt, 'motel').level, 2);
+  assert.equal(getMotelCapacity(rt), 4);
+  assert.equal(buyHospitalityUpgrade(rt, 'diner').level, 1);
+  assert.ok(getDinerOrderPayout(rt) > 0);
+
+  // Unlock Office Sv.5 and buy Helipad
+  rt.officeLevel = 5;
+  assert.equal(buyHospitalityUpgrade(rt, 'helipad').level, 1);
+  assert.ok(getHelipadVipPayout(rt) > 0);
+
+  // Finance summary includes hospitality income
+  const fin = getFinanceSummary(rt);
+  assert.ok(fin.hospitalityIncomePerMin > 0);
+  assert.equal(
+    fin.grossIncomePerMin,
+    fin.fuelIncomePerMin +
+      fin.shopIncomePerMin +
+      fin.parkingIncomePerMin +
+      fin.rearIncomePerMin +
+      fin.hospitalityIncomePerMin
+  );
+
+  // Motel dawn checkout: direct call and automatic once-per-day stepEconomy trigger
+  const rate = getMotelNightlyRate(rt);
+  assert.ok(rate > 0);
+  rt.motelGuestsCheckedIn = 3;
+  const cashBeforeDirect = rt.cash;
+  const direct = settleMotelDawnCheckouts(rt);
+  assert.equal(direct.guests, 3);
+  assert.equal(direct.revenue, 3 * rate);
+  assert.equal(rt.cash, cashBeforeDirect + direct.revenue);
+  assert.equal(rt.motelGuestsCheckedIn, 0);
+
+  // stepEconomy crossing 06:30 fires dawn checkout exactly once per day
+  rt.motelGuestsCheckedIn = 2;
+  rt.dayCount = 1;
+  rt.lastDawnCheckoutDay = 0;
+  rt.dayTimeHours = 6.49;
+  rt.settings.timeLock = 'auto';
+  const dawnTick = stepEconomy(rt, 0.25);
+  assert.ok(dawnTick.motelDawnCheckout);
+  assert.equal(dawnTick.motelDawnCheckout.guests, 2);
+  assert.ok(dawnTick.motelDawnCheckout.revenue > 0);
+  assert.equal(rt.motelGuestsCheckedIn, 0);
+
+  // Same day does not re-trigger even if guests check in again at 06:35
+  rt.motelGuestsCheckedIn = 2;
+  const secondTick = stepEconomy(rt, 0.25);
+  assert.equal(secondTick.motelDawnCheckout, null);
+
+  // God Mode bypasses East Wing & office gates and cash deduction, still respects maxLevel
+  const gm = createRuntimeState(createInitialSaveData('GM Doğu'), true);
+  gm.settings.godMode = true;
+  gm.cash = 50;
+  gm.officeLevel = 1;
+  gm.rearLandUnlocked = false;
+  assert.equal(buyEastWing(gm).ok, true);
+  assert.equal(buyHospitalityUpgrade(gm, 'helipad').level, 1);
+  assert.equal(buyHospitalityUpgrade(gm, 'helipad').level, 2);
+  assert.equal(buyHospitalityUpgrade(gm, 'helipad').level, 3);
+  assert.equal(buyHospitalityUpgrade(gm, 'helipad').ok, false);
+  assert.equal(gm.cash, 50);
+});
+
+test('v19.0 Live Supply Chain: consumeSupply, isSupplyEmpty, warehouseClerk discount, applySupplyDelivery, auto-order & God Mode lock', () => {
+  assert.deepEqual([...SUPPLY_IDS], ['marketStock', 'cafeStock', 'dinerStock']);
+  assert.equal(SUPPLY_DEFS.marketStock.wholesaleCostPer100, 480);
+  assert.equal(SUPPLY_DEFS.cafeStock.wholesaleCostPer100, 560);
+  assert.equal(SUPPLY_DEFS.dinerStock.wholesaleCostPer100, 720);
+  assert.equal(STAFF_DEFS.warehouseClerk.baseCost, 950);
+  assert.equal(STAFF_DEFS.warehouseClerk.costMultiplier, 1.72);
+  assert.equal(STAFF_DEFS.warehouseClerk.maxLevel, 4);
+  assert.equal(STAFF_DEFS.warehouseClerk.wagePerMin, 52);
+
+  const rt = createRuntimeState(createInitialSaveData('Tedarik Test'), true);
+  rt.started = true;
+  assert.deepEqual(rt.supplies, { marketStock: 100, cafeStock: 100, dinerStock: 100 });
+  assert.equal(isSupplyEmpty(rt, 'marketStock'), false);
+
+  // Consume supply down to 0
+  assert.equal(consumeSupply(rt, 'marketStock', 60), true);
+  assert.equal(rt.supplies.marketStock, 40);
+  assert.equal(consumeSupply(rt, 'marketStock', 40), true);
+  assert.equal(rt.supplies.marketStock, 0);
+  assert.equal(isSupplyEmpty(rt, 'marketStock'), true);
+  assert.equal(consumeSupply(rt, 'marketStock', 10), false);
+
+  // Quote without clerk vs with warehouseClerk Lv.2 (12% discount)
+  const q0 = getSupplyOrderQuote(rt, 'marketStock');
+  assert.equal(q0.missing, 100);
+  assert.equal(q0.discountPct, 0);
+  assert.equal(q0.cost, 480);
+  assert.equal(q0.deliveries.marketStock, 100);
+
+  rt.staff.warehouseClerk = 2;
+  const q2 = getSupplyOrderQuote(rt, 'marketStock');
+  assert.equal(q2.discountPct, 12);
+  assert.equal(q2.cost, Math.round(480 * 0.88));
+
+  // Auto-order triggers only for unlocked shops below 25% when truck is inactive
+  rt.facilities.market = 0;
+  assert.equal(shouldAutoOrderSupply(rt), null);
+  rt.facilities.market = 1;
+  assert.equal(shouldAutoOrderSupply(rt), 'marketStock');
+
+  // If 2 unlocked shops are < 25%, returns 'all'
+  rt.facilities.highwayCafe = 1;
+  rt.supplies.cafeStock = 15;
+  assert.equal(shouldAutoOrderSupply(rt), 'all');
+  const tickAuto = stepEconomy(rt, 0.25);
+  assert.equal(tickAuto.autoSupplyOrder, 'all');
+
+  // Active supply truck pauses auto-order
+  rt.supplyTruckActive = true;
+  assert.equal(shouldAutoOrderSupply(rt), null);
+  rt.supplyTruckActive = false;
+
+  // applySupplyDelivery refills cleanly and clamps at 100
+  const allQuote = getSupplyOrderQuote(rt, 'all');
+  applySupplyDelivery(rt, allQuote.deliveries);
+  assert.equal(rt.supplies.marketStock, 100);
+  assert.equal(rt.supplies.cafeStock, 100);
+  assert.equal(shouldAutoOrderSupply(rt), null);
+
+  // God Mode locks supplies at 100, consumeSupply always returns true, quote cost is 0
+  rt.settings.godMode = true;
+  rt.supplies.marketStock = 10;
+  assert.equal(isSupplyEmpty(rt, 'marketStock'), false);
+  assert.equal(getSupplyOrderQuote(rt, 'marketStock').cost, 0);
+  assert.equal(consumeSupply(rt, 'marketStock', 50), true);
+  assert.equal(rt.supplies.marketStock, 100);
+  rt.supplies.cafeStock = 5;
+  stepEconomy(rt, 0.25);
+  assert.equal(rt.supplies.cafeStock, 100);
+});
+
+test('v19.0 Named Staff Roster: auto-sync, promotion Sv.1..Sv.5, speed multiplier, energy & 07:00/19:00 shift swaps', () => {
+  assert.equal(TURKISH_STAFF_NAMES.length, 24);
+  const rt = createRuntimeState(createInitialSaveData('Kadro v19'), true);
+  rt.started = true;
+  rt.cash = 100_000;
+  rt.officeLevel = 4;
+
+  // Hiring staff automatically populates staffRoster with unique Turkish names
+  assert.equal(buyStaffUpgrade(rt, 'attendant').ok, true);
+  assert.equal(buyStaffUpgrade(rt, 'attendant').ok, true);
+  assert.equal(buyStaffUpgrade(rt, 'detailer').ok, true);
+  assert.equal(rt.staffRoster.length, 3);
+  const attendants = rt.staffRoster.filter((m) => m.role === 'attendant');
+  assert.equal(attendants.length, 2);
+  assert.notEqual(attendants[0].name, attendants[1].name);
+  assert.equal(getRosterRoleSpeedMultiplier(rt, 'attendant'), 1.0);
+
+  // Promoting boosts level 1 -> 5 and increases speed multiplier & fill rate
+  const fillBefore = getBaseFillRatePerSec(rt, true);
+  const costL1 = getStaffPromoteCost(attendants[0]);
+  assert.ok(costL1 > 0);
+  const p1 = promoteStaffMember(rt, attendants[0].id);
+  assert.equal(p1.ok, true);
+  assert.equal(attendants[0].level, 2);
+  // Avg of [1.10, 1.00] = 1.05
+  assert.equal(getRosterRoleSpeedMultiplier(rt, 'attendant'), 1.05);
+  assert.ok(getBaseFillRatePerSec(rt, true) > fillBefore);
+
+  // Promote to max level 5, then reject further promotion
+  assert.equal(promoteStaffMember(rt, attendants[0].id).ok, true);
+  assert.equal(promoteStaffMember(rt, attendants[0].id).ok, true);
+  assert.equal(promoteStaffMember(rt, attendants[0].id).ok, true);
+  assert.equal(attendants[0].level, 5);
+  assert.equal(promoteStaffMember(rt, attendants[0].id).ok, false);
+
+  // syncStaffRosterWithCounts preserves promoted members when adding more
+  rt.staff.attendant = 3;
+  syncStaffRosterWithCounts(rt);
+  assert.equal(rt.staffRoster.filter((m) => m.role === 'attendant').length, 3);
+  assert.equal(rt.staffRoster.find((m) => m.id === attendants[0].id)?.level, 5);
+
+  // Energy drain -> resting -> recovery
+  const liveAttendants = rt.staffRoster.filter((m) => m.role === 'attendant');
+  liveAttendants[1].energy = 19;
+  liveAttendants[1].status = 'working';
+  rt.dayTimeHours = 12.0;
+  rt.lastShiftPeriod = 'day';
+  stepStaffRoster(rt, 3.0);
+  assert.equal(liveAttendants[1].status, 'resting');
+  const restedEnergyBefore = liveAttendants[1].energy;
+  stepStaffRoster(rt, 5.0);
+  assert.ok(liveAttendants[1].energy > restedEnergyBefore);
+
+  // Shift swap at 19:00 and 07:00
+  rt.dayTimeHours = 19.05;
+  const swapNight = stepStaffRoster(rt, 0.25);
+  assert.equal(swapNight.shiftSwapped, true);
+  assert.equal(liveAttendants[0].shift, 'night');
+  assert.equal(liveAttendants[0].status, 'swap');
+
+  rt.dayTimeHours = 7.05;
+  const swapDay = stepStaffRoster(rt, 0.25);
+  assert.equal(swapDay.shiftSwapped, true);
+  assert.equal(liveAttendants[0].shift, 'day');
+});
+
+test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.0, Audio, EventBus & POT6 round-trip', () => {
+  // 16 Vehicle Catalog definitions
+  assert.equal(VEHICLE_CATALOG_IDS.length, 16);
+  for (const id of VEHICLE_CATALOG_IDS) {
+    const def = VEHICLE_CATALOG_DEFS[id];
+    assert.ok(def, `Missing catalog def for ${id}`);
+    assert.ok(def.discoveryReward >= 150 && def.discoveryReward <= 5000);
+  }
+
+  const rt = createRuntimeState(createInitialSaveData('Galeri & Rapor'), true);
+  rt.started = true;
+  rt.dayCount = 2;
+
+  // First visit unlocks & awards one-time reward; second visit only increments count
+  const cashBefore = rt.cash;
+  const first = recordVehicleCatalogVisit(rt, 'helicopter');
+  assert.equal(first.newlyUnlocked, true);
+  assert.equal(first.reward, 5000);
+  assert.equal(rt.cash, cashBefore + 5000);
+  assert.equal(rt.vehicleCatalog.helicopter.unlocked, true);
+  assert.equal(rt.vehicleCatalog.helicopter.count, 1);
+  assert.equal(rt.vehicleCatalog.helicopter.firstSeenDay, 2);
+
+  const second = recordVehicleCatalogVisit(rt, 'helicopter');
+  assert.equal(second.newlyUnlocked, false);
+  assert.equal(second.reward, 0);
+  assert.equal(rt.cash, cashBefore + 5000);
+  assert.equal(rt.vehicleCatalog.helicopter.count, 2);
+
+  // Daily Z-Report metrics & midnight wrap generation
+  recordDailyMetric(rt, {
+    carsServed: 14,
+    evCharged: 3,
+    litersSold: 420,
+    tip: 185,
+    facilityName: 'Otoyol Kafe & Teras',
+    facilityRevenue: 3200,
+  });
+  spendCash(rt, 1200);
+  rt.dayTimeHours = 23.99;
+  rt.settings.timeLock = 'auto';
+  const wrapTick = stepEconomy(rt, 0.25);
+  assert.ok(wrapTick.dailyReportGenerated, 'Midnight wrap should generate DailyZReport');
+  const rep = wrapTick.dailyReportGenerated;
+  assert.equal(rep.dayNumber, 3);
+  assert.equal(rep.carsServed, 14);
+  assert.equal(rep.evCharged, 3);
+  assert.equal(rep.litersSold, 420);
+  assert.equal(rep.highestTip, 185);
+  assert.equal(rep.topFacilityName, 'Otoyol Kafe & Teras');
+  assert.equal(rep.topFacilityRevenue, 3200);
+  assert.equal(rep.newVehiclesUnlocked, 1);
+  assert.equal(rep.netProfit, rep.revenueTotal - rep.expenseTotal);
+  assert.deepEqual(rt.lastDailyReport, rep);
+  // Daily tracker resets cleanly after wrap
+  assert.equal(rt.dailyTracker.carsServed, 0);
+  assert.equal(rt.dailyTracker.newVehiclesUnlocked, 0);
+
+  // Direct finalizeDailyZReport works cleanly too
+  const emptyReport = finalizeDailyZReport(rt);
+  assert.equal(emptyReport.carsServed, 0);
+  assert.equal(emptyReport.topFacilityName, 'Akaryakıt Pompaları');
+
+  // New dynamic events: classic_meetup (+45% profit) & biker_convoy (+50% shop/diner income)
+  assert.ok(DYNAMIC_EVENTS.classic_meetup);
+  assert.ok(DYNAMIC_EVENTS.biker_convoy);
+  const baseProfit = getGlobalProfitMultiplier(rt);
+  const baseShopMult = getFacilityRevenueMultiplier(rt, 'highwayCafe');
+  rt.activeEvent = { id: 'classic_meetup', remainingSec: 20, durationSec: 34 };
+  assert.ok(Math.abs(getGlobalProfitMultiplier(rt) / baseProfit - 1.45) < 0.01);
+  rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
+  assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
+
+  // PATCH_NOTES v19.0 is first entry with 6 bullets and zero Unicode emojis
+  assert.equal(PATCH_NOTES[0].version, 'v19.0');
+  assert.equal(PATCH_NOTES[0].items.length, 6);
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  assert.equal(emojiRegex.test(PATCH_NOTES[0].title), false);
+  for (const item of PATCH_NOTES[0].items) {
+    assert.equal(emojiRegex.test(item), false);
+  }
+
+  // Audio v19.0 methods exist & execute safely in headless Node
+  assert.equal(typeof soundEngine.playHelicopterRotor, 'function');
+  assert.equal(typeof soundEngine.playCashRegisterChime, 'function');
+  assert.equal(typeof soundEngine.playCatalogUnlock, 'function');
+  assert.equal(typeof soundEngine.playTruckUnload, 'function');
+  soundEngine.playHelicopterRotor();
+  soundEngine.playCashRegisterChime();
+  soundEngine.playCatalogUnlock();
+  soundEngine.playTruckUnload();
+
+  // EventBus v19.0 events
+  const bus = new EventBus();
+  const eventsSeen: string[] = [];
+  bus.on('eastWing:unlocked', () => eventsSeen.push('eastWing'));
+  bus.on('hospitality:bought', (p) => eventsSeen.push(`hosp:${p.id}:${p.level}`));
+  bus.on('supply:dispatch', (p) => eventsSeen.push(`dispatch:${p.target}:${p.auto}`));
+  bus.on('supply:delivered', (p) => eventsSeen.push(`delivered:${p.target}`));
+  bus.on('staff:promoted', (p) => eventsSeen.push(`promote:${p.memberId}:${p.level}`));
+  bus.on('catalog:unlocked', (p) => eventsSeen.push(`cat:${p.id}:${p.reward}`));
+  bus.on('day:zReport', (p) => eventsSeen.push(`z:${p.dayNumber}`));
+  bus.on('motel:dawnCheckout', (p) => eventsSeen.push(`motel:${p.guests}:${p.revenue}`));
+  bus.on('scene:giftReveal', (p) => eventsSeen.push(`gift:${p.kind}`));
+  bus.emit('eastWing:unlocked');
+  bus.emit('hospitality:bought', { id: 'motel', level: 1 });
+  bus.emit('supply:dispatch', { target: 'marketStock', deliveries: { marketStock: 80 }, cost: 384, auto: true });
+  bus.emit('supply:delivered', { target: 'marketStock' });
+  bus.emit('staff:promoted', { memberId: 'staff_attendant_1', name: 'Ahmet Y.', role: 'attendant', level: 2 });
+  bus.emit('catalog:unlocked', { id: 'helicopter', name: 'VIP Özel Helikopter', reward: 5000 });
+  bus.emit('day:zReport', rep);
+  bus.emit('motel:dawnCheckout', { guests: 3, revenue: 4200 });
+  bus.emit('scene:giftReveal', { kind: 'hospitality', id: 'motel' });
+  assert.deepEqual(eventsSeen, [
+    'eastWing',
+    'hosp:motel:1',
+    'dispatch:marketStock:true',
+    'delivered:marketStock',
+    'promote:staff_attendant_1:2',
+    'cat:helicopter:5000',
+    'z:3',
+    'motel:3:4200',
+    'gift:hospitality',
+  ]);
+
+  // POT6 round-trip & backward compatibility for pre-v19 save with staff counts and empty staffRoster
+  rt.eastWingUnlocked = true;
+  rt.hospitality = { motel: 3, diner: 2, helipad: 1 };
+  rt.supplies = { marketStock: 62, cafeStock: 44, dinerStock: 81 };
+  rt.staff.attendant = 2;
+  rt.staff.warehouseClerk = 2;
+  syncStaffRosterWithCounts(rt);
+  rt.staffRoster[0].level = 4;
+  rt.settings.showDailyReport = false;
+  rt.lastDailyReport = rep;
+
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(rt), storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.data.eastWingUnlocked, true);
+  assert.deepEqual(loaded.data.hospitality, { motel: 3, diner: 2, helipad: 1 });
+  assert.deepEqual(loaded.data.supplies, { marketStock: 62, cafeStock: 44, dinerStock: 81 });
+  assert.equal(loaded.data.staff.warehouseClerk, 2);
+  assert.equal(loaded.data.staffRoster?.length, 4);
+  assert.equal(loaded.data.staffRoster?.[0].level, 4);
+  assert.equal(loaded.data.vehicleCatalog?.helicopter.unlocked, true);
+  assert.equal(loaded.data.vehicleCatalog?.helicopter.count, 2);
+  assert.equal(loaded.data.lastDailyReport?.dayNumber, 3);
+  assert.equal(loaded.data.settings.showDailyReport, false);
+
+  const pot6 = exportSaveCode(extractSaveData(rt));
+  const importedPot6 = importSaveCode(pot6);
+  assert.equal(importedPot6.ok, true);
+  if (importedPot6.ok) {
+    assert.equal(importedPot6.data.eastWingUnlocked, true);
+    assert.deepEqual(importedPot6.data.hospitality, { motel: 3, diner: 2, helipad: 1 });
+    assert.equal(importedPot6.data.staff.warehouseClerk, 2);
+    assert.equal(importedPot6.data.staffRoster?.length, 4);
+  }
+
+  // Pre-v19 save missing v19 fields auto-populates defaults and syncs staffRoster from staff counts
+  const preV19 = JSON.parse(JSON.stringify(createInitialSaveData('Pre-v19'))) as Record<string, unknown>;
+  (preV19.staff as Record<string, number>).attendant = 2;
+  (preV19.staff as Record<string, number>).cashier = 1;
+  delete (preV19.staff as Record<string, unknown>).warehouseClerk;
+  delete preV19.eastWingUnlocked;
+  delete preV19.hospitality;
+  delete preV19.supplies;
+  delete preV19.staffRoster;
+  delete preV19.vehicleCatalog;
+  delete preV19.lastDailyReport;
+  delete (preV19.settings as Record<string, unknown>).showDailyReport;
+  const importedPre = importSaveCode(makeEnvelope(preV19));
+  assert.equal(importedPre.ok, true);
+  if (importedPre.ok) {
+    assert.equal(importedPre.data.eastWingUnlocked, false);
+    assert.deepEqual(importedPre.data.hospitality, { motel: 0, diner: 0, helipad: 0 });
+    assert.deepEqual(importedPre.data.supplies, { marketStock: 100, cafeStock: 100, dinerStock: 100 });
+    assert.equal(importedPre.data.staff.warehouseClerk, 0);
+    assert.equal(importedPre.data.settings.showDailyReport, true);
+    assert.equal(importedPre.data.staffRoster?.length, 3);
+    assert.equal(importedPre.data.lastDailyReport, null);
+    assert.equal(Object.keys(importedPre.data.vehicleCatalog ?? {}).length, 16);
+  }
 });

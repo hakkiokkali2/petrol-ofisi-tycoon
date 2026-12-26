@@ -61,7 +61,9 @@ export type DynamicEventId =
   | 'holiday_traffic'
   | 'golden_hour'
   | 'vip_convoy'
-  | 'tanker_discount';
+  | 'tanker_discount'
+  | 'classic_meetup'
+  | 'biker_convoy';
 
 export type LegacyStationUpgradeId =
   | 'pumps'
@@ -82,7 +84,7 @@ export type LegacyStaffIdV5 =
   | 'detailer'
   | 'barista';
 
-export type StaffId = LegacyStaffIdV5 | 'valet';
+export type StaffId = LegacyStaffIdV5 | 'valet' | 'warehouseClerk';
 
 export type LegacyInvestmentIdV5 =
   | 'smartAutomation'
@@ -105,6 +107,97 @@ export type FacilityId =
   | 'highwayCafe';
 
 export type RearFacilityId = 'fuelSilo' | 'driverRest' | 'detailGarage' | 'greenPark';
+
+export type HospitalityFacilityId = 'motel' | 'diner' | 'helipad';
+
+export type SupplyId = 'marketStock' | 'cafeStock' | 'dinerStock';
+
+export type VehicleCatalogId =
+  | 'sedan'
+  | 'taxi'
+  | 'suv'
+  | 'camper'
+  | 'beetle'
+  | 'supercar'
+  | 'rally'
+  | 'limousine'
+  | 'van'
+  | 'tir'
+  | 'ev_sedan'
+  | 'ev_suv'
+  | 'supply_truck'
+  | 'motorcycle'
+  | 'classic_club'
+  | 'helicopter';
+
+export interface HospitalityFacilityDef {
+  id: HospitalityFacilityId;
+  name: string;
+  shortName: string;
+  description: string;
+  baseCost: number;
+  costMult: number;
+  maxLevel: number;
+  requiredOfficeLevel: number;
+}
+
+export interface SupplyState {
+  marketStock: number;
+  cafeStock: number;
+  dinerStock: number;
+}
+
+export interface StaffMember {
+  id: string;
+  role: StaffId;
+  name: string;
+  level: number;
+  xp: number;
+  energy: number;
+  status: 'working' | 'resting' | 'swap';
+  shift: 'day' | 'night';
+}
+
+export interface VehicleCatalogDef {
+  id: VehicleCatalogId;
+  name: string;
+  category: 'standard' | 'rare' | 'service' | 'vip';
+  description: string;
+  discoveryReward: number;
+}
+
+export interface VehicleCatalogEntry {
+  unlocked: boolean;
+  count: number;
+  firstSeenDay: number;
+}
+
+export interface DailyZReport {
+  dayNumber: number;
+  carsServed: number;
+  evCharged: number;
+  litersSold: number;
+  motelCheckouts: number;
+  topFacilityName: string;
+  topFacilityRevenue: number;
+  highestTip: number;
+  revenueTotal: number;
+  expenseTotal: number;
+  netProfit: number;
+  newVehiclesUnlocked: number;
+}
+
+export interface DailyTrackerState {
+  carsServed: number;
+  evCharged: number;
+  litersSold: number;
+  motelCheckouts: number;
+  highestTip: number;
+  revenueTotal: number;
+  expenseTotal: number;
+  newVehiclesUnlocked: number;
+  facilityRevenue: Record<string, number>;
+}
 
 export interface OfficeLevelDef {
   level: number;
@@ -142,6 +235,7 @@ export interface FinanceSummary {
   shopIncomePerMin: number;
   parkingIncomePerMin: number;
   rearIncomePerMin: number;
+  hospitalityIncomePerMin: number;
   grossIncomePerMin: number;
   staffWagePerMin: number;
   adSpendPerMin: number;
@@ -381,6 +475,7 @@ export interface GameSettings extends GameSettingsV2 {
   godMode: boolean;
   giftOnlyOnUnlock: boolean;
   flagStyle: FlagStyle;
+  showDailyReport: boolean;
 }
 
 export interface GameStatsV1 {
@@ -517,12 +612,29 @@ export interface SaveDataV6
   facilityPricing: Record<FacilityId, FacilityPriceTier>;
   facilityStats: Record<FacilityId, FacilityStatRecord>;
   dayCount?: number;
+  eastWingUnlocked?: boolean;
+  hospitality?: Record<HospitalityFacilityId, number>;
+  supplies?: SupplyState;
+  staffRoster?: StaffMember[];
+  vehicleCatalog?: Record<VehicleCatalogId, VehicleCatalogEntry>;
+  lastDailyReport?: DailyZReport | null;
 }
 
 export type SaveData = SaveDataV6;
 
 export interface RuntimeGameState extends SaveDataV6 {
   dayCount: number;
+  eastWingUnlocked: boolean;
+  hospitality: Record<HospitalityFacilityId, number>;
+  supplies: SupplyState;
+  staffRoster: StaffMember[];
+  vehicleCatalog: Record<VehicleCatalogId, VehicleCatalogEntry>;
+  lastDailyReport: DailyZReport | null;
+  dailyTracker: DailyTrackerState;
+  motelGuestsCheckedIn: number;
+  supplyTruckActive: boolean;
+  lastDawnCheckoutDay: number;
+  lastShiftPeriod: 'day' | 'night';
   started: boolean;
   activeTab: TabId;
   activeEvent: ActiveDynamicEvent | null;

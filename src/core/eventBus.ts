@@ -1,11 +1,13 @@
 import type {
   BrandColorId,
+  DailyZReport,
   DynamicEventId,
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
   FlagStyle,
   FuelType,
+  HospitalityFacilityId,
   InvestmentId,
   PricingPolicy,
   RearFacilityId,
@@ -13,8 +15,10 @@ import type {
   StaffId,
   StationExpansionTier,
   StationUpgradeId,
+  SupplyId,
   TabId,
   ThemeMode,
+  VehicleCatalogId,
 } from './types';
 
 export interface GameEvents {
@@ -49,9 +53,10 @@ export interface GameEvents {
     openShopId?: FacilityId;
     openOffice?: boolean;
     openRearLand?: boolean;
+    openEastWing?: boolean;
   };
   'scene:giftReveal': {
-    kind: 'facility' | 'pump' | 'parkingLot' | 'airWater' | 'rearFacility' | 'office';
+    kind: 'facility' | 'pump' | 'parkingLot' | 'airWater' | 'rearFacility' | 'office' | 'hospitality';
     id?: string;
     pumpIndex?: number;
   };
@@ -86,6 +91,19 @@ export interface GameEvents {
   'season:changed': { season: SeasonId; label: string };
   'flag:changed': { flagStyle: FlagStyle };
   'godMode:changed': { enabled: boolean };
+  'eastWing:unlocked': void;
+  'hospitality:bought': { id: HospitalityFacilityId; level: number };
+  'supply:dispatch': {
+    target: SupplyId | 'all';
+    deliveries: Partial<Record<SupplyId, number>>;
+    cost: number;
+    auto: boolean;
+  };
+  'supply:delivered': { target: SupplyId | 'all' };
+  'staff:promoted': { memberId: string; name: string; role: StaffId; level: number };
+  'catalog:unlocked': { id: VehicleCatalogId; name: string; reward: number };
+  'day:zReport': DailyZReport;
+  'motel:dawnCheckout': { guests: number; revenue: number };
 }
 
 type Handler<T> = (payload: T) => void;

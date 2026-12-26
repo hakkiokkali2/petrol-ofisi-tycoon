@@ -7,22 +7,31 @@ import {
   FLAG_STYLE_IDS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
+  HOSPITALITY_FACILITY_DEFS,
+  HOSPITALITY_FACILITY_IDS,
   LOAN_OFFERS,
   LOYALTY_TIERS,
   OFFICE_MAX_LEVEL,
   REAR_FACILITY_IDS,
   SAVE_VERSION,
+  STAFF_ID_LIST,
   STAFF_TRAINING_MAX_LEVEL,
+  SUPPLY_IDS,
+  VEHICLE_CATALOG_IDS,
+  buildSyncedStaffRoster,
   createInitialCompetitorState,
   createInitialFacilityPricing,
   createInitialFacilityStats,
   createInitialFacilitySubUpgrades,
+  createInitialHospitalityState,
   createInitialInvestments,
   createInitialLoanState,
   createInitialLoyaltyState,
   createInitialRearFacilities,
   createInitialSaveData,
   createInitialStaffOpsState,
+  createInitialSupplyState,
+  createInitialVehicleCatalog,
   createSeededMarketHistory,
 } from './config';
 import type {
@@ -30,6 +39,7 @@ import type {
   BrandColorId,
   CampaignId,
   CompetitorState,
+  DailyZReport,
   FacilityId,
   FacilityPriceTier,
   FacilityStatRecord,
@@ -40,6 +50,7 @@ import type {
   FontSizeMode,
   FuelMarketTier,
   FuelType,
+  HospitalityFacilityId,
   InvestmentId,
   LoanState,
   LoyaltyState,
@@ -53,9 +64,14 @@ import type {
   SaveDataV5,
   SaveDataV6,
   ShiftMode,
+  StaffId,
+  StaffMember,
   StaffOpsState,
   StationExpansionTier,
+  SupplyState,
   ThemeMode,
+  VehicleCatalogEntry,
+  VehicleCatalogId,
 } from './types';
 
 export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v6';
@@ -252,6 +268,7 @@ function normalizeStaffOps(raw: unknown): StaffOpsState {
       detailer: clampInt(tr.detailer, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       barista: clampInt(tr.barista, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       valet: clampInt(tr.valet, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+      warehouseClerk: clampInt(tr.warehouseClerk, 0, 0, STAFF_TRAINING_MAX_LEVEL),
     },
   };
 }
@@ -314,6 +331,96 @@ function normalizeRearFacilities(raw: unknown): Record<RearFacilityId, number> {
     out[id] = clampInt(r[id], 0, 0, 5);
   }
   return out;
+}
+
+function normalizeHospitality(raw: unknown): Record<HospitalityFacilityId, number> {
+  const r = asRecord(raw);
+  const out = createInitialHospitalityState();
+  for (const id of HOSPITALITY_FACILITY_IDS) {
+    out[id] = clampInt(r[id], 0, 0, HOSPITALITY_FACILITY_DEFS[id].maxLevel);
+  }
+  return out;
+}
+
+function normalizeSupplies(raw: unknown): SupplyState {
+  const r = asRecord(raw);
+  const out = createInitialSupplyState();
+  for (const id of SUPPLY_IDS) {
+    out[id] = Math.round(clampFinite(r[id], 100, 0, 100) * 100) / 100;
+  }
+  return out;
+}
+
+function normalizeStaffRoster(
+  raw: unknown,
+  staffCounts: Record<StaffId, number>,
+  dayTimeHours: number
+): StaffMember[] {
+  const parsed: StaffMember[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw.slice(0, 80)) {
+      if (!item || typeof item !== 'object') continue;
+      const m = item as Record<string, unknown>;
+      const role = typeof m.role === 'string' && STAFF_ID_LIST.includes(m.role as StaffId)
+        ? (m.role as StaffId)
+        : null;
+      if (!role || typeof m.id !== 'string' || !m.id.trim()) continue;
+      parsed.push({
+        id: m.id.trim().slice(0, 48),
+        role,
+        name:
+          typeof m.name === 'string' && m.name.trim().length > 0
+            ? m.name.trim().slice(0, 32)
+            : 'Personel',
+        level: clampInt(m.level, 1, 1, 5),
+        xp: Math.round(clampFinite(m.xp, 0, 0, 100) * 100) / 100,
+        energy: Math.round(clampFinite(m.energy, 100, 0, 100) * 100) / 100,
+        status: m.status === 'resting' || m.status === 'swap' ? m.status : 'working',
+        shift: m.shift === 'night' ? 'night' : 'day',
+      });
+    }
+  }
+  return buildSyncedStaffRoster(staffCounts, parsed, dayTimeHours);
+}
+
+function normalizeVehicleCatalog(raw: unknown): Record<VehicleCatalogId, VehicleCatalogEntry> {
+  const r = asRecord(raw);
+  const out = createInitialVehicleCatalog();
+  for (const id of VEHICLE_CATALOG_IDS) {
+    const rec = asRecord(r[id]);
+    out[id] = {
+      unlocked: Boolean(rec.unlocked),
+      count: clampInt(rec.count, 0, 0, 1e9),
+      firstSeenDay: clampInt(rec.firstSeenDay, -1, -1, 1e9),
+    };
+  }
+  return out;
+}
+
+function normalizeDailyZReport(raw: unknown): DailyZReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const dayNumber = clampInt(r.dayNumber, 0, 0, 1e9);
+  if (dayNumber <= 0) return null;
+  const revenueTotal = Math.round(clampFinite(r.revenueTotal, 0, 0, 1e12));
+  const expenseTotal = Math.round(clampFinite(r.expenseTotal, 0, 0, 1e12));
+  return {
+    dayNumber,
+    carsServed: clampInt(r.carsServed, 0, 0, 1e9),
+    evCharged: clampInt(r.evCharged, 0, 0, 1e9),
+    litersSold: Math.round(clampFinite(r.litersSold, 0, 0, 1e9)),
+    motelCheckouts: clampInt(r.motelCheckouts, 0, 0, 1e9),
+    topFacilityName:
+      typeof r.topFacilityName === 'string' && r.topFacilityName.trim().length > 0
+        ? r.topFacilityName.trim().slice(0, 64)
+        : 'Akaryakıt Pompaları',
+    topFacilityRevenue: Math.round(clampFinite(r.topFacilityRevenue, 0, 0, 1e12)),
+    highestTip: Math.round(clampFinite(r.highestTip, 0, 0, 1e9)),
+    revenueTotal,
+    expenseTotal,
+    netProfit: Math.round(clampFinite(r.netProfit, revenueTotal - expenseTotal, -1e12, 1e12)),
+    newVehiclesUnlocked: clampInt(r.newVehiclesUnlocked, 0, 0, VEHICLE_CATALOG_IDS.length),
+  };
 }
 
 function normalizeLoan(raw: unknown): LoanState {
@@ -600,12 +707,14 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     staff: {
       ...stf,
       valet: clampInt(stf.valet, 0, 0, 4),
+      warehouseClerk: clampInt(stf.warehouseClerk, 0, 0, 4),
     },
     staffOps: {
       ...staffOps,
       training: {
         ...tr,
         valet: clampInt(tr.valet, 0, 0, STAFF_TRAINING_MAX_LEVEL),
+        warehouseClerk: clampInt(tr.warehouseClerk, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       },
     },
     investments: {
@@ -619,6 +728,12 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     facilitySubUpgrades: createInitialFacilitySubUpgrades(),
     facilityPricing: createInitialFacilityPricing(),
     facilityStats: createInitialFacilityStats(),
+    eastWingUnlocked: false,
+    hospitality: createInitialHospitalityState(),
+    supplies: createInitialSupplyState(),
+    staffRoster: [],
+    vehicleCatalog: createInitialVehicleCatalog(),
+    lastDailyReport: null,
     dayCount: clampInt(d.dayCount, 0, 0, 1e9),
     stats: {
       ...asRecord(d.stats),
@@ -630,6 +745,7 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
+      showDailyReport: settings.showDailyReport !== false,
     },
   };
 }
@@ -652,6 +768,21 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
   const maxCap =
     300 + tankCapLvl * 150 + investments.megaReserve * 600 + rearFacilities.fuelSilo * 450;
   const anyRearBuilt = REAR_FACILITY_IDS.some((id) => rearFacilities[id] >= 1);
+  const hospitality = normalizeHospitality(state.hospitality);
+  const anyHospitalityBuilt = HOSPITALITY_FACILITY_IDS.some((id) => hospitality[id] >= 1);
+  const dayTimeHours = clampFinite(state.dayTimeHours, 10.5, 0, 24);
+  const staffCounts: Record<StaffId, number> = {
+    attendant: clampInt(state.staff.attendant, 0, 0, 8),
+    cashier: clampInt(state.staff.cashier, 0, 0, 6),
+    ledSign: clampInt(state.staff.ledSign, 0, 0, 5),
+    manager: clampInt(state.staff.manager, 0, 0, 5),
+    technician: clampInt(state.staff.technician, 0, 0, 6),
+    security: clampInt(state.staff.security, 0, 0, 6),
+    detailer: clampInt(state.staff.detailer, 0, 0, 6),
+    barista: clampInt(state.staff.barista, 0, 0, 6),
+    valet: clampInt(state.staff.valet, 0, 0, 4),
+    warehouseClerk: clampInt(state.staff.warehouseClerk, 0, 0, 4),
+  };
 
   return {
     version: SAVE_VERSION,
@@ -687,7 +818,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
         : createSeededMarketHistory().lpg,
     },
     marketTimerSec: clampFinite(state.marketTimerSec, 30, 1, 120),
-    dayTimeHours: clampFinite(state.dayTimeHours, 10.5, 0, 24),
+    dayTimeHours,
     dayCount: clampInt(state.dayCount, 0, 0, 1e9),
     activeWeather: state.activeWeather === 'rain' ? 'rain' : 'sunny',
     weatherTimerSec: clampFinite(state.weatherTimerSec, 60, 1, 240),
@@ -707,17 +838,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       parkingLot: clampInt(state.upgrades.parkingLot, 0, 0, 5),
       airWater: clampInt(state.upgrades.airWater, 0, 0, 3),
     },
-    staff: {
-      attendant: clampInt(state.staff.attendant, 0, 0, 8),
-      cashier: clampInt(state.staff.cashier, 0, 0, 6),
-      ledSign: clampInt(state.staff.ledSign, 0, 0, 5),
-      manager: clampInt(state.staff.manager, 0, 0, 5),
-      technician: clampInt(state.staff.technician, 0, 0, 6),
-      security: clampInt(state.staff.security, 0, 0, 6),
-      detailer: clampInt(state.staff.detailer, 0, 0, 6),
-      barista: clampInt(state.staff.barista, 0, 0, 6),
-      valet: clampInt(state.staff.valet, 0, 0, 4),
-    },
+    staff: staffCounts,
     facilities: {
       market: clampInt(state.facilities.market, 0, 0, 8),
       carWash: clampInt(state.facilities.carWash, 0, 0, 8),
@@ -731,6 +852,12 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     facilitySubUpgrades: normalizeFacilitySubUpgrades(state.facilitySubUpgrades),
     facilityPricing: normalizeFacilityPricing(state.facilityPricing),
     facilityStats: normalizeFacilityStats(state.facilityStats),
+    eastWingUnlocked: Boolean(state.eastWingUnlocked) || anyHospitalityBuilt,
+    hospitality,
+    supplies: normalizeSupplies(state.supplies),
+    staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
+    vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),
+    lastDailyReport: normalizeDailyZReport(state.lastDailyReport),
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -788,6 +915,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       godMode: Boolean(state.settings.godMode),
       giftOnlyOnUnlock: Boolean(state.settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(state.settings.flagStyle),
+      showDailyReport: state.settings.showDailyReport !== false,
     },
   };
 }
@@ -855,6 +983,25 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     typeof record.rearLandUnlocked === 'boolean'
       ? record.rearLandUnlocked || evChargerLvl >= 1 || anyRearBuilt
       : evChargerLvl >= 1 || anyRearBuilt;
+  const hospitality = normalizeHospitality(record.hospitality);
+  const anyHospitalityBuilt = HOSPITALITY_FACILITY_IDS.some((id) => hospitality[id] >= 1);
+  const eastWingUnlocked =
+    typeof record.eastWingUnlocked === 'boolean'
+      ? record.eastWingUnlocked || anyHospitalityBuilt
+      : anyHospitalityBuilt;
+  const dayTimeHours = clampFinite(record.dayTimeHours, defaults.dayTimeHours, 0, 24);
+  const normalizedStaff: Record<StaffId, number> = {
+    attendant: clampInt(stf.attendant, 0, 0, 8),
+    cashier: clampInt(stf.cashier, 0, 0, 6),
+    ledSign: clampInt(stf.ledSign, 0, 0, 5),
+    manager: clampInt(stf.manager, 0, 0, 5),
+    technician: clampInt(stf.technician, 0, 0, 6),
+    security: clampInt(stf.security, 0, 0, 6),
+    detailer: clampInt(stf.detailer, 0, 0, 6),
+    barista: clampInt(stf.barista, 0, 0, 6),
+    valet: clampInt(stf.valet, 0, 0, 4),
+    warehouseClerk: clampInt(stf.warehouseClerk, 0, 0, 4),
+  };
 
   const marketHistory: Record<FuelType, number[]> = {
     benzin: defaults.marketHistory.benzin,
@@ -895,7 +1042,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     },
     marketHistory,
     marketTimerSec: clampFinite(record.marketTimerSec, defaults.marketTimerSec, 1, 120),
-    dayTimeHours: clampFinite(record.dayTimeHours, defaults.dayTimeHours, 0, 24),
+    dayTimeHours,
     dayCount: clampInt(record.dayCount, 0, 0, 1e9),
     activeWeather: record.activeWeather === 'rain' ? 'rain' : 'sunny',
     weatherTimerSec: clampFinite(record.weatherTimerSec, defaults.weatherTimerSec, 1, 240),
@@ -915,17 +1062,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       parkingLot: clampInt(upg.parkingLot, 0, 0, 5),
       airWater: clampInt(upg.airWater, 0, 0, 3),
     },
-    staff: {
-      attendant: clampInt(stf.attendant, 0, 0, 8),
-      cashier: clampInt(stf.cashier, 0, 0, 6),
-      ledSign: clampInt(stf.ledSign, 0, 0, 5),
-      manager: clampInt(stf.manager, 0, 0, 5),
-      technician: clampInt(stf.technician, 0, 0, 6),
-      security: clampInt(stf.security, 0, 0, 6),
-      detailer: clampInt(stf.detailer, 0, 0, 6),
-      barista: clampInt(stf.barista, 0, 0, 6),
-      valet: clampInt(stf.valet, 0, 0, 4),
-    },
+    staff: normalizedStaff,
     facilities: {
       market: clampInt(fac.market, 0, 0, 8),
       carWash: clampInt(fac.carWash, 0, 0, 8),
@@ -939,6 +1076,12 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     facilitySubUpgrades: normalizeFacilitySubUpgrades(record.facilitySubUpgrades),
     facilityPricing: normalizeFacilityPricing(record.facilityPricing),
     facilityStats: normalizeFacilityStats(record.facilityStats),
+    eastWingUnlocked,
+    hospitality,
+    supplies: normalizeSupplies(record.supplies),
+    staffRoster: normalizeStaffRoster(record.staffRoster, normalizedStaff, dayTimeHours),
+    vehicleCatalog: normalizeVehicleCatalog(record.vehicleCatalog),
+    lastDailyReport: normalizeDailyZReport(record.lastDailyReport),
     missionIndex: clampInt(record.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(record.claimedAchievements)
       ? record.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -993,6 +1136,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
+      showDailyReport: settings.showDailyReport !== false,
     },
   };
 
@@ -1036,7 +1180,9 @@ export function saveGameAtomic(
       'parkingLot' in data.upgrades &&
       'airWater' in data.upgrades &&
       'valet' in data.staff &&
+      'warehouseClerk' in data.staff &&
       'valet' in data.staffOps.training &&
+      'warehouseClerk' in data.staffOps.training &&
       'brandColor' in data &&
       'unlockedBrandColors' in data &&
       'facilitySubUpgrades' in data &&
@@ -1046,12 +1192,19 @@ export function saveGameAtomic(
       'rearLandUnlocked' in data &&
       'rearFacilities' in data &&
       'loan' in data &&
+      'eastWingUnlocked' in data &&
+      'hospitality' in data &&
+      'supplies' in data &&
+      'staffRoster' in data &&
+      'vehicleCatalog' in data &&
+      'lastDailyReport' in data &&
       'nightLightTone' in data.settings &&
       (data.settings.nightLightTone === 'warm' || data.settings.nightLightTone === 'cool') &&
       'godMode' in data.settings &&
       'giftOnlyOnUnlock' in data.settings &&
       'flagStyle' in data.settings &&
       FLAG_STYLE_IDS.includes(data.settings.flagStyle) &&
+      'showDailyReport' in data.settings &&
       typeof data.dayCount === 'number' &&
       Number.isFinite(data.dayCount) &&
       typeof data.stats.theftCaught === 'number'

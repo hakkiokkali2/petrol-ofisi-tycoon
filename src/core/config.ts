@@ -7,6 +7,8 @@ import type {
   CampaignDef,
   CampaignId,
   CompetitorState,
+  DailyTrackerState,
+  DailyZReport,
   DynamicEventDef,
   DynamicEventId,
   FacilityId,
@@ -17,6 +19,8 @@ import type {
   FlagStyle,
   FuelMarketTier,
   FuelType,
+  HospitalityFacilityDef,
+  HospitalityFacilityId,
   InvestmentId,
   LoanOfferDef,
   LoanState,
@@ -39,11 +43,17 @@ import type {
   ShiftMode,
   ShiftModeDef,
   StaffId,
+  StaffMember,
   StaffOpsState,
   StationExpansionDef,
   StationExpansionTier,
   StationUpgradeId,
+  SupplyId,
+  SupplyState,
   UpgradeDef,
+  VehicleCatalogDef,
+  VehicleCatalogEntry,
+  VehicleCatalogId,
   VehicleKind,
   VehicleSpec,
 } from './types';
@@ -325,6 +335,238 @@ export function getOfficeLevelDef(level: number): OfficeLevelDef {
 export const REAR_LAND_COST = 2_500_000;
 export const REAR_LAND_REQUIRED_OFFICE = 3;
 
+export const EAST_WING_UNLOCK_COST = 6_500_000;
+export const EAST_WING_REQUIRED_OFFICE_LEVEL = 4;
+
+export const HOSPITALITY_FACILITY_IDS: readonly HospitalityFacilityId[] = [
+  'motel',
+  'diner',
+  'helipad',
+];
+
+export const HOSPITALITY_FACILITY_DEFS: Record<HospitalityFacilityId, HospitalityFacilityDef> = {
+  motel: {
+    id: 'motel',
+    name: 'Mini Otel / Motel',
+    shortName: 'Mini Otel',
+    description:
+      'Uzun yol konukları gece konaklar; şafak vakti toplu oda ödemesi ve bahşiş bırakır.',
+    baseCost: 850_000,
+    costMult: 1.85,
+    maxLevel: 5,
+    requiredOfficeLevel: 4,
+  },
+  diner: {
+    id: 'diner',
+    name: '24 Saat Drive-Thru Lokanta',
+    shortName: 'Drive-Thru',
+    description:
+      'Araçlar sıraya girip pencereden sipariş verir; içerideki masalar 7/24 gelir üretir.',
+    baseCost: 720_000,
+    costMult: 1.8,
+    maxLevel: 5,
+    requiredOfficeLevel: 4,
+  },
+  helipad: {
+    id: 'helipad',
+    name: 'VIP Helikopter Pisti',
+    shortName: 'Helikopter Pisti',
+    description:
+      'VIP konuklar helikopterle iniş yapar; otel ve VIP garaja dev prestij kazandırır.',
+    baseCost: 2_400_000,
+    costMult: 2.15,
+    maxLevel: 3,
+    requiredOfficeLevel: 5,
+  },
+};
+
+export const SUPPLY_IDS: readonly SupplyId[] = ['marketStock', 'cafeStock', 'dinerStock'];
+
+export const SUPPLY_DEFS: Record<
+  SupplyId,
+  { id: SupplyId; label: string; facilityLabel: string; wholesaleCostPer100: number }
+> = {
+  marketStock: {
+    id: 'marketStock',
+    label: 'Market Raf Stoğu',
+    facilityLabel: '7/24 Market',
+    wholesaleCostPer100: 480,
+  },
+  cafeStock: {
+    id: 'cafeStock',
+    label: 'Kafe & Kahve Stoğu',
+    facilityLabel: 'Otoyol Kafe',
+    wholesaleCostPer100: 560,
+  },
+  dinerStock: {
+    id: 'dinerStock',
+    label: 'Lokanta Mutfak Stoğu',
+    facilityLabel: 'Drive-Thru Lokanta',
+    wholesaleCostPer100: 720,
+  },
+};
+
+export const TURKISH_STAFF_NAMES: readonly string[] = [
+  'Ahmet Y.',
+  'Zeynep K.',
+  'Emre D.',
+  'Elif S.',
+  'Burak T.',
+  'Selin A.',
+  'Mert Ö.',
+  'Ayşe C.',
+  'Kerem B.',
+  'Deniz M.',
+  'Caner P.',
+  'Gamze R.',
+  'Onur G.',
+  'Buse N.',
+  'Hakan Ş.',
+  'Ceren V.',
+  'Volkan U.',
+  'Melis K.',
+  'Serhat E.',
+  'Derya H.',
+  'Tolga Ç.',
+  'İrem A.',
+  'Kaan F.',
+  'Ece T.',
+];
+
+export const VEHICLE_CATALOG_IDS: readonly VehicleCatalogId[] = [
+  'sedan',
+  'taxi',
+  'suv',
+  'camper',
+  'beetle',
+  'supercar',
+  'rally',
+  'limousine',
+  'van',
+  'tir',
+  'ev_sedan',
+  'ev_suv',
+  'supply_truck',
+  'motorcycle',
+  'classic_club',
+  'helicopter',
+];
+
+export const VEHICLE_CATALOG_DEFS: Record<VehicleCatalogId, VehicleCatalogDef> = {
+  sedan: {
+    id: 'sedan',
+    name: 'Şehir Sedanı',
+    category: 'standard',
+    description: 'Otoyolun en sık uğrayan günlük binek aracı.',
+    discoveryReward: 150,
+  },
+  taxi: {
+    id: 'taxi',
+    name: 'Sarı Ticari Taksi',
+    category: 'standard',
+    description: 'Şehir içi ve havalimanı hattından sürekli uğrayan ticari taksi.',
+    discoveryReward: 220,
+  },
+  suv: {
+    id: 'suv',
+    name: '4x4 Aile SUV',
+    category: 'standard',
+    description: 'Geniş depolu uzun yol arazi ve aile aracı.',
+    discoveryReward: 260,
+  },
+  camper: {
+    id: 'camper',
+    name: 'Uzun Yol Karavanı',
+    category: 'rare',
+    description: 'Tatil rotasında konaklama ve kafe molası veren gezi karavanı.',
+    discoveryReward: 680,
+  },
+  beetle: {
+    id: 'beetle',
+    name: 'Klasik Vosvos',
+    category: 'rare',
+    description: 'Nostaljik hatlarıyla koleksiyoncuların gözdesi klasik otomobil.',
+    discoveryReward: 950,
+  },
+  supercar: {
+    id: 'supercar',
+    name: 'VIP Süper Spor',
+    category: 'vip',
+    description: 'Yüksek oktanlı yakıt ve yüksek bahşiş bırakan egzotik spor otomobil.',
+    discoveryReward: 2400,
+  },
+  rally: {
+    id: 'rally',
+    name: 'Ralli Yarış Aracı',
+    category: 'rare',
+    description: 'Özel çıkartmalı ve yüksek devirli etap yarış otomobili.',
+    discoveryReward: 1750,
+  },
+  limousine: {
+    id: 'limousine',
+    name: 'VIP Uzatılmış Limuzin',
+    category: 'vip',
+    description: 'Protokol konuklarını taşıyan lüks uzun şasi limuzin.',
+    discoveryReward: 3400,
+  },
+  van: {
+    id: 'van',
+    name: 'Ticari Panelvan',
+    category: 'standard',
+    description: 'Bölge dağıtımı yapan hızlı teslimat panelvanı.',
+    discoveryReward: 280,
+  },
+  tir: {
+    id: 'tir',
+    name: 'Ağır Lojistik TIR',
+    category: 'service',
+    description: 'Yüksek hacimli dizel ikmali yapan uluslararası nakliye çekicisi.',
+    discoveryReward: 900,
+  },
+  ev_sedan: {
+    id: 'ev_sedan',
+    name: 'Elektrikli Sedan',
+    category: 'service',
+    description: 'Ultra hızlı DC şarj ünitesini tercih eden yeni nesil elektrikli sedan.',
+    discoveryReward: 780,
+  },
+  ev_suv: {
+    id: 'ev_suv',
+    name: 'Elektrikli SUV',
+    category: 'service',
+    description: 'Yüksek batarya kapasiteli sessiz ve prestijli elektrikli SUV.',
+    discoveryReward: 1050,
+  },
+  supply_truck: {
+    id: 'supply_truck',
+    name: 'Tedarik Kamyoneti',
+    category: 'service',
+    description: 'Market, kafe ve lokanta raflarını dolduran toptan dağıtım kamyoneti.',
+    discoveryReward: 480,
+  },
+  motorcycle: {
+    id: 'motorcycle',
+    name: 'Tur Motosikleti',
+    category: 'standard',
+    description: 'Kısa yakıt ve sıcak kahve molası veren otoyol motosikleti.',
+    discoveryReward: 350,
+  },
+  classic_club: {
+    id: 'classic_club',
+    name: 'Klasik Kulüp Coupe',
+    category: 'rare',
+    description: 'Buluşma günlerinde ortaya çıkan nadir koleksiyon klasik coupe.',
+    discoveryReward: 1500,
+  },
+  helicopter: {
+    id: 'helicopter',
+    name: 'VIP Özel Helikopter',
+    category: 'vip',
+    description: 'Helikopter pistine iniş yapan seçkin konukların özel hava aracı.',
+    discoveryReward: 5000,
+  },
+};
+
 export const REAR_FACILITY_IDS: readonly RearFacilityId[] = [
   'fuelSilo',
   'driverRest',
@@ -418,6 +660,19 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 ];
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'v19.0',
+    date: '26 Aralık 2026',
+    title: 'Konaklama Plazası, Tedarik Zinciri, İsimli Kadro & Araç Galerisi',
+    items: [
+      'Doğu Kanadı Konaklama Plazası (₺6.500.000, Ofis Sv.4): Mini Otel / Motel, 24 Saat Drive-Thru Lokanta ve VIP Helikopter Pisti eklendi.',
+      'Canlı Tedarik Zinciri: 7/24 Market, Otoyol Kafe ve Drive-Thru Lokanta için raf stoğu, toptan kamyonet ikmali ve Depo & Tedarik Görevlisi eklendi.',
+      'İsimli Personel Kadrosu & Terfi: Tüm kadro artık gerçek isim, enerji, gündüz/gece vardiyası ve Sv.1-Sv.5 terfi hız bonusu ile yönetilir.',
+      '16 Araçlık Koleksiyon Galerisi: İstasyona gelen standart, nadir, servis ve VIP araçlar ilk keşifte ₺150-₺5.000 arası ödül kazandırır.',
+      'Gün Sonu Z-Raporu: Her gece yarısı günün cirosu, gideri, net kârı, en çok kazandıran tesisi ve keşfedilen araçları özetler.',
+      'Klasik Araba Buluşması (+%45 gelir) ve Motosiklet Kulübü Konvoyu (+%50 dükkan geliri) dinamik etkinlikleri ile yeni sentezlenmiş ses efektleri eklendi.',
+    ],
+  },
   {
     version: 'v18.0',
     date: '25 Aralık 2026',
@@ -943,6 +1198,7 @@ export const STAFF_ID_LIST: readonly StaffId[] = [
   'detailer',
   'barista',
   'valet',
+  'warehouseClerk',
 ];
 
 export const STAFF_TRAINING_BASE_COST: Record<StaffId, number> = {
@@ -955,6 +1211,7 @@ export const STAFF_TRAINING_BASE_COST: Record<StaffId, number> = {
   detailer: 840,
   barista: 720,
   valet: 700,
+  warehouseClerk: 780,
 };
 
 export const STAFF_EXPANSION_CAPS: Record<StaffId, readonly [number, number, number, number]> = {
@@ -967,6 +1224,7 @@ export const STAFF_EXPANSION_CAPS: Record<StaffId, readonly [number, number, num
   manager: [2, 3, 4, 5],
   ledSign: [2, 3, 4, 5],
   valet: [1, 2, 3, 4],
+  warehouseClerk: [1, 2, 3, 4],
 };
 
 export function getParkingCapacity(level: number): number {
@@ -1157,7 +1415,32 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
     effectText: (lvl) =>
       lvl === 0 ? 'Yok' : `+%${lvl * 20} Park Hızı • +%${lvl * 22} Park Bahşişi`,
   },
+  {
+    id: 'warehouseClerk',
+    name: 'Depo & Tedarik Görevlisi',
+    description:
+      'Dükkan stokları %25 altına inince otomatik tedarik kamyoneti çağırır ve toptan indirim sağlar.',
+    icon: 'warehouse',
+    baseCost: 950,
+    costMultiplier: 1.72,
+    maxLevel: 4,
+    effectText: (lvl) =>
+      lvl === 0 ? 'Yok' : `Oto Tedarik • -%${lvl * 6} Toptan Stok`,
+  },
 ];
+
+export const STAFF_DEFS: Record<StaffId, UpgradeDef<StaffId> & { wagePerMin: number }> = {
+  attendant: { ...STAFF_UPGRADES[0], wagePerMin: 30 },
+  cashier: { ...STAFF_UPGRADES[1], wagePerMin: 34 },
+  ledSign: { ...STAFF_UPGRADES[2], wagePerMin: 0 },
+  manager: { ...STAFF_UPGRADES[3], wagePerMin: 68 },
+  technician: { ...STAFF_UPGRADES[4], wagePerMin: 44 },
+  security: { ...STAFF_UPGRADES[5], wagePerMin: 46 },
+  detailer: { ...STAFF_UPGRADES[6], wagePerMin: 48 },
+  barista: { ...STAFF_UPGRADES[7], wagePerMin: 42 },
+  valet: { ...STAFF_UPGRADES[8], wagePerMin: 48 },
+  warehouseClerk: { ...STAFF_UPGRADES[9], wagePerMin: 52 },
+};
 
 export const FACILITY_UPGRADES: UpgradeDef<FacilityId>[] = [
   {
@@ -1584,6 +1867,22 @@ export const DYNAMIC_EVENTS: Record<DynamicEventId, DynamicEventDef> = {
     icon: 'truck',
     durationSec: 35,
     accent: '#22c55e',
+  },
+  classic_meetup: {
+    id: 'classic_meetup',
+    title: 'Klasik Araba Buluşması',
+    subtitle: 'Nadir klasikler istasyona akın ediyor! +45% gelir ve koleksiyon şansı',
+    icon: 'car',
+    durationSec: 34,
+    accent: '#d97706',
+  },
+  biker_convoy: {
+    id: 'biker_convoy',
+    title: 'Motosiklet Kulübü Konvoyu',
+    subtitle: 'Motorcular kafe ve lokantayı dolduruyor! +50% dükkan geliri',
+    icon: 'bolt',
+    durationSec: 30,
+    accent: '#dc2626',
   },
 };
 
@@ -2162,6 +2461,7 @@ export function createInitialStaffOpsState(): StaffOpsState {
       detailer: 0,
       barista: 0,
       valet: 0,
+      warehouseClerk: 0,
     },
   };
 }
@@ -2239,6 +2539,116 @@ export function createInitialLoanState(): LoanState {
   };
 }
 
+export function createInitialHospitalityState(): Record<HospitalityFacilityId, number> {
+  return {
+    motel: 0,
+    diner: 0,
+    helipad: 0,
+  };
+}
+
+export function createInitialSupplyState(): SupplyState {
+  return {
+    marketStock: 100,
+    cafeStock: 100,
+    dinerStock: 100,
+  };
+}
+
+export function createInitialVehicleCatalog(): Record<VehicleCatalogId, VehicleCatalogEntry> {
+  const out = {} as Record<VehicleCatalogId, VehicleCatalogEntry>;
+  for (const id of VEHICLE_CATALOG_IDS) {
+    out[id] = { unlocked: false, count: 0, firstSeenDay: -1 };
+  }
+  return out;
+}
+
+export function createInitialDailyTracker(): DailyTrackerState {
+  return {
+    carsServed: 0,
+    evCharged: 0,
+    litersSold: 0,
+    motelCheckouts: 0,
+    highestTip: 0,
+    revenueTotal: 0,
+    expenseTotal: 0,
+    newVehiclesUnlocked: 0,
+    facilityRevenue: {},
+  };
+}
+
+export function buildSyncedStaffRoster(
+  staffCounts: Record<StaffId, number>,
+  existingRoster: StaffMember[] = [],
+  dayTimeHours = 10.5
+): StaffMember[] {
+  const shift: 'day' | 'night' = dayTimeHours >= 7 && dayTimeHours < 19 ? 'day' : 'night';
+  const result: StaffMember[] = [];
+  const usedIds = new Set<string>();
+  const usedNames = new Set<string>();
+
+  for (const m of existingRoster) {
+    if (m && typeof m.id === 'string' && STAFF_ID_LIST.includes(m.role)) {
+      usedIds.add(m.id);
+      if (typeof m.name === 'string' && m.name.trim()) {
+        usedNames.add(m.name.trim());
+      }
+    }
+  }
+
+  let nameCursor = existingRoster.length;
+  const pickName = (): string => {
+    for (let i = 0; i < TURKISH_STAFF_NAMES.length; i++) {
+      const candidate = TURKISH_STAFF_NAMES[(nameCursor + i) % TURKISH_STAFF_NAMES.length];
+      if (!usedNames.has(candidate)) {
+        usedNames.add(candidate);
+        nameCursor += i + 1;
+        return candidate;
+      }
+    }
+    const fallback = TURKISH_STAFF_NAMES[nameCursor % TURKISH_STAFF_NAMES.length];
+    nameCursor += 1;
+    return fallback;
+  };
+
+  for (const role of STAFF_ID_LIST) {
+    const targetCount = Math.max(0, Math.floor(staffCounts[role] ?? 0));
+    const roleMembers = existingRoster.filter((m) => m && m.role === role);
+    // Preserve highest-level members if count shrank
+    const kept =
+      roleMembers.length > targetCount
+        ? [...roleMembers]
+            .sort((a, b) => b.level - a.level)
+            .slice(0, targetCount)
+            .map((m) => ({ ...m }))
+        : roleMembers.map((m) => ({ ...m }));
+
+    let serial = kept.length + 1;
+    while (kept.length < targetCount) {
+      let id = `staff_${role}_${serial}`;
+      while (usedIds.has(id)) {
+        serial += 1;
+        id = `staff_${role}_${serial}`;
+      }
+      usedIds.add(id);
+      serial += 1;
+      kept.push({
+        id,
+        role,
+        name: pickName(),
+        level: 1,
+        xp: 0,
+        energy: 100,
+        status: 'working',
+        shift,
+      });
+    }
+    result.push(...kept);
+  }
+
+  return result;
+}
+
 export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveDataV6 {
   return {
     version: SAVE_VERSION,
@@ -2294,6 +2704,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       detailer: 0,
       barista: 0,
       valet: 0,
+      warehouseClerk: 0,
     },
     facilities: {
       market: 0,
@@ -2308,6 +2719,12 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     facilitySubUpgrades: createInitialFacilitySubUpgrades(),
     facilityPricing: createInitialFacilityPricing(),
     facilityStats: createInitialFacilityStats(),
+    eastWingUnlocked: false,
+    hospitality: createInitialHospitalityState(),
+    supplies: createInitialSupplyState(),
+    staffRoster: [],
+    vehicleCatalog: createInitialVehicleCatalog(),
+    lastDailyReport: null,
     missionIndex: 0,
     claimedAchievements: [],
     stats: {
@@ -2354,6 +2771,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       godMode: false,
       giftOnlyOnUnlock: false,
       flagStyle: 'classic',
+      showDailyReport: true,
     },
   };
 }
@@ -2470,6 +2888,7 @@ export function createRuntimeState(
     godMode?: unknown;
     giftOnlyOnUnlock?: unknown;
     flagStyle?: unknown;
+    showDailyReport?: unknown;
   };
   const flagStyle: FlagStyle =
     typeof rawSettings.flagStyle === 'string' &&
@@ -2481,6 +2900,105 @@ export function createRuntimeState(
     (save.stats as { theftCaught?: unknown } | undefined)?.theftCaught ?? 0
   );
   const theftCaught = Number.isFinite(rawTheftCaught) ? Math.max(0, Math.floor(rawTheftCaught)) : 0;
+
+  const hospitality: Record<HospitalityFacilityId, number> = createInitialHospitalityState();
+  if (maybeV5.hospitality) {
+    for (const hid of HOSPITALITY_FACILITY_IDS) {
+      const val = Number(maybeV5.hospitality[hid] ?? 0);
+      hospitality[hid] = Number.isFinite(val)
+        ? Math.max(0, Math.min(HOSPITALITY_FACILITY_DEFS[hid].maxLevel, Math.floor(val)))
+        : 0;
+    }
+  }
+  const anyHospitalityBuilt = HOSPITALITY_FACILITY_IDS.some((hid) => hospitality[hid] >= 1);
+  const eastWingUnlocked =
+    typeof maybeV5.eastWingUnlocked === 'boolean'
+      ? maybeV5.eastWingUnlocked || anyHospitalityBuilt
+      : anyHospitalityBuilt;
+
+  const supplies: SupplyState = createInitialSupplyState();
+  if (maybeV5.supplies) {
+    for (const sid of SUPPLY_IDS) {
+      const val = Number(maybeV5.supplies[sid]);
+      supplies[sid] = Number.isFinite(val) ? Math.max(0, Math.min(100, val)) : 100;
+    }
+  }
+
+  const rawRoster = Array.isArray(maybeV5.staffRoster)
+    ? maybeV5.staffRoster
+        .filter((m): m is StaffMember => Boolean(m && typeof m.id === 'string' && STAFF_ID_LIST.includes(m.role)))
+        .map((m) => ({
+          id: m.id,
+          role: m.role,
+          name: typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 32) : 'Personel',
+          level: Number.isFinite(m.level) ? Math.max(1, Math.min(5, Math.floor(m.level))) : 1,
+          xp: Number.isFinite(m.xp) ? Math.max(0, Math.min(100, m.xp)) : 0,
+          energy: Number.isFinite(m.energy) ? Math.max(0, Math.min(100, m.energy)) : 100,
+          status: (m.status === 'resting' || m.status === 'swap' ? m.status : 'working') as StaffMember['status'],
+          shift: (m.shift === 'night' ? 'night' : 'day') as StaffMember['shift'],
+        }))
+    : [];
+  const staffRoster = buildSyncedStaffRoster(staff, rawRoster, save.dayTimeHours ?? 10.5);
+
+  const vehicleCatalog: Record<VehicleCatalogId, VehicleCatalogEntry> = createInitialVehicleCatalog();
+  if (maybeV5.vehicleCatalog) {
+    for (const vid of VEHICLE_CATALOG_IDS) {
+      const rec = maybeV5.vehicleCatalog[vid];
+      if (rec) {
+        vehicleCatalog[vid] = {
+          unlocked: Boolean(rec.unlocked),
+          count: Number.isFinite(rec.count) ? Math.max(0, Math.floor(rec.count)) : 0,
+          firstSeenDay: Number.isFinite(rec.firstSeenDay) ? Math.floor(rec.firstSeenDay) : -1,
+        };
+      }
+    }
+  }
+
+  const lastDailyReport: DailyZReport | null =
+    maybeV5.lastDailyReport && typeof maybeV5.lastDailyReport === 'object'
+      ? {
+          dayNumber: Number.isFinite(maybeV5.lastDailyReport.dayNumber)
+            ? Math.max(1, Math.floor(maybeV5.lastDailyReport.dayNumber))
+            : 1,
+          carsServed: Number.isFinite(maybeV5.lastDailyReport.carsServed)
+            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.carsServed))
+            : 0,
+          evCharged: Number.isFinite(maybeV5.lastDailyReport.evCharged)
+            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.evCharged))
+            : 0,
+          litersSold: Number.isFinite(maybeV5.lastDailyReport.litersSold)
+            ? Math.max(0, maybeV5.lastDailyReport.litersSold)
+            : 0,
+          motelCheckouts: Number.isFinite(maybeV5.lastDailyReport.motelCheckouts)
+            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.motelCheckouts))
+            : 0,
+          topFacilityName:
+            typeof maybeV5.lastDailyReport.topFacilityName === 'string' &&
+            maybeV5.lastDailyReport.topFacilityName.trim()
+              ? maybeV5.lastDailyReport.topFacilityName.trim().slice(0, 64)
+              : 'Akaryakıt Pompaları',
+          topFacilityRevenue: Number.isFinite(maybeV5.lastDailyReport.topFacilityRevenue)
+            ? Math.max(0, maybeV5.lastDailyReport.topFacilityRevenue)
+            : 0,
+          highestTip: Number.isFinite(maybeV5.lastDailyReport.highestTip)
+            ? Math.max(0, maybeV5.lastDailyReport.highestTip)
+            : 0,
+          revenueTotal: Number.isFinite(maybeV5.lastDailyReport.revenueTotal)
+            ? Math.max(0, maybeV5.lastDailyReport.revenueTotal)
+            : 0,
+          expenseTotal: Number.isFinite(maybeV5.lastDailyReport.expenseTotal)
+            ? Math.max(0, maybeV5.lastDailyReport.expenseTotal)
+            : 0,
+          netProfit: Number.isFinite(maybeV5.lastDailyReport.netProfit)
+            ? maybeV5.lastDailyReport.netProfit
+            : 0,
+          newVehiclesUnlocked: Number.isFinite(maybeV5.lastDailyReport.newVehiclesUnlocked)
+            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.newVehiclesUnlocked))
+            : 0,
+        }
+      : null;
+
+  const dayTime = Number.isFinite(save.dayTimeHours) ? save.dayTimeHours : 10.5;
 
   return {
     ...save,
@@ -2502,6 +3020,17 @@ export function createRuntimeState(
     facilityPricing,
     facilityStats,
     dayCount,
+    eastWingUnlocked,
+    hospitality,
+    supplies,
+    staffRoster,
+    vehicleCatalog,
+    lastDailyReport,
+    dailyTracker: createInitialDailyTracker(),
+    motelGuestsCheckedIn: 0,
+    supplyTruckActive: false,
+    lastDawnCheckoutDay: -1,
+    lastShiftPeriod: dayTime >= 7 && dayTime < 19 ? 'day' : 'night',
     stats: {
       ...defaults.stats,
       ...save.stats,
@@ -2514,6 +3043,7 @@ export function createRuntimeState(
       godMode: Boolean(rawSettings.godMode),
       giftOnlyOnUnlock: Boolean(rawSettings.giftOnlyOnUnlock),
       flagStyle,
+      showDailyReport: rawSettings.showDailyReport !== false,
     },
     started: false,
     activeTab: 'station',
