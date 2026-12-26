@@ -822,10 +822,10 @@ export class StationScene extends Phaser.Scene {
   private motelVehicles: MotelVehicle[] = [];
   private dinerVehicles: DinerVehicle[] = [];
   private nextHospitalityVehicleId = 1;
-  private motelSpawnTimer = 3.2;
-  private dinerSpawnTimer = 2.4;
+  private motelSpawnTimer = 1.6;
+  private dinerSpawnTimer = 1.2;
   private helicopter: HelicopterEntity | null = null;
-  private helicopterTimer = 8.5;
+  private helicopterTimer = 4.5;
   private supplyRampSprite?: Phaser.GameObjects.Image;
   private supplyRampNightOverlay?: Phaser.GameObjects.Image;
   private supplyTruck: SupplyTruckEntity | null = null;
@@ -1127,17 +1127,43 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
+  private lastModalOpenMs = 0;
+
   private isAnyModalOpen(): boolean {
-    const ids = ['management-modal', 'menu-modal', 'confirm-modal', 'import-modal', 'start-overlay'];
+    const ids = [
+      'management-modal',
+      'menu-modal',
+      'confirm-modal',
+      'import-modal',
+      'start-overlay',
+      'z-report-overlay',
+    ];
     for (const id of ids) {
       const el = document.getElementById(id);
       if (!el || el.hidden) continue;
       const cs = window.getComputedStyle(el);
       if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.pointerEvents !== 'none') {
+        this.lastModalOpenMs = performance.now();
+        return true;
+      }
+    }
+    const openDialog = document.querySelector<HTMLElement>('[role="dialog"]:not([hidden])');
+    if (openDialog) {
+      const cs = window.getComputedStyle(openDialog);
+      if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.pointerEvents !== 'none') {
+        this.lastModalOpenMs = performance.now();
         return true;
       }
     }
     return false;
+  }
+
+  private canInteractWithWorld(): boolean {
+    if (!this.state.started) return false;
+    if (this.isAnyModalOpen()) return false;
+    // Prevent touch/click ghost-tap leak-through immediately after closing a modal
+    if (performance.now() - this.lastModalOpenMs < 240) return false;
+    return true;
   }
 
   private setupCameraControls(): void {
@@ -1149,14 +1175,11 @@ export class StationScene extends Phaser.Scene {
     this.input.on(
       'wheel',
       (_pointer: Phaser.Input.Pointer, _gos: Phaser.GameObjects.GameObject[], _dx: number, dy: number) => {
-        if (!this.state.started || this.isAnyModalOpen()) return;
+        if (!this.canInteractWithWorld()) return;
         const prevZoom = this.userZoomFactor;
         const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * (dy > 0 ? 0.92 : 1.09), 1.0, 2.4);
         this.userZoomFactor = dy > 0 && nextZoom < 1.02 ? 1.0 : nextZoom;
-        if (this.userZoomFactor <= 1.005) {
-          this.camOffsetX = 0;
-          this.camOffsetY = 0;
-        }
+        this.clampCameraOffsets();
         this.applyCameraFit(this.scale.width, this.scale.height);
         if (Math.abs(this.userZoomFactor - prevZoom) > 0.0001) {
           this.emitZoomChanged();
@@ -1170,7 +1193,7 @@ export class StationScene extends Phaser.Scene {
       Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
 
     const onTouchStart = (e: TouchEvent) => {
-      if (!this.state.started || this.isAnyModalOpen()) {
+      if (!this.canInteractWithWorld()) {
         this.pinchActive = false;
         this.pinchStartDist = 0;
         this.isDraggingCamera = false;
@@ -1188,18 +1211,15 @@ export class StationScene extends Phaser.Scene {
       if (e.touches.length === 1) {
         this.pinchActive = false;
         this.pinchStartDist = 0;
-        if (this.userZoomFactor > 1.02) {
-          this.isDraggingCamera = true;
-          this.lastDragScreenX = e.touches[0].clientX;
-          this.lastDragScreenY = e.touches[0].clientY;
-        } else {
-          this.isDraggingCamera = false;
-        }
+        // Allow single-finger pan at ALL zoom levels (including 1.0x) so Motel/Diner/Helipad are always reachable!
+        this.isDraggingCamera = true;
+        this.lastDragScreenX = e.touches[0].clientX;
+        this.lastDragScreenY = e.touches[0].clientY;
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (!this.state.started || this.isAnyModalOpen()) {
+      if (!this.canInteractWithWorld()) {
         this.pinchActive = false;
         this.pinchStartDist = 0;
         this.isDraggingCamera = false;
@@ -1224,10 +1244,7 @@ export class StationScene extends Phaser.Scene {
             2.4
           );
           this.userZoomFactor = targetZoom;
-          if (this.userZoomFactor <= 1.005) {
-            this.camOffsetX = 0;
-            this.camOffsetY = 0;
-          }
+          this.clampCameraOffsets();
           this.applyCameraFit(this.scale.width, this.scale.height);
           if (Math.abs(this.userZoomFactor - prevZoom) > 0.0001) {
             this.emitZoomChanged();
@@ -1237,10 +1254,10 @@ export class StationScene extends Phaser.Scene {
         return;
       }
 
-      // Single-finger pan only when zoomed in (NEVER zooms!)
+      // Single-finger pan at ALL zoom levels (NEVER zooms!)
       this.pinchActive = false;
       this.pinchStartDist = 0;
-      if (e.touches.length === 1 && this.isDraggingCamera && this.userZoomFactor > 1.02) {
+      if (e.touches.length === 1 && this.isDraggingCamera) {
         const cam = this.cameras?.main;
         const effZoom = Math.max(0.2, cam?.zoom ?? 1);
         const dx = (e.touches[0].clientX - this.lastDragScreenX) / effZoom;
@@ -1262,12 +1279,11 @@ export class StationScene extends Phaser.Scene {
       }
       if (this.userZoomFactor < 1.02 && this.userZoomFactor !== 1.0) {
         this.userZoomFactor = 1.0;
-        this.camOffsetX = 0;
-        this.camOffsetY = 0;
+        this.clampCameraOffsets();
         this.applyCameraFit(this.scale.width, this.scale.height);
         this.emitZoomChanged();
       }
-      if (e.touches.length === 1 && this.userZoomFactor > 1.02) {
+      if (e.touches.length === 1) {
         this.isDraggingCamera = true;
         this.lastDragScreenX = e.touches[0].clientX;
         this.lastDragScreenY = e.touches[0].clientY;
@@ -1315,14 +1331,20 @@ export class StationScene extends Phaser.Scene {
   }
 
   private clampCameraOffsets(): void {
-    if (!this.layout || this.userZoomFactor <= 1.01) {
+    if (!this.layout) {
       this.camOffsetX = 0;
       this.camOffsetY = 0;
       return;
     }
     const { totalH } = this.getCameraVerticalBounds();
-    const maxPanX = (this.layout.worldW * (this.userZoomFactor - 1)) / (2 * this.userZoomFactor);
-    const maxPanY = (totalH * (this.userZoomFactor - 1)) / (2 * this.userZoomFactor);
+    const hasUpperWing = Boolean(this.state?.eastWingUnlocked || this.state?.rearLandUnlocked);
+    const zoomFactor = Math.max(1.0, this.userZoomFactor);
+    const zoomPanX = (this.layout.worldW * (zoomFactor - 1)) / (2 * zoomFactor);
+    const zoomPanY = (totalH * (zoomFactor - 1)) / (2 * zoomFactor);
+    const basePanX = hasUpperWing ? Math.min(140, this.layout.worldW * 0.14) : 0;
+    const basePanY = hasUpperWing ? Math.min(460, totalH * 0.42) : Math.min(140, totalH * 0.18);
+    const maxPanX = Math.max(zoomPanX, basePanX);
+    const maxPanY = Math.max(zoomPanY, basePanY);
     this.camOffsetX = Phaser.Math.Clamp(this.camOffsetX, -maxPanX, maxPanX);
     this.camOffsetY = Phaser.Math.Clamp(this.camOffsetY, -maxPanY, maxPanY);
   }
@@ -1833,7 +1855,7 @@ export class StationScene extends Phaser.Scene {
       .setDepth(depth);
     zone.on('pointerdown', () => {
       soundEngine.unlock();
-      if (!this.state.started || this.isAnyModalOpen()) return;
+      if (!this.canInteractWithWorld()) return;
       soundEngine.playUiClick();
       if (facilityId && (this.state.facilities[facilityId] ?? 0) > 0) {
         this.bus.emit('scene:focusUpgrade', { tab, selector, openShopId: facilityId, ...extra });
