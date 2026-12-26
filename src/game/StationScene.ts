@@ -181,11 +181,12 @@ function formatOneDecimalPrice(value: number): string {
 }
 
 function getVehicleBaseScale(kind: VehicleKind): number {
-  if (kind === 'bus') return 0.46;
-  if (kind === 'truck') return 0.45;
-  if (kind === 'minibus' || kind === 'ambulance') return 0.48;
-  if (kind === 'courier') return 0.485;
-  return 0.49;
+  if (kind === 'bus') return 0.44;
+  if (kind === 'truck') return 0.44;
+  if (kind === 'minibus' || kind === 'ambulance') return 0.44;
+  if (kind === 'courier') return 0.45;
+  if (kind === 'suv') return 0.455;
+  return 0.47;
 }
 
 function getVehicleHeadlightOffset(kind: VehicleKind): number {
@@ -371,6 +372,8 @@ interface AmbientCar {
 interface AttendantEntity {
   index: number;
   sprite: Phaser.GameObjects.Image;
+  x: number;
+  y: number;
   homeX: number;
   homeY: number;
   assignedBay: number | null;
@@ -737,6 +740,7 @@ export class StationScene extends Phaser.Scene {
   private streetLampBulbs: Phaser.GameObjects.Arc[] = [];
   private perimeterTrees: Phaser.GameObjects.Image[] = [];
   private perimeterTreeMeta: { baseScale: number; extra: boolean }[] = [];
+  private perimeterBushes: Phaser.GameObjects.Image[] = [];
   private tankPadSprite!: Phaser.GameObjects.Image;
   private tankPadNightOverlay!: Phaser.GameObjects.Image;
   private tankHatchWorldX = 0;
@@ -766,7 +770,7 @@ export class StationScene extends Phaser.Scene {
   private staticShortcutZones: Phaser.GameObjects.Zone[] = [];
   private renderedBiomeIndex = -1;
   private renderedSeasonId: SeasonId | '' = '';
-  private securityCameraGfx?: Phaser.GameObjects.Graphics;
+  private securityCameraGfxs: Phaser.GameObjects.Graphics[] = [];
   private securityCameras: SecurityCameraProp[] = [];
   private flagPoleBaseGfx?: Phaser.GameObjects.Graphics;
   private flagGfx?: Phaser.GameObjects.Graphics;
@@ -908,8 +912,10 @@ export class StationScene extends Phaser.Scene {
     this.snowFlakes = [];
     this.perimeterTrees = [];
     this.perimeterTreeMeta = [];
+    this.perimeterBushes = [];
     this.streetLampGlows = [];
     this.streetLampBulbs = [];
+    this.securityCameraGfxs = [];
     this.securityCameras = [];
     this.flagPoles = [];
     this.staticShortcutZones = [];
@@ -1411,6 +1417,8 @@ export class StationScene extends Phaser.Scene {
     for (const t of this.perimeterTrees) t.destroy();
     this.perimeterTrees = [];
     this.perimeterTreeMeta = [];
+    for (const b of this.perimeterBushes) b.destroy();
+    this.perimeterBushes = [];
 
     for (const vis of this.facilities.values()) {
       vis.sprite.destroy();
@@ -1551,8 +1559,8 @@ export class StationScene extends Phaser.Scene {
     for (const rp of this.rearFacilityPedestrians) rp.sprite.destroy();
     this.rearFacilityPedestrians = [];
 
-    this.securityCameraGfx?.destroy();
-    this.securityCameraGfx = undefined;
+    for (const cg of this.securityCameraGfxs) cg.destroy();
+    this.securityCameraGfxs = [];
     for (const cam of this.securityCameras) cam.led.destroy();
     this.securityCameras = [];
 
@@ -1858,10 +1866,70 @@ export class StationScene extends Phaser.Scene {
     return zone;
   }
 
-  private bakeBiomeGroundTexture(biome: BiomePalette): string {
+  private getYSortDepth(y: number): number {
+    return 11.0 + Phaser.Math.Clamp((y + 750) / 1950, 0, 1) * 8.5;
+  }
+
+  private applyVehicle25DPose(
+    sprite: Phaser.GameObjects.Image,
+    angle: number,
+    shadow?: Phaser.GameObjects.Ellipse,
+    mud?: Phaser.GameObjects.Image,
+    headlight?: Phaser.GameObjects.Image,
+    frontOffset = 34
+  ): void {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    // Hysteresis prevents flipX jitter when traveling almost straight vertical
+    const facingLeft = cos < -0.14 ? true : cos > 0.14 ? false : sprite.flipX;
+    sprite.setFlipX(facingLeft);
+    const gentleTilt = Phaser.Math.Clamp(sin * 0.15, -0.16, 0.16);
+    const rot = facingLeft ? -gentleTilt : gentleTilt;
+    sprite.setRotation(rot);
+
+    if (mud) {
+      mud.setPosition(sprite.x, sprite.y);
+      mud.setFlipX(facingLeft);
+      mud.setRotation(rot);
+      mud.setDepth(sprite.depth + 0.02);
+    }
+    if (shadow) {
+      shadow.setPosition(sprite.x, sprite.y + 7);
+      shadow.setRotation(0);
+      shadow.setDepth(Math.max(10.5, sprite.depth - 0.18));
+    }
+    if (headlight) {
+      const dirX = facingLeft ? -1 : 1;
+      const hx = sprite.x + dirX * frontOffset * Math.abs(sprite.scaleX);
+      const hy = sprite.y + 2;
+      headlight.setPosition(hx, hy);
+      headlight.setRotation(facingLeft ? Math.PI : 0);
+      headlight.setDepth(Math.max(10.6, sprite.depth - 0.12));
+    }
+  }
+
+  private getSeasonMeadowBaseHex(biome: BiomePalette, seasonId: SeasonId): string {
+    const isSteppe = biome.id === 'ankara';
+    if (seasonId === 'winter') {
+      return isSteppe ? '#b5b8b4' : '#9ab4a6';
+    }
+    if (seasonId === 'autumn') {
+      return isSteppe ? '#bda16a' : '#8ea04b';
+    }
+    if (isSteppe) {
+      return biome.grassBase;
+    }
+    if (seasonId === 'summer') {
+      return '#73b342';
+    }
+    return '#65a337';
+  }
+
+  private bakeBiomeGroundTexture(biome: BiomePalette, seasonId?: SeasonId): string {
     const L = this.layout;
-    // Bake extended static ground + asphalt + highway into ONE cached GPU texture per (biome, expansionTier)
-    const key = `world_ground_b${biome.index}_t${L.tier}`;
+    const activeSeason: SeasonId = seasonId ?? getCurrentSeason(this.state).id;
+    // Bake extended static ground + asphalt + highway into ONE cached GPU texture per (biome, tier, season)
+    const key = `world_ground_b${biome.index}_t${L.tier}_s${activeSeason}`;
     if (this.textures.exists(key)) return key;
 
     const PAD_X = 400;
@@ -1892,50 +1960,106 @@ export class StationScene extends Phaser.Scene {
       return s - Math.floor(s);
     };
 
-    // Calm, natural meadow/turf grass ground (zero vertical stripes, subtle organic tone variation)
-    ctx.fillStyle = biome.grassBase;
+    const isSteppe = biome.id === 'ankara';
+    const isAutumn = activeSeason === 'autumn';
+    const isWinter = activeSeason === 'winter';
+    const meadowBase = this.getSeasonMeadowBaseHex(biome, activeSeason);
+
+    // Warm sunlit Hay Day meadow turf ground (rich natural grass tone variation, zero vertical stripes)
+    ctx.fillStyle = meadowBase;
     ctx.fillRect(0, 0, texW, texH);
 
-    // Subtle organic meadow tone patches (kept inset from texture edges so outer backdrop blends seamlessly)
-    const isSteppe = biome.id === 'ankara';
-    const patchCount = Math.round((texW * texH) / 14500);
+    // Soft organic Hay Day meadow patches (#73b342 / #65a337 / #81c04f + seasonal ochre/frosted blends)
+    const patchCount = Math.round((texW * texH) / 13500);
     for (let i = 0; i < patchCount; i++) {
       const px = 48 + hash01(i * 3.17 + 1.1) * (texW - 96);
       const py = 48 + hash01(i * 5.23 + 2.7) * (texH - 96);
-      const rx = 28 + hash01(i * 7.41 + 4.3) * 58;
-      const ry = 18 + hash01(i * 9.13 + 6.9) * 36;
-      const rot = (hash01(i * 11.7 + 0.5) - 0.5) * 1.1;
-      const warm = hash01(i * 13.3 + 8.1) > 0.5;
+      const rx = 30 + hash01(i * 7.41 + 4.3) * 62;
+      const ry = 18 + hash01(i * 9.13 + 6.9) * 34;
+      const rot = (hash01(i * 11.7 + 0.5) - 0.5) * 0.9;
+      const roll = hash01(i * 13.3 + 8.1);
       ctx.save();
       ctx.translate(px, py);
       ctx.rotate(rot);
-      ctx.fillStyle = warm
-        ? isSteppe
-          ? 'rgba(254, 240, 138, 0.055)'
-          : 'rgba(190, 242, 100, 0.045)'
-        : isSteppe
-          ? 'rgba(92, 74, 46, 0.05)'
-          : 'rgba(22, 54, 24, 0.055)';
+      if (isWinter) {
+        ctx.fillStyle =
+          roll > 0.52 ? 'rgba(226, 238, 244, 0.22)' : 'rgba(110, 140, 134, 0.14)';
+      } else if (isAutumn) {
+        ctx.fillStyle =
+          roll > 0.58
+            ? 'rgba(217, 173, 76, 0.16)'
+            : roll > 0.28
+              ? 'rgba(142, 168, 72, 0.14)'
+              : 'rgba(116, 86, 44, 0.10)';
+      } else if (isSteppe) {
+        ctx.fillStyle =
+          roll > 0.5 ? 'rgba(245, 224, 152, 0.12)' : 'rgba(120, 96, 56, 0.09)';
+      } else {
+        ctx.fillStyle =
+          roll > 0.62
+            ? 'rgba(129, 192, 79, 0.34)'
+            : roll > 0.32
+              ? 'rgba(115, 179, 66, 0.28)'
+              : 'rgba(84, 142, 46, 0.22)';
+      }
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
+    // Soft Hay Day grass tuft V-strokes & tiny cream/buttercup meadow flowers in spring/summer
+    const tuftCount = Math.round((texW * texH) / 4800);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < tuftCount; i++) {
+      const tx = 28 + hash01(i * 2.91 + 41.3) * (texW - 56);
+      const ty = 28 + hash01(i * 4.67 + 19.7) * (texH - 56);
+      const h = 3.2 + hash01(i * 6.13 + 7.1) * 2.4;
+      ctx.strokeStyle = isWinter
+        ? 'rgba(241, 245, 249, 0.28)'
+        : isAutumn
+          ? 'rgba(161, 128, 52, 0.28)'
+          : isSteppe
+            ? 'rgba(138, 114, 66, 0.24)'
+            : 'rgba(67, 120, 34, 0.30)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(tx - 2.2, ty - h * 0.8);
+      ctx.lineTo(tx, ty);
+      ctx.lineTo(tx + 2.2, ty - h * 0.9);
+      ctx.stroke();
+
+      // Tiny cream & buttercup meadow flower dots in spring/summer on lush grass
+      if (!isWinter && !isAutumn && !isSteppe && hash01(i * 9.37 + 5.2) > 0.78) {
+        const fRoll = hash01(i * 11.1 + 3.4);
+        ctx.fillStyle = fRoll > 0.5 ? '#fef9c3' : fRoll > 0.2 ? '#fde047' : '#ffffff';
+        ctx.beginPath();
+        ctx.arc(tx + 3.2, ty - 1.5, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        if (fRoll > 0.65) {
+          ctx.beginPath();
+          ctx.arc(tx - 2.6, ty + 1.2, 1.05, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
     // Fine natural turf speckles (subtle organic grain)
-    const speckCount = Math.round((texW * texH) / 1650);
+    const speckCount = Math.round((texW * texH) / 2200);
     for (let i = 0; i < speckCount; i++) {
       const sx = 32 + hash01(i * 2.71 + 91.3) * (texW - 64);
       const sy = 32 + hash01(i * 4.19 + 47.7) * (texH - 64);
-      const r = 1.1 + hash01(i * 6.31 + 13.5) * 1.5;
+      const r = 1.1 + hash01(i * 6.31 + 13.5) * 1.4;
       const lighter = hash01(i * 8.11 + 29.1) > 0.52;
       ctx.fillStyle = lighter
-        ? isSteppe
-          ? 'rgba(254, 249, 195, 0.075)'
-          : 'rgba(220, 252, 231, 0.06)'
-        : isSteppe
-          ? 'rgba(71, 56, 34, 0.07)'
-          : 'rgba(20, 48, 22, 0.075)';
+        ? isWinter
+          ? 'rgba(248, 250, 252, 0.18)'
+          : isSteppe || isAutumn
+            ? 'rgba(254, 243, 199, 0.10)'
+            : 'rgba(220, 252, 231, 0.11)'
+        : isSteppe || isAutumn
+          ? 'rgba(71, 56, 34, 0.08)'
+          : 'rgba(20, 56, 22, 0.09)';
       ctx.fillRect(sx, sy, r, r);
     }
 
@@ -2043,12 +2167,21 @@ export class StationScene extends Phaser.Scene {
       ctx.lineTo(ox + sx, oy + L.walkwayY + 7);
       ctx.stroke();
     }
-    ctx.strokeStyle = biome.sidewalkBorder;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(ox + fb.x + 2, oy + L.walkwayY + 7);
-    ctx.lineTo(ox + fb.x + fb.w - 2, oy + L.walkwayY + 7);
-    ctx.stroke();
+    // 3D Stone-and-Concrete Terraced Retaining Edge along bottom of Front Row terrace (L.walkwayY + 7)
+    const terraceLipY = oy + L.walkwayY + 6;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(ox + fb.x + 2, terraceLipY - 1.2, fb.w - 4, 1.5);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(ox + fb.x + 2, terraceLipY + 0.3, fb.w - 4, 2.6);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(ox + fb.x + 2, terraceLipY + 2.8, fb.w - 4, 2.4);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+    ctx.fillRect(ox + fb.x + 2, terraceLipY + 5.2, fb.w - 4, 2.2);
+    // Subtle vertical stone masonry joints along retaining wall
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.42)';
+    for (let jx = fb.x + 22; jx < fb.x + fb.w - 10; jx += 24) {
+      ctx.fillRect(ox + jx, terraceLipY + 0.5, 1, 4.5);
+    }
 
     // Open asphalt driveway cutouts ONLY for front-row drive-in facilities (Car Wash & Tire Service)
     for (const plot of L.facilityPlots) {
@@ -2056,7 +2189,7 @@ export class StationScene extends Phaser.Scene {
       const driveX = plot.bounds.x + 10;
       const driveW = plot.bounds.w - 20;
       const driveY = plot.bounds.y + plot.bounds.h - 2;
-      const driveBottom = L.walkwayY + 12;
+      const driveBottom = L.walkwayY + 15;
       const driveH = Math.max(4, driveBottom - driveY);
 
       ctx.fillStyle = biome.asphaltMain;
@@ -2074,9 +2207,9 @@ export class StationScene extends Phaser.Scene {
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(ox + driveX, oy + L.walkwayY - 7);
-      ctx.lineTo(ox + driveX, oy + L.walkwayY + 7);
+      ctx.lineTo(ox + driveX, oy + L.walkwayY + 11);
       ctx.moveTo(ox + driveX + driveW, oy + L.walkwayY - 7);
-      ctx.lineTo(ox + driveX + driveW, oy + L.walkwayY + 7);
+      ctx.lineTo(ox + driveX + driveW, oy + L.walkwayY + 11);
       ctx.stroke();
     }
 
@@ -2347,39 +2480,51 @@ export class StationScene extends Phaser.Scene {
     const drawStaticOuterTree = (tx: number, ty: number, radius: number, seed: number) => {
       const cx = ox + tx;
       const cy = oy + ty;
-      // Soft ground shadow
+      const trunkW = Math.max(3.4, radius * 0.28);
+      const trunkH = Math.max(7, radius * 0.62);
+      const crownY = cy - trunkH * 0.72;
+
+      // Soft ground shadow anchored at trunk base (2.5D oblique diorama)
       ctx.fillStyle = foliage.shadow;
       ctx.beginPath();
-      ctx.ellipse(cx + 4.5, cy + 5.5, radius * 1.04, radius * 0.86, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 3.5, cy + 2.5, radius * 0.96, radius * 0.44, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Deep outer canopy base
+
+      // Standing warm bark trunk planted into meadow
+      ctx.fillStyle = '#78350f';
+      rrect(cx - trunkW * 0.5, cy - trunkH, trunkW, trunkH + 1.5, 1.5);
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(cx - trunkW * 0.36, cy - trunkH + 1, trunkW * 0.42, trunkH - 1);
+
+      // Deep lower canopy shading
       ctx.fillStyle = foliage.dark;
       ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.ellipse(cx, crownY + 2, radius * 0.98, radius * 0.84, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Multi-layered mid-tone foliage clusters
+
+      // Multi-layered plump Hay Day foliage clusters
       ctx.fillStyle = foliage.mid;
       const lobeCount = 4;
       for (let l = 0; l < lobeCount; l++) {
-        const ang = (l / lobeCount) * Math.PI * 2 + hash01(seed + l * 1.7) * 0.9;
-        const dist = radius * (0.26 + hash01(seed + l * 3.1) * 0.16);
-        const lr = radius * (0.56 + hash01(seed + l * 4.3) * 0.14);
+        const ang = (l / lobeCount) * Math.PI * 2 + hash01(seed + l * 1.7) * 0.8;
+        const dist = radius * (0.24 + hash01(seed + l * 3.1) * 0.14);
+        const lr = radius * (0.54 + hash01(seed + l * 4.3) * 0.12);
         ctx.beginPath();
-        ctx.arc(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist, lr, 0, Math.PI * 2);
+        ctx.arc(cx + Math.cos(ang) * dist, crownY + Math.sin(ang) * dist * 0.72 - 1, lr, 0, Math.PI * 2);
         ctx.fill();
       }
       // Sunlit top-left canopy highlight clusters
       ctx.fillStyle = foliage.light;
       ctx.beginPath();
-      ctx.arc(cx - radius * 0.26, cy - radius * 0.26, radius * 0.5, 0, Math.PI * 2);
+      ctx.arc(cx - radius * 0.24, crownY - radius * 0.26, radius * 0.48, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(cx + radius * 0.12, cy - radius * 0.32, radius * 0.32, 0, Math.PI * 2);
+      ctx.arc(cx + radius * 0.14, crownY - radius * 0.30, radius * 0.30, 0, Math.PI * 2);
       ctx.fill();
-      // Subtle crown highlight
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
       ctx.beginPath();
-      ctx.arc(cx - radius * 0.3, cy - radius * 0.3, radius * 0.24, 0, Math.PI * 2);
+      ctx.arc(cx - radius * 0.28, crownY - radius * 0.30, radius * 0.22, 0, Math.PI * 2);
       ctx.fill();
     };
 
@@ -2536,7 +2681,7 @@ export class StationScene extends Phaser.Scene {
     const startX = Math.round(L.worldW / 2 - halfSpan);
     const endX = Math.round(L.worldW / 2 + halfSpan);
 
-    const g = this.add.graphics().setDepth(17);
+    const g = this.add.graphics().setDepth(this.getYSortDepth(lampY));
     this.streetLampGfx = g;
 
     for (let lx = startX; lx <= endX; lx += spacing) {
@@ -2601,29 +2746,71 @@ export class StationScene extends Phaser.Scene {
   private drawWorldBase(): void {
     const L = this.layout;
     const initialBiome = getBiomeByIndex(this.state.branchIndex);
-    const grassHex = Phaser.Display.Color.HexStringToColor(initialBiome.grassBase).color;
+    const initialSeason = getCurrentSeason(this.state).id;
+    const meadowHexStr = this.getSeasonMeadowBaseHex(initialBiome, initialSeason);
+    const grassHex = Phaser.Display.Color.HexStringToColor(meadowHexStr).color;
     this.outerGrassBackdrop = this.add
       .rectangle(L.worldW / 2, L.worldH / 2 - 200, L.worldW + 800, L.worldH + 2200, grassHex, 1)
       .setDepth(-5);
 
-    const groundKey = this.bakeBiomeGroundTexture(initialBiome);
+    const groundKey = this.bakeBiomeGroundTexture(initialBiome, initialSeason);
     this.groundImage = this.add.image(L.worldW / 2, L.worldH / 2, groundKey).setDepth(0);
 
     // Opposite-side highway street lamps (poles, arms, luminaires & warm night pools)
     this.createHighwayStreetLamps();
 
-    // Curated landscaping trees from layout (placed in spacious plot gaps, corners & frontage)
+    // Curated standing 2.5D landscaping trees from layout (trunks planted cleanly at origin (0.5, 0.82))
     for (let i = 0; i < L.landscapingTrees.length; i++) {
       const pos = L.landscapingTrees[i];
       const inPlotZone = pos.y < L.walkwayY;
-      const scale = inPlotZone ? (L.tier === 1 ? 0.32 : 0.4) : 0.48;
+      const scale = inPlotZone ? (L.tier === 1 ? 0.36 : 0.44) : 0.55;
       const sprite = this.add
         .image(pos.x, pos.y, initialBiome.treeKey)
+        .setOrigin(0.5, 0.82)
         .setScale(scale)
-        .setDepth(inPlotZone ? 11 : 16);
+        .setDepth(this.getYSortDepth(pos.y));
       this.perimeterTrees.push(sprite);
       this.perimeterTreeMeta.push({ baseScale: scale, extra: false });
     }
+
+    // Subtle 2.5D Hay Day bush & flower-bush accents in planter gaps and frontage verges
+    const addBush = (bx: number, by: number, flower: boolean, scale: number) => {
+      const bush = this.add
+        .image(bx, by, flower ? 'bush_flower' : 'bush_round')
+        .setOrigin(0.5, 0.82)
+        .setScale(scale)
+        .setDepth(this.getYSortDepth(by));
+      this.perimeterBushes.push(bush);
+    };
+
+    const frontRowBoxes = [
+      L.officePlot.bounds,
+      ...L.facilityPlots.filter((p) => p.id !== 'evCharger').map((p) => p.bounds),
+    ];
+    for (let i = 0; i < frontRowBoxes.length - 1; i++) {
+      const leftBox = frontRowBoxes[i];
+      const rightBox = frontRowBoxes[i + 1];
+      const gapLeft = leftBox.x + leftBox.w + 4;
+      const gapW = rightBox.x - gapLeft - 4;
+      if (gapW >= 16) {
+        addBush(gapLeft + gapW * 0.5, leftBox.y + leftBox.h - 6, i % 2 === 0, 0.44);
+      }
+    }
+
+    // Frontage verge flower bushes flanking highway entry/exit divider (strictly clear of signs & lanes)
+    const divLeft = L.entryX + 26;
+    const divRight = L.exitX - 26;
+    if (divRight - divLeft > 140) {
+      const vergeY = L.parkingPockets.length === 0 ? L.highwayTopY - 12 : L.highwayTopY - 8;
+      addBush(divLeft + 18, vergeY, true, 0.50);
+      addBush(divRight - 18, vergeY, true, 0.50);
+      if (divRight - divLeft > 300) {
+        addBush((divLeft + divRight) * 0.5, vergeY, false, 0.48);
+      }
+    }
+    // Outer station corner flower accents clear of driveways
+    addBush(L.forecourtBounds.x - 16, L.highwayTopY - 14, true, 0.54);
+    addBush(L.forecourtBounds.x + L.forecourtBounds.w + 16, L.highwayTopY - 14, true, 0.54);
   }
 
   private drawCanopyFascia(_biome: BiomePalette): void {
@@ -2673,19 +2860,22 @@ export class StationScene extends Phaser.Scene {
 
   private applyActiveBiome(): void {
     const biome = getBiomeByIndex(this.state.branchIndex);
-    const groundKey = this.bakeBiomeGroundTexture(biome);
+    const seasonId = getCurrentSeason(this.state).id;
+    const groundKey = this.bakeBiomeGroundTexture(biome, seasonId);
     if (this.groundImage) {
       this.groundImage.setTexture(groundKey);
     }
-    const grassHex = Phaser.Display.Color.HexStringToColor(biome.grassBase).color;
+    const meadowHexStr = this.getSeasonMeadowBaseHex(biome, seasonId);
+    const grassHex = Phaser.Display.Color.HexStringToColor(meadowHexStr).color;
     this.outerGrassBackdrop?.setFillStyle(grassHex, 1);
-    this.cameras.main?.setBackgroundColor(biome.grassBase);
+    this.cameras.main?.setBackgroundColor(meadowHexStr);
 
     const treeScaleFactor = biome.treeCountScale > 1.0 ? Math.min(1.06, biome.treeCountScale) : 1.0;
     for (let i = 0; i < this.perimeterTrees.length; i++) {
       const tree = this.perimeterTrees[i];
       const meta = this.perimeterTreeMeta[i];
       tree.setTexture(biome.treeKey);
+      tree.setOrigin(0.5, 0.82);
       tree.setScale(meta.baseScale * treeScaleFactor);
       tree.setVisible(!meta.extra || biome.treeCountScale > 1.0);
     }
@@ -2702,9 +2892,22 @@ export class StationScene extends Phaser.Scene {
   private applySeasonVisuals(): void {
     const season = getCurrentSeason(this.state);
     this.renderedSeasonId = season.id;
+    const biome = getBiomeByIndex(this.renderedBiomeIndex >= 0 ? this.renderedBiomeIndex : this.state.branchIndex);
+    const groundKey = this.bakeBiomeGroundTexture(biome, season.id);
+    if (this.groundImage) {
+      this.groundImage.setTexture(groundKey);
+    }
+    const meadowHexStr = this.getSeasonMeadowBaseHex(biome, season.id);
+    const grassHex = Phaser.Display.Color.HexStringToColor(meadowHexStr).color;
+    this.outerGrassBackdrop?.setFillStyle(grassHex, 1);
+    this.cameras.main?.setBackgroundColor(meadowHexStr);
+
     const tint = season.foliageTint;
     for (const tree of this.perimeterTrees) {
       tree.setTint(tint);
+    }
+    for (const bush of this.perimeterBushes) {
+      bush.setTint(tint);
     }
     if (this.state?.rearLandUnlocked && this.rearLandGfx) {
       this.drawRearLandBase();
@@ -3089,9 +3292,13 @@ export class StationScene extends Phaser.Scene {
           ? 0x94a3b8
           : 0x5b944f;
 
-    // Concrete planter curb + muted matte turf fill
-    g.fillStyle(sidewalkBorderColor, 0.95);
-    g.fillRoundedRect(stripLeft - 2, stripTop - 2, stripW + 4, stripH + 4, 8);
+    // Concrete planter curb + 3D south-facing stone lip + muted matte turf fill
+    g.fillStyle(0x0f172a, 0.16);
+    g.fillRoundedRect(stripLeft - 2, stripTop + stripH + 2, stripW + 4, 3.5, 4);
+    g.fillStyle(0x64748b, 1);
+    g.fillRoundedRect(stripLeft - 2, stripTop + 1, stripW + 4, stripH + 4, 8);
+    g.fillStyle(0xe2e8f0, 0.95);
+    g.fillRoundedRect(stripLeft - 2, stripTop - 2, stripW + 4, stripH + 3, 8);
     g.fillStyle(medianGrassBase, 1);
     g.fillRoundedRect(stripLeft, stripTop, stripW, stripH, 6);
     g.fillStyle(0xffffff, 0.08);
@@ -3217,13 +3424,22 @@ export class StationScene extends Phaser.Scene {
     }
     g.strokePath();
 
-    // Low concrete divider strip along old fence line between left & right ramps (replaces old fence)
+    // 3D Stone-and-Concrete Terraced Retaining Edge along bottom of Rear Land terrace (plotTop)
     const divLeft = L.rearEntryX + rampHalfW + 2;
     const divRight = L.rearExitX - rampHalfW - 2;
-    g.fillStyle(curbColor, 1);
-    g.fillRect(divLeft, plotTop - 2, divRight - divLeft, 4);
-    g.fillStyle(0xcbd5e1, 0.7);
-    g.fillRect(divLeft, plotTop - 2, divRight - divLeft, 1.2);
+    const divW = Math.max(0, divRight - divLeft);
+    g.fillStyle(0xe2e8f0, 0.96);
+    g.fillRect(divLeft, plotTop - 2.6, divW, 1.5);
+    g.fillStyle(0x94a3b8, 1);
+    g.fillRect(divLeft, plotTop - 1.1, divW, 2.8);
+    g.fillStyle(0x64748b, 1);
+    g.fillRect(divLeft, plotTop + 1.7, divW, 2.5);
+    g.fillStyle(0x0f172a, 0.18);
+    g.fillRect(divLeft, plotTop + 4.2, divW, 2.0);
+    g.fillStyle(0x334155, 0.42);
+    for (let jx = divLeft + 18; jx < divRight - 10; jx += 26) {
+      g.fillRect(jx, plotTop - 1.0, 1, 5.0);
+    }
 
     // 8. Dark-Gray Steel Perimeter Fence along TOP edge of Rear Land (y = rl.y) — replaced by divider when East Wing is open
     const fenceX = rl.x;
@@ -3331,6 +3547,22 @@ export class StationScene extends Phaser.Scene {
         tree.y < L.upperExitY &&
         (Math.abs(tree.x - L.rearEntryX) < 18 || Math.abs(tree.x - L.rearExitX) < 18);
       tree.setVisible(baseVisible && !(unlocked && (inRearLand || onRamp)) && !(eastOpen && inPlaza));
+    }
+    for (const bush of this.perimeterBushes) {
+      const inRearLand =
+        bush.x >= rl.x - 10 &&
+        bush.x <= rl.x + rl.w + 10 &&
+        bush.y >= rl.y - 10 &&
+        bush.y <= rl.y + rl.h + 10;
+      const inPlaza =
+        bush.x >= pr.x - 10 &&
+        bush.x <= pr.x + pr.w + 10 &&
+        bush.y >= pr.y - 10 &&
+        bush.y <= pr.y + pr.h + 10;
+      const onRamp =
+        bush.y < L.upperExitY &&
+        (Math.abs(bush.x - L.rearEntryX) < 18 || Math.abs(bush.x - L.rearExitX) < 18);
+      bush.setVisible(!(unlocked && (inRearLand || onRamp)) && !(eastOpen && inPlaza));
     }
   }
 
@@ -3676,7 +3908,7 @@ export class StationScene extends Phaser.Scene {
           resolution: this.getTextResolution(),
         })
         .setOrigin(0.5);
-      const container = this.add.container(x, y, [bg, text]).setDepth(10.8).setVisible(false);
+      const container = this.add.container(x, y, [bg, text]).setDepth(24.5).setVisible(false);
       return { supplyId, container, bg, text };
     };
 
@@ -3919,11 +4151,22 @@ export class StationScene extends Phaser.Scene {
     }
     g.strokePath();
 
-    // Subtle divider trim between Rear Land top edge and Plaza lower curb
+    // 3D Stone-and-Concrete Terraced Retaining Edge along bottom of Hospitality Plaza terrace (rl.y)
     const seamLeft = L.rearEntryX + rampHalfW + 2;
     const seamRight = L.rearExitX - rampHalfW - 2;
-    g.fillStyle(curbColor, 1);
-    g.fillRect(seamLeft, rl.y - 2, seamRight - seamLeft, 4);
+    const seamW = Math.max(0, seamRight - seamLeft);
+    g.fillStyle(0xe2e8f0, 0.96);
+    g.fillRect(seamLeft, rl.y - 2.8, seamW, 1.6);
+    g.fillStyle(0x94a3b8, 1);
+    g.fillRect(seamLeft, rl.y - 1.2, seamW, 3.0);
+    g.fillStyle(0x64748b, 1);
+    g.fillRect(seamLeft, rl.y + 1.8, seamW, 2.6);
+    g.fillStyle(0x0f172a, 0.18);
+    g.fillRect(seamLeft, rl.y + 4.4, seamW, 2.2);
+    g.fillStyle(0x334155, 0.42);
+    for (let jx = seamLeft + 18; jx < seamRight - 10; jx += 26) {
+      g.fillRect(jx, rl.y - 1.0, 1, 5.2);
+    }
 
     // 5. Clean Dark-Gray Steel Top Perimeter Fence along L.plazaRect.y
     const fenceX = pr.x;
@@ -4201,9 +4444,9 @@ export class StationScene extends Phaser.Scene {
       });
     }
 
-    // Service overlay graphics rendered strictly ABOVE drive-in facility vehicles (depth 13.6)
-    this.carWashBrushGfx = this.add.graphics().setDepth(17);
-    this.serviceEffectGfx = this.add.graphics().setDepth(17);
+    // Service overlay graphics rendered strictly ABOVE cars & pumps (11..19.5), below badges (21.5..26.5)
+    this.carWashBrushGfx = this.add.graphics().setDepth(20.2);
+    this.serviceEffectGfx = this.add.graphics().setDepth(20.4);
   }
 
   private createPumpsAndCanopy(): void {
@@ -4235,10 +4478,11 @@ export class StationScene extends Phaser.Scene {
     // Dynamic 4–6 Vertically Stacked Horizontal Dual-Side Fuel Dispenser Islands
     const dualUnlocked = isDualSideFuelingUnlocked(this.state);
     for (const bay of L.pumpBays) {
+      const pumpDepth = this.getYSortDepth(bay.pumpY + 4);
       const sprite = this.add
         .image(bay.pumpX, bay.pumpY, 'prop_pump_horiz_locked')
         .setScale(PUMP_HORIZ_SCALE)
-        .setDepth(12);
+        .setDepth(pumpDepth);
       const nightOverlay = this.add
         .image(bay.pumpX, bay.pumpY, 'prop_pump_horiz_active_night')
         .setScale(PUMP_HORIZ_SCALE)
@@ -4295,7 +4539,7 @@ export class StationScene extends Phaser.Scene {
         .setOrigin(0.5);
       const sideBLockBadge = this.add
         .container(bay.stopX, bay.laneBottomY, [lockPillBg, lockPillText])
-        .setDepth(13)
+        .setDepth(10.8)
         .setVisible(bay.index === 0 && !dualUnlocked);
 
       // Generous interactive hitZone covering full horizontal island + both A & B lanes
@@ -4311,7 +4555,7 @@ export class StationScene extends Phaser.Scene {
 
       const brandTrim = this.add
         .rectangle(bay.pumpX, bay.pumpY - 10.5, 64, 2.8, 0xdc2626, 0.92)
-        .setDepth(12.5)
+        .setDepth(pumpDepth + 0.03)
         .setVisible(false);
 
       const entity: PumpEntity = {
@@ -4350,7 +4594,7 @@ export class StationScene extends Phaser.Scene {
         .image(tir.dispenserX, tir.dispenserY, 'prop_tir_bay')
         .setScale(TIR_BAY_SCALE)
         .setAlpha(tirUnlocked ? 1.0 : 0.45)
-        .setDepth(12);
+        .setDepth(this.getYSortDepth(tir.dispenserY + 4));
       this.tirBayNightOverlay = this.add
         .image(tir.dispenserX, tir.dispenserY, 'prop_tir_bay_night')
         .setScale(TIR_BAY_SCALE)
@@ -4381,7 +4625,7 @@ export class StationScene extends Phaser.Scene {
         .setOrigin(0.5);
       this.tirBayLockBanner = this.add
         .container(tir.stopX, tir.laneY, [lockBg, lockTxt])
-        .setDepth(14)
+        .setDepth(10.8)
         .setVisible(!tirUnlocked);
 
       const tirZoneY = Math.round((tir.dispenserY + tir.laneY) / 2);
@@ -4463,11 +4707,12 @@ export class StationScene extends Phaser.Scene {
 
   private createRoadsideSigns(): void {
     const L = this.layout;
-    // 1. Bottom-Left Dual-Panel Totem (Station Name + Live Fuel Prices)
+    // 1. Bottom-Left Standing 3D Dual-Panel Totem (Station Name + Live Fuel Prices)
+    const totemDepth = this.getYSortDepth(L.totemPos.y);
     this.totemSprite = this.add
       .image(L.totemPos.x, L.totemPos.y, 'prop_totem_day')
       .setScale(TOTEM_DISPLAY_SCALE)
-      .setDepth(18);
+      .setDepth(totemDepth);
     this.totemNightOverlay = this.add
       .image(L.totemPos.x, L.totemPos.y, 'prop_totem_night')
       .setScale(TOTEM_DISPLAY_SCALE)
@@ -4477,9 +4722,9 @@ export class StationScene extends Phaser.Scene {
 
     this.totemBrandHeader = this.add
       .rectangle(L.totemPos.x, L.totemPos.y - 28.8, 110, 27, 0xb91c1c, 0)
-      .setDepth(18.5);
+      .setDepth(totemDepth + 0.04);
 
-    this.totemBrandDropGfx = this.add.graphics().setDepth(18.6).setVisible(false);
+    this.totemBrandDropGfx = this.add.graphics().setDepth(totemDepth + 0.06).setVisible(false);
     const dropCx = L.totemPos.x - 44;
     const dropCy = L.totemPos.y - 28.8;
     this.totemBrandDropGfx.lineStyle(1, 0xffffff, 0.36);
@@ -4505,7 +4750,7 @@ export class StationScene extends Phaser.Scene {
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
-      .setDepth(19);
+      .setDepth(totemDepth + 0.08);
 
     const makeFuelLine = (yOff: number, color: string) =>
       this.add
@@ -4518,7 +4763,7 @@ export class StationScene extends Phaser.Scene {
           resolution: this.getTextResolution(),
         })
         .setOrigin(0.5)
-        .setDepth(19);
+        .setDepth(totemDepth + 0.08);
 
     this.totemFuelTexts = {
       benzin: makeFuelLine(-2.6, '#86efac'),
@@ -4526,11 +4771,12 @@ export class StationScene extends Phaser.Scene {
       lpg: makeFuelLine(28.6, '#7dd3fc'),
     };
 
-    // 2. Bottom-Right Welcome Sign ("KONFORLU PETROL OFİSİ", natural matte day / subtle night)
+    // 2. Bottom-Right Standing 3D Welcome Sign ("KONFORLU PETROL OFİSİ", natural matte day / subtle night)
+    const comfortDepth = this.getYSortDepth(L.ledSignPos.y);
     this.comfortSignSprite = this.add
       .image(L.ledSignPos.x, L.ledSignPos.y, 'prop_comfort_sign_day')
       .setScale(COMFORT_SIGN_SCALE)
-      .setDepth(18);
+      .setDepth(comfortDepth);
     this.comfortSignNightOverlay = this.add
       .image(L.ledSignPos.x, L.ledSignPos.y, 'prop_comfort_sign_night')
       .setScale(COMFORT_SIGN_SCALE)
@@ -4539,7 +4785,7 @@ export class StationScene extends Phaser.Scene {
       .setDepth(28.45);
     this.comfortSignBrandTrim = this.add
       .rectangle(L.ledSignPos.x, L.ledSignPos.y - 19.5, 116, 3.8, 0xdc2626, 0.94)
-      .setDepth(18.5);
+      .setDepth(comfortDepth + 0.04);
 
     this.ledBillboardText = this.add
       .text(L.ledSignPos.x, L.ledSignPos.y - 2, 'KONFORLU\nPETROL OFİSİ', {
@@ -4552,7 +4798,7 @@ export class StationScene extends Phaser.Scene {
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
-      .setDepth(19);
+      .setDepth(comfortDepth + 0.08);
 
     this.ledSignLevelText = this.add
       .text(L.ledSignPos.x, L.ledSignPos.y + 17, '', {
@@ -4564,7 +4810,7 @@ export class StationScene extends Phaser.Scene {
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
-      .setDepth(19)
+      .setDepth(comfortDepth + 0.08)
       .setVisible(false);
 
     // 3. Right-Side Otopark Visuals (L.parkingAreaRect & L.parkingSlots)
@@ -4587,12 +4833,12 @@ export class StationScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.parkingLockedPill = this.add
       .container(pRect.x + pRect.w * 0.5, pRect.y + pRect.h * 0.5, [pLockBg, pLockTxt])
-      .setDepth(13);
+      .setDepth(10.8);
 
     this.parkingHeaderBg = this.add
       .rectangle(pRect.x + pRect.w * 0.5, pRect.y - 11, Math.min(pRect.w + 14, 108), 22, 0x0b1220, 0.94)
       .setStrokeStyle(1.2, 0x94a3b8, 0.85)
-      .setDepth(13)
+      .setDepth(21.8)
       .setVisible(false);
     this.parkingHeaderText = this.add
       .text(pRect.x + pRect.w * 0.5, pRect.y - 11, 'OTOPARK 0/2', {
@@ -4604,7 +4850,7 @@ export class StationScene extends Phaser.Scene {
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
-      .setDepth(14)
+      .setDepth(21.9)
       .setVisible(false);
 
     // Realistic dark-navy & crimson/gold valet podium badge near lot entrance (shown when state.staff.valet > 0)
@@ -4623,10 +4869,10 @@ export class StationScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.valetMarkerGroup = this.add
       .container(pRect.x - 4, pRect.y + 12, [valetStand, valetAccent, valetLetter])
-      .setDepth(15)
+      .setDepth(this.getYSortDepth(pRect.y + 12))
       .setVisible(false);
 
-    // 4. Hava & Su İstasyonu (L.airWaterPos)
+    // 4. Standing 2.5D Hava & Su İstasyonu (L.airWaterPos)
     const airWaterUnlocked = (this.state.upgrades.airWater ?? 0) >= 1;
     this.airWaterUnlocked = airWaterUnlocked;
     this.airWaterSprite = this.add
@@ -4636,7 +4882,7 @@ export class StationScene extends Phaser.Scene {
         airWaterUnlocked ? 'prop_air_water_day' : 'prop_air_water_locked'
       )
       .setScale(AIR_WATER_SCALE)
-      .setDepth(18);
+      .setDepth(this.getYSortDepth(L.airWaterPos.y));
     this.airWaterNightOverlay = this.add
       .image(L.airWaterPos.x, L.airWaterPos.y, 'prop_air_water_night')
       .setScale(AIR_WATER_SCALE)
@@ -4713,9 +4959,9 @@ export class StationScene extends Phaser.Scene {
 
     const sprite = this.add
       .image(-200, startY, 'tanker_truck')
-      .setScale(0.5)
+      .setScale(0.46)
       .setVisible(false)
-      .setDepth(21);
+      .setDepth(this.getYSortDepth(startY));
 
     this.tanker = {
       sprite,
@@ -4737,11 +4983,11 @@ export class StationScene extends Phaser.Scene {
   }
 
   private createDynamicLayers(): void {
-    // Wet asphalt sheen strictly above asphalt (0) & below downlights (4) / vehicles (15+)
+    // Wet asphalt sheen strictly above asphalt (0) & below downlights (4) / Y-sorted diorama (11..19.5)
     this.reflectionGfx = this.add.graphics().setDepth(3).setVisible(false);
 
-    // Dynamic fuel hoses, tanker transfer hoses, tire pulse, EV charge arcs
-    this.dynamicGfx = this.add.graphics().setDepth(22);
+    // Dynamic fuel hoses, tanker transfer hoses, tire pulse, EV charge arcs (above cars/pumps, below badges)
+    this.dynamicGfx = this.add.graphics().setDepth(20.6);
 
     // Subtle warm golden Overdrive forecourt accent lines on ground (depth 3.5)
     this.overdriveGfx = this.add.graphics().setDepth(3.5).setVisible(false);
@@ -4754,8 +5000,8 @@ export class StationScene extends Phaser.Scene {
       .setVisible(false)
       .setDepth(28);
 
-    // Rain overlay above ambient tint
-    this.rainGfx = this.add.graphics().setDepth(30);
+    // Rain overlay strictly above ambient tint (28) and night glow overlays (28.45)
+    this.rainGfx = this.add.graphics().setDepth(29.2);
   }
 
   private initRainPool(): void {
@@ -4819,15 +5065,15 @@ export class StationScene extends Phaser.Scene {
       .setOrigin(0, 0.5)
       .setScale(0.62, 0.52)
       .setBlendMode(Phaser.BlendModes.ADD)
-      .setRotation(dir === 1 ? 0 : Math.PI)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
 
     const sprite = this.add
       .image(x, y, key)
-      .setScale(key === 'car_van' ? 0.465 : 0.47)
-      .setRotation(dir === 1 ? 0 : Math.PI)
-      .setDepth(15);
+      .setScale(key === 'car_van' ? 0.44 : 0.45)
+      .setDepth(this.getYSortDepth(y));
+
+    this.applyVehicle25DPose(sprite, dir === 1 ? 0 : Math.PI, undefined, undefined, headlight, 50);
 
     this.ambientCars.push({ sprite, headlight, x, y, dir, speed });
   }
@@ -4885,7 +5131,7 @@ export class StationScene extends Phaser.Scene {
       };
       const laneW = L.rearEvRect.w / Math.max(1, evSlots.length);
       const bayH = L.rearEvRect.h * 0.72;
-      const carScale = Phaser.Math.Clamp(Math.min(0.35, (laneW - 8) / 68, (bayH - 4) / 116), 0.28, 0.35);
+      const carScale = Phaser.Math.Clamp(Math.min(0.36, (laneW - 8) / 116, (bayH - 4) / 68), 0.26, 0.36);
       return {
         x: slot.x,
         y: slot.y,
@@ -4948,9 +5194,9 @@ export class StationScene extends Phaser.Scene {
     const laneW = bayW / slotCount;
     const x = slotCount === 1 ? plot.x : plot.x - bayW * 0.5 + laneW * (idx + 0.5);
 
-    const maxByWidth = (laneW - 4) / 68;
-    const maxByHeight = (bayH - 4) / 116;
-    const carScale = Phaser.Math.Clamp(Math.min(0.45, maxByWidth, maxByHeight), 0.24, 0.45);
+    const maxByWidth = (laneW - 4) / 116;
+    const maxByHeight = (bayH - 4) / 68;
+    const carScale = Phaser.Math.Clamp(Math.min(0.42, maxByWidth, maxByHeight), 0.24, 0.42);
 
     return { x, y: bayCenterY, carScale, texScale, pedestalY, bayW, laneW, bayH };
   }
@@ -5129,10 +5375,16 @@ export class StationScene extends Phaser.Scene {
       const idx = this.attendants.length;
       const homeX = Math.round(L.canopyRect.x + 28 + (idx % 8) * stepX);
       const homeY = attHomeY;
-      const sprite = this.add.image(homeX, homeY, 'attendant').setScale(0.62).setDepth(20);
+      const sprite = this.add
+        .image(homeX, homeY, 'attendant')
+        .setOrigin(0.5, 0.84)
+        .setScale(0.74)
+        .setDepth(this.getYSortDepth(homeY));
       this.attendants.push({
         index: idx,
         sprite,
+        x: homeX,
+        y: homeY,
         homeX,
         homeY,
         assignedBay: null,
@@ -5606,8 +5858,12 @@ export class StationScene extends Phaser.Scene {
     this.tanker.x = startPose.x;
     this.tanker.y = startPose.y;
     this.tanker.angle = startPose.angle;
-    this.tanker.sprite.setPosition(startPose.x, startPose.y).setRotation(startPose.angle).setVisible(true);
+    this.tanker.sprite
+      .setPosition(startPose.x, startPose.y)
+      .setDepth(this.getYSortDepth(startPose.y))
+      .setVisible(true);
     this.tanker.headlight.setVisible(true);
+    this.applyVehicle25DPose(this.tanker.sprite, startPose.angle, undefined, undefined, this.tanker.headlight, 86);
     this.state.tankerActive = true;
     this.state.tankerStage = 'arriving';
     soundEngine.playTankerHorn();
@@ -5890,20 +6146,28 @@ export class StationScene extends Phaser.Scene {
       .setScale(kind === 'bus' || kind === 'truck' ? 0.7 : 0.62, 0.52)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
 
     const sprite = this.add
       .image(startPose.x, startPose.y, texKey)
       .setScale(baseScale)
-      .setRotation(startPose.angle)
-      .setDepth(20);
+      .setDepth(this.getYSortDepth(startPose.y));
+
+    this.applyVehicle25DPose(
+      sprite,
+      startPose.angle,
+      undefined,
+      undefined,
+      headlight,
+      Math.round(getVehicleHeadlightOffset(kind) / Math.max(0.25, baseScale))
+    );
 
     const cb = this.state.settings.colorBlindSafe;
     const fuelBadge = this.add
       .image(startPose.x - 24, startPose.y - 24, cb ? `fuel_badge_cb_${fuelType}` : `fuel_badge_${fuelType}`)
       .setScale(cb ? 0.56 : 0.46)
       .setVisible(false)
-      .setDepth(28);
+      .setDepth(26.2);
 
     let priorityRing: Phaser.GameObjects.Arc | null = null;
     let priorityBadge: Phaser.GameObjects.Image | null = null;
@@ -5912,7 +6176,7 @@ export class StationScene extends Phaser.Scene {
       priorityRing = this.add
         .circle(startPose.x, startPose.y - 24, 11, ringColor, 0.14)
         .setStrokeStyle(2, ringColor, 0.82)
-        .setDepth(28.2);
+        .setDepth(26.3);
       priorityBadge = this.add
         .image(
           startPose.x,
@@ -5920,7 +6184,7 @@ export class StationScene extends Phaser.Scene {
           kind === 'ambulance' ? 'badge_priority_ambulance' : 'badge_priority_police'
         )
         .setScale(0.46)
-        .setDepth(28.4);
+        .setDepth(26.5);
       if (this.state.started) {
         soundEngine.playEmergencyChime();
       }
@@ -5930,7 +6194,7 @@ export class StationScene extends Phaser.Scene {
       .rectangle(startPose.x + 8, startPose.y - 24, 42, 7, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.9)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.5);
 
     const barColor = isTirBay
       ? 0xf59e0b
@@ -5945,19 +6209,19 @@ export class StationScene extends Phaser.Scene {
       .rectangle(startPose.x - 12, startPose.y - 24, 0, 5, barColor, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.6);
 
     const patBarBg = this.add
       .rectangle(startPose.x, startPose.y + 22, 38, 5, 0x0b1426, 0.92)
       .setStrokeStyle(1, 0x7f1d1d, 0.95)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.5);
 
     const patBarFill = this.add
       .rectangle(startPose.x - 18, startPose.y + 22, 36, 3, 0xef4444, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.6);
 
     const hitW = isTirBay || kind === 'truck' || kind === 'bus' ? 88 : 64;
     const hitH = isTirBay || kind === 'truck' || kind === 'bus' ? 46 : 42;
@@ -6209,9 +6473,10 @@ export class StationScene extends Phaser.Scene {
 
     const baseScale =
       texKey === 'car_van'
-        ? Phaser.Math.Clamp(Math.min(0.45, (fit.laneW - 4) / 72, (fit.bayH - 4) / 128), 0.22, 0.45)
+        ? Phaser.Math.Clamp(Math.min(0.42, (fit.laneW - 4) / 128, (fit.bayH - 4) / 72), 0.22, 0.42)
         : fit.carScale;
     const startPose = samplePathAtDistance(path, 0);
+    const startDepth = this.getYSortDepth(startPose.y);
 
     const headlight = this.add
       .image(startPose.x, startPose.y, 'headlight_cone')
@@ -6219,43 +6484,49 @@ export class StationScene extends Phaser.Scene {
       .setScale(Math.max(0.32, 1.2 * baseScale), Math.max(0.26, baseScale))
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(Math.max(10.6, startDepth - 0.12));
 
     if (facility === 'tireService') {
       liftShadow = this.add
-        .ellipse(startPose.x, startPose.y, Math.round(112 * baseScale), Math.round(60 * baseScale), 0x0f172a, 0.32)
-        .setRotation(startPose.angle)
+        .ellipse(startPose.x, startPose.y + 7, Math.round(112 * baseScale), Math.round(44 * baseScale), 0x0f172a, 0.32)
         .setVisible(false)
-        .setDepth(13.2);
+        .setDepth(Math.max(10.5, startDepth - 0.18));
     }
 
     const sprite = this.add
       .image(startPose.x, startPose.y, texKey)
       .setScale(baseScale)
-      .setRotation(startPose.angle)
-      .setDepth(13.6);
+      .setDepth(startDepth);
 
     if (facility === 'carWash') {
       mudOverlay = this.add
         .image(startPose.x, startPose.y, 'mud_overlay')
         .setScale(baseScale)
-        .setRotation(startPose.angle)
         .setAlpha(0.92)
-        .setDepth(13.9);
+        .setDepth(startDepth + 0.02);
     }
+
+    this.applyVehicle25DPose(
+      sprite,
+      startPose.angle,
+      liftShadow ?? undefined,
+      mudOverlay ?? undefined,
+      headlight,
+      48
+    );
 
     const barW = Math.max(18, Math.min(38, Math.round(fit.laneW - 3)));
     const barBg = this.add
       .rectangle(startPose.x, startPose.y - 24, barW, 5.5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.9)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.5);
 
     const barFill = this.add
       .rectangle(startPose.x - (barW - 2) * 0.5, startPose.y - 24, 0, 3.5, barColor, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.6);
 
     if (facility === 'evCharger') {
       pctText = this.add
@@ -6270,7 +6541,7 @@ export class StationScene extends Phaser.Scene {
         })
         .setOrigin(0.5)
         .setVisible(false)
-        .setDepth(27.2);
+        .setDepth(25.8);
     }
 
     const hitZone = this.add
@@ -6360,8 +6631,9 @@ export class StationScene extends Phaser.Scene {
 
     const sprite = this.add
       .image(startX, startY, texKey)
-      .setScale(0.56)
-      .setDepth(21.5);
+      .setOrigin(0.5, 0.84)
+      .setScale(0.74)
+      .setDepth(this.getYSortDepth(startY));
 
     this.pedestrians.push({
       id: this.nextPedestrianId++,
@@ -6400,8 +6672,9 @@ export class StationScene extends Phaser.Scene {
 
     const sprite = this.add
       .image(startX, startY, texKey)
-      .setScale(0.56)
-      .setDepth(21.5);
+      .setOrigin(0.5, 0.84)
+      .setScale(0.74)
+      .setDepth(this.getYSortDepth(startY));
 
     const pedId = this.nextPedestrianId++;
     pv.shoppingPedestrianId = pedId;
@@ -6452,8 +6725,9 @@ export class StationScene extends Phaser.Scene {
 
     const sprite = this.add
       .image(startX, startY, texKey)
-      .setScale(0.56)
-      .setDepth(21.5);
+      .setOrigin(0.5, 0.84)
+      .setScale(0.74)
+      .setDepth(this.getYSortDepth(startY));
 
     this.pedestrians.push({
       id: this.nextPedestrianId++,
@@ -6474,10 +6748,10 @@ export class StationScene extends Phaser.Scene {
   }
 
   private getVehicleDisplayScale(kind: VehicleKind, texKey: string): number {
-    if (texKey === 'car_van') return 0.485;
-    if (texKey === 'veh_motorcycle') return 0.44;
-    if (texKey === 'veh_limousine') return 0.50;
-    if (texKey === 'veh_camper') return 0.49;
+    if (texKey === 'car_van') return 0.45;
+    if (texKey === 'veh_motorcycle') return 0.42;
+    if (texKey === 'veh_limousine') return 0.46;
+    if (texKey === 'veh_camper') return 0.45;
     return getVehicleBaseScale(kind);
   }
 
@@ -7050,9 +7324,8 @@ export class StationScene extends Phaser.Scene {
     for (let i = this.ambientCars.length - 1; i >= 0; i--) {
       const c = this.ambientCars[i];
       c.x += c.dir * c.speed * simDt;
-      c.sprite.setPosition(c.x, c.y);
-      const frontOffset = c.dir * 24;
-      c.headlight.setPosition(c.x + frontOffset, c.y);
+      c.sprite.setPosition(c.x, c.y).setDepth(this.getYSortDepth(c.y));
+      this.applyVehicle25DPose(c.sprite, c.dir === 1 ? 0 : Math.PI, undefined, undefined, c.headlight, 50);
       c.headlight.setAlpha(lightsOn ? 0.58 : 0);
 
       if ((c.dir === -1 && c.x < -180) || (c.dir === 1 && c.x > L.worldW + 180)) {
@@ -7664,9 +7937,11 @@ export class StationScene extends Phaser.Scene {
         car.popScale = Math.max(0, car.popScale - simDt * 0.9);
       }
       const s = car.baseScale;
-      car.sprite.setPosition(car.x, car.y);
-      car.sprite.setRotation(car.angle);
+      car.sprite.setPosition(car.x, car.y).setDepth(this.getYSortDepth(car.y));
       car.sprite.setScale(s * (1 + car.popScale), s * (1 - car.popScale * 0.55));
+      const poseAngle = car.stage === 'fueling' ? 0 : car.angle;
+      const frontOffset = Math.round(getVehicleHeadlightOffset(car.kind) / Math.max(0.25, s));
+      this.applyVehicle25DPose(car.sprite, poseAngle, undefined, undefined, car.headlight, frontOffset);
       car.hitZone.setPosition(car.x, car.y);
       if (car.theftPill) {
         car.theftPill.setPosition(car.x, car.y - 30);
@@ -7700,11 +7975,6 @@ export class StationScene extends Phaser.Scene {
         }
       }
 
-      const hOffset = getVehicleHeadlightOffset(car.kind);
-      const hx = car.x + Math.cos(car.angle) * hOffset;
-      const hy = car.y + Math.sin(car.angle) * hOffset;
-      car.headlight.setPosition(hx, hy);
-      car.headlight.setRotation(car.angle);
       car.headlight.setAlpha(lightsOn ? (car.stage === 'fueling' || car.stage === 'queued' ? 0.35 : 0.7) : 0);
     }
   }
@@ -7959,33 +8229,35 @@ export class StationScene extends Phaser.Scene {
       const liftScale = 1 + 0.085 * liftT;
       const s = fv.baseScale * liftScale;
       const spriteY = fv.y - 2.5 * liftT;
-      fv.sprite.setPosition(fv.x, spriteY);
-      fv.sprite.setRotation(fv.angle);
+      fv.sprite.setPosition(fv.x, spriteY).setDepth(this.getYSortDepth(fv.y));
       fv.sprite.setScale(s * (1 + fv.popScale), s * (1 - fv.popScale * 0.55));
+      if (fv.mudOverlay) {
+        fv.mudOverlay.setScale(s * (1 + fv.popScale), s * (1 - fv.popScale * 0.55));
+      }
+      const poseAngle = fv.stage === 'servicing' ? 0 : fv.angle;
+      this.applyVehicle25DPose(
+        fv.sprite,
+        poseAngle,
+        fv.liftShadow ?? undefined,
+        fv.mudOverlay ?? undefined,
+        fv.headlight,
+        48
+      );
       if (fv.liftShadow) {
         if (fv.facility === 'tireService' && fv.stage === 'servicing') {
           fv.liftShadow
             .setVisible(true)
-            .setPosition(fv.x + 1.5 * liftT, fv.y + 5 * liftT)
-            .setRotation(fv.angle)
+            .setPosition(fv.x + 1.5 * liftT, fv.y + 7 + 3 * liftT)
+            .setRotation(0)
             .setScale(1 + 0.09 * liftT)
-            .setAlpha(0.32 - 0.12 * liftT);
+            .setAlpha(0.32 - 0.12 * liftT)
+            .setDepth(Math.max(10.5, fv.sprite.depth - 0.18));
         } else {
           fv.liftShadow.setVisible(false);
         }
       }
-      if (fv.mudOverlay) {
-        fv.mudOverlay.setPosition(fv.x, spriteY);
-        fv.mudOverlay.setRotation(fv.angle);
-        fv.mudOverlay.setScale(s * (1 + fv.popScale), s * (1 - fv.popScale * 0.55));
-      }
       fv.hitZone.setPosition(fv.x, fv.y);
-
-      const hOffset = Math.max(12, 46 * fv.baseScale);
-      fv.headlight
-        .setPosition(fv.x + Math.cos(fv.angle) * hOffset, spriteY + Math.sin(fv.angle) * hOffset)
-        .setRotation(fv.angle)
-        .setAlpha(lightsOn ? (fv.stage === 'servicing' ? 0.25 : 0.65) : 0);
+      fv.headlight.setAlpha(lightsOn ? (fv.stage === 'servicing' ? 0.25 : 0.65) : 0);
     }
   }
 
@@ -8059,25 +8331,33 @@ export class StationScene extends Phaser.Scene {
       .setScale(0.58, 0.48)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
 
     const sprite = this.add
       .image(car.x, car.y, texKey)
       .setScale(baseScale)
-      .setRotation(car.angle)
-      .setDepth(19);
+      .setDepth(this.getYSortDepth(car.y));
+
+    this.applyVehicle25DPose(
+      sprite,
+      car.angle,
+      undefined,
+      undefined,
+      headlight,
+      Math.round(getVehicleHeadlightOffset(car.kind) / Math.max(0.25, baseScale))
+    );
 
     const barBg = this.add
       .rectangle(car.x, car.y - 22, 34, 4.5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.85)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.5);
 
     const barFill = this.add
       .rectangle(car.x - 16, car.y - 22, 0, 2.5, 0x22c55e, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.6);
 
     this.parkingVehicles.push({
       id,
@@ -8129,25 +8409,33 @@ export class StationScene extends Phaser.Scene {
       .setScale(0.58, 0.48)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
 
     const sprite = this.add
       .image(startPose.x, startPose.y, texKey)
       .setScale(baseScale)
-      .setRotation(startPose.angle)
-      .setDepth(19);
+      .setDepth(this.getYSortDepth(startPose.y));
+
+    this.applyVehicle25DPose(
+      sprite,
+      startPose.angle,
+      undefined,
+      undefined,
+      headlight,
+      Math.round(getVehicleHeadlightOffset(kind) / Math.max(0.25, baseScale))
+    );
 
     const barBg = this.add
       .rectangle(startPose.x, startPose.y - 22, 34, 4.5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.85)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.5);
 
     const barFill = this.add
       .rectangle(startPose.x - 16, startPose.y - 22, 0, 2.5, 0x22c55e, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.6);
 
     this.parkingVehicles.push({
       id,
@@ -8353,12 +8641,11 @@ export class StationScene extends Phaser.Scene {
         }
       }
 
-      pv.sprite.setPosition(pv.x, pv.y).setRotation(pv.angle);
-      const hOffset = getVehicleHeadlightOffset(pv.kind);
-      pv.headlight
-        .setPosition(pv.x + Math.cos(pv.angle) * hOffset, pv.y + Math.sin(pv.angle) * hOffset)
-        .setRotation(pv.angle)
-        .setAlpha(lightsOn ? (pv.stage === 'parked' ? 0.16 : 0.62) : 0);
+      pv.sprite.setPosition(pv.x, pv.y).setDepth(this.getYSortDepth(pv.y));
+      const poseAngle = pv.stage === 'parked' ? 0 : pv.angle;
+      const frontOffset = Math.round(getVehicleHeadlightOffset(pv.kind) / Math.max(0.25, pv.baseScale));
+      this.applyVehicle25DPose(pv.sprite, poseAngle, undefined, undefined, pv.headlight, frontOffset);
+      pv.headlight.setAlpha(lightsOn ? (pv.stage === 'parked' ? 0.16 : 0.62) : 0);
     }
   }
 
@@ -8383,7 +8670,11 @@ export class StationScene extends Phaser.Scene {
       if (ped.stage === 'shopping') {
         ped.pauseTimer -= simDt;
         ped.bobPhase += simDt * 5;
-        ped.sprite.setScale(0.56 + Math.sin(ped.bobPhase) * 0.02);
+        ped.sprite
+          .setPosition(ped.x, ped.y)
+          .setRotation(0)
+          .setScale(0.74)
+          .setDepth(this.getYSortDepth(ped.y));
 
         if (ped.pauseTimer <= 0) {
           if (this.state.started) {
@@ -8442,6 +8733,7 @@ export class StationScene extends Phaser.Scene {
       const dx = target.x - ped.x;
       const dy = target.y - ped.y;
       const dist = Math.hypot(dx, dy);
+      let bounce = 0;
       if (dist <= 3) {
         ped.x = target.x;
         ped.y = target.y;
@@ -8449,7 +8741,7 @@ export class StationScene extends Phaser.Scene {
         if (ped.waypointIdx >= ped.waypoints.length) {
           if (ped.stage === 'to_shop') {
             ped.stage = 'shopping';
-            ped.sprite.setRotation(-Math.PI / 2);
+            ped.sprite.setRotation(0);
           } else {
             if (ped.sourceParkingVehicleId !== undefined) {
               const pv = this.parkingVehicles.find((p) => p.id === ped.sourceParkingVehicleId);
@@ -8483,12 +8775,18 @@ export class StationScene extends Phaser.Scene {
         const step = Math.min(dist, walkSpeed * simDt);
         ped.x += (dx / dist) * step;
         ped.y += (dy / dist) * step;
-        ped.sprite.setRotation(Math.atan2(dy, dx));
+        if (Math.abs(dx) > 0.5) {
+          ped.sprite.setFlipX(dx < 0);
+        }
         ped.bobPhase += simDt * 12;
-        ped.sprite.setScale(0.56 + Math.sin(ped.bobPhase) * 0.035);
+        bounce = this.isReduceMotion() ? 0 : Math.abs(Math.sin(ped.bobPhase)) * 2.2;
       }
 
-      ped.sprite.setPosition(ped.x, ped.y);
+      ped.sprite
+        .setPosition(ped.x, ped.y - bounce)
+        .setRotation(0)
+        .setScale(0.74)
+        .setDepth(this.getYSortDepth(ped.y));
     }
 
     this.updateShopperDoorCounters();
@@ -8606,11 +8904,10 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    t.sprite.setPosition(t.x, t.y).setRotation(t.angle);
-    t.headlight
-      .setPosition(t.x + Math.cos(t.angle) * 44, t.y + Math.sin(t.angle) * 44)
-      .setRotation(t.angle)
-      .setAlpha(lightsOn ? 0.72 : 0);
+    t.sprite.setPosition(t.x, t.y).setDepth(this.getYSortDepth(t.y));
+    const tankerPoseAngle = t.stage === 'refilling' ? 0 : t.angle;
+    this.applyVehicle25DPose(t.sprite, tankerPoseAngle, undefined, undefined, t.headlight, 86);
+    t.headlight.setAlpha(lightsOn ? 0.72 : 0);
   }
 
   private updateAttendants(simDt: number): void {
@@ -8634,18 +8931,25 @@ export class StationScene extends Phaser.Scene {
       for (const att of this.attendants) {
         att.assignedBay = null;
         const seat = getLoungeSeat(att.index);
-        const dx = seat.x - att.sprite.x;
-        const dy = seat.y - att.sprite.y;
+        const dx = seat.x - att.x;
+        const dy = seat.y - att.y;
         const dist = Math.hypot(dx, dy);
+        let bounce = 0;
         if (dist > 2) {
           const step = Math.min(dist, 68 * simDt);
-          att.sprite.x += (dx / dist) * step;
-          att.sprite.y += (dy / dist) * step;
-          att.sprite.setRotation(Math.atan2(dy, dx));
-        } else {
-          att.sprite.setRotation(Math.PI / 2);
+          att.x += (dx / dist) * step;
+          att.y += (dy / dist) * step;
+          if (Math.abs(dx) > 0.5) att.sprite.setFlipX(dx < 0);
+          if (!reduceMotion) {
+            att.bobPhase += simDt * 11;
+            bounce = Math.abs(Math.sin(att.bobPhase)) * 2.0;
+          }
         }
-        att.sprite.setScale(0.62);
+        att.sprite
+          .setPosition(att.x, att.y - bounce)
+          .setRotation(0)
+          .setScale(0.74)
+          .setDepth(this.getYSortDepth(att.y));
       }
       return;
     }
@@ -8698,37 +9002,41 @@ export class StationScene extends Phaser.Scene {
         tx = bay.pumpX - 42;
         ty = bay.pumpY;
       }
-      const dx = tx - att.sprite.x;
-      const dy = ty - att.sprite.y;
+      const dx = tx - att.x;
+      const dy = ty - att.y;
       const dist = Math.hypot(dx, dy);
+      let bounce = 0;
       if (dist > 2) {
         const step = Math.min(dist, moveSpeed * simDt);
-        att.sprite.x += (dx / dist) * step;
-        att.sprite.y += (dy / dist) * step;
-        att.sprite.setRotation(Math.atan2(dy, dx));
+        att.x += (dx / dist) * step;
+        att.y += (dy / dist) * step;
+        if (Math.abs(dx) > 0.5) {
+          att.sprite.setFlipX(dx < 0);
+        }
         if (!reduceMotion) {
           att.bobPhase += simDt * 12 * (moveSpeed / 92);
-          att.sprite.setScale(0.62 + Math.sin(att.bobPhase) * 0.04);
-        } else {
-          att.sprite.setScale(0.62);
+          bounce = Math.abs(Math.sin(att.bobPhase)) * 2.2;
         }
-      } else {
-        att.sprite.setScale(0.62);
       }
+      att.sprite
+        .setPosition(att.x, att.y - bounce)
+        .setRotation(0)
+        .setScale(0.74)
+        .setDepth(this.getYSortDepth(att.y));
     }
   }
 
   private ensureSpecialistTextures(): void {
     const makeTex = (
       key: string,
-      draw: (ctx: CanvasRenderingContext2D, cx: number, cy: number) => void
+      draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
     ) => {
       if (this.textures.exists(key)) return;
-      const cTex = this.textures.createCanvas(key, 36, 36);
+      const cTex = this.textures.createCanvas(key, 36, 44);
       if (!cTex) return;
       const ctx = cTex.getContext();
-      ctx.clearRect(0, 0, 36, 36);
-      draw(ctx, 18, 18);
+      ctx.clearRect(0, 0, 36, 44);
+      draw(ctx, 36, 44);
       cTex.refresh();
     };
 
@@ -8750,85 +9058,110 @@ export class StationScene extends Phaser.Scene {
       ctx.closePath();
     };
 
-    // Uniformed Mechanic (blue coveralls + wrench cap)
-    makeTex('staff_technician', (ctx, cx, cy) => {
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
+    const drawUprightSpecialist = (
+      ctx: CanvasRenderingContext2D,
+      cx: number,
+      opts: {
+        pants: string;
+        torso: string;
+        accent: string;
+        cap: string;
+        capBrim: string;
+        toolColor: string;
+        apron?: string;
+      }
+    ) => {
+      // Soft ground shadow under boots
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
       ctx.beginPath();
-      ctx.arc(cx + 1, cy + 2, 11.5, 0, Math.PI * 2);
+      ctx.ellipse(cx, 38.5, 9.5, 3.6, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#1d4ed8';
-      drawRounded(ctx, cx - 11, cy - 8, 22, 16, 6);
+
+      // Boots & legs
+      ctx.fillStyle = '#1e293b';
+      drawRounded(ctx, cx - 5.5, 33.5, 4.4, 4.6, 1.6);
       ctx.fill();
-      // Coverall shoulder straps & silver wrench held forward-right
-      ctx.fillStyle = '#60a5fa';
-      ctx.fillRect(cx - 8, cy - 5, 3, 10);
-      ctx.fillRect(cx + 5, cy - 5, 3, 10);
-      ctx.fillStyle = '#cbd5e1';
-      drawRounded(ctx, cx + 6, cy + 4, 8, 2.8, 1.2);
+      drawRounded(ctx, cx + 1.1, 33.5, 4.4, 4.6, 1.6);
       ctx.fill();
-      // Head + mechanic cap
-      ctx.fillStyle = '#1e3a8a';
+      ctx.fillStyle = opts.pants;
+      drawRounded(ctx, cx - 5.2, 26.5, 4.2, 8.2, 1.6);
+      ctx.fill();
+      drawRounded(ctx, cx + 1.0, 26.5, 4.2, 8.2, 1.6);
+      ctx.fill();
+
+      // Torso jacket / coveralls
+      ctx.fillStyle = opts.torso;
+      drawRounded(ctx, cx - 8.2, 15.2, 16.4, 13.5, 4.5);
+      ctx.fill();
+      if (opts.apron) {
+        ctx.fillStyle = opts.apron;
+        drawRounded(ctx, cx - 5.5, 16.8, 11, 13.5, 2.5);
+        ctx.fill();
+      }
+      ctx.fillStyle = opts.accent;
+      ctx.fillRect(cx - 5.5, 19.2, 11, 2.2);
+
+      // Tool / prop held on right hand
+      ctx.fillStyle = opts.toolColor;
+      drawRounded(ctx, cx + 6.5, 20.5, 5.2, 3.2, 1.2);
+      ctx.fill();
+
+      // Friendly 2.5D head + eyes
+      ctx.fillStyle = '#f5cba7';
       ctx.beginPath();
-      ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+      ctx.arc(cx, 11.2, 5.6, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#93c5fd';
+      ctx.fillStyle = '#1e293b';
       ctx.beginPath();
-      ctx.arc(cx + 3.2, cy, 2.6, 0, Math.PI * 2);
+      ctx.arc(cx - 1.8, 11.5, 0.9, 0, Math.PI * 2);
+      ctx.arc(cx + 2.0, 11.5, 0.9, 0, Math.PI * 2);
       ctx.fill();
+
+      // Uniform cap + brim
+      ctx.fillStyle = opts.cap;
+      ctx.beginPath();
+      ctx.arc(cx, 9.2, 5.8, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = opts.capBrim;
+      drawRounded(ctx, cx - 5.8, 8.2, 12.6, 2.2, 1.0);
+      ctx.fill();
+    };
+
+    // Standing 2.5D Mechanic (blue coveralls + silver wrench)
+    makeTex('staff_technician', (ctx) => {
+      drawUprightSpecialist(ctx, 18, {
+        pants: '#1e3a8a',
+        torso: '#1d4ed8',
+        accent: '#60a5fa',
+        cap: '#1e3a8a',
+        capBrim: '#93c5fd',
+        toolColor: '#cbd5e1',
+      });
     });
 
-    // Uniformed Detailing Specialist (teal/sky vest)
-    makeTex('staff_detailer', (ctx, cx, cy) => {
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
-      ctx.beginPath();
-      ctx.arc(cx + 1, cy + 2, 11.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#0f766e';
-      drawRounded(ctx, cx - 11, cy - 8, 22, 16, 6);
-      ctx.fill();
-      // Sky-blue detailing vest stripes + white buffing cloth
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(cx - 9, cy - 5, 4, 10);
-      ctx.fillRect(cx + 5, cy - 5, 4, 10);
-      ctx.fillStyle = '#f8fafc';
-      drawRounded(ctx, cx + 6, cy - 7, 5, 5, 2);
-      ctx.fill();
-      // Head + teal cap
-      ctx.fillStyle = '#0369a1';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#bae6fd';
-      ctx.beginPath();
-      ctx.arc(cx + 3.2, cy, 2.6, 0, Math.PI * 2);
-      ctx.fill();
+    // Standing 2.5D Detailing Specialist (teal uniform + white buffing cloth)
+    makeTex('staff_detailer', (ctx) => {
+      drawUprightSpecialist(ctx, 18, {
+        pants: '#115e59',
+        torso: '#0f766e',
+        accent: '#38bdf8',
+        cap: '#0369a1',
+        capBrim: '#bae6fd',
+        toolColor: '#f8fafc',
+      });
     });
 
-    // Uniformed Barista / Cafe Chef (warm apron)
-    makeTex('staff_barista', (ctx, cx, cy) => {
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
-      ctx.beginPath();
-      ctx.arc(cx + 1, cy + 2, 11.5, 0, Math.PI * 2);
-      ctx.fill();
-      // Crisp shirt sleeves
-      ctx.fillStyle = '#f1f5f9';
-      drawRounded(ctx, cx - 11, cy - 8, 22, 16, 6);
-      ctx.fill();
-      // Warm brown coffee apron
-      ctx.fillStyle = '#78350f';
-      drawRounded(ctx, cx - 7, cy - 7, 14, 14, 4);
-      ctx.fill();
-      ctx.fillStyle = '#d97706';
-      ctx.fillRect(cx - 5, cy - 2, 10, 2);
-      // Head + warm chef/barista cap
-      ctx.fillStyle = '#451a03';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fef3c7';
-      ctx.beginPath();
-      ctx.arc(cx + 2.8, cy, 2.8, 0, Math.PI * 2);
-      ctx.fill();
+    // Standing 2.5D Barista / Cafe Chef (crisp shirt + warm brown coffee apron)
+    makeTex('staff_barista', (ctx) => {
+      drawUprightSpecialist(ctx, 18, {
+        pants: '#334155',
+        torso: '#f1f5f9',
+        accent: '#d97706',
+        apron: '#78350f',
+        cap: '#451a03',
+        capBrim: '#fef3c7',
+        toolColor: '#fef3c7',
+      });
     });
   }
 
@@ -8843,17 +9176,18 @@ export class StationScene extends Phaser.Scene {
     const isFacilityVisible = (id: FacilityId) =>
       (this.state.facilities[id] ?? 0) >= 1 && !this.hiddenForReveal.has(`facility:${id}`);
 
-    // 1. Uniformed Mechanic beside Tire Service bay
+    // 1. Standing 2.5D Mechanic beside Tire Service bay
     if ((this.state.staff.technician ?? 0) >= 1 && isFacilityVisible('tireService')) {
       const plot = L.facilityPlots.find((p) => p.id === 'tireService');
       if (plot) {
         const baseX = plot.bounds.x + 12;
-        const baseY = plot.y + 4;
+        const baseY = plot.y + 8;
         const sprite = this.add
           .image(baseX, baseY, 'staff_technician')
-          .setScale(0.56)
+          .setOrigin(0.5, 0.84)
+          .setScale(0.72)
           .setRotation(0)
-          .setDepth(14.5);
+          .setDepth(this.getYSortDepth(baseY));
         this.shopSpecialists.push({
           role: 'technician',
           facilityId: 'tireService',
@@ -8868,17 +9202,18 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // 2. Uniformed Detailing Specialist beside Car Wash bay
+    // 2. Standing 2.5D Detailing Specialist beside Car Wash bay
     if ((this.state.staff.detailer ?? 0) >= 1 && isFacilityVisible('carWash')) {
       const plot = L.facilityPlots.find((p) => p.id === 'carWash');
       if (plot) {
         const baseX = plot.bounds.x + 12;
-        const baseY = plot.y + 4;
+        const baseY = plot.y + 8;
         const sprite = this.add
           .image(baseX, baseY, 'staff_detailer')
-          .setScale(0.56)
+          .setOrigin(0.5, 0.84)
+          .setScale(0.72)
           .setRotation(0)
-          .setDepth(14.5);
+          .setDepth(this.getYSortDepth(baseY));
         this.shopSpecialists.push({
           role: 'detailer',
           facilityId: 'carWash',
@@ -8893,7 +9228,7 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // 3. Uniformed Barista / Chef along front sidewalk of Highway Cafe (or Market)
+    // 3. Standing 2.5D Barista / Chef along front sidewalk of Highway Cafe (or Market)
     if ((this.state.staff.barista ?? 0) >= 1) {
       const targetId: FacilityId | null = isFacilityVisible('highwayCafe')
         ? 'highwayCafe'
@@ -8903,12 +9238,13 @@ export class StationScene extends Phaser.Scene {
       const plot = targetId ? L.facilityPlots.find((p) => p.id === targetId) : undefined;
       if (plot && targetId) {
         const baseX = plot.x;
-        const baseY = L.walkwayY - 1;
+        const baseY = L.walkwayY + 2;
         const sprite = this.add
           .image(baseX, baseY, 'staff_barista')
-          .setScale(0.56)
-          .setRotation(Math.PI / 2)
-          .setDepth(14.5);
+          .setOrigin(0.5, 0.84)
+          .setScale(0.72)
+          .setRotation(0)
+          .setDepth(this.getYSortDepth(baseY));
         this.shopSpecialists.push({
           role: 'barista',
           facilityId: targetId,
@@ -8918,7 +9254,7 @@ export class StationScene extends Phaser.Scene {
           phase: 3.1,
           axis: 'x',
           range: 18,
-          facingAngle: Math.PI / 2,
+          facingAngle: 0,
         });
       }
     }
@@ -8931,7 +9267,11 @@ export class StationScene extends Phaser.Scene {
 
     for (const sp of this.shopSpecialists) {
       if (reduceMotion || resting) {
-        sp.sprite.setPosition(sp.baseX, sp.baseY).setRotation(sp.facingAngle).setScale(0.56);
+        sp.sprite
+          .setPosition(sp.baseX, sp.baseY)
+          .setRotation(0)
+          .setScale(0.72)
+          .setDepth(this.getYSortDepth(sp.baseY));
         continue;
       }
 
@@ -8946,15 +9286,24 @@ export class StationScene extends Phaser.Scene {
       sp.phase += simDt * rate;
       const offset = Math.sin(sp.phase) * sp.range;
       const vel = Math.cos(sp.phase);
+      const bounce = Math.abs(Math.sin(sp.phase * 3)) * (bayBusy ? 2.0 : 1.1);
 
       if (sp.axis === 'y') {
-        sp.sprite.setPosition(sp.baseX, sp.baseY + offset);
-        sp.sprite.setRotation(sp.facingAngle + Math.sin(sp.phase * 1.5) * 0.22);
+        const py = sp.baseY + offset;
+        sp.sprite
+          .setPosition(sp.baseX, py - bounce)
+          .setRotation(0)
+          .setScale(0.72)
+          .setDepth(this.getYSortDepth(py));
       } else {
-        sp.sprite.setPosition(sp.baseX + offset, sp.baseY);
-        sp.sprite.setRotation(vel >= 0 ? 0.15 : Math.PI - 0.15);
+        const px = sp.baseX + offset;
+        sp.sprite
+          .setPosition(px, sp.baseY - bounce)
+          .setFlipX(vel < 0)
+          .setRotation(0)
+          .setScale(0.72)
+          .setDepth(this.getYSortDepth(sp.baseY));
       }
-      sp.sprite.setScale(0.56 + Math.sin(sp.phase * 3) * (bayBusy ? 0.025 : 0.012));
     }
   }
 
@@ -10324,12 +10673,15 @@ export class StationScene extends Phaser.Scene {
       { px: x + w + 10, py: y + h + 6, dx: -1, dy: -1 },
     ];
 
-    const g = this.add.graphics().setDepth(14.5);
-    this.securityCameraGfx = g;
+    this.securityCameraGfxs = [];
     this.securityCameras = [];
 
     for (let i = 0; i < corners.length; i++) {
       const c = corners[i];
+      const camDepth = this.getYSortDepth(c.py);
+      const g = this.add.graphics().setDepth(camDepth);
+      this.securityCameraGfxs.push(g);
+
       // Shadow + concrete base plinth
       g.fillStyle(0x0f172a, 0.2);
       g.fillEllipse(c.px + 2, c.py + 2, 10, 6);
@@ -10358,7 +10710,7 @@ export class StationScene extends Phaser.Scene {
 
       const led = this.add
         .circle(headX + c.dx * 1.5, headY - 1.5, 1.5, 0xef4444, 0.85)
-        .setDepth(15);
+        .setDepth(camDepth + 0.04);
       this.securityCameras.push({
         x: c.px,
         y: c.py,
@@ -10396,9 +10748,10 @@ export class StationScene extends Phaser.Scene {
       )
     );
 
-    const baseGfx = this.add.graphics().setDepth(18.4);
+    const poleDepth = this.getYSortDepth(baseY);
+    const baseGfx = this.add.graphics().setDepth(poleDepth);
     this.flagPoleBaseGfx = baseGfx;
-    this.flagGfx = this.add.graphics().setDepth(18.6);
+    this.flagGfx = this.add.graphics().setDepth(poleDepth + 0.05);
     this.flagPoles = [];
 
     const specs: Array<{ x: number; dir: 1 | -1; phase: number }> = [
@@ -10724,7 +11077,12 @@ export class StationScene extends Phaser.Scene {
           }
           if (rv.facilityId === 'driverRest') {
             const pedKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
-            rv.driverPed = this.add.image(rv.x + 14, rv.y, pedKey).setScale(0.42).setDepth(14.2);
+            rv.driverPed = this.add
+              .image(rv.x + 14, rv.y, pedKey)
+              .setOrigin(0.5, 0.84)
+              .setScale(0.68)
+              .setRotation(0)
+              .setDepth(this.getYSortDepth(rv.y));
             rv.driverPhase = 0;
           }
         }
@@ -10740,9 +11098,15 @@ export class StationScene extends Phaser.Scene {
           rv.driverPhase = (rv.driverPhase ?? 0) + simDt;
           const p = rv.progress;
           const walkOut = p < 0.25 ? p / 0.25 : p > 0.75 ? (1 - p) / 0.25 : 1;
-          const bob = this.isReduceMotion() ? 0 : Math.sin(rv.driverPhase * 8) * 1.1;
-          rv.driverPed.setPosition(rv.x + 14 + walkOut * 10, rv.y - walkOut * 14 + bob);
-          rv.driverPed.setAlpha(walkOut > 0.08 ? 1 : 0.4);
+          const moving = p < 0.25 || p > 0.75;
+          const bounce = moving && !this.isReduceMotion() ? Math.abs(Math.sin(rv.driverPhase * 9)) * 2.0 : 0;
+          const pedY = rv.y - walkOut * 14;
+          rv.driverPed
+            .setPosition(rv.x + 14 + walkOut * 10, pedY - bounce)
+            .setFlipX(p > 0.75)
+            .setRotation(0)
+            .setDepth(this.getYSortDepth(pedY))
+            .setAlpha(walkOut > 0.08 ? 1 : 0.4);
         }
 
         if (rv.progress >= 1) {
@@ -10825,10 +11189,10 @@ export class StationScene extends Phaser.Scene {
         }
       }
 
-      rv.sprite.setPosition(rv.x, rv.y).setRotation(rv.angle);
-      const hx = rv.x + Math.cos(rv.angle) * 20;
-      const hy = rv.y + Math.sin(rv.angle) * 20;
-      rv.headlight.setPosition(hx, hy).setRotation(rv.angle).setAlpha(lightsOn ? 0.28 : 0);
+      rv.sprite.setPosition(rv.x, rv.y).setDepth(this.getYSortDepth(rv.y));
+      const rvPoseAngle = rv.stage === 'servicing' ? 0 : rv.angle;
+      this.applyVehicle25DPose(rv.sprite, rvPoseAngle, undefined, undefined, rv.headlight, 46);
+      rv.headlight.setAlpha(lightsOn ? 0.28 : 0);
     }
 
     // 4. Update greenPark strolling pedestrians
@@ -10849,6 +11213,7 @@ export class StationScene extends Phaser.Scene {
         } else {
           rp.x += (dx / d) * walkSpeed * simDt;
           rp.y += (dy / d) * walkSpeed * simDt;
+          if (Math.abs(dx) > 0.5) rp.sprite.setFlipX(dx < 0);
         }
       } else if (rp.stage === 'resting') {
         rp.restTimer -= simDt;
@@ -10877,12 +11242,17 @@ export class StationScene extends Phaser.Scene {
         }
         rp.x += (dx / d) * walkSpeed * simDt;
         rp.y += (dy / d) * walkSpeed * simDt;
+        if (Math.abs(dx) > 0.5) rp.sprite.setFlipX(dx < 0);
         if (d < 14) {
           rp.alpha = Math.max(0, d / 14);
         }
       }
-      const bob = rp.stage === 'resting' || reduceMotion ? 0 : Math.sin(rp.bobPhase * 9) * 1.1;
-      rp.sprite.setPosition(rp.x, rp.y + bob).setAlpha(rp.alpha);
+      const bounce = rp.stage === 'resting' || reduceMotion ? 0 : Math.abs(Math.sin(rp.bobPhase * 9)) * 2.0;
+      rp.sprite
+        .setPosition(rp.x, rp.y - bounce)
+        .setRotation(0)
+        .setDepth(this.getYSortDepth(rp.y))
+        .setAlpha(rp.alpha);
     }
   }
 
@@ -10925,23 +11295,23 @@ export class StationScene extends Phaser.Scene {
       .setScale(0.75, 0.45)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
     const sprite = this.add
       .image(startPose.x, startPose.y, texKey)
       .setScale(baseScale)
-      .setRotation(startPose.angle)
-      .setDepth(13.6);
+      .setDepth(this.getYSortDepth(startPose.y));
+    this.applyVehicle25DPose(sprite, startPose.angle, undefined, undefined, headlight, 46);
     const barW = 30;
     const barBg = this.add
       .rectangle(startPose.x, startPose.y - 22, barW, 5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.9)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.5);
     const barFill = this.add
       .rectangle(startPose.x - (barW - 2) * 0.5, startPose.y - 22, 0, 3, barColor, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.6);
 
     this.rearFacilityVehicles.push({
       id: this.nextRearVehicleId++,
@@ -10977,8 +11347,10 @@ export class StationScene extends Phaser.Scene {
     const pedKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
     const sprite = this.add
       .image(startX, startY, pedKey)
-      .setScale(0.45)
-      .setDepth(14.3);
+      .setOrigin(0.5, 0.84)
+      .setScale(0.68)
+      .setRotation(0)
+      .setDepth(this.getYSortDepth(startY));
 
     this.rearFacilityPedestrians.push({
       id: this.nextRearPedId++,
@@ -11094,12 +11466,12 @@ export class StationScene extends Phaser.Scene {
       .setScale(0.68, 0.42)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
     const sprite = this.add
       .image(startPose.x, startPose.y, texKey)
       .setScale(baseScale)
-      .setRotation(startPose.angle)
-      .setDepth(13.6);
+      .setDepth(this.getYSortDepth(startPose.y));
+    this.applyVehicle25DPose(sprite, startPose.angle, undefined, undefined, headlight, 46);
 
     this.motelVehicles.push({
       id: this.nextHospitalityVehicleId++,
@@ -11139,23 +11511,23 @@ export class StationScene extends Phaser.Scene {
       .setScale(0.68, 0.42)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
     const sprite = this.add
       .image(startPose.x, startPose.y, texKey)
       .setScale(baseScale)
-      .setRotation(startPose.angle)
-      .setDepth(13.6);
+      .setDepth(this.getYSortDepth(startPose.y));
+    this.applyVehicle25DPose(sprite, startPose.angle, undefined, undefined, headlight, 46);
     const barW = 28;
     const barBg = this.add
       .rectangle(startPose.x, startPose.y - 20, barW, 5, 0x0b1426, 0.9)
       .setStrokeStyle(1, 0x475569, 0.9)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.5);
     const barFill = this.add
       .rectangle(startPose.x - (barW - 2) * 0.5, startPose.y - 20, 0, 3, 0xf59e0b, 1)
       .setOrigin(0, 0.5)
       .setVisible(false)
-      .setDepth(27);
+      .setDepth(25.6);
 
     this.dinerVehicles.push({
       id: this.nextHospitalityVehicleId++,
@@ -11192,24 +11564,30 @@ export class StationScene extends Phaser.Scene {
     const exitX = -165;
     const exitY = L.plazaRect.y - 120;
 
+    const approachAngle = Math.atan2(targetY - startY, targetX - startX);
+    const facingLeft = Math.cos(approachAngle) < 0;
+    const bankTilt = facingLeft ? -0.07 : 0.07;
+
     const shadow = this.add
-      .ellipse(startX + 26, startY + 34, 88, 48, 0x0f172a, 0.14)
+      .ellipse(startX + 26, startY + 34, 88, 38, 0x0f172a, 0.14)
       .setDepth(26.5);
     const bodySprite = this.add
       .image(startX, startY, 'helicopter_body_day')
-      .setScale(1.22)
-      .setRotation(Math.atan2(targetY - startY, targetX - startX))
+      .setScale(1.12)
+      .setFlipX(facingLeft)
+      .setRotation(bankTilt)
       .setDepth(27.5);
     const nightOverlay = this.add
       .image(startX, startY, 'helicopter_body_night')
-      .setScale(1.22)
-      .setRotation(bodySprite.rotation)
+      .setScale(1.12)
+      .setFlipX(facingLeft)
+      .setRotation(bankTilt)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
       .setDepth(28.5);
     const rotorSprite = this.add
-      .image(startX, startY, 'helicopter_rotor')
-      .setScale(1.22)
+      .image(startX, startY - 6 * 1.12, 'helicopter_rotor')
+      .setScale(1.12)
       .setDepth(27.8);
 
     this.helicopter = {
@@ -11393,13 +11771,10 @@ export class StationScene extends Phaser.Scene {
         }
       }
 
-      mv.sprite.setPosition(mv.x, mv.y).setRotation(mv.angle);
-      const hx = mv.x + Math.cos(mv.angle) * 18;
-      const hy = mv.y + Math.sin(mv.angle) * 18;
-      mv.headlight
-        .setPosition(hx, hy)
-        .setRotation(mv.angle)
-        .setAlpha(lightsOn && mv.stage !== 'parked' ? 0.3 : 0);
+      mv.sprite.setPosition(mv.x, mv.y).setDepth(this.getYSortDepth(mv.y));
+      const mvPoseAngle = mv.stage === 'parked' ? 0 : mv.angle;
+      this.applyVehicle25DPose(mv.sprite, mvPoseAngle, undefined, undefined, mv.headlight, 46);
+      mv.headlight.setAlpha(lightsOn && mv.stage !== 'parked' ? 0.3 : 0);
     }
 
     // ------------------------------------------------------------------
@@ -11594,13 +11969,10 @@ export class StationScene extends Phaser.Scene {
         }
       }
 
-      dv.sprite.setPosition(dv.x, dv.y).setRotation(dv.angle);
-      const hx = dv.x + Math.cos(dv.angle) * 18;
-      const hy = dv.y + Math.sin(dv.angle) * 18;
-      dv.headlight
-        .setPosition(hx, hy)
-        .setRotation(dv.angle)
-        .setAlpha(lightsOn && dv.stage !== 'queued' ? 0.28 : 0);
+      dv.sprite.setPosition(dv.x, dv.y).setDepth(this.getYSortDepth(dv.y));
+      const dvPoseAngle = dv.stage === 'ordering' || dv.stage === 'queued' ? 0 : dv.angle;
+      this.applyVehicle25DPose(dv.sprite, dvPoseAngle, undefined, undefined, dv.headlight, 46);
+      dv.headlight.setAlpha(lightsOn && dv.stage !== 'queued' ? 0.28 : 0);
     }
 
     // ------------------------------------------------------------------
@@ -11645,10 +12017,8 @@ export class StationScene extends Phaser.Scene {
         h.y = h.targetY;
         h.altitude = Phaser.Math.Linear(0.55, 0, ease);
         h.rotorSpeed = Phaser.Math.Linear(22, 12, ease);
-        // Smoothly level orientation onto pad
-        const currentRot = h.bodySprite.rotation;
-        const targetRot = -Math.PI * 0.15;
-        h.bodySprite.setRotation(Phaser.Math.Angle.RotateTo(currentRot, targetRot, simDt * 1.8));
+        // Smoothly level upright 3/4 side-profile onto helipad
+        h.bodySprite.setRotation(Phaser.Math.Linear(h.bodySprite.rotation, 0, Math.min(1, simDt * 3.5)));
         if (t >= 1) {
           h.stage = 'landed';
           h.timer = 0;
@@ -11657,8 +12027,10 @@ export class StationScene extends Phaser.Scene {
           this.handleCatalogVisit('helicopter', h.targetX, h.targetY - 38);
           h.vipPed = this.add
             .image(h.targetX, h.targetY + 18, 'pedestrian_0')
-            .setScale(0.46)
-            .setDepth(21.6);
+            .setOrigin(0.5, 0.84)
+            .setScale(0.72)
+            .setRotation(0)
+            .setDepth(this.getYSortDepth(h.targetY + 18));
           h.vipPedProgress = 0;
         }
       } else if (h.stage === 'landed') {
@@ -11671,10 +12043,14 @@ export class StationScene extends Phaser.Scene {
           const carpetEndY = L.plazaRoadY - 6;
           const startPedY = (heliPlot ? heliPlot.y : h.targetY) + 18;
           const walkOut = t < 0.42 ? t / 0.42 : t < 0.62 ? 1 : Math.max(0, (1 - t) / 0.38);
-          const bob = reduceMotion ? 0 : Math.sin(this.clockSec * 11) * 1.1;
-          h.vipPed.setPosition(h.targetX + bob * 0.4, Phaser.Math.Linear(startPedY, carpetEndY, walkOut));
-          h.vipPed.setRotation(t < 0.5 ? Math.PI / 2 : -Math.PI / 2);
-          h.vipPed.setAlpha(walkOut > 0.04 ? 1 : 0.2);
+          const walking = t < 0.42 || t >= 0.62;
+          const bounce = walking && !reduceMotion ? Math.abs(Math.sin(this.clockSec * 10)) * 2.0 : 0;
+          const pedY = Phaser.Math.Linear(startPedY, carpetEndY, walkOut);
+          h.vipPed
+            .setPosition(h.targetX, pedY - bounce)
+            .setRotation(0)
+            .setDepth(this.getYSortDepth(pedY))
+            .setAlpha(walkOut > 0.04 ? 1 : 0.2);
         }
 
         if (!h.payoutDone && t >= 0.45 && this.state.started) {
@@ -11718,7 +12094,11 @@ export class StationScene extends Phaser.Scene {
         h.altitude = Phaser.Math.Linear(0, 0.55, ease);
         h.rotorSpeed = Phaser.Math.Linear(16, 23, ease);
         const departAngle = Math.atan2(h.exitY - h.targetY, h.exitX - h.targetX);
-        h.bodySprite.setRotation(Phaser.Math.Angle.RotateTo(h.bodySprite.rotation, departAngle, simDt * 2.2));
+        const departLeft = Math.cos(departAngle) < 0;
+        const targetTilt = departLeft ? -0.08 : 0.08;
+        h.bodySprite.setFlipX(departLeft);
+        h.nightOverlay.setFlipX(departLeft);
+        h.bodySprite.setRotation(Phaser.Math.Linear(h.bodySprite.rotation, targetTilt, Math.min(1, simDt * 3.0)));
         if (t >= 1) {
           h.stage = 'departing';
           h.timer = 0;
@@ -11738,7 +12118,7 @@ export class StationScene extends Phaser.Scene {
       }
 
       if (this.helicopter) {
-        const scale = Phaser.Math.Linear(0.88, 1.22, h.altitude);
+        const scale = Phaser.Math.Linear(0.84, 1.12, h.altitude);
         const hoverY = reduceMotion ? 0 : Math.sin(this.clockSec * 5) * 1.4 * h.altitude;
         const bodyY = h.y - h.altitude * 22 + hoverY;
         h.rotorAngle += (reduceMotion ? 4 : h.rotorSpeed) * simDt;
@@ -11751,10 +12131,11 @@ export class StationScene extends Phaser.Scene {
         h.nightOverlay
           .setPosition(h.x, bodyY)
           .setScale(scale)
+          .setFlipX(h.bodySprite.flipX)
           .setRotation(h.bodySprite.rotation)
           .setAlpha(nightFactor > 0.08 ? nightFactor * 0.9 : 0);
         h.rotorSprite
-          .setPosition(h.x, bodyY)
+          .setPosition(h.x, bodyY - 6 * scale)
           .setScale(scale)
           .setRotation(h.rotorAngle)
           .setAlpha(h.rotorSpeed > 12 ? 0.72 : 0.92);
@@ -11812,12 +12193,12 @@ export class StationScene extends Phaser.Scene {
       .setScale(0.7, 0.48)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(29);
+      .setDepth(10.6);
     const sprite = this.add
       .image(startPose.x, startPose.y, 'veh_supply_truck')
-      .setScale(0.48)
-      .setRotation(startPose.angle)
-      .setDepth(20);
+      .setScale(0.46)
+      .setDepth(this.getYSortDepth(startPose.y));
+    this.applyVehicle25DPose(sprite, startPose.angle, undefined, undefined, headlight, 56);
 
     const pillBg = this.add
       .rectangle(0, 0, 108, 24, 0x0b1220, 0.94)
@@ -11836,7 +12217,7 @@ export class StationScene extends Phaser.Scene {
     const barFill = this.add.rectangle(-43, 6, 0, 3, 0x38bdf8, 1).setOrigin(0, 0.5);
     const pillContainer = this.add
       .container(startPose.x, startPose.y - 30, [pillBg, pillTxt, barBg, barFill])
-      .setDepth(28.6)
+      .setDepth(26.4)
       .setVisible(false);
 
     this.supplyTruck = {
@@ -11983,10 +12364,9 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    truck.sprite.setPosition(truck.x, truck.y).setRotation(truck.angle);
-    truck.headlight
-      .setPosition(truck.x + Math.cos(truck.angle) * 28, truck.y + Math.sin(truck.angle) * 28)
-      .setRotation(truck.angle)
-      .setAlpha(lightsOn && truck.stage !== 'unloading' ? 0.65 : 0);
+    truck.sprite.setPosition(truck.x, truck.y).setDepth(this.getYSortDepth(truck.y));
+    const truckPoseAngle = truck.stage === 'unloading' ? 0 : truck.angle;
+    this.applyVehicle25DPose(truck.sprite, truckPoseAngle, undefined, undefined, truck.headlight, 56);
+    truck.headlight.setAlpha(lightsOn && truck.stage !== 'unloading' ? 0.65 : 0);
   }
 }

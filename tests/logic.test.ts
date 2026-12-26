@@ -4834,13 +4834,18 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
   assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
 
-  // PATCH_NOTES v19.0 is first entry with 6 bullets and zero Unicode emojis
-  assert.equal(PATCH_NOTES[0].version, 'v19.0');
-  assert.equal(PATCH_NOTES[0].items.length, 6);
+  // PATCH_NOTES latest is v21.0 and v19.0 entry remains intact with 6 bullets and zero Unicode emojis
+  assert.equal(PATCH_NOTES[0].version, 'v21.0');
+  assert.ok(PATCH_NOTES[0].items.length >= 5);
+  const v19Note = PATCH_NOTES.find((n) => n.version === 'v19.0');
+  assert.ok(v19Note, 'v19.0 patch note should exist');
+  assert.equal(v19Note.items.length, 6);
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  assert.equal(emojiRegex.test(PATCH_NOTES[0].title), false);
-  for (const item of PATCH_NOTES[0].items) {
-    assert.equal(emojiRegex.test(item), false);
+  for (const note of [PATCH_NOTES[0], v19Note]) {
+    assert.equal(emojiRegex.test(note.title), false);
+    for (const item of note.items) {
+      assert.equal(emojiRegex.test(item), false);
+    }
   }
 
   // Audio v19.0 methods exist & execute safely in headless Node

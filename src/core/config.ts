@@ -661,6 +661,18 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'v21.0',
+    date: '26 Aralık 2026',
+    title: 'Hay Day Tarzı 2.5D Önden Açılı Diorama Devrimi',
+    items: [
+      'Oyun kuş bakışından tamamen 2.5D önden açılı diorama görünümüne (Hay Day tarzı) geçirildi.',
+      'Tüm binalar (Ofis, Market, Kafe, Oto Yıkama, Lastik Bakım, Arka Arazi ve Konaklama Plazası) çatılı, cam vitrinli, balkonlu ve sıcak gece ışıklı tam ön cephe olarak yeniden çizildi.',
+      'Ayakta duran 3D yakıt pompaları, 3D totem, çiçekli konfor tabelası, gövdeli ağaçlar ve şirin 2.5D yürüyen karakterler eklendi.',
+      'Tüm araçlar, tanker, TIR ve helikopter 3/4 yan profil görünüme geçirildi; gerçek ön–arka derinlik (Y-sorting) sistemi eklendi.',
+      'En uzak zoom\'da serbest kaydırma, 2 parmak yakınlaştırma ve pencere arkası tıklama koruması korundu.',
+    ],
+  },
+  {
     version: 'v19.0',
     date: '26 Aralık 2026',
     title: 'Konaklama Plazası, Tedarik Zinciri, İsimli Kadro & Araç Galerisi',
