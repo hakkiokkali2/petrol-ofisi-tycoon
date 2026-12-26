@@ -1,4 +1,10 @@
-import type { FacilityId, FuelType, RearFacilityId, StationExpansionTier } from '../core/types';
+import type {
+  FacilityId,
+  FuelType,
+  HospitalityFacilityId,
+  RearFacilityId,
+  StationExpansionTier,
+} from '../core/types';
 
 export interface Vec2 {
   x: number;
@@ -64,6 +70,16 @@ export interface RearFacilityPlot {
   label: string;
 }
 
+export interface HospitalityPlot {
+  id: HospitalityFacilityId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  bounds: RectBox;
+  label: string;
+}
+
 export interface FacilityServiceSlotMap {
   carWash: Vec2[];
   tireService: Vec2[];
@@ -119,6 +135,15 @@ export interface StationLayout {
   parkingPockets: RectBox[];
   parkingAreaRect: RectBox;
   parkingSlots: Vec2[];
+  plazaRect: RectBox;
+  plazaRoadY: number;
+  hospitalityPlots: HospitalityPlot[];
+  motelParkingSlots: Vec2[];
+  dinerQueueSlots: Vec2[];
+  helipadCenter: Vec2;
+  supplyRampPos: Vec2;
+  supplyTruckStopPos: Vec2;
+  staffLoungePos: Vec2;
 }
 
 interface TierGeometrySpec {
@@ -577,6 +602,80 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     greenPark: { x: rearFacilityPlots[3].x, y: rearTopY + rearPlotH - 12 },
   };
 
+  // v19.0 Hospitality Plaza directly above Rear Land (motel, drive-thru diner, VIP helipad)
+  const plazaRect: RectBox = {
+    x: spec.forecourtBounds.x,
+    y: rearLandRect.y - 266,
+    w: spec.forecourtBounds.w,
+    h: 266,
+  };
+  const plazaRoadY = rearLandRect.y - 44;
+  const plazaTopY = rearLandRect.y - 236;
+  const plazaPlotH = 152;
+  const plazaSidePad = 48;
+  const plazaGap = 24 + (spec.tier - 1) * 10;
+  const plazaInnerW = spec.forecourtBounds.w - plazaSidePad * 2 - plazaGap * 2;
+  const motelW = Math.floor(plazaInnerW * 0.36);
+  const dinerW = Math.floor(plazaInnerW * 0.36);
+  const helipadW = plazaInnerW - motelW - dinerW;
+
+  const motelLeft = plazaRect.x + plazaSidePad;
+  const dinerLeft = motelLeft + motelW + plazaGap;
+  const helipadLeft = dinerLeft + dinerW + plazaGap;
+
+  const makeHospitalityPlot = (
+    id: HospitalityFacilityId,
+    label: string,
+    left: number,
+    w: number
+  ): HospitalityPlot => ({
+    id,
+    label,
+    x: Math.round(left + w / 2),
+    y: Math.round(plazaTopY + plazaPlotH / 2),
+    w,
+    h: plazaPlotH,
+    bounds: {
+      x: left,
+      y: plazaTopY,
+      w,
+      h: plazaPlotH,
+    },
+  });
+
+  const motelPlot = makeHospitalityPlot('motel', 'Mini Otel', motelLeft, motelW);
+  const dinerPlot = makeHospitalityPlot('diner', 'Drive-Thru Lokanta', dinerLeft, dinerW);
+  const helipadPlot = makeHospitalityPlot('helipad', 'VIP Helikopter Pisti', helipadLeft, helipadW);
+  const hospitalityPlots: HospitalityPlot[] = [motelPlot, dinerPlot, helipadPlot];
+
+  const motelSlotStepX = Math.round(motelPlot.bounds.w * 0.28);
+  const motelSlotY = motelPlot.bounds.y + motelPlot.bounds.h - 14;
+  const motelParkingSlots: Vec2[] = [
+    { x: motelPlot.x - motelSlotStepX, y: motelSlotY },
+    { x: motelPlot.x, y: motelSlotY },
+    { x: motelPlot.x + motelSlotStepX, y: motelSlotY },
+  ];
+
+  const dinerSlotStepX = Math.round(dinerPlot.bounds.w * 0.28);
+  const dinerSlotY = dinerPlot.bounds.y + dinerPlot.bounds.h - 12;
+  // [0] = pickup window at right-front, [1] = mid queue center-front, [2] = entry queue left-front
+  const dinerQueueSlots: Vec2[] = [
+    { x: dinerPlot.x + dinerSlotStepX, y: dinerSlotY },
+    { x: dinerPlot.x, y: dinerSlotY },
+    { x: dinerPlot.x - dinerSlotStepX, y: dinerSlotY },
+  ];
+
+  const helipadCenter: Vec2 = { x: helipadPlot.x, y: helipadPlot.y };
+
+  // Upper-right forecourt shoulder supply loading ramp & truck stop (clear of highwayCafe, rearExitX, upperExitY, parkingAreaRect)
+  const parkingCenterX = Math.round(spec.parkingAreaRect.x + spec.parkingAreaRect.w * 0.5);
+  const supplyX = Math.min(parkingCenterX, rearExitX - 38);
+  const supplyRampPos: Vec2 = { x: supplyX, y: spec.walkwayY + 20 };
+  const supplyTruckStopPos: Vec2 = { x: supplyX, y: spec.walkwayY + 38 };
+
+  // Staff break lounge directly below officePlot along the service apron (clear of officePlot, upperExitY, rearEntryX, airWaterPos)
+  const staffLoungePos: Vec2 = { x: officePlot.x, y: spec.serviceApronY };
+
   // Relocated EV Hızlı Şarj plot inside Rear Land (lower-left)
   const evPlot: FacilityPlot = {
     id: 'evCharger',
@@ -704,6 +803,15 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     parkingPockets: spec.parkingPockets.map((r) => ({ ...r })),
     parkingAreaRect: { ...spec.parkingAreaRect },
     parkingSlots: spec.parkingSlots.map((p) => ({ ...p })),
+    plazaRect,
+    plazaRoadY,
+    hospitalityPlots,
+    motelParkingSlots,
+    dinerQueueSlots,
+    helipadCenter,
+    supplyRampPos,
+    supplyTruckStopPos,
+    staffLoungePos,
   };
 }
 
@@ -1093,6 +1201,102 @@ export function getRearFacilityExitPathForLayout(
       { x: layout.exitX, y: layout.upperExitY },
       { x: layout.exitX, y: layout.highwayEastY },
       { x: layout.worldW + 90, y: layout.highwayEastY },
+    ],
+    16
+  );
+}
+
+export function getMotelEntryPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {
+  const slot = layout.motelParkingSlots[clampIndex(slotIndex, layout.motelParkingSlots.length)];
+  return buildSmoothPath(
+    [
+      { x: -70, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.plazaRoadY },
+      { x: slot.x, y: layout.plazaRoadY },
+      { x: slot.x, y: slot.y },
+    ],
+    16
+  );
+}
+
+export function getMotelExitPathForLayout(layout: StationLayout, slotIndex = 0): SampledPath {
+  const slot = layout.motelParkingSlots[clampIndex(slotIndex, layout.motelParkingSlots.length)];
+  return buildSmoothPath(
+    [
+      { x: slot.x, y: slot.y },
+      { x: slot.x, y: layout.plazaRoadY },
+      { x: layout.rearExitX, y: layout.plazaRoadY },
+      { x: layout.rearExitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.highwayEastY },
+      { x: layout.worldW + 90, y: layout.highwayEastY },
+    ],
+    16
+  );
+}
+
+export function getDinerEntryPathForLayout(layout: StationLayout, queueSlotIndex = 0): SampledPath {
+  const slot = layout.dinerQueueSlots[clampIndex(queueSlotIndex, layout.dinerQueueSlots.length)];
+  const dinerPlot = layout.hospitalityPlots.find((p) => p.id === 'diner')!;
+  const dinerEntryX = Math.round(dinerPlot.bounds.x + 18);
+  return buildSmoothPath(
+    [
+      { x: -70, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.rearEntryX, y: layout.plazaRoadY },
+      { x: dinerEntryX, y: layout.plazaRoadY },
+      { x: dinerEntryX, y: slot.y },
+      { x: slot.x, y: slot.y },
+    ],
+    14
+  );
+}
+
+export function getDinerExitPathForLayout(layout: StationLayout): SampledPath {
+  const pickupSlot = layout.dinerQueueSlots[0];
+  const dinerPlot = layout.hospitalityPlots.find((p) => p.id === 'diner')!;
+  const dinerExitX = Math.round(dinerPlot.bounds.x + dinerPlot.bounds.w - 18);
+  return buildSmoothPath(
+    [
+      { x: pickupSlot.x, y: pickupSlot.y },
+      { x: dinerExitX, y: pickupSlot.y },
+      { x: dinerExitX, y: layout.plazaRoadY },
+      { x: layout.rearExitX, y: layout.plazaRoadY },
+      { x: layout.rearExitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.highwayEastY },
+      { x: layout.worldW + 90, y: layout.highwayEastY },
+    ],
+    14
+  );
+}
+
+export function getSupplyTruckEntryPathForLayout(layout: StationLayout): SampledPath {
+  return buildSmoothPath(
+    [
+      { x: -110, y: layout.highwayEastY },
+      { x: layout.parkingApproachX, y: layout.highwayEastY },
+      { x: layout.parkingApproachX, y: layout.upperExitY },
+      { x: layout.supplyTruckStopPos.x, y: layout.upperExitY },
+      { x: layout.supplyTruckStopPos.x, y: layout.supplyTruckStopPos.y },
+    ],
+    16
+  );
+}
+
+export function getSupplyTruckExitPathForLayout(layout: StationLayout): SampledPath {
+  return buildSmoothPath(
+    [
+      { x: layout.supplyTruckStopPos.x, y: layout.supplyTruckStopPos.y },
+      { x: layout.supplyTruckStopPos.x, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.upperExitY },
+      { x: layout.exitX, y: layout.highwayEastY },
+      { x: layout.worldW + 130, y: layout.highwayEastY },
     ],
     16
   );

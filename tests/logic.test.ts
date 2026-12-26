@@ -234,16 +234,22 @@ import {
   getBayExitPath,
   getCarWashEntryPath,
   getCarWashExitPath,
+  getDinerEntryPathForLayout,
+  getDinerExitPathForLayout,
   getEvEntryPath,
   getEvEntryPathForLayout,
   getEvExitPath,
   getEvExitPathForLayout,
+  getMotelEntryPathForLayout,
+  getMotelExitPathForLayout,
   getParkingEntryPathForLayout,
   getParkingExitPathForLayout,
   getParkingFromPointPathForLayout,
   getRearFacilityEntryPathForLayout,
   getRearFacilityExitPathForLayout,
   getStationLayout,
+  getSupplyTruckEntryPathForLayout,
+  getSupplyTruckExitPathForLayout,
   getTankerEntryPath,
   getTankerEntryPathForLayout,
   getTankerExitPath,
@@ -4939,5 +4945,246 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
     assert.equal(importedPre.data.staffRoster?.length, 3);
     assert.equal(importedPre.data.lastDailyReport, null);
     assert.equal(Object.keys(importedPre.data.vehicleCatalog ?? {}).length, 16);
+  }
+});
+
+test('v19.0 Hospitality Plaza, Supply Ramp & Staff Lounge layout across all 4 tiers', () => {
+  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
+  const rectsOverlap = (
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number }
+  ) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  for (const tier of tiers) {
+    const layout = getStationLayout(tier);
+
+    // Plaza sits cleanly directly above rearLandRect with h >= 250
+    assert.equal(layout.plazaRect.x, layout.forecourtBounds.x, `Tier ${tier}: plazaRect.x mismatch`);
+    assert.equal(layout.plazaRect.w, layout.forecourtBounds.w, `Tier ${tier}: plazaRect.w mismatch`);
+    assert.ok(layout.plazaRect.h >= 250, `Tier ${tier}: plazaRect.h (${layout.plazaRect.h}) must be >= 250`);
+    assert.equal(
+      layout.plazaRect.y + layout.plazaRect.h,
+      layout.rearLandRect.y,
+      `Tier ${tier}: plazaRect must sit directly above rearLandRect`
+    );
+    assert.equal(layout.plazaRoadY, layout.rearLandRect.y - 44, `Tier ${tier}: plazaRoadY mismatch`);
+
+    // 3 Hospitality plots: motel, diner, helipad
+    assert.deepEqual(
+      layout.hospitalityPlots.map((p) => p.id),
+      ['motel', 'diner', 'helipad']
+    );
+    assert.deepEqual(
+      layout.hospitalityPlots.map((p) => p.label),
+      ['Mini Otel', 'Drive-Thru Lokanta', 'VIP Helikopter Pisti']
+    );
+
+    for (let i = 0; i < layout.hospitalityPlots.length; i++) {
+      const plot = layout.hospitalityPlots[i];
+      // Strictly inside plazaRect
+      assert.ok(
+        plot.bounds.x > layout.plazaRect.x &&
+          plot.bounds.x + plot.bounds.w < layout.plazaRect.x + layout.plazaRect.w &&
+          plot.bounds.y > layout.plazaRect.y &&
+          plot.bounds.y + plot.bounds.h < layout.plazaRect.y + layout.plazaRect.h,
+        `Tier ${tier}: hospitality plot ${plot.id} must lie strictly inside plazaRect`
+      );
+      // 40px driveway apron down to plazaRoadY
+      assert.ok(
+        layout.plazaRoadY - (plot.bounds.y + plot.bounds.h) >= 40,
+        `Tier ${tier}: hospitality plot ${plot.id} must leave >= 40px apron to plazaRoadY`
+      );
+      // Non-overlapping pairwise
+      for (let j = i + 1; j < layout.hospitalityPlots.length; j++) {
+        assert.equal(
+          rectsOverlap(plot.bounds, layout.hospitalityPlots[j].bounds),
+          false,
+          `Tier ${tier}: ${plot.id} overlaps ${layout.hospitalityPlots[j].id}`
+        );
+      }
+      if (i > 0) {
+        const prev = layout.hospitalityPlots[i - 1];
+        assert.ok(
+          plot.bounds.x - (prev.bounds.x + prev.bounds.w) >= 24,
+          `Tier ${tier}: gap between ${prev.id} and ${plot.id} too small`
+        );
+      }
+      // Clear of rearEntryX and rearExitX vertical ramps
+      assert.ok(plot.bounds.x - layout.rearEntryX >= 24, `Tier ${tier}: ${plot.id} too close to rearEntryX`);
+      assert.ok(
+        layout.rearExitX - (plot.bounds.x + plot.bounds.w) >= 24,
+        `Tier ${tier}: ${plot.id} too close to rearExitX`
+      );
+    }
+
+    const motel = layout.hospitalityPlots.find((p) => p.id === 'motel')!;
+    const diner = layout.hospitalityPlots.find((p) => p.id === 'diner')!;
+    const helipad = layout.hospitalityPlots.find((p) => p.id === 'helipad')!;
+
+    // motelParkingSlots (3 evenly spaced slots inside motel & plazaRect)
+    assert.equal(layout.motelParkingSlots.length, 3, `Tier ${tier}: expected 3 motelParkingSlots`);
+    for (let i = 0; i < layout.motelParkingSlots.length; i++) {
+      const slot = layout.motelParkingSlots[i];
+      assert.equal(slot.y, motel.bounds.y + motel.bounds.h - 14);
+      assert.equal(pointInRect(slot.x, slot.y, motel.bounds, 0), true);
+      assert.equal(pointInRect(slot.x, slot.y, layout.plazaRect, 0), true);
+      if (i > 0) {
+        assert.ok(slot.x - layout.motelParkingSlots[i - 1].x >= 50);
+      }
+    }
+    assert.equal(
+      layout.motelParkingSlots[1].x - layout.motelParkingSlots[0].x,
+      layout.motelParkingSlots[2].x - layout.motelParkingSlots[1].x,
+      `Tier ${tier}: motelParkingSlots must be evenly spaced`
+    );
+
+    // dinerQueueSlots (3 ordered right-to-left slots inside diner & plazaRect)
+    assert.equal(layout.dinerQueueSlots.length, 3, `Tier ${tier}: expected 3 dinerQueueSlots`);
+    for (let i = 0; i < layout.dinerQueueSlots.length; i++) {
+      const slot = layout.dinerQueueSlots[i];
+      assert.equal(slot.y, diner.bounds.y + diner.bounds.h - 12);
+      assert.equal(pointInRect(slot.x, slot.y, diner.bounds, 0), true);
+      assert.equal(pointInRect(slot.x, slot.y, layout.plazaRect, 0), true);
+    }
+    assert.ok(
+      layout.dinerQueueSlots[0].x > layout.dinerQueueSlots[1].x &&
+        layout.dinerQueueSlots[1].x > layout.dinerQueueSlots[2].x,
+      `Tier ${tier}: dinerQueueSlots must run [2] entry left -> [1] mid -> [0] pickup right`
+    );
+
+    // helipadCenter matches exact center of helipad plot
+    assert.deepEqual(layout.helipadCenter, { x: helipad.x, y: helipad.y });
+    assert.equal(pointInRect(layout.helipadCenter.x, layout.helipadCenter.y, helipad.bounds, 0), true);
+
+    // supplyRampPos, supplyTruckStopPos, and staffLoungePos clearance >= 18px from all major structures
+    const clearanceTargets: Array<{ name: string; box: { x: number; y: number; w: number; h: number } }> = [
+      { name: 'canopyRect', box: layout.canopyRect },
+      { name: 'parkingAreaRect', box: layout.parkingAreaRect },
+      { name: 'officePlot', box: layout.officePlot.bounds },
+      ...layout.facilityPlots.map((p) => ({ name: `facility:${p.id}`, box: p.bounds })),
+      { name: 'totem', box: { x: layout.totemPos.x - 44, y: layout.totemPos.y - 36, w: 88, h: 72 } },
+      { name: 'airWater', box: { x: layout.airWaterPos.x - 16, y: layout.airWaterPos.y - 16, w: 32, h: 32 } },
+      { name: 'tankHatch', box: { x: layout.tankHatchX - 12, y: layout.tankHatchYs.benzin - 12, w: 24, h: 84 } },
+    ];
+    for (const pt of [
+      { name: 'supplyRampPos', pos: layout.supplyRampPos },
+      { name: 'supplyTruckStopPos', pos: layout.supplyTruckStopPos },
+      { name: 'staffLoungePos', pos: layout.staffLoungePos },
+    ]) {
+      assert.equal(
+        pointInRect(pt.pos.x, pt.pos.y, layout.forecourtBounds, 0),
+        true,
+        `Tier ${tier}: ${pt.name} must lie inside forecourtBounds`
+      );
+      for (const target of clearanceTargets) {
+        assert.equal(
+          pointInRect(pt.pos.x, pt.pos.y, target.box, 18),
+          false,
+          `Tier ${tier}: ${pt.name} (${pt.pos.x}, ${pt.pos.y}) violates 18px clearance from ${target.name}`
+        );
+      }
+    }
+    assert.ok(
+      Math.hypot(
+        layout.supplyRampPos.x - layout.staffLoungePos.x,
+        layout.supplyRampPos.y - layout.staffLoungePos.y
+      ) >= 200,
+      `Tier ${tier}: supplyRampPos and staffLoungePos must be well separated`
+    );
+
+    // All new entry/exit paths return valid sampled paths (totalLength > 100) and avoid all obstacles
+    const newPaths: Array<{
+      name: string;
+      path: ReturnType<typeof getMotelEntryPathForLayout>;
+      ownHospitalityId?: 'motel' | 'diner' | 'helipad';
+    }> = [
+      ...layout.motelParkingSlots.map((_, idx) => ({
+        name: `t${tier}_motel_entry_${idx}`,
+        path: getMotelEntryPathForLayout(layout, idx),
+        ownHospitalityId: 'motel' as const,
+      })),
+      ...layout.motelParkingSlots.map((_, idx) => ({
+        name: `t${tier}_motel_exit_${idx}`,
+        path: getMotelExitPathForLayout(layout, idx),
+        ownHospitalityId: 'motel' as const,
+      })),
+      ...layout.dinerQueueSlots.map((_, idx) => ({
+        name: `t${tier}_diner_entry_${idx}`,
+        path: getDinerEntryPathForLayout(layout, idx),
+        ownHospitalityId: 'diner' as const,
+      })),
+      {
+        name: `t${tier}_diner_exit`,
+        path: getDinerExitPathForLayout(layout),
+        ownHospitalityId: 'diner' as const,
+      },
+      {
+        name: `t${tier}_supply_entry`,
+        path: getSupplyTruckEntryPathForLayout(layout),
+      },
+      {
+        name: `t${tier}_supply_exit`,
+        path: getSupplyTruckExitPathForLayout(layout),
+      },
+    ];
+
+    const totemObstacle = { x: layout.totemPos.x - 36, y: layout.totemPos.y - 30, w: 72, h: 60 };
+    for (const { name, path, ownHospitalityId } of newPaths) {
+      assert.ok(path.totalLength > 100, `${name} must have totalLength > 100 (got ${path.totalLength})`);
+      const samples = 160;
+      for (let i = 0; i <= samples; i++) {
+        const p = samplePathAtDistance(path, (path.totalLength * i) / samples);
+        assert.equal(pointInRect(p.x, p.y, layout.officePlot.bounds, 8), false, `${name} clipped officePlot`);
+        assert.equal(pointInRect(p.x, p.y, layout.rearSolarRect, 8), false, `${name} clipped rearSolarRect`);
+        assert.equal(pointInRect(p.x, p.y, totemObstacle, 6), false, `${name} clipped totem`);
+        for (const plot of layout.facilityPlots) {
+          assert.equal(pointInRect(p.x, p.y, plot.bounds, 8), false, `${name} clipped facility ${plot.id}`);
+        }
+        for (const rplot of layout.rearFacilityPlots) {
+          assert.equal(pointInRect(p.x, p.y, rplot.bounds, 8), false, `${name} clipped rear ${rplot.id}`);
+        }
+        for (const hplot of layout.hospitalityPlots) {
+          if (ownHospitalityId && hplot.id === ownHospitalityId) continue;
+          assert.equal(pointInRect(p.x, p.y, hplot.bounds, 8), false, `${name} clipped hospitality ${hplot.id}`);
+        }
+        for (const bay of layout.pumpBays) {
+          assert.equal(pointInRect(p.x, p.y, bay.pumpBounds, 8), false, `${name} clipped pump ${bay.index}`);
+        }
+        if (layout.tirBay) {
+          assert.equal(pointInRect(p.x, p.y, layout.tirBay.bounds, 8), false, `${name} clipped tirBay`);
+        }
+        for (const pocket of layout.parkingPockets) {
+          assert.equal(pointInRect(p.x, p.y, pocket, 4), false, `${name} clipped parking pocket`);
+        }
+        for (const tree of layout.landscapingTrees) {
+          assert.ok(
+            Math.hypot(p.x - tree.x, p.y - tree.y) >= 12,
+            `${name} clipped tree at (${tree.x}, ${tree.y})`
+          );
+        }
+      }
+    }
+
+    // Verify supply truck entry stops cleanly at supplyTruckStopPos and never crosses canopyRect
+    const supplyIn = getSupplyTruckEntryPathForLayout(layout);
+    const supplyInEnd = samplePathAtDistance(supplyIn, supplyIn.totalLength);
+    assert.ok(
+      Math.hypot(
+        supplyInEnd.x - layout.supplyTruckStopPos.x,
+        supplyInEnd.y - layout.supplyTruckStopPos.y
+      ) < 0.5,
+      `Tier ${tier}: supply truck entry must end at supplyTruckStopPos`
+    );
+    for (let i = 0; i <= 120; i++) {
+      const p = samplePathAtDistance(supplyIn, (supplyIn.totalLength * i) / 120);
+      assert.equal(
+        pointInRect(p.x, p.y, layout.canopyRect, 6),
+        false,
+        `Tier ${tier}: supply truck entry must not cross canopyRect`
+      );
+    }
+    const supplyOut = getSupplyTruckExitPathForLayout(layout);
+    const supplyOutEnd = samplePathAtDistance(supplyOut, supplyOut.totalLength);
+    assert.ok(supplyOutEnd.x > layout.worldW, `Tier ${tier}: supply truck exit must exit right`);
   }
 });
