@@ -697,6 +697,15 @@ textarea:focus-visible {
   -webkit-touch-callout: none;
 }
 
+body:has(#management-modal:not([hidden])) #game-container,
+body:has(#menu-modal:not([hidden])) #game-container,
+body:has(#confirm-modal:not([hidden])) #game-container,
+body:has(#import-modal:not([hidden])) #game-container,
+body:has(#z-report-overlay:not([hidden])) #game-container,
+body:has(#start-overlay:not([hidden])) #game-container {
+  pointer-events: none !important;
+}
+
 .stage-overlay {
   position: absolute;
   inset: 0;

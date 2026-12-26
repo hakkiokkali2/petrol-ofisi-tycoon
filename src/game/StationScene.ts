@@ -6105,6 +6105,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     if (!pump.unlocked) {
+      if (!this.canInteractWithWorld()) return;
       soundEngine.playUiClick();
       this.bus.emit('scene:focusUpgrade', {
         tab: 'station',
@@ -6115,6 +6116,7 @@ export class StationScene extends Phaser.Scene {
 
     const bay = this.layout.pumpBays[pump.index];
     if (!isDualSideFuelingUnlocked(this.state) && pointer && bay && pointer.worldY > bay.pumpY + 10) {
+      if (!this.canInteractWithWorld()) return;
       soundEngine.playUiClick();
       this.bus.emit('scene:focusUpgrade', {
         tab: 'station',
