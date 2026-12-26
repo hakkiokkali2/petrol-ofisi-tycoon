@@ -1147,14 +1147,6 @@ export class StationScene extends Phaser.Scene {
         return true;
       }
     }
-    const openDialog = document.querySelector<HTMLElement>('[role="dialog"]:not([hidden])');
-    if (openDialog) {
-      const cs = window.getComputedStyle(openDialog);
-      if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.pointerEvents !== 'none') {
-        this.lastModalOpenMs = performance.now();
-        return true;
-      }
-    }
     return false;
   }
 
@@ -1321,9 +1313,9 @@ export class StationScene extends Phaser.Scene {
       return { minY: 0, maxY: 680, totalH: 680, centerY: 340 };
     }
     const minY = this.state?.eastWingUnlocked
-      ? this.layout.plazaRect.y - 42
+      ? this.layout.plazaRect.y - 175
       : this.state?.rearLandUnlocked
-        ? this.layout.rearLandRect.y - 38
+        ? this.layout.rearLandRect.y - 120
         : 0;
     const maxY = this.layout.worldH;
     const totalH = maxY - minY;
@@ -1341,8 +1333,8 @@ export class StationScene extends Phaser.Scene {
     const zoomFactor = Math.max(1.0, this.userZoomFactor);
     const zoomPanX = (this.layout.worldW * (zoomFactor - 1)) / (2 * zoomFactor);
     const zoomPanY = (totalH * (zoomFactor - 1)) / (2 * zoomFactor);
-    const basePanX = hasUpperWing ? Math.min(140, this.layout.worldW * 0.14) : 0;
-    const basePanY = hasUpperWing ? Math.min(460, totalH * 0.42) : Math.min(140, totalH * 0.18);
+    const basePanX = hasUpperWing ? Math.min(180, this.layout.worldW * 0.16) : 0;
+    const basePanY = hasUpperWing ? Math.min(540, totalH * 0.48) : Math.min(140, totalH * 0.18);
     const maxPanX = Math.max(zoomPanX, basePanX);
     const maxPanY = Math.max(zoomPanY, basePanY);
     this.camOffsetX = Phaser.Math.Clamp(this.camOffsetX, -maxPanX, maxPanX);
@@ -3620,36 +3612,41 @@ export class StationScene extends Phaser.Scene {
       });
     }
 
-    // 4. Supply Loading Ramp at L.supplyRampPos (compact ~0.52 scale, depth 5.8)
+    // 4. Supply Loading Ramp anchor (hidden visually so it never blocks Otoyol Kafe doorway; truck still unloads here)
     const supplyScale = Math.min(0.52, 92 / SUPPLY_RAMP_W, 56 / SUPPLY_RAMP_H);
     this.supplyRampSprite = this.add
       .image(L.supplyRampPos.x, L.supplyRampPos.y, 'supply_ramp_day')
       .setScale(supplyScale)
-      .setDepth(5.8);
+      .setDepth(5.8)
+      .setVisible(false);
     this.supplyRampNightOverlay = this.add
       .image(L.supplyRampPos.x, L.supplyRampPos.y, 'supply_ramp_night')
       .setScale(supplyScale)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(28.45);
+      .setDepth(28.45)
+      .setVisible(false);
 
-    // 5. Staff Break Lounge at L.staffLoungePos (compact ~0.48 scale, depth 5.8 + subtle 'Dinlenme' badge)
+    // 5. Staff Break Lounge anchor (hidden visually so it never blocks Yönetim Ofisi doorway; staff still rest nearby)
     const loungeScale = Math.min(0.48, 78 / STAFF_LOUNGE_W, 52 / STAFF_LOUNGE_H);
     this.staffLoungeSprite = this.add
       .image(L.staffLoungePos.x, L.staffLoungePos.y, 'staff_lounge_day')
       .setScale(loungeScale)
-      .setDepth(5.8);
+      .setDepth(5.8)
+      .setVisible(false);
     this.staffLoungeNightOverlay = this.add
       .image(L.staffLoungePos.x, L.staffLoungePos.y, 'staff_lounge_night')
       .setScale(loungeScale)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
-      .setDepth(28.45);
+      .setDepth(28.45)
+      .setVisible(false);
     const loungeBadgeY = L.staffLoungePos.y + 22;
     this.staffLoungeBadgeBg = this.add
       .rectangle(L.staffLoungePos.x, loungeBadgeY, 76, 17, 0x0b1220, 0.88)
       .setStrokeStyle(1, 0x64748b, 0.85)
-      .setDepth(8);
+      .setDepth(8)
+      .setVisible(false);
     this.staffLoungeBadgeText = this.add
       .text(L.staffLoungePos.x, loungeBadgeY, 'Dinlenme', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
@@ -3660,7 +3657,8 @@ export class StationScene extends Phaser.Scene {
         resolution: this.getTextResolution(),
       })
       .setOrigin(0.5)
-      .setDepth(9);
+      .setDepth(9)
+      .setVisible(false);
 
     // 6. Live Stock Warning Badges above market, highwayCafe, and diner
     this.stockWarningPills = [];
