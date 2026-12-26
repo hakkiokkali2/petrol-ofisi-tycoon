@@ -775,9 +775,6 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     y: Math.round(y),
   });
 
-  const parkingMedianY = Math.round(
-    (spec.parkingPockets[0].y + spec.parkingPockets[0].h + spec.parkingPockets[1].y) / 2
-  );
   const decorSlots: DecorSlotLayout[] = [
     makeDecorSlot('forecourt_sw_1', Math.max(22, spec.forecourtBounds.x + 22), canopyCenterY - 82),
     makeDecorSlot(
@@ -793,7 +790,7 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     makeDecorSlot(
       'forecourt_mid_e',
       Math.round(spec.parkingAreaRect.x + spec.parkingAreaRect.w * 0.5),
-      parkingMedianY
+      Math.round(spec.parkingAreaRect.y - 42)
     ),
     makeDecorSlot(
       'front_terrace_w',
@@ -829,8 +826,8 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
 
   // v22.0 2.5D Wayfinding Signs (entrance shoulder & Rear/Plaza junction)
   const wayfindingSigns: WayfindingSignLayout[] = [
-    { x: Math.round(spec.entryX - 30), y: Math.round(spec.highwayTopY - 12), kind: 'entrance' },
-    { x: Math.round(rearEntryX + 46), y: Math.round(rearLandRect.y + 14), kind: 'plaza' },
+    { x: Math.round(spec.entryX + 34), y: Math.round(spec.highwayTopY - 12), kind: 'entrance' },
+    { x: Math.round(rearEntryX + 24), y: Math.round(rearMidStripY + 2), kind: 'plaza' },
   ];
 
   return {

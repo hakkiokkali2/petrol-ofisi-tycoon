@@ -1,5 +1,6 @@
 import { iconSvg } from '../assets/svgIcons';
 import { getVehicleCatalogPreviewDataUrl } from '../assets/v19ExpansionTextures';
+import { getDecorationPreviewDataUrl } from '../assets/v22DecorTextures';
 import { soundEngine } from '../core/audio';
 import {
   ACHIEVEMENTS,
@@ -7,12 +8,17 @@ import {
   BRAND_COLOR_IDS,
   BRAND_COLOR_THEMES,
   CAMPAIGN_LIST,
+  DECORATION_DEFS,
+  DECORATION_IDS,
+  DECOR_SLOT_DEFS,
+  DECOR_SLOT_IDS,
   DYNAMIC_EVENTS,
   EAST_WING_REQUIRED_OFFICE_LEVEL,
   EAST_WING_UNLOCK_COST,
   FACILITY_ID_LIST,
   FACILITY_PRICE_POLICIES,
   FACILITY_UPGRADES,
+  FESTIVAL_THEMES,
   FLAG_STYLES,
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
@@ -54,6 +60,7 @@ import {
   buyHospitalityUpgrade,
   buyInvestmentUpgrade,
   buyOfficeUpgrade,
+  buyOrPlaceDecoration,
   buyRearFacilityUpgrade,
   buyRearLand,
   buyStaffUpgrade,
@@ -68,6 +75,7 @@ import {
   claimAchievement,
   claimActiveMission,
   expandStation,
+  getActiveFestivalTheme,
   getActiveMission,
   getAirWaterFee,
   getAirWaterReputationBonus,
@@ -75,6 +83,7 @@ import {
   getBranchMultiplier,
   getCurrentSeason,
   getCustomerReviews,
+  getDecorationStarBonus,
   getDinerOrderPayout,
   getEffectiveStarRating,
   getFacilityIncomePerMinute,
@@ -110,11 +119,13 @@ import {
   getUnclaimedAchievementCount,
   getUpgradeCost,
   getUrgentTankTarget,
+  isDecorSlotUnlocked,
   isDualSideFuelingUnlocked,
   isGodMode,
   isHeavyTruckBayUnlocked,
   launchCampaign,
   promoteStaffMember,
+  removeDecoration,
   repayLoanEarly,
   resolveDecision,
   selectOrBuyBrandColor,
@@ -142,9 +153,13 @@ import type {
   BrandColorId,
   CampaignId,
   DailyZReport,
+  DecorSlotId,
+  DecorZone,
+  DecorationId,
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
+  FestivalThemeId,
   FlagStyle,
   FontSizeMode,
   FpsMode,
@@ -234,6 +249,7 @@ export class UIManager {
   private lastFtueStepRendered = -1;
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
   private selectedShopId: FacilityId | null = null;
+  private selectedDecorSlotId: DecorSlotId = 'forecourt_sw_1';
   private modalOpen = false;
   private activeZReport: DailyZReport | null = null;
   private queuedZReport: DailyZReport | null = null;
@@ -709,33 +725,54 @@ export class UIManager {
       this.showToast(text, tone ?? 'info');
     });
 
+    this.bus.on('decor:changed', () => {
+      this.renderTopHud();
+      this.renderActiveTabIfNeeded(false);
+    });
+
+    this.bus.on('festival:changed', () => {
+      this.renderActiveTabIfNeeded(false);
+    });
+
     this.bus.on('scene:focusUpgrade', (payload) => {
-      const { openShopId, openOffice, openRearLand, openEastWing } = payload;
+      const { openShopId, openOffice, openRearLand, openEastWing, openDecorSlot } = payload;
       if (!this.state.started) return;
       soundEngine.playUiClick();
       soundEngine.triggerHaptic(10);
 
+      if (openDecorSlot && DECOR_SLOT_DEFS[openDecorSlot]) {
+        this.selectedDecorSlotId = openDecorSlot;
+      }
+
       const targetTab: TabId = openOffice
         ? 'station'
-        : openRearLand || openEastWing
+        : openRearLand || openEastWing || openDecorSlot
           ? 'facilities'
           : payload.tab;
       const targetSelector =
         payload.selector ||
-        (openOffice
-          ? '[data-card-id="office-hq"]'
-          : openEastWing
-            ? this.state.eastWingUnlocked
-              ? '#east-wing-section'
-              : '[data-card-id="east-wing-unlock"]'
-            : openRearLand
-              ? this.state.rearLandUnlocked
-                ? '#rear-land-section'
-                : '[data-card-id="rear-land-unlock"]'
-              : '');
+        (openDecorSlot
+          ? '[data-card-id="decor-shop-panel"]'
+          : openOffice
+            ? '[data-card-id="office-hq"]'
+            : openEastWing
+              ? this.state.eastWingUnlocked
+                ? '#east-wing-section'
+                : '[data-card-id="east-wing-unlock"]'
+              : openRearLand
+                ? this.state.rearLandUnlocked
+                  ? '#rear-land-section'
+                  : '[data-card-id="rear-land-unlock"]'
+                : '');
 
       if (targetTab === 'facilities') {
-        if (!openRearLand && !openEastWing && openShopId && (this.state.facilities[openShopId] ?? 0) >= 1) {
+        if (
+          !openRearLand &&
+          !openEastWing &&
+          !openDecorSlot &&
+          openShopId &&
+          (this.state.facilities[openShopId] ?? 0) >= 1
+        ) {
           this.selectedShopId = openShopId;
         } else {
           this.selectedShopId = null;
@@ -773,6 +810,7 @@ export class UIManager {
       requestAnimationFrame(() => {
         const target =
           (targetSelector ? this.tabContentEl.querySelector<HTMLElement>(targetSelector) : null) ??
+          (openDecorSlot ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="decor-shop-panel"]') : null) ??
           (openOffice ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="office-hq"]') : null) ??
           (openEastWing
             ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="east-wing-unlock"]') ??
@@ -1683,6 +1721,49 @@ export class UIManager {
             'info'
           );
         }
+      } else if (action === 'select-decor-slot') {
+        const slotId = btn.dataset.id as DecorSlotId | undefined;
+        if (slotId && DECOR_SLOT_DEFS[slotId]) {
+          this.selectedDecorSlotId = slotId;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(8);
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'place-decor') {
+        const decorId = btn.dataset.id as DecorationId | undefined;
+        if (!decorId || !DECORATION_DEFS[decorId]) return;
+        const slot = DECOR_SLOT_DEFS[this.selectedDecorSlotId];
+        const def = DECORATION_DEFS[decorId];
+        const res = buyOrPlaceDecoration(this.state, this.selectedDecorSlotId, decorId);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(12);
+          this.bus.emit('decor:changed', { slotId: this.selectedDecorSlotId, decorId });
+          this.bus.emit('state:changed');
+          this.callbacks.onManualSave();
+          this.renderActiveTab(true);
+          this.showToast(`${def.name} yerleştirildi (${slot.label})!`, 'success');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Dekorasyon yerleştirilemedi.', 'warn');
+        }
+      } else if (action === 'remove-decor') {
+        const slotId = (btn.dataset.id as DecorSlotId | undefined) ?? this.selectedDecorSlotId;
+        if (!slotId || !DECOR_SLOT_DEFS[slotId]) return;
+        const prevDecorId = this.state.decorations?.[slotId];
+        const removed = removeDecoration(this.state, slotId);
+        if (removed) {
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('decor:changed', { slotId, decorId: null });
+          this.bus.emit('state:changed');
+          this.callbacks.onManualSave();
+          this.renderActiveTab(true);
+          const slotLabel = DECOR_SLOT_DEFS[slotId].label;
+          const decorName =
+            prevDecorId && DECORATION_DEFS[prevDecorId] ? DECORATION_DEFS[prevDecorId].name : 'Dekorasyon';
+          this.showToast(`${decorName} kaldırıldı (${slotLabel}).`, 'info');
+        }
       } else if (action === 'set-flag-style') {
         const raw = btn.dataset.val as FlagStyle | undefined;
         const found = FLAG_STYLES.find((f) => f.id === raw);
@@ -1695,6 +1776,19 @@ export class UIManager {
           this.callbacks.onManualSave();
           this.renderActiveTab(true);
           this.showToast(`Bayrak stili: ${found.label}`, 'success');
+        }
+      } else if (action === 'set-festival-theme') {
+        const raw = btn.dataset.val as FestivalThemeId | undefined;
+        const found = FESTIVAL_THEMES.find((t) => t.id === raw);
+        if (found) {
+          this.state.settings.festivalTheme = found.id;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('festival:changed', { theme: found.id });
+          this.bus.emit('settings:changed');
+          this.callbacks.onManualSave();
+          this.renderActiveTab(true);
+          this.showToast(`Festival teması: ${found.label}`, 'success');
         }
       } else if (action === 'set-weather') {
         this.state.settings.weatherMode = btn.dataset.val as WeatherMode;
@@ -2774,7 +2868,10 @@ export class UIManager {
       }).join(',');
       const supplyAllQ = getSupplyOrderQuote(s, 'all');
       const supplyAllCan = !s.supplyTruckActive && supplyAllQ.missing >= 1 && (god || s.cash >= supplyAllQ.cost) ? '1' : '0';
-      return `fc|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|ew:${eastWingSig}|hp:${hospSig}|sup:${s.supplyTruckActive ? 1 : 0}:${s.staff.warehouseClerk ?? 0}:${supplySig}:${supplyAllCan}|${Object.values(s.facilities).join(',')}`;
+      const decorPlacedEntries = Object.entries(s.decorations ?? {});
+      const decorPlacedSig = DECOR_SLOT_IDS.map((sid) => `${sid}:${s.decorations?.[sid] ?? ''}`).join(',');
+      const decorAffSig = DECORATION_IDS.map((did) => (god || s.cash >= DECORATION_DEFS[did].cost ? '1' : '0')).join('');
+      return `fc|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|ew:${eastWingSig}|hp:${hospSig}|sup:${s.supplyTruckActive ? 1 : 0}:${s.staff.warehouseClerk ?? 0}:${supplySig}:${supplyAllCan}|dec:${this.selectedDecorSlotId}:${decorPlacedEntries.length}:${decorAffSig}:${decorPlacedSig}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(getEffectiveStarRating(s) * 10);
@@ -2805,7 +2902,7 @@ export class UIManager {
       return s.cash >= def.cost ? '1' : '0';
     }).join('');
     const seasonId = getCurrentSeason(s).id;
-    return `set|${godSig}|sn:${seasonId}|dr:${s.settings.showDailyReport !== false ? 1 : 0}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
+    return `set|${godSig}|sn:${seasonId}|fest:${s.settings.festivalTheme ?? 'auto'}|dr:${s.settings.showDailyReport !== false ? 1 : 0}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -4596,6 +4693,210 @@ export class UIManager {
         ${eastWingBannerHtml}
         ${hospitalityCardsHtml}
       </div>
+
+      ${this.buildDecorShopSection()}
+    `;
+  }
+
+  private buildDecorShopSection(): string {
+    const god = isGodMode(this.state);
+    const decorationsMap = this.state.decorations ?? {};
+    const placedCount = DECOR_SLOT_IDS.filter((sid) => Boolean(decorationsMap[sid])).length;
+    const starBonus = getDecorationStarBonus(this.state);
+    const starBonusText = starBonus.toFixed(2).replace('.', ',');
+
+    if (!DECOR_SLOT_DEFS[this.selectedDecorSlotId]) {
+      this.selectedDecorSlotId = 'forecourt_sw_1';
+    }
+    const selectedSlot = DECOR_SLOT_DEFS[this.selectedDecorSlotId];
+    const selectedSlotUnlocked = isDecorSlotUnlocked(this.state, selectedSlot.id);
+    const placedInSelected = decorationsMap[selectedSlot.id] ?? null;
+
+    const zoneGroups: Array<{ zone: DecorZone; title: string; lockHint: string }> = [
+      { zone: 'forecourt', title: 'Ön Meydan (6)', lockHint: '' },
+      { zone: 'rearLand', title: 'Arka Arazi (4)', lockHint: 'Arka Arazi kilitli' },
+      { zone: 'plaza', title: 'Konaklama Plazası (4)', lockHint: 'Plaza kilitli' },
+    ];
+
+    const zonesHtml = zoneGroups
+      .map(({ zone, title, lockHint }) => {
+        const slotIds = DECOR_SLOT_IDS.filter((sid) => DECOR_SLOT_DEFS[sid].zone === zone);
+        const zoneUnlocked = slotIds.length > 0 && isDecorSlotUnlocked(this.state, slotIds[0]);
+        const chipsHtml = slotIds
+          .map((sid) => {
+            const slot = DECOR_SLOT_DEFS[sid];
+            const isSelected = sid === selectedSlot.id;
+            const unlocked = isDecorSlotUnlocked(this.state, sid);
+            const placedId = decorationsMap[sid];
+            const isOccupied = Boolean(placedId);
+            const statusTagHtml = isOccupied
+              ? `<span class="decor-slot-tag is-occupied">Dolu</span>`
+              : !unlocked
+                ? `<span class="decor-slot-tag is-locked">${zone === 'rearLand' ? 'Arka Arazi' : 'Plaza'}</span>`
+                : '';
+            return `
+              <button
+                type="button"
+                class="decor-slot-chip ${isSelected ? 'is-active' : ''} ${isOccupied ? 'is-occupied' : ''} ${!unlocked ? 'is-locked' : ''}"
+                data-action="select-decor-slot"
+                data-id="${slot.id}"
+                aria-pressed="${isSelected ? 'true' : 'false'}"
+              >
+                <span class="decor-slot-dot" aria-hidden="true"></span>
+                <span class="decor-slot-name">${escapeHtml(slot.label)}</span>
+                ${statusTagHtml}
+              </button>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="decor-zone-group ${!zoneUnlocked ? 'is-zone-locked' : ''}">
+            <div class="decor-zone-head">
+              <span class="decor-zone-name">${escapeHtml(title)}</span>
+              ${!zoneUnlocked && lockHint ? `<span class="decor-zone-lock-pill">${escapeHtml(lockHint)}</span>` : ''}
+            </div>
+            <div class="decor-slot-chips" role="group" aria-label="${escapeHtml(title)}">
+              ${chipsHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const placedDef = placedInSelected ? DECORATION_DEFS[placedInSelected] : null;
+    const activeSlotBarHtml = placedDef
+      ? `
+        <div class="decor-active-slot-bar has-decor">
+          <div class="decor-active-slot-info">
+            <span class="decor-active-slot-label">Seçili Alan: <strong>${escapeHtml(selectedSlot.label)}</strong></span>
+            <span class="decor-active-slot-sep" aria-hidden="true">—</span>
+            <span class="decor-active-slot-item">${escapeHtml(placedDef.name)}</span>
+          </div>
+          <button
+            type="button"
+            class="decor-remove-btn"
+            data-action="remove-decor"
+            data-id="${selectedSlot.id}"
+          >
+            ${iconSvg('broom', 13)}
+            <span>Kaldır</span>
+          </button>
+        </div>
+      `
+      : `
+        <div class="decor-active-slot-bar ${!selectedSlotUnlocked ? 'is-locked' : ''}">
+          <div class="decor-active-slot-info">
+            <span class="decor-active-slot-label">Seçili Alan: <strong>${escapeHtml(selectedSlot.label)}</strong></span>
+            <span class="decor-active-slot-sep" aria-hidden="true">—</span>
+            <span class="decor-active-slot-muted">${
+              !selectedSlotUnlocked
+                ? selectedSlot.zone === 'rearLand'
+                  ? 'Bu alan için önce Arka Araziyi satın al'
+                  : 'Bu alan için önce Konaklama Plazasını aç'
+                : 'Boş alan — aşağıdan bir dekorasyon seç'
+            }</span>
+          </div>
+        </div>
+      `;
+
+    const categoryLabels: Record<'landscape' | 'comfort' | 'prestige', string> = {
+      landscape: 'Peyzaj',
+      comfort: 'Konfor',
+      prestige: 'Prestij',
+    };
+
+    const catalogHtml = DECORATION_IDS.map((decorId) => {
+      const def = DECORATION_DEFS[decorId];
+      const isPlacedHere = placedInSelected === def.id;
+      const canAfford = god || this.state.cash >= def.cost;
+      const catLabel = categoryLabels[def.category];
+      const starStr = def.starBonus.toFixed(2).replace('.', ',');
+      const priceLabel = god ? '₺0' : formatTL(def.cost);
+      const isDisabled = isPlacedHere || !selectedSlotUnlocked || !canAfford;
+
+      const btnClass = isPlacedHere
+        ? 'decor-place-btn is-placed'
+        : !selectedSlotUnlocked
+          ? 'decor-place-btn is-locked'
+          : canAfford
+            ? 'decor-place-btn can-buy'
+            : 'decor-place-btn';
+
+      const btnLabel = isPlacedHere
+        ? `${iconSvg('check', 13)}<span>Yerleştirildi</span>`
+        : !selectedSlotUnlocked
+          ? `<span>Alan Kilitli</span>`
+          : `<span>Yerleştir (${priceLabel})</span>`;
+
+      return `
+        <article class="decor-item-card ${isPlacedHere ? 'is-placed' : ''} ${!selectedSlotUnlocked ? 'is-slot-locked' : ''}" data-decor-id="${def.id}">
+          <div class="decor-img-wrap">
+            <img
+              class="decor-preview-img"
+              src="${getDecorationPreviewDataUrl(def.id)}"
+              alt="${escapeHtml(def.name)}"
+            />
+          </div>
+          <div class="decor-item-body">
+            <div class="decor-item-meta">
+              <span class="decor-cat-tag is-cat-${def.category}">${catLabel}</span>
+              <span class="decor-star-pill">${iconSvg('star', 10)}<span>+${starStr} Yıldız</span></span>
+            </div>
+            <h3 class="decor-item-name">${escapeHtml(def.name)}</h3>
+            <button
+              type="button"
+              class="${btnClass}"
+              data-action="place-decor"
+              data-id="${def.id}"
+              ${isDisabled ? 'disabled' : ''}
+            >
+              ${btnLabel}
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <div id="decor-shop-section" class="panel-section">
+        <section class="decor-shop-card" data-card-id="decor-shop-panel">
+          <div class="decor-shop-header">
+            <div class="decor-shop-title-wrap">
+              <span class="decor-shop-icon">${iconSvg('sparkles', 17)}</span>
+              <div>
+                <h2 class="decor-shop-title">Dekorasyon &amp; Peyzaj</h2>
+                <p class="decor-shop-sub">İstasyonuna 2.5D peyzaj dekorları yerleştir, yıldız puanını yükselt</p>
+              </div>
+            </div>
+            <span class="decor-summary-pill">
+              ${iconSvg('star', 12)}
+              <span>Yerleşik: ${placedCount} / ${DECOR_SLOT_IDS.length} • +${starBonusText} Yıldız</span>
+            </span>
+          </div>
+
+          <div class="decor-step-block">
+            <div class="decor-step-head">
+              <span class="decor-step-badge">1</span>
+              <span class="decor-step-title">Yerleştirme Alanı Seç (14 Alan)</span>
+            </div>
+            <div class="decor-zones-list">
+              ${zonesHtml}
+            </div>
+            ${activeSlotBarHtml}
+          </div>
+
+          <div class="decor-step-block">
+            <div class="decor-step-head">
+              <span class="decor-step-badge">2</span>
+              <span class="decor-step-title">2.5D Dekorasyon Kataloğu (12 Parça)</span>
+            </div>
+            <div class="decor-catalog-grid">
+              ${catalogHtml}
+            </div>
+          </div>
+        </section>
+      </div>
     `;
   }
 
@@ -5296,6 +5597,46 @@ export class UIManager {
             }).join('')}
           </div>
         </div>
+
+        ${(() => {
+          const prefFestival: FestivalThemeId = st.festivalTheme ?? 'auto';
+          const resolvedFestival = getActiveFestivalTheme(this.state);
+          const shortLabels: Record<FestivalThemeId, string> = {
+            auto: 'Otomatik',
+            new_year: 'Yılbaşı Işıkları',
+            spring_fest: 'Bahar Festivali',
+            republic_fest: 'Bayram Süslemesi',
+            none: 'Kapalı',
+          };
+          const resolvedLabel = shortLabels[resolvedFestival];
+          const activeLabel =
+            prefFestival === 'auto' ? `Otomatik (${resolvedLabel})` : shortLabels[prefFestival];
+          return `
+            <div class="setting-row setting-col" data-card-id="settings-festival-theme">
+              <div class="setting-info">
+                <h3 class="setting-heading-icon">${iconSvg('sparkles', 17)}<span>Özel Gün &amp; Festival Teması</span></h3>
+                <p>Aktif: ${escapeHtml(activeLabel)} — İstasyon süsleme ışıkları ve bayram flamaları</p>
+              </div>
+              <div class="festival-grid" role="group" aria-label="Özel Gün ve Festival Teması">
+                ${FESTIVAL_THEMES.map((t) => {
+                  const isActive = prefFestival === t.id;
+                  return `
+                    <button
+                      type="button"
+                      class="festival-btn ${isActive ? 'is-active' : ''}"
+                      data-action="set-festival-theme"
+                      data-val="${t.id}"
+                      aria-pressed="${isActive ? 'true' : 'false'}"
+                      title="${escapeHtml(t.desc)}"
+                    >
+                      <span class="festival-btn-label">${escapeHtml(shortLabels[t.id])}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        })()}
 
         <div class="setting-row setting-col" data-card-id="settings-night-light-tone">
           <div class="setting-info">

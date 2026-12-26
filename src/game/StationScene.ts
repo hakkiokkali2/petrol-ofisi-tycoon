@@ -50,13 +50,28 @@ import {
   ensureHospitalityTexture,
   generateV19BaseTextures,
 } from '../assets/v19ExpansionTextures';
+import {
+  generateDirectionalVehicleTextures,
+  hasDirectionalVehicleTextures,
+} from '../assets/vehicleDirectionalTextures';
+import {
+  DECOR_TEX_H,
+  DECOR_TEX_W,
+  WAYFINDING_SIGN_H,
+  WAYFINDING_SIGN_W,
+  generateV22DecorTextures,
+  getDecorTextureKey,
+} from '../assets/v22DecorTextures';
 import { soundEngine } from '../core/audio';
 import {
+  DECORATION_DEFS,
   DYNAMIC_EVENTS,
   FUEL_THEFT_MAX_INTERVAL_SEC,
   FUEL_THEFT_MIN_INTERVAL_SEC,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
+  HAPPY_REACTION_TEXTS,
+  TURKISH_CITY_PLATES,
   VEHICLE_CATALOG_IDS,
   VEHICLE_SPECS,
   getBrandColorTheme,
@@ -67,6 +82,7 @@ import {
   applySupplyDelivery,
   awardFuelTheftCaught,
   consumeSupply,
+  getActiveFestivalTheme,
   getAirWaterFee,
   getBaseFillRatePerSec,
   getBreakdownIntervalMultiplier,
@@ -100,6 +116,7 @@ import {
   getTotalActiveFuelingLanes,
   getValetTurnoverMultiplier,
   handleSpecialCustomerServed,
+  isDecorSlotUnlocked,
   isDualSideFuelingUnlocked,
   isGodMode,
   isHeavyTruckBayUnlocked,
@@ -118,7 +135,10 @@ import {
 import type { EventBus } from '../core/eventBus';
 import { formatTL } from '../core/format';
 import type {
+  DecorSlotId,
+  DecorationId,
   FacilityId,
+  FestivalThemeId,
   FuelType,
   HospitalityFacilityId,
   RearFacilityId,
@@ -276,6 +296,7 @@ interface CustomerVehicle {
   isFuelThief: boolean;
   theftElapsedSec: number;
   theftPill: Phaser.GameObjects.Container | null;
+  plateCode: string;
 }
 
 interface FacilityVehicle {
@@ -672,6 +693,18 @@ interface StockWarningPill {
   text: Phaser.GameObjects.Text;
 }
 
+interface DecorSlotVisual {
+  id: DecorSlotId;
+  x: number;
+  y: number;
+  emptyMarker: Phaser.GameObjects.Image;
+  decorSprite: Phaser.GameObjects.Image;
+  nightOverlay: Phaser.GameObjects.Image;
+  zone: Phaser.GameObjects.Zone;
+  placedId: DecorationId | null;
+  unlocked: boolean;
+}
+
 export class StationScene extends Phaser.Scene {
   private state!: RuntimeGameState;
   private bus!: EventBus;
@@ -843,6 +876,14 @@ export class StationScene extends Phaser.Scene {
   private staffLoungeBadgeBg?: Phaser.GameObjects.Rectangle;
   private staffLoungeBadgeText?: Phaser.GameObjects.Text;
   private lastObservedShiftPeriod: 'day' | 'night' = 'day';
+  // v22.0 Decorations, Wayfinding Signs & Festival Themes
+  private decorSlotVisuals = new Map<DecorSlotId, DecorSlotVisual>();
+  private renderedDecorKey = '';
+  private wayfindingSignSprites: Array<{ kind: 'entrance' | 'plaza'; sprite: Phaser.GameObjects.Image }> = [];
+  private festivalGfx?: Phaser.GameObjects.Graphics;
+  private festivalGlowGfx?: Phaser.GameObjects.Graphics;
+  private renderedFestivalTheme: Exclude<FestivalThemeId, 'auto'> | '' = '';
+  private renderedFestivalKey = '';
   private fuelTheftTimer = FUEL_THEFT_MIN_INTERVAL_SEC + Math.random() * (FUEL_THEFT_MAX_INTERVAL_SEC - FUEL_THEFT_MIN_INTERVAL_SEC);
   private ambientSpawnTimer = 0.8;
   private breakdownTimer = 42;
@@ -906,6 +947,11 @@ export class StationScene extends Phaser.Scene {
     this.supplyTruck = null;
     this.pendingSupplyDispatch = null;
     this.stockWarningPills = [];
+    this.decorSlotVisuals.clear();
+    this.renderedDecorKey = '';
+    this.wayfindingSignSprites = [];
+    this.renderedFestivalTheme = '';
+    this.renderedFestivalKey = '';
     this.spills = [];
     this.particles = [];
     this.rainDrops = [];
@@ -952,6 +998,8 @@ export class StationScene extends Phaser.Scene {
     generateFacilityTextures(this);
     generateRearAndOfficeBaseTextures(this);
     generateV19BaseTextures(this);
+    generateDirectionalVehicleTextures(this);
+    generateV22DecorTextures(this);
     generateStationPropsTextures(this);
     this.ensureSpecialistTextures();
 
@@ -1103,6 +1151,13 @@ export class StationScene extends Phaser.Scene {
           const color = tier === 'budget' ? '#86efac' : tier === 'premium' ? '#fde68a' : '#e2e8f0';
           this.spawnFloatingText(plot.x, plot.y - 24, label, color);
         }
+      }),
+      this.bus.on('decor:changed', ({ slotId }) => {
+        this.updateDecorSlotsVisuals(true, slotId);
+      }),
+      this.bus.on('festival:changed', () => {
+        this.renderedFestivalKey = '';
+        this.updateFestivalDecor(this.getNightFactor());
       })
     );
 
@@ -1581,6 +1636,27 @@ export class StationScene extends Phaser.Scene {
 
     for (const sp of this.shopSpecialists) sp.sprite.destroy();
     this.shopSpecialists = [];
+
+    for (const dv of this.decorSlotVisuals.values()) {
+      dv.emptyMarker.destroy();
+      dv.decorSprite.destroy();
+      dv.nightOverlay.destroy();
+      dv.zone.destroy();
+    }
+    this.decorSlotVisuals.clear();
+    this.renderedDecorKey = '';
+
+    for (const ws of this.wayfindingSignSprites) {
+      ws.sprite.destroy();
+    }
+    this.wayfindingSignSprites = [];
+
+    this.festivalGfx?.destroy();
+    this.festivalGfx = undefined;
+    this.festivalGlowGfx?.destroy();
+    this.festivalGlowGfx = undefined;
+    this.renderedFestivalTheme = '';
+    this.renderedFestivalKey = '';
   }
 
   private buildLayoutWorld(destroyPrevious: boolean): void {
@@ -1597,8 +1673,13 @@ export class StationScene extends Phaser.Scene {
     this.createFacilities();
     this.createPumpsAndCanopy();
     this.createRoadsideSigns();
+    this.createDecorAndWayfinding();
     this.createSecurityCameras();
     this.createFlagPoles();
+    this.festivalGfx = this.add.graphics().setDepth(20.9);
+    this.festivalGlowGfx = this.add.graphics().setDepth(28.55).setBlendMode(Phaser.BlendModes.ADD);
+    this.renderedFestivalTheme = '';
+    this.renderedFestivalKey = '';
     this.snowGfx = this.add.graphics().setDepth(29.5);
     this.initRainPool();
 
@@ -1681,6 +1762,8 @@ export class StationScene extends Phaser.Scene {
     }
 
     this.applyNightLightTone();
+    this.renderedFestivalKey = '';
+    this.updateFestivalDecor(this.getNightFactor());
 
     if (this.isReduceMotion()) {
       this.trauma = 0;
@@ -1878,12 +1961,98 @@ export class StationScene extends Phaser.Scene {
     headlight?: Phaser.GameObjects.Image,
     frontOffset = 34
   ): void {
+    let baseKey = sprite.getData('baseTexKey') as string | undefined;
+    if (!baseKey) {
+      const rawKey = sprite.texture.key;
+      baseKey = rawKey.endsWith('_front')
+        ? rawKey.slice(0, -6)
+        : rawKey.endsWith('_back')
+          ? rawKey.slice(0, -5)
+          : rawKey;
+      sprite.setData('baseTexKey', baseKey);
+    }
+
+    let baseScaleX = sprite.getData('baseScaleX') as number | undefined;
+    let baseScaleY = sprite.getData('baseScaleY') as number | undefined;
+    if (baseScaleX === undefined || baseScaleY === undefined) {
+      baseScaleX = sprite.scaleX;
+      baseScaleY = sprite.scaleY;
+      sprite.setData('baseScaleX', baseScaleX);
+      sprite.setData('baseScaleY', baseScaleY);
+    }
+
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
+    const absCos = Math.abs(cos);
+    const absSin = Math.abs(sin);
+
+    const prevMode = sprite.getData('dirMode') as 'side' | 'front' | 'back' | undefined;
+    const hasDir = hasDirectionalVehicleTextures(this, baseKey);
+
+    let mode: 'side' | 'front' | 'back' = 'side';
+    if (hasDir) {
+      if (!prevMode) {
+        mode = absSin > absCos ? (sin < 0 ? 'back' : 'front') : 'side';
+      } else if (prevMode === 'side') {
+        if (absSin > absCos * 1.15) {
+          mode = sin < 0 ? 'back' : 'front';
+        } else {
+          mode = 'side';
+        }
+      } else {
+        if (absCos > absSin * 1.15) {
+          mode = 'side';
+        } else {
+          mode = sin < 0 ? 'back' : 'front';
+        }
+      }
+    }
+
+    sprite.setData('dirMode', mode);
+
+    if (mode === 'back' || mode === 'front') {
+      const targetTex = mode === 'back' ? `${baseKey}_back` : `${baseKey}_front`;
+      if (sprite.texture.key !== targetTex) {
+        sprite.setTexture(targetTex);
+      }
+      sprite.setFlipX(false);
+      const tilt =
+        mode === 'back'
+          ? Phaser.Math.Clamp(cos * 0.10, -0.10, 0.10)
+          : Phaser.Math.Clamp(-cos * 0.10, -0.10, 0.10);
+      sprite.setRotation(tilt);
+      sprite.setScale(baseScaleX * 0.90, baseScaleY * 0.90);
+
+      if (mud) {
+        mud.setPosition(sprite.x, sprite.y);
+        mud.setVisible(false);
+      }
+      if (shadow) {
+        shadow.setPosition(sprite.x, sprite.y + 7);
+        shadow.setRotation(0);
+        shadow.setScale(0.76, 1.0);
+        shadow.setDepth(Math.max(10.5, sprite.depth - 0.18));
+      }
+      if (headlight) {
+        const dirY = mode === 'back' ? -1 : 1;
+        const hx = sprite.x;
+        const hy = sprite.y + dirY * frontOffset * 0.65 * Math.abs(sprite.scaleY);
+        headlight.setPosition(hx, hy);
+        headlight.setRotation(mode === 'back' ? -Math.PI / 2 : Math.PI / 2);
+        headlight.setDepth(Math.max(10.6, sprite.depth - 0.12));
+      }
+      return;
+    }
+
+    if (sprite.texture.key !== baseKey) {
+      sprite.setTexture(baseKey);
+    }
+    sprite.setScale(baseScaleX, baseScaleY);
+
     // Hysteresis prevents flipX jitter when traveling almost straight vertical
     const facingLeft = cos < -0.14 ? true : cos > 0.14 ? false : sprite.flipX;
     sprite.setFlipX(facingLeft);
-    const gentleTilt = Phaser.Math.Clamp(sin * 0.15, -0.16, 0.16);
+    const gentleTilt = Phaser.Math.Clamp(sin * 0.14, -0.15, 0.15);
     const rot = facingLeft ? -gentleTilt : gentleTilt;
     sprite.setRotation(rot);
 
@@ -1891,11 +2060,13 @@ export class StationScene extends Phaser.Scene {
       mud.setPosition(sprite.x, sprite.y);
       mud.setFlipX(facingLeft);
       mud.setRotation(rot);
+      mud.setVisible(mud.alpha > 0.01);
       mud.setDepth(sprite.depth + 0.02);
     }
     if (shadow) {
       shadow.setPosition(sprite.x, sprite.y + 7);
       shadow.setRotation(0);
+      shadow.setScale(1.0, 1.0);
       shadow.setDepth(Math.max(10.5, sprite.depth - 0.18));
     }
     if (headlight) {
@@ -1906,6 +2077,24 @@ export class StationScene extends Phaser.Scene {
       headlight.setRotation(facingLeft ? Math.PI : 0);
       headlight.setDepth(Math.max(10.6, sprite.depth - 0.12));
     }
+  }
+
+  private countVerticalVehicles(): number {
+    let count = 0;
+    const check = (spr?: Phaser.GameObjects.Image | null) => {
+      if (!spr || !spr.visible) return;
+      const mode = spr.getData('dirMode');
+      if (mode === 'front' || mode === 'back') count += 1;
+    };
+    for (const v of this.vehicles) check(v.sprite);
+    for (const fv of this.facilityVehicles) check(fv.sprite);
+    for (const pv of this.parkingVehicles) check(pv.sprite);
+    for (const rv of this.rearFacilityVehicles) check(rv.sprite);
+    for (const mv of this.motelVehicles) check(mv.sprite);
+    for (const dv of this.dinerVehicles) check(dv.sprite);
+    if (this.tanker && this.tanker.stage !== 'idle') check(this.tanker.sprite);
+    if (this.supplyTruck) check(this.supplyTruck.sprite);
+    return count;
   }
 
   private getSeasonMeadowBaseHex(biome: BiomePalette, seasonId: SeasonId): string {
@@ -2915,6 +3104,8 @@ export class StationScene extends Phaser.Scene {
     if (this.state?.eastWingUnlocked && this.plazaGfx) {
       this.drawPlazaBase();
     }
+    this.renderedFestivalKey = '';
+    this.updateFestivalDecor(this.getNightFactor());
   }
 
   private getOfficeLevelScale(level: number): number {
@@ -3688,6 +3879,10 @@ export class StationScene extends Phaser.Scene {
     this.updateFacilityVisuals(false);
     this.updateRearSolarVisuals(false);
     this.updateRearFacilityVisuals(false);
+    this.updateDecorSlotsVisuals(false);
+    this.updateWayfindingSigns();
+    this.renderedFestivalKey = '';
+    this.updateFestivalDecor(this.getNightFactor());
     this.applyCameraFit(this.scale.width, this.scale.height);
 
     soundEngine.playEventStart();
@@ -4287,6 +4482,10 @@ export class StationScene extends Phaser.Scene {
     this.updateRearLandVisuals();
     this.updatePlazaVisuals();
     this.updateHospitalityVisuals(false);
+    this.updateDecorSlotsVisuals(false);
+    this.updateWayfindingSigns();
+    this.renderedFestivalKey = '';
+    this.updateFestivalDecor(this.getNightFactor());
     this.applyCameraFit(this.scale.width, this.scale.height);
 
     soundEngine.playEventStart();
@@ -5282,10 +5481,12 @@ export class StationScene extends Phaser.Scene {
           for (const fv of this.facilityVehicles) {
             if (fv.facility !== plot.id || fv.stage === 'exiting') continue;
             const fit = this.getFittedFacilityBaySlot(plot.id, fv.serviceSlot);
-            const isVan = fv.sprite.texture.key === 'car_van';
+            const isVan = fv.texKey === 'car_van';
             fv.baseScale = isVan
               ? Phaser.Math.Clamp(Math.min(0.45, (fit.laneW - 4) / 72, (fit.bayH - 4) / 128), 0.22, 0.45)
               : fit.carScale;
+            fv.sprite.setData('baseScaleX', fv.baseScale);
+            fv.sprite.setData('baseScaleY', fv.baseScale);
             fv.bayY = fit.y;
             fv.pedestalY = fit.pedestalY;
             fv.bayW = fit.bayW;
@@ -5360,6 +5561,10 @@ export class StationScene extends Phaser.Scene {
     this.updateFacilityVisuals(animateNew, justBoughtFacility);
     this.updateRearSolarVisuals(false);
     this.updateRearFacilityVisuals(false);
+    this.updateDecorSlotsVisuals(false);
+    this.updateWayfindingSigns();
+    this.renderedFestivalKey = '';
+    this.updateFestivalDecor(this.getNightFactor());
     this.updateStockWarningBadges();
 
     // 3. Forecourt canopy solar panels removed (relocated to Rear Land Solar Farm)
@@ -6272,6 +6477,8 @@ export class StationScene extends Phaser.Scene {
       isFuelThief: false,
       theftElapsedSec: 0,
       theftPill: null,
+      plateCode:
+        TURKISH_CITY_PLATES[Math.floor(Math.random() * TURKISH_CITY_PLATES.length)] ?? '34 İST',
     };
 
     hitZone.on('pointerdown', () => {
@@ -6949,6 +7156,9 @@ export class StationScene extends Phaser.Scene {
       this.updateFacilityVisuals(false);
       this.updateRearSolarVisuals(false);
       this.updateRearFacilityVisuals(false);
+      this.updateDecorSlotsVisuals(false);
+      this.updateWayfindingSigns();
+      this.renderedFestivalKey = '';
       this.applyCameraFit(this.scale.width, this.scale.height);
     }
 
@@ -6956,9 +7166,16 @@ export class StationScene extends Phaser.Scene {
       this.updateRearLandVisuals();
       this.updatePlazaVisuals();
       this.updateHospitalityVisuals(false);
+      this.updateDecorSlotsVisuals(false);
+      this.updateWayfindingSigns();
+      this.renderedFestivalKey = '';
       this.applyCameraFit(this.scale.width, this.scale.height);
     } else if (this.getHospitalityStateKey() !== this.renderedHospitalityKey) {
       this.updateHospitalityVisuals(false);
+    }
+
+    if (this.getDecorStateKey() !== this.renderedDecorKey) {
+      this.updateDecorSlotsVisuals(false);
     }
 
     if (this.state.started && this.state.lastShiftPeriod && this.state.lastShiftPeriod !== this.lastObservedShiftPeriod) {
@@ -7004,6 +7221,7 @@ export class StationScene extends Phaser.Scene {
     this.updateSecurityCameras();
     this.updateFlagPoles();
     this.updateDynamicOverlayArt(simDt, nightFactor, isRain);
+    this.updateFestivalDecor(nightFactor);
     this.updateParticles(dt);
     this.updateConfetti(dt);
     this.updateAtmosphereAndRain(dt, nightFactor, isRain);
@@ -7844,6 +8062,7 @@ export class StationScene extends Phaser.Scene {
           if (canPark) {
             const freeParkSlot = this.findFreeParkingSlot();
             if (freeParkSlot !== null) {
+              this.maybeSpawnHappyReaction(car);
               this.spawnParkingVehicleFromFuelCar(car, freeParkSlot);
               this.vehicles.splice(i, 1);
               continue;
@@ -7862,6 +8081,10 @@ export class StationScene extends Phaser.Scene {
             car.kind !== 'bus'
           ) {
             this.markCarAsFuelThief(car);
+          }
+
+          if (!car.isFuelThief) {
+            this.maybeSpawnHappyReaction(car);
           }
         }
       } else if (car.stage === 'exiting') {
@@ -7937,8 +8160,12 @@ export class StationScene extends Phaser.Scene {
         car.popScale = Math.max(0, car.popScale - simDt * 0.9);
       }
       const s = car.baseScale;
+      const sx = s * (1 + car.popScale);
+      const sy = s * (1 - car.popScale * 0.55);
       car.sprite.setPosition(car.x, car.y).setDepth(this.getYSortDepth(car.y));
-      car.sprite.setScale(s * (1 + car.popScale), s * (1 - car.popScale * 0.55));
+      car.sprite.setData('baseScaleX', sx);
+      car.sprite.setData('baseScaleY', sy);
+      car.sprite.setScale(sx, sy);
       const poseAngle = car.stage === 'fueling' ? 0 : car.angle;
       const frontOffset = Math.round(getVehicleHeadlightOffset(car.kind) / Math.max(0.25, s));
       this.applyVehicle25DPose(car.sprite, poseAngle, undefined, undefined, car.headlight, frontOffset);
@@ -8228,13 +8455,17 @@ export class StationScene extends Phaser.Scene {
       const liftT = this.computeTireLiftFactor(fv);
       const liftScale = 1 + 0.085 * liftT;
       const s = fv.baseScale * liftScale;
+      const sx = s * (1 + fv.popScale);
+      const sy = s * (1 - fv.popScale * 0.55);
       const spriteY = fv.y - 2.5 * liftT;
       fv.sprite.setPosition(fv.x, spriteY).setDepth(this.getYSortDepth(fv.y));
-      fv.sprite.setScale(s * (1 + fv.popScale), s * (1 - fv.popScale * 0.55));
+      fv.sprite.setData('baseScaleX', sx);
+      fv.sprite.setData('baseScaleY', sy);
+      fv.sprite.setScale(sx, sy);
       if (fv.mudOverlay) {
-        fv.mudOverlay.setScale(s * (1 + fv.popScale), s * (1 - fv.popScale * 0.55));
+        fv.mudOverlay.setScale(sx, sy);
       }
-      const poseAngle = fv.stage === 'servicing' ? 0 : fv.angle;
+      const poseAngle = fv.stage === 'servicing' ? -Math.PI / 2 : fv.angle;
       this.applyVehicle25DPose(
         fv.sprite,
         poseAngle,
@@ -8249,7 +8480,7 @@ export class StationScene extends Phaser.Scene {
             .setVisible(true)
             .setPosition(fv.x + 1.5 * liftT, fv.y + 7 + 3 * liftT)
             .setRotation(0)
-            .setScale(1 + 0.09 * liftT)
+            .setScale(0.76 * (1 + 0.09 * liftT), 1 + 0.09 * liftT)
             .setAlpha(0.32 - 0.12 * liftT)
             .setDepth(Math.max(10.5, fv.sprite.depth - 0.18));
         } else {
@@ -8308,7 +8539,7 @@ export class StationScene extends Phaser.Scene {
     // Route via invisible parkingApproachX (38-40px left of exitX) so northbound parking cars never meet southbound exiting cars head-on
     const path = getParkingFromPointPathForLayout(L, { x: car.x, y: car.y }, slotIndex);
 
-    const texKey = car.sprite.texture.key;
+    const texKey = car.texKey;
     const baseScale = car.baseScale;
     const bay = L.pumpBays[car.bayIndex];
     const releasePumpBay =
@@ -8905,7 +9136,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     t.sprite.setPosition(t.x, t.y).setDepth(this.getYSortDepth(t.y));
-    const tankerPoseAngle = t.stage === 'refilling' ? 0 : t.angle;
+    const tankerPoseAngle = t.stage === 'refilling' ? -Math.PI / 2 : t.angle;
     this.applyVehicle25DPose(t.sprite, tankerPoseAngle, undefined, undefined, t.headlight, 86);
     t.headlight.setAlpha(lightsOn ? 0.72 : 0);
   }
@@ -9812,6 +10043,13 @@ export class StationScene extends Phaser.Scene {
     this.supplyRampNightOverlay?.setAlpha(lampStrength * 0.82);
     this.staffLoungeNightOverlay?.setAlpha(lampStrength * 0.84);
 
+    for (const dv of this.decorSlotVisuals.values()) {
+      const glowActive =
+        dv.unlocked && dv.placedId !== null && Boolean(DECORATION_DEFS[dv.placedId]?.hasNightGlow);
+      dv.nightOverlay.setVisible(glowActive && nightFactor > 0.04);
+      dv.nightOverlay.setAlpha(glowActive ? nightFactor * 0.88 : 0);
+    }
+
     for (const glow of this.streetLampGlows) {
       glow.setTint(streetTone).setAlpha(lampStrength * 0.16);
     }
@@ -10659,7 +10897,413 @@ export class StationScene extends Phaser.Scene {
       season: getCurrentSeason(this.state).id,
       activeTheftCount: this.vehicles.filter((v) => v.isFuelThief).length,
       pumpOrientation: 'horizontal-stacked' as const,
+      placedDecorCount: Object.keys(this.state.decorations ?? {}).filter((slotId) => {
+        const sid = slotId as DecorSlotId;
+        return isDecorSlotUnlocked(this.state, sid) && Boolean(this.state.decorations?.[sid]);
+      }).length,
+      activeFestivalTheme: getActiveFestivalTheme(this.state),
+      verticalVehicleCount: this.countVerticalVehicles(),
     };
+  }
+
+  // =========================================================================
+  // v22.0 14-Slot Interactive Decorations, Wayfinding Signs, Happy Reactions & Festivals
+  // =========================================================================
+
+  private getDecorDisplayScale(): number {
+    return Math.min(72 / DECOR_TEX_W, 70 / DECOR_TEX_H);
+  }
+
+  private getDecorStateKey(): string {
+    if (!this.layout || !this.state) return '';
+    const parts: string[] = [];
+    for (const slot of this.layout.decorSlots) {
+      const unlocked = isDecorSlotUnlocked(this.state, slot.id);
+      const decorId = unlocked ? (this.state.decorations?.[slot.id] ?? '') : '';
+      parts.push(`${slot.id}:${unlocked ? 1 : 0}:${decorId}`);
+    }
+    return parts.join('|');
+  }
+
+  private createDecorAndWayfinding(): void {
+    const L = this.layout;
+    const decorScale = this.getDecorDisplayScale();
+
+    for (const slot of L.decorSlots) {
+      const yDepth = this.getYSortDepth(slot.y);
+
+      const emptyMarker = this.add
+        .image(slot.x, slot.y, 'decor_slot_empty')
+        .setOrigin(0.5, 0.55)
+        .setScale(0.56)
+        .setAlpha(0.62)
+        .setDepth(2.8)
+        .setVisible(false);
+
+      const decorSprite = this.add
+        .image(slot.x, slot.y, getDecorTextureKey('flower_bed', false))
+        .setOrigin(0.5, 0.80)
+        .setScale(decorScale)
+        .setDepth(yDepth)
+        .setVisible(false);
+
+      const nightOverlay = this.add
+        .image(slot.x, slot.y, getDecorTextureKey('flower_bed', true))
+        .setOrigin(0.5, 0.80)
+        .setScale(decorScale)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(28.45)
+        .setAlpha(0)
+        .setVisible(false);
+
+      const zone = this.add
+        .zone(slot.x, slot.y - 6, 44, 44)
+        .setInteractive({ useHandCursor: true })
+        .setDepth(22);
+
+      zone.on('pointerdown', () => {
+        soundEngine.unlock();
+        if (!this.canInteractWithWorld()) return;
+        if (!isDecorSlotUnlocked(this.state, slot.id)) return;
+        soundEngine.playUiClick();
+        this.bus.emit('scene:focusUpgrade', {
+          tab: 'facilities',
+          selector: '[data-card-id="decor-shop-panel"]',
+          openDecorSlot: slot.id,
+        });
+      });
+
+      this.decorSlotVisuals.set(slot.id, {
+        id: slot.id,
+        x: slot.x,
+        y: slot.y,
+        emptyMarker,
+        decorSprite,
+        nightOverlay,
+        zone,
+        placedId: null,
+        unlocked: false,
+      });
+    }
+
+    const signScale = Math.min(62 / WAYFINDING_SIGN_W, 55 / WAYFINDING_SIGN_H);
+    for (const sign of L.wayfindingSigns) {
+      const texKey = sign.kind === 'entrance' ? 'sign_wayfinding_entrance' : 'sign_wayfinding_plaza';
+      const spr = this.add
+        .image(sign.x, sign.y, texKey)
+        .setOrigin(0.5, 0.85)
+        .setScale(signScale)
+        .setDepth(this.getYSortDepth(sign.y));
+      if (sign.kind === 'plaza') {
+        spr.setVisible(Boolean(this.state.rearLandUnlocked || this.state.eastWingUnlocked));
+      }
+      this.wayfindingSignSprites.push({ kind: sign.kind, sprite: spr });
+    }
+  }
+
+  private updateDecorSlotsVisuals(animateChanged = false, changedSlotId?: DecorSlotId): void {
+    if (!this.layout || this.decorSlotVisuals.size === 0) return;
+    const decorScale = this.getDecorDisplayScale();
+    const nightFactor = this.getNightFactor();
+
+    for (const slot of this.layout.decorSlots) {
+      const dv = this.decorSlotVisuals.get(slot.id);
+      if (!dv) continue;
+
+      const unlocked = isDecorSlotUnlocked(this.state, slot.id);
+      const nextDecorId: DecorationId | null = unlocked
+        ? (this.state.decorations?.[slot.id] ?? null)
+        : null;
+      const prevPlacedId = dv.placedId;
+
+      dv.unlocked = unlocked;
+      dv.placedId = nextDecorId;
+
+      if (!unlocked) {
+        dv.emptyMarker.setVisible(false);
+        dv.decorSprite.setVisible(false);
+        dv.nightOverlay.setVisible(false).setAlpha(0);
+        dv.zone.disableInteractive();
+        continue;
+      }
+
+      dv.zone.setInteractive({ useHandCursor: true });
+
+      if (!nextDecorId) {
+        dv.emptyMarker.setVisible(true);
+        dv.decorSprite.setVisible(false);
+        dv.nightOverlay.setVisible(false).setAlpha(0);
+        continue;
+      }
+
+      dv.emptyMarker.setVisible(false);
+      const dayKey = getDecorTextureKey(nextDecorId, false);
+      const nightKey = getDecorTextureKey(nextDecorId, true);
+      const hasGlow = Boolean(DECORATION_DEFS[nextDecorId]?.hasNightGlow);
+
+      dv.decorSprite.setTexture(dayKey).setScale(decorScale).setVisible(true);
+      dv.nightOverlay
+        .setTexture(nightKey)
+        .setScale(decorScale)
+        .setVisible(hasGlow && nightFactor > 0.04)
+        .setAlpha(hasGlow ? nightFactor * 0.88 : 0);
+
+      if (animateChanged && (changedSlotId === slot.id || prevPlacedId !== nextDecorId)) {
+        this.popObject(dv.decorSprite, decorScale, decorScale);
+        if (hasGlow) {
+          this.popObject(dv.nightOverlay, decorScale, decorScale);
+        }
+        this.burstParticles(dv.x, dv.y - 16, 'p_spark', 10);
+      }
+    }
+
+    this.renderedDecorKey = this.getDecorStateKey();
+  }
+
+  private updateWayfindingSigns(): void {
+    const showPlaza = Boolean(this.state?.rearLandUnlocked || this.state?.eastWingUnlocked);
+    for (const ws of this.wayfindingSignSprites) {
+      if (ws.kind === 'plaza') {
+        ws.sprite.setVisible(showPlaza);
+      } else {
+        ws.sprite.setVisible(true);
+      }
+    }
+  }
+
+  private maybeSpawnHappyReaction(car: CustomerVehicle): void {
+    if (!this.state.started || car.isFuelThief) return;
+    if (this.state.starRating < 3.8) return;
+    if (Math.random() >= 0.35) return;
+
+    const phrase =
+      HAPPY_REACTION_TEXTS[Math.floor(Math.random() * HAPPY_REACTION_TEXTS.length)] ?? 'Harika!';
+    const label = Math.random() < 0.55 ? `${car.plateCode} • ${phrase}` : phrase;
+    const rx = car.x;
+    const ry = car.y - 46;
+    this.time.delayedCall(220, () => {
+      if (!this.scene?.isActive()) return;
+      this.spawnFloatingText(rx, ry, label, '#fefce8', {
+        pill: true,
+        pillColor: 0x38bdf8,
+        fontSize: '11.5px',
+      });
+    });
+  }
+
+  private drawCatenarySpan(
+    gfx: Phaser.GameObjects.Graphics,
+    x0: number,
+    x1: number,
+    y: number,
+    sag: number,
+    swags: number,
+    itemsPerSwag: number,
+    cordColor: number,
+    onItem: (px: number, py: number, idx: number, isAnchor: boolean) => void
+  ): void {
+    const swagW = (x1 - x0) / Math.max(1, swags);
+    gfx.lineStyle(1.3, cordColor, 0.78);
+    let globalIdx = 0;
+
+    for (let s = 0; s < swags; s++) {
+      const sx0 = x0 + s * swagW;
+      const sx1 = sx0 + swagW;
+      const cx = (sx0 + sx1) * 0.5;
+      const cy = y + sag * 2;
+
+      gfx.beginPath();
+      const segs = 12;
+      for (let k = 0; k <= segs; k++) {
+        const t = k / segs;
+        const omt = 1 - t;
+        const px = omt * omt * sx0 + 2 * omt * t * cx + t * t * sx1;
+        const py = omt * omt * y + 2 * omt * t * cy + t * t * y;
+        if (k === 0) gfx.moveTo(px, py);
+        else gfx.lineTo(px, py);
+      }
+      gfx.strokePath();
+
+      onItem(sx0, y, globalIdx, true);
+      for (let i = 1; i < itemsPerSwag; i++) {
+        const t = i / itemsPerSwag;
+        const omt = 1 - t;
+        const px = omt * omt * sx0 + 2 * omt * t * cx + t * t * sx1;
+        const py = omt * omt * y + 2 * omt * t * cy + t * t * y;
+        onItem(px, py, globalIdx++, false);
+      }
+    }
+    onItem(x1, y, globalIdx, true);
+  }
+
+  private updateFestivalDecor(nightFactor: number): void {
+    if (!this.layout || !this.festivalGfx || !this.festivalGlowGfx) return;
+    const theme = getActiveFestivalTheme(this.state);
+    const reduceMotion = this.isReduceMotion();
+    const rearOpen = Boolean(this.state.rearLandUnlocked);
+    const eastOpen = Boolean(this.state.eastWingUnlocked);
+    const nightBucket = Math.round(nightFactor * 20);
+    const staticKey = `${theme}:${this.layout.tier}:${rearOpen ? 1 : 0}:${eastOpen ? 1 : 0}:${nightBucket}:${reduceMotion ? 1 : 0}`;
+
+    if (theme === 'none') {
+      if (this.renderedFestivalTheme !== 'none') {
+        this.festivalGfx.clear();
+        this.festivalGlowGfx.clear();
+        this.renderedFestivalTheme = 'none';
+        this.renderedFestivalKey = staticKey;
+      }
+      return;
+    }
+
+    // Static themes only redraw when state/night changes; new_year gently twinkles unless reduceMotion
+    const needsAnimate = theme === 'new_year' && !reduceMotion;
+    if (!needsAnimate && this.renderedFestivalKey === staticKey) {
+      return;
+    }
+
+    this.renderedFestivalTheme = theme;
+    this.renderedFestivalKey = staticKey;
+
+    const gfx = this.festivalGfx;
+    const glow = this.festivalGlowGfx;
+    gfx.clear();
+    glow.clear();
+
+    const L = this.layout;
+    const frontPlots = L.facilityPlots.filter((p) => p.id !== 'evCharger');
+    const rightFrontPlot = frontPlots[frontPlots.length - 1];
+    const frontX0 = L.officePlot.bounds.x + 12;
+    const frontX1 = rightFrontPlot ? rightFrontPlot.bounds.x + rightFrontPlot.bounds.w - 12 : L.worldW - 60;
+    const frontY = L.officePlot.bounds.y + 4;
+
+    const spans: Array<{ x0: number; x1: number; y: number; sag: number; swags: number; items: number }> = [
+      { x0: frontX0, x1: frontX1, y: frontY, sag: 8, swags: 4, items: 7 },
+      {
+        x0: L.canopyRect.x + 16,
+        x1: L.canopyRect.x + L.canopyRect.w - 16,
+        y: L.canopyRect.y + 6,
+        sag: 7,
+        swags: 3,
+        items: 7,
+      },
+      {
+        x0: Math.max(24, L.totemPos.x + 14),
+        x1: L.entryX + 44,
+        y: L.lowerRoadY - 12,
+        sag: 6,
+        swags: 1,
+        items: 6,
+      },
+    ];
+
+    if (rearOpen) {
+      spans.push({
+        x0: L.rearLandRect.x + 48,
+        x1: L.rearLandRect.x + L.rearLandRect.w - 48,
+        y: L.rearMidStripY - 14,
+        sag: 8,
+        swags: 3,
+        items: 7,
+      });
+    }
+
+    if (eastOpen) {
+      spans.push({
+        x0: L.plazaRect.x + 48,
+        x1: L.plazaRect.x + L.plazaRect.w - 48,
+        y: L.plazaRect.y + 22,
+        sag: 8,
+        swags: 3,
+        items: 7,
+      });
+    }
+
+    if (theme === 'new_year') {
+      const bulbColors = [0xfbbf24, 0xf59e0b, 0x10b981, 0xfde68a, 0xdc2626];
+      const glowColors = [0xfde68a, 0xfbbf24, 0x6ee7b7, 0xfffbeb, 0xfca5a5];
+
+      for (const sp of spans) {
+        this.drawCatenarySpan(gfx, sp.x0, sp.x1, sp.y, sp.sag, sp.swags, sp.items, 0x2f3b2e, (px, py, idx, isAnchor) => {
+          if (isAnchor) {
+            gfx.fillStyle(0x3f4e3c, 0.9);
+            gfx.fillCircle(px, py, 2.0);
+            return;
+          }
+          const cIdx = idx % bulbColors.length;
+          const twinkle = reduceMotion ? 0.88 : 0.68 + 0.32 * Math.sin(this.clockSec * 2.4 + idx * 0.92);
+          gfx.fillStyle(0x1f2937, 0.9);
+          gfx.fillRect(px - 1, py - 0.5, 2, 2);
+          gfx.fillStyle(bulbColors[cIdx], 0.92);
+          gfx.fillCircle(px, py + 3.2, 2.4);
+          gfx.fillStyle(0xfffbeb, 0.65 * twinkle);
+          gfx.fillCircle(px - 0.6, py + 2.5, 0.9);
+
+          if (nightFactor > 0.06) {
+            const gAlpha = nightFactor * twinkle;
+            glow.fillStyle(glowColors[cIdx], gAlpha * 0.22);
+            glow.fillCircle(px, py + 3.2, 8.5);
+            glow.fillStyle(0xfffbeb, gAlpha * 0.48);
+            glow.fillCircle(px, py + 3.2, 3.2);
+          }
+        });
+      }
+      return;
+    }
+
+    if (theme === 'spring_fest') {
+      const pastelColors = [0xfb7185, 0xfde047, 0x86efac, 0x7dd3fc];
+      for (const sp of spans) {
+        this.drawCatenarySpan(gfx, sp.x0, sp.x1, sp.y, sp.sag, sp.swags, sp.items, 0x574838, (px, py, idx, isAnchor) => {
+          if (isAnchor) {
+            // Tiny spring blossom rosette at swag anchor points
+            gfx.fillStyle(0xfef3c7, 0.95);
+            gfx.fillCircle(px - 2.2, py, 2.0);
+            gfx.fillCircle(px + 2.2, py, 2.0);
+            gfx.fillCircle(px, py - 2.2, 2.0);
+            gfx.fillCircle(px, py + 2.2, 2.0);
+            gfx.fillStyle(0xf59e0b, 0.98);
+            gfx.fillCircle(px, py, 1.5);
+            if (nightFactor > 0.1) {
+              glow.fillStyle(0xfde68a, nightFactor * 0.24);
+              glow.fillCircle(px, py, 6.5);
+            }
+            return;
+          }
+          const col = pastelColors[idx % pastelColors.length];
+          gfx.fillStyle(col, 0.92);
+          gfx.fillTriangle(px - 4.4, py + 0.5, px + 4.4, py + 0.5, px, py + 8.6);
+          gfx.lineStyle(0.9, 0x3b2f26, 0.45);
+          gfx.strokeTriangle(px - 4.4, py + 0.5, px + 4.4, py + 0.5, px, py + 8.6);
+        });
+      }
+      return;
+    }
+
+    // 'republic_fest' — Bayram Süslemesi (crisp Turkish crimson & white pennant garlands)
+    for (const sp of spans) {
+      this.drawCatenarySpan(gfx, sp.x0, sp.x1, sp.y, sp.sag, sp.swags, sp.items, 0x334155, (px, py, idx, isAnchor) => {
+        if (isAnchor) {
+          gfx.fillStyle(0xdc2626, 0.96);
+          gfx.fillCircle(px, py, 2.6);
+          gfx.fillStyle(0xf8fafc, 0.96);
+          gfx.fillCircle(px, py, 1.1);
+          if (nightFactor > 0.1) {
+            glow.fillStyle(0xfef3c7, nightFactor * 0.26);
+            glow.fillCircle(px, py, 7.0);
+          }
+          return;
+        }
+        const isCrimson = idx % 2 === 0;
+        gfx.fillStyle(isCrimson ? 0xdc2626 : 0xf8fafc, 0.95);
+        gfx.fillTriangle(px - 4.6, py + 0.5, px + 4.6, py + 0.5, px, py + 9.2);
+        gfx.lineStyle(0.9, 0x1e293b, 0.42);
+        gfx.strokeTriangle(px - 4.6, py + 0.5, px + 4.6, py + 0.5, px, py + 9.2);
+        if (isCrimson) {
+          gfx.fillStyle(0xf8fafc, 0.92);
+          gfx.fillCircle(px, py + 3.8, 1.05);
+        }
+      });
+    }
   }
 
   private createSecurityCameras(): void {
@@ -11190,7 +11834,7 @@ export class StationScene extends Phaser.Scene {
       }
 
       rv.sprite.setPosition(rv.x, rv.y).setDepth(this.getYSortDepth(rv.y));
-      const rvPoseAngle = rv.stage === 'servicing' ? 0 : rv.angle;
+      const rvPoseAngle = rv.stage === 'servicing' ? -Math.PI / 2 : rv.angle;
       this.applyVehicle25DPose(rv.sprite, rvPoseAngle, undefined, undefined, rv.headlight, 46);
       rv.headlight.setAlpha(lightsOn ? 0.28 : 0);
     }
@@ -11772,7 +12416,7 @@ export class StationScene extends Phaser.Scene {
       }
 
       mv.sprite.setPosition(mv.x, mv.y).setDepth(this.getYSortDepth(mv.y));
-      const mvPoseAngle = mv.stage === 'parked' ? 0 : mv.angle;
+      const mvPoseAngle = mv.stage === 'parked' ? -Math.PI / 2 : mv.angle;
       this.applyVehicle25DPose(mv.sprite, mvPoseAngle, undefined, undefined, mv.headlight, 46);
       mv.headlight.setAlpha(lightsOn && mv.stage !== 'parked' ? 0.3 : 0);
     }
@@ -12365,7 +13009,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     truck.sprite.setPosition(truck.x, truck.y).setDepth(this.getYSortDepth(truck.y));
-    const truckPoseAngle = truck.stage === 'unloading' ? 0 : truck.angle;
+    const truckPoseAngle = truck.stage === 'unloading' ? -Math.PI / 2 : truck.angle;
     this.applyVehicle25DPose(truck.sprite, truckPoseAngle, undefined, undefined, truck.headlight, 56);
     truck.headlight.setAlpha(lightsOn && truck.stage !== 'unloading' ? 0.65 : 0);
   }
