@@ -36,6 +36,20 @@ import {
   generateStationPropsTextures,
 } from '../assets/stationPropsTextures';
 import { generateStationTextures } from '../assets/textureGenerator';
+import {
+  DINER_TEX_H,
+  DINER_TEX_W,
+  HELIPAD_TEX_H,
+  HELIPAD_TEX_W,
+  MOTEL_TEX_H,
+  MOTEL_TEX_W,
+  STAFF_LOUNGE_H,
+  STAFF_LOUNGE_W,
+  SUPPLY_RAMP_H,
+  SUPPLY_RAMP_W,
+  ensureHospitalityTexture,
+  generateV19BaseTextures,
+} from '../assets/v19ExpansionTextures';
 import { soundEngine } from '../core/audio';
 import {
   DYNAMIC_EVENTS,
@@ -43,18 +57,22 @@ import {
   FUEL_THEFT_MIN_INTERVAL_SEC,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
+  VEHICLE_CATALOG_IDS,
   VEHICLE_SPECS,
   getBrandColorTheme,
 } from '../core/config';
 import {
   addCash,
   adjustStarRating,
+  applySupplyDelivery,
   awardFuelTheftCaught,
+  consumeSupply,
   getAirWaterFee,
   getBaseFillRatePerSec,
   getBreakdownIntervalMultiplier,
   getCarWashPayout,
   getCurrentSeason,
+  getDinerOrderPayout,
   getEvChargePayout,
   getExpansionTrafficMultiplier,
   getFacilityFlowMultiplier,
@@ -62,7 +80,9 @@ import {
   getFuelRetailPrice,
   getFuelRevenueForVehicle,
   getHeavyTruckRevenue,
+  getHelipadVipPayout,
   getMaxFuelCapacity,
+  getMotelCapacity,
   getParkingCapacity,
   getParkingFee,
   getPedestrianShopPayout,
@@ -85,10 +105,13 @@ import {
   isHeavyTruckBayUnlocked,
   isPriorityVehicle,
   isSpecialCustomer,
+  isSupplyEmpty,
   pickFuelVehicleAndType,
   recordContractProgress,
+  recordDailyMetric,
   recordFacilityTransaction,
   recordLoyaltyVisit,
+  recordVehicleCatalogVisit,
   registerComboTapWithOverdrive,
   tryResolveCrossSellCombo,
 } from '../core/economy';
@@ -97,9 +120,12 @@ import { formatTL } from '../core/format';
 import type {
   FacilityId,
   FuelType,
+  HospitalityFacilityId,
   RearFacilityId,
   RuntimeGameState,
   SeasonId,
+  SupplyId,
+  VehicleCatalogId,
   VehicleKind,
 } from '../core/types';
 import { BIOMES, getBiomeByIndex, type BiomePalette } from './biomes';
@@ -110,14 +136,20 @@ import {
   getBayEntryFromQueuePathForLayout,
   getBayEntryPathForLayout,
   getBayExitPathForLayout,
+  getDinerEntryPathForLayout,
+  getDinerExitPathForLayout,
   getEvEntryPathForLayout,
   getEvExitPathForLayout,
+  getMotelEntryPathForLayout,
+  getMotelExitPathForLayout,
   getParkingEntryPathForLayout,
   getParkingExitPathForLayout,
   getParkingFromPointPathForLayout,
   getRearFacilityEntryPathForLayout,
   getRearFacilityExitPathForLayout,
   getStationLayout,
+  getSupplyTruckEntryPathForLayout,
+  getSupplyTruckExitPathForLayout,
   getTankerEntryPathForLayout,
   getTankerExitPathForLayout,
   getTirBayEntryPathForLayout,
@@ -204,6 +236,7 @@ interface PumpEntity {
 interface CustomerVehicle {
   id: number;
   kind: VehicleKind;
+  texKey: string;
   fuelType: FuelType;
   bayIndex: number;
   side: PumpSide;
@@ -247,6 +280,7 @@ interface CustomerVehicle {
 interface FacilityVehicle {
   id: number;
   facility: ServiceFacilityKind;
+  texKey: string;
   serviceSlot: number;
   stage: 'entering' | 'servicing' | 'exiting';
   path: SampledPath;
@@ -431,7 +465,7 @@ interface OilSpillEntity {
 }
 
 interface GiftRevealPayload {
-  kind: 'facility' | 'pump' | 'parkingLot' | 'airWater' | 'rearFacility' | 'office';
+  kind: 'facility' | 'pump' | 'parkingLot' | 'airWater' | 'rearFacility' | 'office' | 'hospitality';
   id?: string;
   pumpIndex?: number;
 }
@@ -464,6 +498,7 @@ interface ConfettiPiece {
 interface RearFacilityVehicle {
   id: number;
   facilityId: 'fuelSilo' | 'driverRest' | 'detailGarage';
+  texKey: string;
   stage: 'entering' | 'servicing' | 'exiting';
   path: SampledPath;
   dist: number;
@@ -523,6 +558,115 @@ interface SnowFlake {
   speedY: number;
   driftAmp: number;
   driftPhase: number;
+}
+
+interface HospitalityVisual {
+  id: HospitalityFacilityId;
+  sprite: Phaser.GameObjects.Image;
+  nightOverlay: Phaser.GameObjects.Image;
+  levelBadgeBg: Phaser.GameObjects.Rectangle;
+  levelText: Phaser.GameObjects.Text;
+  glow: Phaser.GameObjects.Image;
+  shortcutZone: Phaser.GameObjects.Zone;
+  baseScale: number;
+  unlocked: boolean;
+  level: number;
+}
+
+interface MotelVehicle {
+  id: number;
+  slotIndex: number;
+  texKey: string;
+  catalogId: VehicleCatalogId;
+  stage: 'entering' | 'parked' | 'exiting';
+  path: SampledPath;
+  dist: number;
+  speed: number;
+  waitTimer: number;
+  stuckSec: number;
+  exitDelaySec: number;
+  baseScale: number;
+  physicalLen: number;
+  sprite: Phaser.GameObjects.Image;
+  headlight: Phaser.GameObjects.Image;
+  x: number;
+  y: number;
+  angle: number;
+}
+
+interface DinerVehicle {
+  id: number;
+  queueSlot: number;
+  texKey: string;
+  catalogId: VehicleCatalogId;
+  stage: 'entering' | 'advancing' | 'ordering' | 'queued' | 'exiting';
+  path: SampledPath;
+  dist: number;
+  speed: number;
+  waitTimer: number;
+  stuckSec: number;
+  orderProgress: number;
+  orderDuration: number;
+  baseScale: number;
+  physicalLen: number;
+  sprite: Phaser.GameObjects.Image;
+  headlight: Phaser.GameObjects.Image;
+  barBg: Phaser.GameObjects.Rectangle;
+  barFill: Phaser.GameObjects.Rectangle;
+  x: number;
+  y: number;
+  angle: number;
+}
+
+interface HelicopterEntity {
+  stage: 'approaching' | 'descending' | 'landed' | 'ascending' | 'departing';
+  timer: number;
+  duration: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  exitX: number;
+  exitY: number;
+  x: number;
+  y: number;
+  altitude: number;
+  rotorAngle: number;
+  rotorSpeed: number;
+  shadow: Phaser.GameObjects.Ellipse;
+  bodySprite: Phaser.GameObjects.Image;
+  nightOverlay: Phaser.GameObjects.Image;
+  rotorSprite: Phaser.GameObjects.Image;
+  vipPed?: Phaser.GameObjects.Image;
+  vipPedProgress: number;
+  payoutDone: boolean;
+}
+
+interface SupplyTruckEntity {
+  stage: 'arriving' | 'unloading' | 'leaving';
+  target: SupplyId | 'all';
+  deliveries: Partial<Record<SupplyId, number>>;
+  path: SampledPath;
+  dist: number;
+  speed: number;
+  waitTimer: number;
+  stuckSec: number;
+  unloadElapsed: number;
+  unloadDuration: number;
+  sprite: Phaser.GameObjects.Image;
+  headlight: Phaser.GameObjects.Image;
+  pillContainer: Phaser.GameObjects.Container;
+  barFill: Phaser.GameObjects.Rectangle;
+  x: number;
+  y: number;
+  angle: number;
+}
+
+interface StockWarningPill {
+  supplyId: SupplyId;
+  container: Phaser.GameObjects.Container;
+  bg: Phaser.GameObjects.Rectangle;
+  text: Phaser.GameObjects.Text;
 }
 
 export class StationScene extends Phaser.Scene {
@@ -668,6 +812,33 @@ export class StationScene extends Phaser.Scene {
     detailGarage: 1.2,
     greenPark: 1.4,
   };
+  // v19.0 Hospitality Plaza, Supply Chain & Staff Lounge state
+  private plazaGfx?: Phaser.GameObjects.Graphics;
+  private plazaLockedPlaque?: Phaser.GameObjects.Container;
+  private plazaLockedZone?: Phaser.GameObjects.Zone;
+  private renderedEastWingUnlocked = false;
+  private renderedHospitalityKey = '';
+  private hospitalityVisuals = new Map<HospitalityFacilityId, HospitalityVisual>();
+  private motelVehicles: MotelVehicle[] = [];
+  private dinerVehicles: DinerVehicle[] = [];
+  private nextHospitalityVehicleId = 1;
+  private motelSpawnTimer = 3.2;
+  private dinerSpawnTimer = 2.4;
+  private helicopter: HelicopterEntity | null = null;
+  private helicopterTimer = 8.5;
+  private supplyRampSprite?: Phaser.GameObjects.Image;
+  private supplyRampNightOverlay?: Phaser.GameObjects.Image;
+  private supplyTruck: SupplyTruckEntity | null = null;
+  private pendingSupplyDispatch: {
+    target: SupplyId | 'all';
+    deliveries: Partial<Record<SupplyId, number>>;
+  } | null = null;
+  private stockWarningPills: StockWarningPill[] = [];
+  private staffLoungeSprite?: Phaser.GameObjects.Image;
+  private staffLoungeNightOverlay?: Phaser.GameObjects.Image;
+  private staffLoungeBadgeBg?: Phaser.GameObjects.Rectangle;
+  private staffLoungeBadgeText?: Phaser.GameObjects.Text;
+  private lastObservedShiftPeriod: 'day' | 'night' = 'day';
   private fuelTheftTimer = FUEL_THEFT_MIN_INTERVAL_SEC + Math.random() * (FUEL_THEFT_MAX_INTERVAL_SEC - FUEL_THEFT_MIN_INTERVAL_SEC);
   private ambientSpawnTimer = 0.8;
   private breakdownTimer = 42;
@@ -724,6 +895,13 @@ export class StationScene extends Phaser.Scene {
     this.shopSpecialists = [];
     this.facilities.clear();
     this.rearFacilityVisuals.clear();
+    this.hospitalityVisuals.clear();
+    this.motelVehicles = [];
+    this.dinerVehicles = [];
+    this.helicopter = null;
+    this.supplyTruck = null;
+    this.pendingSupplyDispatch = null;
+    this.stockWarningPills = [];
     this.spills = [];
     this.particles = [];
     this.rainDrops = [];
@@ -740,6 +918,12 @@ export class StationScene extends Phaser.Scene {
     this.renderedBiomeIndex = -1;
     this.renderedExpansionTier = 0;
     this.renderedRearLandUnlocked = Boolean(this.state?.rearLandUnlocked);
+    this.renderedEastWingUnlocked = Boolean(this.state?.eastWingUnlocked);
+    this.renderedHospitalityKey = this.getHospitalityStateKey();
+    this.lastObservedShiftPeriod = this.state?.lastShiftPeriod ?? 'day';
+    this.motelSpawnTimer = 3.2;
+    this.dinerSpawnTimer = 2.4;
+    this.helicopterTimer = 8.5;
     this.overdriveEmitting = false;
     this.pendingBonusBuses = 0;
     this.bonusBusSpawnTimer = 0;
@@ -761,6 +945,7 @@ export class StationScene extends Phaser.Scene {
     generateStationTextures(this);
     generateFacilityTextures(this);
     generateRearAndOfficeBaseTextures(this);
+    generateV19BaseTextures(this);
     generateStationPropsTextures(this);
     this.ensureSpecialistTextures();
 
@@ -844,6 +1029,18 @@ export class StationScene extends Phaser.Scene {
       }),
       this.bus.on('rearFacility:bought', ({ id }) => {
         this.updateRearFacilityVisuals(true, id);
+      }),
+      this.bus.on('eastWing:unlocked', () => {
+        this.handleEastWingUnlocked();
+      }),
+      this.bus.on('hospitality:bought', ({ id }) => {
+        this.updateHospitalityVisuals(true, id);
+      }),
+      this.bus.on('motel:dawnCheckout', ({ guests, revenue }) => {
+        this.handleMotelDawnCheckout(guests, revenue);
+      }),
+      this.bus.on('supply:dispatch', ({ target, deliveries }) => {
+        this.enqueueSupplyTruck(target, deliveries);
       }),
       this.bus.on('tanker:dispatch', ({ target, deliveries, liters }) => {
         this.startTankerDelivery(target, deliveries, liters);
@@ -1107,7 +1304,11 @@ export class StationScene extends Phaser.Scene {
     if (!this.layout) {
       return { minY: 0, maxY: 680, totalH: 680, centerY: 340 };
     }
-    const minY = this.state?.rearLandUnlocked ? this.layout.rearLandRect.y - 38 : 0;
+    const minY = this.state?.eastWingUnlocked
+      ? this.layout.plazaRect.y - 42
+      : this.state?.rearLandUnlocked
+        ? this.layout.rearLandRect.y - 38
+        : 0;
     const maxY = this.layout.worldH;
     const totalH = maxY - minY;
     return { minY, maxY, totalH, centerY: (minY + maxY) / 2 };
@@ -1217,6 +1418,50 @@ export class StationScene extends Phaser.Scene {
       rvis.shortcutZone.destroy();
     }
     this.rearFacilityVisuals.clear();
+
+    this.plazaGfx?.destroy();
+    this.plazaGfx = undefined;
+    this.plazaLockedPlaque?.destroy();
+    this.plazaLockedPlaque = undefined;
+    this.plazaLockedZone?.destroy();
+    this.plazaLockedZone = undefined;
+    for (const hvis of this.hospitalityVisuals.values()) {
+      hvis.sprite.destroy();
+      hvis.nightOverlay.destroy();
+      hvis.levelBadgeBg.destroy();
+      hvis.levelText.destroy();
+      hvis.glow.destroy();
+      hvis.shortcutZone.destroy();
+    }
+    this.hospitalityVisuals.clear();
+    this.supplyRampSprite?.destroy();
+    this.supplyRampSprite = undefined;
+    this.supplyRampNightOverlay?.destroy();
+    this.supplyRampNightOverlay = undefined;
+    this.staffLoungeSprite?.destroy();
+    this.staffLoungeSprite = undefined;
+    this.staffLoungeNightOverlay?.destroy();
+    this.staffLoungeNightOverlay = undefined;
+    this.staffLoungeBadgeBg?.destroy();
+    this.staffLoungeBadgeBg = undefined;
+    this.staffLoungeBadgeText?.destroy();
+    this.staffLoungeBadgeText = undefined;
+    for (const pill of this.stockWarningPills) {
+      pill.container.destroy();
+    }
+    this.stockWarningPills = [];
+
+    for (const mv of this.motelVehicles) this.destroyMotelVehicle(mv);
+    this.motelVehicles = [];
+    for (const dv of this.dinerVehicles) this.destroyDinerVehicle(dv);
+    this.dinerVehicles = [];
+    this.destroyHelicopter();
+    this.destroySupplyTruck();
+    this.pendingSupplyDispatch = null;
+    if (this.state) {
+      this.state.supplyTruckActive = false;
+    }
+
     this.carWashBrushGfx?.destroy();
     this.serviceEffectGfx?.destroy();
 
@@ -1326,6 +1571,7 @@ export class StationScene extends Phaser.Scene {
 
     this.drawWorldBase();
     this.createOfficeAndRearLand();
+    this.createPlazaAndV19Props();
     this.createFacilities();
     this.createPumpsAndCanopy();
     this.createRoadsideSigns();
@@ -1336,8 +1582,8 @@ export class StationScene extends Phaser.Scene {
 
     if (this.ambientOverlay) {
       this.ambientOverlay
-        .setPosition(this.layout.worldW / 2, this.layout.worldH / 2)
-        .setSize(this.layout.worldW + 1000, this.layout.worldH + 1400);
+        .setPosition(this.layout.worldW / 2, this.layout.worldH / 2 - 200)
+        .setSize(this.layout.worldW + 1000, this.layout.worldH + 2400);
     }
   }
 
@@ -1447,6 +1693,9 @@ export class StationScene extends Phaser.Scene {
     for (const rvis of this.rearFacilityVisuals.values()) {
       rvis.glow.setTint(facilityTone);
     }
+    for (const hvis of this.hospitalityVisuals.values()) {
+      hvis.glow.setTint(facilityTone);
+    }
   }
 
   private handleResize(gameSize?: Phaser.Structs.Size): void {
@@ -1521,6 +1770,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     this.rearLandLockedPlaque?.setScale(boost);
+    this.plazaLockedPlaque?.setScale(boost);
 
     if (this.rearSolarBadgeBg && this.rearSolarBadgeText) {
       const solarBadgeW = Math.min(this.layout.rearSolarRect.w, 186);
@@ -1533,6 +1783,22 @@ export class StationScene extends Phaser.Scene {
         const badgeW = Math.min(rfPlot.w + 14, 182);
         this.applyPillBadgeLayout(rvis.levelBadgeBg, rvis.levelText, badgeW, 12);
       }
+    }
+
+    for (const hPlot of this.layout.hospitalityPlots) {
+      const hvis = this.hospitalityVisuals.get(hPlot.id);
+      if (hvis) {
+        const badgeW = Math.min(hPlot.w + 10, 194);
+        this.applyPillBadgeLayout(hvis.levelBadgeBg, hvis.levelText, badgeW, 12);
+      }
+    }
+
+    if (this.staffLoungeBadgeBg && this.staffLoungeBadgeText) {
+      this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, 76, 8);
+    }
+
+    for (const pill of this.stockWarningPills) {
+      pill.container.setScale(boost);
     }
 
     for (const plot of this.layout.facilityPlots) {
@@ -1559,7 +1825,7 @@ export class StationScene extends Phaser.Scene {
     tab: 'station' | 'staff' | 'facilities',
     selector: string,
     facilityId?: FacilityId,
-    extra?: { openOffice?: boolean; openRearLand?: boolean }
+    extra?: { openOffice?: boolean; openRearLand?: boolean; openEastWing?: boolean }
   ): Phaser.GameObjects.Zone {
     const zone = this.add
       .zone(x, y, w, h)
@@ -2323,7 +2589,7 @@ export class StationScene extends Phaser.Scene {
     const initialBiome = getBiomeByIndex(this.state.branchIndex);
     const grassHex = Phaser.Display.Color.HexStringToColor(initialBiome.grassBase).color;
     this.outerGrassBackdrop = this.add
-      .rectangle(L.worldW / 2, L.worldH / 2, L.worldW + 800, L.worldH + 1000, grassHex, 1)
+      .rectangle(L.worldW / 2, L.worldH / 2 - 200, L.worldW + 800, L.worldH + 2200, grassHex, 1)
       .setDepth(-5);
 
     const groundKey = this.bakeBiomeGroundTexture(initialBiome);
@@ -2415,6 +2681,7 @@ export class StationScene extends Phaser.Scene {
     }
     this.renderedBiomeIndex = biome.index;
     this.updateRearLandVisuals();
+    this.updatePlazaVisuals();
     this.applySeasonVisuals();
   }
 
@@ -2427,6 +2694,9 @@ export class StationScene extends Phaser.Scene {
     }
     if (this.state?.rearLandUnlocked && this.rearLandGfx) {
       this.drawRearLandBase();
+    }
+    if (this.state?.eastWingUnlocked && this.plazaGfx) {
+      this.drawPlazaBase();
     }
   }
 
@@ -2941,32 +3211,39 @@ export class StationScene extends Phaser.Scene {
     g.fillStyle(0xcbd5e1, 0.7);
     g.fillRect(divLeft, plotTop - 2, divRight - divLeft, 1.2);
 
-    // 8. Dark-Gray Steel Perimeter Fence along TOP edge of Rear Land (y = rl.y)
+    // 8. Dark-Gray Steel Perimeter Fence along TOP edge of Rear Land (y = rl.y) — replaced by divider when East Wing is open
     const fenceX = rl.x;
     const fenceW = rl.w;
     const fenceY = rl.y;
-    g.fillStyle(0x0f172a, 0.22);
-    g.fillRect(fenceX, fenceY + 2, fenceW, 3);
-    g.fillStyle(0x94a3b8, 1);
-    g.fillRect(fenceX, fenceY - 2, fenceW, 4);
-    g.fillStyle(0xcbd5e1, 1);
-    g.fillRect(fenceX, fenceY - 2, fenceW, 1.2);
-    g.fillStyle(0x475569, 0.72);
-    for (let fx = fenceX + 4; fx < fenceX + fenceW - 2; fx += 7) {
-      g.fillRect(fx, fenceY - 5, 1, 4);
-    }
-    g.fillStyle(0x334155, 1);
-    g.fillRect(fenceX, fenceY - 5.2, fenceW, 2.2);
-    g.fillStyle(0x64748b, 1);
-    g.fillRect(fenceX, fenceY - 5.4, fenceW, 0.9);
-    for (let fx = fenceX; fx <= fenceX + fenceW; fx += 28) {
-      const px = Math.min(fx, fenceX + fenceW - 3);
-      g.fillStyle(0x0f172a, 0.28);
-      g.fillRect(px + 1, fenceY - 1, 3.5, 3);
-      g.fillStyle(0x1e293b, 1);
-      g.fillRect(px - 0.5, fenceY - 6.5, 4, 5.5);
+    if (this.state.eastWingUnlocked) {
+      g.fillStyle(curbColor, 1);
+      g.fillRect(divLeft, fenceY - 2, divRight - divLeft, 4);
+      g.fillStyle(0xcbd5e1, 0.7);
+      g.fillRect(divLeft, fenceY - 2, divRight - divLeft, 1.2);
+    } else {
+      g.fillStyle(0x0f172a, 0.22);
+      g.fillRect(fenceX, fenceY + 2, fenceW, 3);
+      g.fillStyle(0x94a3b8, 1);
+      g.fillRect(fenceX, fenceY - 2, fenceW, 4);
+      g.fillStyle(0xcbd5e1, 1);
+      g.fillRect(fenceX, fenceY - 2, fenceW, 1.2);
+      g.fillStyle(0x475569, 0.72);
+      for (let fx = fenceX + 4; fx < fenceX + fenceW - 2; fx += 7) {
+        g.fillRect(fx, fenceY - 5, 1, 4);
+      }
+      g.fillStyle(0x334155, 1);
+      g.fillRect(fenceX, fenceY - 5.2, fenceW, 2.2);
       g.fillStyle(0x64748b, 1);
-      g.fillRect(px, fenceY - 6.5, 3, 1.4);
+      g.fillRect(fenceX, fenceY - 5.4, fenceW, 0.9);
+      for (let fx = fenceX; fx <= fenceX + fenceW; fx += 28) {
+        const px = Math.min(fx, fenceX + fenceW - 3);
+        g.fillStyle(0x0f172a, 0.28);
+        g.fillRect(px + 1, fenceY - 1, 3.5, 3);
+        g.fillStyle(0x1e293b, 1);
+        g.fillRect(px - 0.5, fenceY - 6.5, 4, 5.5);
+        g.fillStyle(0x64748b, 1);
+        g.fillRect(px, fenceY - 6.5, 3, 1.4);
+      }
     }
   }
 
@@ -3016,9 +3293,11 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // Hide any perimeter trees overlapping Rear Land or rear access ramps when unlocked
+    // Hide any perimeter trees overlapping Rear Land, Hospitality Plaza, or rear access ramps when unlocked
     const L = this.layout;
     const rl = L.rearLandRect;
+    const pr = L.plazaRect;
+    const eastOpen = Boolean(this.state.eastWingUnlocked);
     const biome = getBiomeByIndex(this.renderedBiomeIndex >= 0 ? this.renderedBiomeIndex : this.state.branchIndex);
     for (let i = 0; i < this.perimeterTrees.length; i++) {
       const tree = this.perimeterTrees[i];
@@ -3029,10 +3308,15 @@ export class StationScene extends Phaser.Scene {
         tree.x <= rl.x + rl.w + 10 &&
         tree.y >= rl.y - 10 &&
         tree.y <= rl.y + rl.h + 10;
+      const inPlaza =
+        tree.x >= pr.x - 10 &&
+        tree.x <= pr.x + pr.w + 10 &&
+        tree.y >= pr.y - 10 &&
+        tree.y <= pr.y + pr.h + 10;
       const onRamp =
         tree.y < L.upperExitY &&
         (Math.abs(tree.x - L.rearEntryX) < 18 || Math.abs(tree.x - L.rearExitX) < 18);
-      tree.setVisible(baseVisible && !(unlocked && (inRearLand || onRamp)));
+      tree.setVisible(baseVisible && !(unlocked && (inRearLand || onRamp)) && !(eastOpen && inPlaza));
     }
   }
 
@@ -3154,6 +3438,7 @@ export class StationScene extends Phaser.Scene {
   private handleRearLandUnlocked(): void {
     if (!this.layout) return;
     this.updateRearLandVisuals();
+    this.updatePlazaVisuals();
     this.updateFacilityVisuals(false);
     this.updateRearSolarVisuals(false);
     this.updateRearFacilityVisuals(false);
@@ -3176,6 +3461,616 @@ export class StationScene extends Phaser.Scene {
       '#fde047',
       { pill: true, pillColor: 0x22c55e, fontSize: '16px' }
     );
+  }
+
+  private getHospitalityStateKey(): string {
+    const h = this.state?.hospitality;
+    return `${h?.motel ?? 0}:${h?.diner ?? 0}:${h?.helipad ?? 0}`;
+  }
+
+  private getHospitalityLevelScale(baseScale: number, level: number): number {
+    if (level <= 0) return baseScale;
+    const factors = [0.90, 0.94, 0.98, 1.02, 1.06];
+    const idx = Math.max(0, Math.min(factors.length - 1, Math.round(level) - 1));
+    return baseScale * factors[idx];
+  }
+
+  private getHospitalityBadgeShortLabel(id: HospitalityFacilityId): string {
+    if (id === 'motel') return 'Mini Otel';
+    if (id === 'diner') return 'Drive-Thru';
+    return 'Helikopter Pisti';
+  }
+
+  private createPlazaAndV19Props(): void {
+    const L = this.layout;
+
+    // 1. Dynamic Hospitality Plaza Pad / Boulevard / Drive-Thru Aprons / Perimeter Fence (depth 2.2)
+    this.plazaGfx = this.add.graphics().setDepth(2.2);
+
+    // 2. Locked Hospitality Plaza Tappable Plaque (visible when rearLandUnlocked && !eastWingUnlocked)
+    const plaqueX = L.worldW / 2;
+    const plaqueY = L.rearLandRect.y - 26;
+    const plaqueText = this.add
+      .text(0, 0, 'KONAKLAMA PLAZASI • KİLİTLİ (Ofis Sv.4)', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '13.5px',
+        fontStyle: '800',
+        color: '#f8fafc',
+        strokeThickness: 0,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5);
+    const plaqueW = Math.max(296, Math.round(plaqueText.width + 28));
+    const plaqueH = 28;
+    const plaqueBg = this.add
+      .rectangle(0, 0, plaqueW, plaqueH, 0x0b1220, 0.94)
+      .setStrokeStyle(1.5, 0xf59e0b, 0.9);
+    this.plazaLockedPlaque = this.add
+      .container(plaqueX, plaqueY, [plaqueBg, plaqueText])
+      .setDepth(15)
+      .setVisible(false);
+    this.plazaLockedZone = this.addFocusShortcutZone(
+      plaqueX,
+      plaqueY,
+      plaqueW + 10,
+      plaqueH + 8,
+      15.5,
+      'facilities',
+      '[data-card-id="east-wing-unlock"]',
+      undefined,
+      { openEastWing: true }
+    );
+    this.plazaLockedZone.disableInteractive();
+
+    // 3. Three Leveled Hospitality Facilities (motel, diner, helipad)
+    for (const hPlot of L.hospitalityPlots) {
+      const texW =
+        hPlot.id === 'motel' ? MOTEL_TEX_W : hPlot.id === 'diner' ? DINER_TEX_W : HELIPAD_TEX_W;
+      const texH =
+        hPlot.id === 'motel' ? MOTEL_TEX_H : hPlot.id === 'diner' ? DINER_TEX_H : HELIPAD_TEX_H;
+      const baseScale = Math.min((hPlot.w + 6) / texW, (hPlot.h + 8) / texH);
+
+      const sprite = this.add
+        .image(hPlot.x, hPlot.y, 'v19_locked_pad')
+        .setScale(baseScale)
+        .setDepth(6)
+        .setVisible(false);
+      const nightOverlay = this.add
+        .image(hPlot.x, hPlot.y, 'v19_locked_pad')
+        .setScale(baseScale)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setVisible(false)
+        .setDepth(28.45);
+      const glow = this.add
+        .image(hPlot.x, hPlot.y + hPlot.h * 0.28, 'p_glow')
+        .setScale(1.45, 0.62)
+        .setTint(0xfff0c8)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0)
+        .setVisible(false)
+        .setDepth(28.4);
+
+      const badgeY = hPlot.bounds.y - 12;
+      const badgeW = Math.min(hPlot.w + 10, 194);
+      const levelBadgeBg = this.add
+        .rectangle(hPlot.x, badgeY, badgeW, 26, 0x0b1220, 0.94)
+        .setStrokeStyle(1.5, 0x64748b, 1)
+        .setDepth(8)
+        .setVisible(false);
+      const levelText = this.add
+        .text(hPlot.x, badgeY, this.getHospitalityBadgeShortLabel(hPlot.id), {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '15px',
+          fontStyle: '800',
+          color: '#cbd5e1',
+          strokeThickness: 0,
+          resolution: this.getTextResolution(),
+        })
+        .setOrigin(0.5)
+        .setDepth(9)
+        .setVisible(false);
+
+      const shortcutZone = this.addFocusShortcutZone(
+        hPlot.x,
+        hPlot.y,
+        hPlot.w,
+        hPlot.h,
+        10,
+        'facilities',
+        `[data-card-id="hospitality-${hPlot.id}"]`,
+        undefined,
+        { openEastWing: true }
+      );
+      shortcutZone.disableInteractive();
+
+      this.hospitalityVisuals.set(hPlot.id, {
+        id: hPlot.id,
+        sprite,
+        nightOverlay,
+        levelBadgeBg,
+        levelText,
+        glow,
+        shortcutZone,
+        baseScale,
+        unlocked: false,
+        level: 0,
+      });
+    }
+
+    // 4. Supply Loading Ramp at L.supplyRampPos (compact ~0.52 scale, depth 5.8)
+    const supplyScale = Math.min(0.52, 92 / SUPPLY_RAMP_W, 56 / SUPPLY_RAMP_H);
+    this.supplyRampSprite = this.add
+      .image(L.supplyRampPos.x, L.supplyRampPos.y, 'supply_ramp_day')
+      .setScale(supplyScale)
+      .setDepth(5.8);
+    this.supplyRampNightOverlay = this.add
+      .image(L.supplyRampPos.x, L.supplyRampPos.y, 'supply_ramp_night')
+      .setScale(supplyScale)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.45);
+
+    // 5. Staff Break Lounge at L.staffLoungePos (compact ~0.48 scale, depth 5.8 + subtle 'Dinlenme' badge)
+    const loungeScale = Math.min(0.48, 78 / STAFF_LOUNGE_W, 52 / STAFF_LOUNGE_H);
+    this.staffLoungeSprite = this.add
+      .image(L.staffLoungePos.x, L.staffLoungePos.y, 'staff_lounge_day')
+      .setScale(loungeScale)
+      .setDepth(5.8);
+    this.staffLoungeNightOverlay = this.add
+      .image(L.staffLoungePos.x, L.staffLoungePos.y, 'staff_lounge_night')
+      .setScale(loungeScale)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.45);
+    const loungeBadgeY = L.staffLoungePos.y + 22;
+    this.staffLoungeBadgeBg = this.add
+      .rectangle(L.staffLoungePos.x, loungeBadgeY, 76, 17, 0x0b1220, 0.88)
+      .setStrokeStyle(1, 0x64748b, 0.85)
+      .setDepth(8);
+    this.staffLoungeBadgeText = this.add
+      .text(L.staffLoungePos.x, loungeBadgeY, 'Dinlenme', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '10.5px',
+        fontStyle: '700',
+        color: '#e2e8f0',
+        strokeThickness: 0,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5)
+      .setDepth(9);
+
+    // 6. Live Stock Warning Badges above market, highwayCafe, and diner
+    this.stockWarningPills = [];
+    const makeStockPill = (supplyId: SupplyId, x: number, y: number): StockWarningPill => {
+      const bg = this.add
+        .rectangle(0, 0, 74, 18, 0x78350f, 0.94)
+        .setStrokeStyle(1.3, 0xf59e0b, 0.95);
+      const text = this.add
+        .text(0, 0, 'STOK AZ', {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '10px',
+          fontStyle: '800',
+          color: '#fef3c7',
+          strokeThickness: 0,
+          resolution: this.getTextResolution(),
+        })
+        .setOrigin(0.5);
+      const container = this.add.container(x, y, [bg, text]).setDepth(10.8).setVisible(false);
+      return { supplyId, container, bg, text };
+    };
+
+    const marketPlot = L.facilityPlots.find((p) => p.id === 'market');
+    if (marketPlot) {
+      this.stockWarningPills.push(
+        makeStockPill('marketStock', marketPlot.x, marketPlot.bounds.y + marketPlot.h - 8)
+      );
+    }
+    const cafePlot = L.facilityPlots.find((p) => p.id === 'highwayCafe');
+    if (cafePlot) {
+      this.stockWarningPills.push(
+        makeStockPill('cafeStock', cafePlot.x, cafePlot.bounds.y + cafePlot.h - 8)
+      );
+    }
+    const dinerPlot = L.hospitalityPlots.find((p) => p.id === 'diner');
+    if (dinerPlot) {
+      this.stockWarningPills.push(
+        makeStockPill('dinerStock', dinerPlot.x, dinerPlot.bounds.y + 12)
+      );
+    }
+  }
+
+  private drawPlazaBase(): void {
+    if (!this.plazaGfx || !this.layout) return;
+    const g = this.plazaGfx;
+    g.clear();
+    if (!this.state.eastWingUnlocked) return;
+
+    const L = this.layout;
+    const biome = getBiomeByIndex(this.renderedBiomeIndex >= 0 ? this.renderedBiomeIndex : this.state.branchIndex);
+    const toHex = (c: string) => Phaser.Display.Color.HexStringToColor(c).color;
+    const curbColor = toHex(biome.curbOuter);
+    const plazaColor = toHex(biome.plazaBg);
+    const asphaltColor = toHex(biome.asphaltMain);
+    const sidewalkBorderColor = toHex(biome.sidewalkBorder);
+
+    const pr = L.plazaRect;
+    const rl = L.rearLandRect;
+    const rampW = 26;
+    const rampHalfW = rampW * 0.5;
+    const roadH = 24;
+    const plazaRoadTop = L.plazaRoadY - roadH * 0.5;
+    const plazaRoadBottom = L.plazaRoadY + roadH * 0.5;
+    const rearUpperRoadTop = L.rearUpperRoadY - roadH * 0.5;
+
+    // 1. Concrete outer curb & matte hospitality plaza yard joining seamlessly into Rear Land
+    g.fillStyle(curbColor, 1);
+    g.fillRoundedRect(pr.x - 4, pr.y - 4, pr.w + 8, pr.h + 10, 14);
+    g.fillStyle(plazaColor, 1);
+    g.fillRoundedRect(pr.x, pr.y, pr.w, pr.h + 4, 12);
+
+    // Subtle concrete slab joints across plaza yard
+    g.lineStyle(1, 0x64748b, 0.14);
+    for (let gx = pr.x + 60; gx < pr.x + pr.w - 20; gx += 68) {
+      g.beginPath();
+      g.moveTo(gx, pr.y + 4);
+      g.lineTo(gx, plazaRoadTop - 2);
+      g.strokePath();
+    }
+
+    // 2. Extend west (rearEntryX) & east (rearExitX) vertical asphalt ramps seamlessly up to plazaRoadTop
+    for (const rampCx of [L.rearEntryX, L.rearExitX]) {
+      const rx = rampCx - rampHalfW;
+      const rh = rearUpperRoadTop + 4 - plazaRoadTop;
+      g.fillStyle(asphaltColor, 1);
+      g.fillRect(rx, plazaRoadTop, rampW, rh);
+
+      const isLeftRamp = rampCx === L.rearEntryX;
+      const outerX = isLeftRamp ? rx : rx + rampW;
+      const innerX = isLeftRamp ? rx + rampW : rx;
+      g.lineStyle(2, sidewalkBorderColor, 0.95);
+      g.beginPath();
+      g.moveTo(outerX, plazaRoadTop);
+      g.lineTo(outerX, rearUpperRoadTop);
+      g.moveTo(innerX, plazaRoadBottom);
+      g.lineTo(innerX, rearUpperRoadTop);
+      g.strokePath();
+
+      // Subtle dashed lane centerline along vertical plaza ramp extension
+      g.lineStyle(1.4, 0xf8fafc, 0.36);
+      for (let dy = plazaRoadBottom + 8; dy < rearUpperRoadTop - 8; dy += 20) {
+        g.beginPath();
+        g.moveTo(rampCx, dy);
+        g.lineTo(rampCx, Math.min(rearUpperRoadTop - 6, dy + 10));
+        g.strokePath();
+      }
+    }
+
+    // 3. Horizontal Asphalt Boulevard along L.plazaRoadY
+    const roadLeft = L.rearEntryX - rampHalfW;
+    const roadRight = L.rearExitX + rampHalfW;
+    g.fillStyle(asphaltColor, 1);
+    g.fillRect(roadLeft, plazaRoadTop, roadRight - roadLeft, roadH);
+
+    // Matte white dashed lane centerline along plazaRoadY
+    g.lineStyle(1.4, 0xf8fafc, 0.42);
+    for (let dx = L.rearEntryX + 16; dx < L.rearExitX - 18; dx += 28) {
+      g.beginPath();
+      g.moveTo(dx, L.plazaRoadY);
+      g.lineTo(Math.min(L.rearExitX - 14, dx + 14), L.plazaRoadY);
+      g.strokePath();
+    }
+
+    // Bottom curb of plaza boulevard (open at west & east vertical ramps)
+    g.lineStyle(1.6, sidewalkBorderColor, 0.9);
+    g.beginPath();
+    g.moveTo(L.rearEntryX + rampHalfW, plazaRoadBottom);
+    g.lineTo(L.rearExitX - rampHalfW, plazaRoadBottom);
+    g.strokePath();
+
+    // 4. Cut-through aprons for Motel (3 parking stalls), Diner (curved Drive-Thru lane), & Helipad VIP stone walkway
+    const curbOpenings: Array<{ left: number; right: number }> = [];
+
+    const motelPlot = L.hospitalityPlots.find((p) => p.id === 'motel');
+    if (motelPlot && L.motelParkingSlots.length > 0) {
+      const mLeft = Math.round(motelPlot.bounds.x + 12);
+      const mRight = Math.round(motelPlot.bounds.x + motelPlot.bounds.w - 12);
+      const mTop = Math.round(L.motelParkingSlots[0].y - 16);
+      const mH = plazaRoadTop + 2 - mTop;
+      curbOpenings.push({ left: mLeft, right: mRight });
+
+      g.fillStyle(asphaltColor, 1);
+      g.fillRect(mLeft, mTop, mRight - mLeft, mH);
+      g.fillTriangle(mLeft - 6, plazaRoadTop, mLeft, plazaRoadTop, mLeft, plazaRoadTop - 6);
+      g.fillTriangle(mRight + 6, plazaRoadTop, mRight, plazaRoadTop, mRight, plazaRoadTop - 6);
+
+      // Subtle painted stall divider lines between the 3 motel guest bays
+      g.lineStyle(1.2, 0xf8fafc, 0.45);
+      for (let i = 0; i < L.motelParkingSlots.length - 1; i++) {
+        const divX = Math.round((L.motelParkingSlots[i].x + L.motelParkingSlots[i + 1].x) * 0.5);
+        g.beginPath();
+        g.moveTo(divX, mTop + 4);
+        g.lineTo(divX, plazaRoadTop - 6);
+        g.strokePath();
+      }
+      g.lineStyle(1.6, sidewalkBorderColor, 0.92);
+      g.beginPath();
+      g.moveTo(mLeft, mTop);
+      g.lineTo(mLeft, plazaRoadTop - 6);
+      g.lineTo(mLeft - 6, plazaRoadTop);
+      g.moveTo(mRight, mTop);
+      g.lineTo(mRight, plazaRoadTop - 6);
+      g.lineTo(mRight + 6, plazaRoadTop);
+      g.strokePath();
+    }
+
+    const dinerPlot = L.hospitalityPlots.find((p) => p.id === 'diner');
+    if (dinerPlot && L.dinerQueueSlots.length > 0) {
+      const entryX = Math.round(dinerPlot.bounds.x + 18);
+      const exitX = Math.round(dinerPlot.bounds.x + dinerPlot.bounds.w - 18);
+      const laneY = L.dinerQueueSlots[0].y;
+      const laneW = 22;
+      const halfL = laneW * 0.5;
+      curbOpenings.push({ left: entryX - halfL, right: entryX + halfL });
+      curbOpenings.push({ left: exitX - halfL, right: exitX + halfL });
+
+      // Curved U-shaped Drive-Thru asphalt lane apron
+      g.fillStyle(asphaltColor, 1);
+      g.fillRoundedRect(entryX - halfL, laneY - halfL, exitX - entryX + laneW, laneW, 10);
+      g.fillRect(entryX - halfL, laneY, laneW, plazaRoadTop + 2 - laneY);
+      g.fillRect(exitX - halfL, laneY, laneW, plazaRoadTop + 2 - laneY);
+
+      // Subtle dashed guide centerline along Drive-Thru lane
+      g.lineStyle(1.2, 0xf8fafc, 0.36);
+      for (let dx = entryX + 12; dx < exitX - 12; dx += 20) {
+        g.beginPath();
+        g.moveTo(dx, laneY);
+        g.lineTo(Math.min(exitX - 8, dx + 10), laneY);
+        g.strokePath();
+      }
+      // Subtle amber pickup zone strip at slot [0]
+      const pickupSlot = L.dinerQueueSlots[0];
+      g.lineStyle(1.6, 0xf59e0b, 0.65);
+      g.beginPath();
+      g.moveTo(pickupSlot.x - 16, laneY - halfL + 2);
+      g.lineTo(pickupSlot.x + 16, laneY - halfL + 2);
+      g.strokePath();
+    }
+
+    const heliPlot = L.hospitalityPlots.find((p) => p.id === 'helipad');
+    if (heliPlot) {
+      const walkW = 34;
+      const walkLeft = Math.round(heliPlot.x - walkW * 0.5);
+      const walkRight = walkLeft + walkW;
+      const walkTop = Math.round(heliPlot.bounds.y + heliPlot.bounds.h - 6);
+      const walkH = Math.max(18, plazaRoadTop + 2 - walkTop);
+      curbOpenings.push({ left: walkLeft, right: walkRight });
+
+      // Paved stone VIP walkway
+      g.fillStyle(0xcbd5e1, 0.96);
+      g.fillRect(walkLeft, walkTop, walkW, walkH);
+      g.lineStyle(1, 0x64748b, 0.42);
+      for (let py = walkTop + 7; py < plazaRoadTop - 1; py += 9) {
+        g.beginPath();
+        g.moveTo(walkLeft + 2, py);
+        g.lineTo(walkRight - 2, py);
+        g.strokePath();
+      }
+      // Executive crimson carpet runner strip down the stone walkway
+      g.fillStyle(0x991b1b, 0.9);
+      g.fillRect(heliPlot.x - 6, walkTop, 12, walkH - 2);
+      g.lineStyle(1, 0xd4a359, 0.85);
+      g.beginPath();
+      g.moveTo(heliPlot.x - 6, walkTop);
+      g.lineTo(heliPlot.x - 6, plazaRoadTop - 2);
+      g.moveTo(heliPlot.x + 6, walkTop);
+      g.lineTo(heliPlot.x + 6, plazaRoadTop - 2);
+      g.strokePath();
+      // Flanking curbs & road crosswalk dashes
+      g.lineStyle(1.6, sidewalkBorderColor, 0.92);
+      g.beginPath();
+      g.moveTo(walkLeft, walkTop);
+      g.lineTo(walkLeft, plazaRoadTop);
+      g.moveTo(walkRight, walkTop);
+      g.lineTo(walkRight, plazaRoadTop);
+      g.strokePath();
+      g.fillStyle(0xf8fafc, 0.72);
+      for (let cx = walkLeft + 4; cx <= walkRight - 6; cx += 8) {
+        g.fillRect(cx, plazaRoadTop + 2, 4, 8);
+      }
+    }
+
+    // Top curb of plaza boulevard broken cleanly at all openings
+    curbOpenings.sort((a, b) => a.left - b.left);
+    g.lineStyle(1.6, sidewalkBorderColor, 0.9);
+    g.beginPath();
+    let curX = L.rearEntryX + rampHalfW;
+    const endX = L.rearExitX - rampHalfW;
+    for (const op of curbOpenings) {
+      if (op.left > curX + 2) {
+        g.moveTo(curX, plazaRoadTop);
+        g.lineTo(op.left - 3, plazaRoadTop);
+      }
+      curX = Math.max(curX, op.right + 3);
+    }
+    if (endX > curX + 2) {
+      g.moveTo(curX, plazaRoadTop);
+      g.lineTo(endX, plazaRoadTop);
+    }
+    g.strokePath();
+
+    // Subtle divider trim between Rear Land top edge and Plaza lower curb
+    const seamLeft = L.rearEntryX + rampHalfW + 2;
+    const seamRight = L.rearExitX - rampHalfW - 2;
+    g.fillStyle(curbColor, 1);
+    g.fillRect(seamLeft, rl.y - 2, seamRight - seamLeft, 4);
+
+    // 5. Clean Dark-Gray Steel Top Perimeter Fence along L.plazaRect.y
+    const fenceX = pr.x;
+    const fenceW = pr.w;
+    const fenceY = pr.y;
+    g.fillStyle(0x0f172a, 0.22);
+    g.fillRect(fenceX, fenceY + 2, fenceW, 3);
+    g.fillStyle(0x94a3b8, 1);
+    g.fillRect(fenceX, fenceY - 2, fenceW, 4);
+    g.fillStyle(0xcbd5e1, 1);
+    g.fillRect(fenceX, fenceY - 2, fenceW, 1.2);
+    g.fillStyle(0x475569, 0.72);
+    for (let fx = fenceX + 4; fx < fenceX + fenceW - 2; fx += 7) {
+      g.fillRect(fx, fenceY - 5, 1, 4);
+    }
+    g.fillStyle(0x334155, 1);
+    g.fillRect(fenceX, fenceY - 5.2, fenceW, 2.2);
+    g.fillStyle(0x64748b, 1);
+    g.fillRect(fenceX, fenceY - 5.4, fenceW, 0.9);
+    for (let fx = fenceX; fx <= fenceX + fenceW; fx += 28) {
+      const px = Math.min(fx, fenceX + fenceW - 3);
+      g.fillStyle(0x0f172a, 0.28);
+      g.fillRect(px + 1, fenceY - 1, 3.5, 3);
+      g.fillStyle(0x1e293b, 1);
+      g.fillRect(px - 0.5, fenceY - 6.5, 4, 5.5);
+      g.fillStyle(0x64748b, 1);
+      g.fillRect(px, fenceY - 6.5, 3, 1.4);
+    }
+  }
+
+  private updatePlazaVisuals(): void {
+    if (!this.layout) return;
+    const rearOpen = Boolean(this.state.rearLandUnlocked);
+    const eastOpen = Boolean(this.state.eastWingUnlocked);
+    this.renderedEastWingUnlocked = eastOpen;
+
+    this.drawPlazaBase();
+
+    const showLockedPlaque = rearOpen && !eastOpen;
+    this.plazaLockedPlaque?.setVisible(showLockedPlaque);
+    if (this.plazaLockedZone) {
+      if (showLockedPlaque) {
+        this.plazaLockedZone.setInteractive({ useHandCursor: true });
+      } else {
+        this.plazaLockedZone.disableInteractive();
+      }
+    }
+  }
+
+  private updateHospitalityVisuals(animateNew = false, justBoughtId?: HospitalityFacilityId): void {
+    if (!this.layout) return;
+    const eastOpen = Boolean(this.state.eastWingUnlocked);
+    this.renderedHospitalityKey = this.getHospitalityStateKey();
+
+    for (const hPlot of this.layout.hospitalityPlots) {
+      const vis = this.hospitalityVisuals.get(hPlot.id);
+      if (!vis) continue;
+
+      const revealKey = `hospitality:${hPlot.id}`;
+      const isHidden = this.hiddenForReveal.has(revealKey);
+      const rawLvl = this.state.hospitality?.[hPlot.id] ?? 0;
+      const lvl = isHidden
+        ? (this.hiddenRevealPrevLevel.get(revealKey) ?? Math.max(0, rawLvl - 1))
+        : rawLvl;
+      const wasUnlocked = vis.unlocked;
+
+      if (isHidden) {
+        this.tweens.killTweensOf(vis.sprite);
+        this.tweens.killTweensOf(vis.nightOverlay);
+      }
+
+      vis.level = lvl;
+      vis.unlocked = lvl > 0;
+
+      vis.sprite.setVisible(eastOpen);
+      vis.glow.setVisible(eastOpen);
+      vis.levelBadgeBg.setVisible(eastOpen);
+      vis.levelText.setVisible(eastOpen);
+      if (eastOpen) {
+        vis.shortcutZone.setInteractive({ useHandCursor: true });
+      } else {
+        vis.shortcutZone.disableInteractive();
+        vis.nightOverlay.setVisible(false).setAlpha(0);
+        vis.glow.setAlpha(0);
+        continue;
+      }
+
+      if (lvl > 0) {
+        const { dayKey, nightKey } = ensureHospitalityTexture(this, hPlot.id, lvl);
+        const targetScale = this.getHospitalityLevelScale(vis.baseScale, lvl);
+        vis.sprite.setTexture(dayKey).setScale(targetScale);
+        vis.nightOverlay.setTexture(nightKey).setScale(targetScale).setVisible(true);
+
+        if (animateNew && !isHidden && justBoughtId === hPlot.id) {
+          this.popObject(vis.sprite, targetScale, targetScale);
+          this.popObject(vis.nightOverlay, targetScale, targetScale);
+          this.burstParticles(hPlot.x, hPlot.y, 'p_spark', wasUnlocked ? 10 : 18);
+          if (!wasUnlocked) this.addTrauma(0.24);
+        }
+      } else {
+        const lockScale = Math.min((hPlot.w + 4) / 260, (hPlot.h + 4) / 180);
+        vis.sprite.setTexture('v19_locked_pad').setScale(lockScale);
+        vis.nightOverlay.setVisible(false).setAlpha(0);
+        vis.glow.setAlpha(0);
+      }
+
+      const shortLabel = this.getHospitalityBadgeShortLabel(hPlot.id);
+      vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${shortLabel} • Sv.${lvl}` : shortLabel);
+      vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
+      vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
+      const badgeW = Math.min(hPlot.w + 10, 194);
+      this.applyPillBadgeLayout(vis.levelBadgeBg, vis.levelText, badgeW, 12);
+    }
+  }
+
+  private handleEastWingUnlocked(): void {
+    if (!this.layout) return;
+    this.updateRearLandVisuals();
+    this.updatePlazaVisuals();
+    this.updateHospitalityVisuals(false);
+    this.applyCameraFit(this.scale.width, this.scale.height);
+
+    soundEngine.playEventStart();
+    soundEngine.triggerHaptic([18, 28, 22]);
+    this.addTrauma(0.28);
+
+    const pr = this.layout.plazaRect;
+    for (let i = 0; i < 6; i++) {
+      const sx = pr.x + 60 + ((pr.w - 120) * i) / 5;
+      const sy = pr.y + pr.h * (i % 2 === 0 ? 0.35 : 0.68);
+      this.burstParticles(sx, sy, 'p_spark', 10);
+    }
+    this.spawnFloatingText(
+      pr.x + pr.w / 2,
+      pr.y + pr.h * 0.5,
+      'KONAKLAMA PLAZASI AÇILDI!',
+      '#fde047',
+      { pill: true, pillColor: 0x22c55e, fontSize: '16px' }
+    );
+  }
+
+  private updateStockWarningBadges(): void {
+    if (!this.layout || this.stockWarningPills.length === 0) return;
+    const god = isGodMode(this.state);
+    const supplies = this.state.supplies;
+    for (const pill of this.stockWarningPills) {
+      if (god || !supplies) {
+        pill.container.setVisible(false);
+        continue;
+      }
+      const unlocked =
+        pill.supplyId === 'marketStock'
+          ? (this.state.facilities.market ?? 0) >= 1
+          : pill.supplyId === 'cafeStock'
+            ? (this.state.facilities.highwayCafe ?? 0) >= 1
+            : Boolean(this.state.eastWingUnlocked) && (this.state.hospitality?.diner ?? 0) >= 1;
+      const level = supplies[pill.supplyId] ?? 100;
+      if (!unlocked || level >= 15) {
+        pill.container.setVisible(false);
+        continue;
+      }
+      const empty = level <= 0.01;
+      pill.container.setVisible(true);
+      pill.text.setText(empty ? 'STOK BİTTİ' : 'STOK AZ');
+      pill.bg.setFillStyle(empty ? 0x7f1d1d : 0x78350f, 0.94);
+      pill.bg.setStrokeStyle(1.3, empty ? 0xef4444 : 0xf59e0b, 0.95);
+    }
   }
 
   private createFacilities(): void {
@@ -3845,7 +4740,7 @@ export class StationScene extends Phaser.Scene {
 
   private initRainPool(): void {
     const L = this.layout;
-    const topY = L.rearLandRect.y - 80;
+    const topY = L.plazaRect.y - 80;
     const spanH = L.worldH - topY + 180;
     this.rainDrops = [];
     for (let i = 0; i < 95; i++) {
@@ -4191,12 +5086,15 @@ export class StationScene extends Phaser.Scene {
       this.tirBayDownlight?.setAlpha(0);
     }
 
-    // 2. Sync Management Office, Rear Land, Facilities, Rear Solar & Rear Facilities
+    // 2. Sync Management Office, Rear Land, Hospitality Plaza, Facilities, Rear Solar & Rear Facilities
     this.updateOfficeVisuals(false);
     this.updateRearLandVisuals();
+    this.updatePlazaVisuals();
+    this.updateHospitalityVisuals(false);
     this.updateFacilityVisuals(animateNew, justBoughtFacility);
     this.updateRearSolarVisuals(false);
     this.updateRearFacilityVisuals(false);
+    this.updateStockWarningBadges();
 
     // 3. Forecourt canopy solar panels removed (relocated to Rear Land Solar Farm)
     this.solarGroup.removeAll(true);
@@ -4454,6 +5352,29 @@ export class StationScene extends Phaser.Scene {
         return false;
       }
     }
+    for (const rv of this.rearFacilityVehicles) {
+      if (rv.stage === 'servicing') continue;
+      if (rv.x >= L.entryX - 38 && rv.x <= L.entryX + 44 && Math.abs(rv.y - y) < 68) {
+        return false;
+      }
+    }
+    for (const mv of this.motelVehicles) {
+      if (mv.stage === 'parked') continue;
+      if (mv.x >= L.entryX - 38 && mv.x <= L.entryX + 44 && Math.abs(mv.y - y) < 68) {
+        return false;
+      }
+    }
+    for (const dv of this.dinerVehicles) {
+      if (dv.stage === 'ordering' || dv.stage === 'queued') continue;
+      if (dv.x >= L.entryX - 38 && dv.x <= L.entryX + 44 && Math.abs(dv.y - y) < 68) {
+        return false;
+      }
+    }
+    if (this.supplyTruck && this.supplyTruck.stage !== 'unloading') {
+      if (this.supplyTruck.x >= L.entryX - 42 && this.supplyTruck.x <= L.entryX + 48 && Math.abs(this.supplyTruck.y - y) < 76) {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -4576,6 +5497,23 @@ export class StationScene extends Phaser.Scene {
       detailGarage: 1.2,
       greenPark: 1.4,
     };
+    for (const mv of this.motelVehicles) {
+      this.destroyMotelVehicle(mv);
+    }
+    this.motelVehicles = [];
+    for (const dv of this.dinerVehicles) {
+      this.destroyDinerVehicle(dv);
+    }
+    this.dinerVehicles = [];
+    this.destroyHelicopter();
+    this.destroySupplyTruck();
+    this.pendingSupplyDispatch = null;
+    if (this.state) {
+      this.state.supplyTruckActive = false;
+    }
+    this.motelSpawnTimer = 3.2;
+    this.dinerSpawnTimer = 2.4;
+    this.helicopterTimer = 8.5;
     this.fuelTheftTimer =
       FUEL_THEFT_MIN_INTERVAL_SEC +
       Math.random() * (FUEL_THEFT_MAX_INTERVAL_SEC - FUEL_THEFT_MIN_INTERVAL_SEC);
@@ -4585,6 +5523,7 @@ export class StationScene extends Phaser.Scene {
     this.clearGiftBoxesAndConfetti();
     this.updateParkingVisuals();
     this.updateShopperDoorCounters();
+    this.updateStockWarningBadges();
   }
 
   private resetEntitiesForBranchChange(): void {
@@ -4732,6 +5671,7 @@ export class StationScene extends Phaser.Scene {
     const combo = tapResult.combo;
     const tip = getTapTipAmount(this.state, car.kind, combo);
     addCash(this.state, tip);
+    recordDailyMetric(this.state, { tip });
 
     const boost = getTapFillBoost(this.state);
     car.fuelProgress = Math.min(1, car.fuelProgress + boost);
@@ -4852,6 +5792,26 @@ export class StationScene extends Phaser.Scene {
       if (this.tanker.stage === 'arriving' && this.tanker.dist < 175) return false;
       if (Math.hypot(this.tanker.x - spawnX, this.tanker.y - spawnY) < 165) return false;
       if (this.tanker.y > L.lowerRoadY - 12 && this.tanker.x < L.entryX + 54) return false;
+    }
+    for (const rv of this.rearFacilityVehicles) {
+      if (rv.stage === 'entering' && rv.dist < minDist) return false;
+      if (Math.hypot(rv.x - spawnX, rv.y - spawnY) < minDist) return false;
+      if (rv.y > L.lowerRoadY - 12 && rv.x < L.entryX + 46) return false;
+    }
+    for (const mv of this.motelVehicles) {
+      if (mv.stage === 'entering' && mv.dist < minDist) return false;
+      if (Math.hypot(mv.x - spawnX, mv.y - spawnY) < minDist) return false;
+      if (mv.y > L.lowerRoadY - 12 && mv.x < L.entryX + 46) return false;
+    }
+    for (const dv of this.dinerVehicles) {
+      if (dv.stage === 'entering' && dv.dist < minDist) return false;
+      if (Math.hypot(dv.x - spawnX, dv.y - spawnY) < minDist) return false;
+      if (dv.y > L.lowerRoadY - 12 && dv.x < L.entryX + 46) return false;
+    }
+    if (this.supplyTruck) {
+      if (this.supplyTruck.stage === 'arriving' && this.supplyTruck.dist < 160) return false;
+      if (Math.hypot(this.supplyTruck.x - spawnX, this.supplyTruck.y - spawnY) < 150) return false;
+      if (this.supplyTruck.y > L.lowerRoadY - 12 && this.supplyTruck.x < L.entryX + 54) return false;
     }
     for (const ac of this.ambientCars) {
       if (ac.dir === 1 && Math.abs(ac.x - spawnX) < 115) return false;
@@ -4989,6 +5949,7 @@ export class StationScene extends Phaser.Scene {
     const car: CustomerVehicle = {
       id,
       kind,
+      texKey,
       fuelType,
       bayIndex,
       side,
@@ -5300,6 +6261,7 @@ export class StationScene extends Phaser.Scene {
     const fv: FacilityVehicle = {
       id: this.nextFacilityVehicleId++,
       facility,
+      texKey,
       serviceSlot,
       stage: 'entering',
       path,
@@ -5493,25 +6455,39 @@ export class StationScene extends Phaser.Scene {
 
   private getVehicleDisplayScale(kind: VehicleKind, texKey: string): number {
     if (texKey === 'car_van') return 0.485;
+    if (texKey === 'veh_motorcycle') return 0.44;
+    if (texKey === 'veh_limousine') return 0.50;
+    if (texKey === 'veh_camper') return 0.49;
     return getVehicleBaseScale(kind);
   }
 
   private pickServicePassengerTexture(): string {
+    const activeEventId = this.state?.activeEvent?.id;
     const r = Math.random();
-    if (r < 0.14) return 'car_taxi';
-    if (r < 0.26) return 'car_van';
-    if (r < 0.68) return `car_sedan_${Math.floor(Math.random() * 4)}`;
+    if (activeEventId === 'classic_meetup') {
+      if (r < 0.28) return 'veh_classic_club';
+      if (r < 0.54) return 'veh_beetle';
+    } else if (activeEventId === 'biker_convoy') {
+      if (r < 0.34) return 'veh_motorcycle';
+    }
+    if (r < 0.05) return 'veh_beetle';
+    if (r < 0.09) return 'veh_classic_club';
+    if (r < 0.13) return 'veh_rally';
+    if (r < 0.24) return 'car_taxi';
+    if (r < 0.35) return 'car_van';
+    if (r < 0.72) return `car_sedan_${Math.floor(Math.random() * 4)}`;
     return `car_suv_${Math.floor(Math.random() * 3)}`;
   }
 
   private pickTextureForKind(kind: VehicleKind): string {
+    const activeEventId = this.state?.activeEvent?.id;
     switch (kind) {
       case 'taxi':
         return 'veh_taxi';
       case 'courier':
         return 'veh_courier';
       case 'influencer':
-        return 'veh_influencer';
+        return Math.random() < 0.35 ? 'veh_supercar' : 'veh_influencer';
       case 'ambulance':
         return 'veh_ambulance';
       case 'police':
@@ -5520,25 +6496,97 @@ export class StationScene extends Phaser.Scene {
         return 'car_bus';
       case 'truck':
         return 'car_truck';
-      case 'vip':
+      case 'vip': {
+        const r = Math.random();
+        if (r < 0.36) return 'veh_supercar';
+        if (r < 0.62) return 'veh_limousine';
+        if (r < 0.78) return 'veh_rally';
         return 'car_vip';
+      }
       case 'ev':
         return `car_ev_${Math.floor(Math.random() * 2)}`;
       case 'minibus':
-        return `car_minibus_${Math.floor(Math.random() * 2)}`;
+        return Math.random() < 0.24 ? 'veh_camper' : `car_minibus_${Math.floor(Math.random() * 2)}`;
       case 'suv': {
         const r = Math.random();
-        if (r < 0.14) return 'car_taxi';
-        if (r < 0.26) return 'car_van';
+        if (activeEventId === 'classic_meetup') {
+          if (r < 0.30) return 'veh_classic_club';
+          if (r < 0.55) return 'veh_beetle';
+        } else if (activeEventId === 'biker_convoy') {
+          if (r < 0.42) return 'veh_motorcycle';
+        }
+        if (r < 0.10) return 'veh_camper';
+        if (r < 0.14) return 'veh_rally';
+        if (r < 0.17) return 'veh_limousine';
+        if (r < 0.27) return 'car_taxi';
+        if (r < 0.36) return 'car_van';
         return `car_suv_${Math.floor(Math.random() * 3)}`;
       }
       case 'sedan':
       default: {
         const r = Math.random();
-        if (r < 0.14) return 'car_taxi';
-        if (r < 0.26) return 'car_van';
+        if (activeEventId === 'classic_meetup') {
+          if (r < 0.36) return 'veh_classic_club';
+          if (r < 0.68) return 'veh_beetle';
+        } else if (activeEventId === 'biker_convoy') {
+          if (r < 0.52) return 'veh_motorcycle';
+        }
+        if (r < 0.05) return 'veh_beetle';
+        if (r < 0.09) return 'veh_classic_club';
+        if (r < 0.14) return 'veh_motorcycle';
+        if (r < 0.175) return 'veh_rally';
+        if (r < 0.21) return 'veh_supercar';
+        if (r < 0.32) return 'car_taxi';
+        if (r < 0.42) return 'car_van';
         return `car_sedan_${Math.floor(Math.random() * 4)}`;
       }
+    }
+  }
+
+  private resolveVehicleCatalogId(texKey: string, kind?: VehicleKind): VehicleCatalogId {
+    if (texKey === 'veh_camper') return 'camper';
+    if (texKey === 'veh_beetle') return 'beetle';
+    if (texKey === 'veh_supercar') return 'supercar';
+    if (texKey === 'veh_rally') return 'rally';
+    if (texKey === 'veh_limousine') return 'limousine';
+    if (texKey === 'veh_motorcycle') return 'motorcycle';
+    if (texKey === 'veh_classic_club') return 'classic_club';
+    if (texKey === 'veh_supply_truck') return 'supply_truck';
+    if (texKey === 'car_ev_0') return 'ev_sedan';
+    if (texKey === 'car_ev_1') return 'ev_suv';
+    if (texKey === 'car_taxi' || texKey === 'veh_taxi' || kind === 'taxi') return 'taxi';
+    if (texKey === 'car_truck' || kind === 'truck') return 'tir';
+    if (
+      texKey === 'car_van' ||
+      texKey === 'veh_courier' ||
+      texKey.startsWith('car_minibus_') ||
+      kind === 'courier' ||
+      kind === 'minibus'
+    ) {
+      return 'van';
+    }
+    if (texKey.startsWith('car_suv_') || kind === 'suv') return 'suv';
+    if (texKey === 'car_vip' || kind === 'vip') return 'supercar';
+    if (kind === 'ev') return 'ev_sedan';
+    return 'sedan';
+  }
+
+  private handleCatalogVisit(catalogId: VehicleCatalogId, x: number, y: number): void {
+    if (!this.state.started) return;
+    const res = recordVehicleCatalogVisit(this.state, catalogId);
+    if (res.newlyUnlocked) {
+      soundEngine.playCatalogUnlock();
+      this.bus.emit('catalog:unlocked', {
+        id: catalogId,
+        name: res.def.name,
+        reward: res.reward,
+      });
+      this.burstParticles(x, y, 'p_spark', 12);
+      this.spawnFloatingText(x, y - 22, `Yeni Araç: ${res.def.name}`, '#fde047', {
+        pill: true,
+        pillColor: 0xf59e0b,
+        fontSize: '12.5px',
+      });
     }
   }
 
@@ -5603,10 +6651,32 @@ export class StationScene extends Phaser.Scene {
 
     if (Boolean(this.state.rearLandUnlocked) !== this.renderedRearLandUnlocked) {
       this.updateRearLandVisuals();
+      this.updatePlazaVisuals();
       this.updateFacilityVisuals(false);
       this.updateRearSolarVisuals(false);
       this.updateRearFacilityVisuals(false);
       this.applyCameraFit(this.scale.width, this.scale.height);
+    }
+
+    if (Boolean(this.state.eastWingUnlocked) !== this.renderedEastWingUnlocked) {
+      this.updateRearLandVisuals();
+      this.updatePlazaVisuals();
+      this.updateHospitalityVisuals(false);
+      this.applyCameraFit(this.scale.width, this.scale.height);
+    } else if (this.getHospitalityStateKey() !== this.renderedHospitalityKey) {
+      this.updateHospitalityVisuals(false);
+    }
+
+    if (this.state.started && this.state.lastShiftPeriod && this.state.lastShiftPeriod !== this.lastObservedShiftPeriod) {
+      this.lastObservedShiftPeriod = this.state.lastShiftPeriod;
+      if (this.layout) {
+        this.spawnFloatingText(
+          this.layout.staffLoungePos.x,
+          this.layout.staffLoungePos.y - 24,
+          'Vardiya Değişimi',
+          '#bae6fd'
+        );
+      }
     }
 
     const nightFactor = this.getNightFactor();
@@ -5623,11 +6693,14 @@ export class StationScene extends Phaser.Scene {
     this.updateFacilityVehicleSpawning(simDt);
     this.updateFacilityVehicles(simDt, lightsOn);
     this.updateRearFacilityTraffic(simDt, lightsOn);
+    this.updateHospitalityTraffic(simDt, lightsOn, nightFactor);
     this.updateParkingSpawning(simDt);
     this.updateParkingVehicles(simDt, lightsOn);
     this.updateWalkInPedestrians(simDt);
     this.updatePedestrians(simDt);
     this.updateTanker(simDt, lightsOn);
+    this.updateSupplyTruck(simDt, lightsOn);
+    this.updateStockWarningBadges();
     this.measureVehicleSeparation();
     this.updateAttendants(simDt);
     this.updateShopSpecialists(simDt);
@@ -5699,6 +6772,45 @@ export class StationScene extends Phaser.Scene {
         stage: rv.stage,
         waitTimer: rv.waitTimer,
         stuckSec: rv.stuckSec,
+      });
+    }
+    for (const mv of this.motelVehicles) {
+      list.push({
+        uid: `mt_${mv.id}`,
+        x: mv.x,
+        y: mv.y,
+        angle: mv.angle,
+        length: mv.physicalLen,
+        moving: mv.stage !== 'parked',
+        stage: mv.stage === 'parked' ? 'servicing' : mv.stage,
+        waitTimer: mv.waitTimer,
+        stuckSec: mv.stuckSec,
+      });
+    }
+    for (const dv of this.dinerVehicles) {
+      list.push({
+        uid: `dn_${dv.id}`,
+        x: dv.x,
+        y: dv.y,
+        angle: dv.angle,
+        length: dv.physicalLen,
+        moving: dv.stage === 'entering' || dv.stage === 'advancing' || dv.stage === 'exiting',
+        stage: dv.stage === 'ordering' || dv.stage === 'queued' ? 'servicing' : dv.stage,
+        waitTimer: dv.waitTimer,
+        stuckSec: dv.stuckSec,
+      });
+    }
+    if (this.supplyTruck) {
+      list.push({
+        uid: 'supply_truck',
+        x: this.supplyTruck.x,
+        y: this.supplyTruck.y,
+        angle: this.supplyTruck.angle,
+        length: 62,
+        moving: this.supplyTruck.stage !== 'unloading',
+        stage: this.supplyTruck.stage === 'leaving' ? 'exiting' : this.supplyTruck.stage,
+        waitTimer: this.supplyTruck.waitTimer,
+        stuckSec: this.supplyTruck.stuckSec,
       });
     }
     if (this.tanker && this.tanker.stage !== 'idle') {
@@ -6308,6 +7420,12 @@ export class StationScene extends Phaser.Scene {
               addCash(this.state, revenue);
               this.state.stats.carsServed += 1;
               this.state.stats.litersSold += car.fuelNeeded;
+              recordDailyMetric(this.state, {
+                carsServed: 1,
+                litersSold: car.fuelNeeded,
+                facilityName: 'Ağır Vasıta TIR',
+                facilityRevenue: revenue,
+              });
               adjustStarRating(this.state, 0.04);
               if (this.state.loyalty.tier > 0) {
                 recordLoyaltyVisit(this.state, car.fuelNeeded);
@@ -6319,6 +7437,7 @@ export class StationScene extends Phaser.Scene {
                 pillColor: 0xf59e0b,
                 fontSize: '13px',
               });
+              this.handleCatalogVisit('tir', car.x, car.y - 44);
               this.handleContractResult(
                 recordContractProgress(this.state, 'cars', 1),
                 car.x,
@@ -6335,6 +7454,17 @@ export class StationScene extends Phaser.Scene {
               addCash(this.state, revenue);
               this.state.stats.carsServed += 1;
               this.state.stats.litersSold += car.fuelNeeded;
+              recordDailyMetric(this.state, {
+                carsServed: 1,
+                litersSold: car.fuelNeeded,
+                facilityName: 'Akaryakıt Pompası',
+                facilityRevenue: revenue,
+              });
+              this.handleCatalogVisit(
+                this.resolveVehicleCatalogId(car.texKey, car.kind),
+                car.x,
+                car.y - 44
+              );
               adjustStarRating(this.state, car.kind === 'vip' ? 0.05 : 0.02);
               if (car.kind === 'vip') {
                 this.state.stats.vipServed += 1;
@@ -6689,9 +7819,15 @@ export class StationScene extends Phaser.Scene {
               const payout = getCarWashPayout(this.state);
               addCash(this.state, payout);
               recordFacilityTransaction(this.state, 'carWash', payout, false);
+              recordDailyMetric(this.state, {
+                carsServed: 1,
+                facilityName: 'Oto Yıkama',
+                facilityRevenue: payout,
+              });
               this.state.stats.carsWashed += 1;
               soundEngine.playWashBubbles();
               this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} Yıkama`, '#38bdf8');
+              this.handleCatalogVisit(this.resolveVehicleCatalogId(fv.texKey), fv.x, fv.y - 44);
               this.handleContractResult(
                 recordContractProgress(this.state, 'special', 1),
                 fv.x,
@@ -6713,10 +7849,16 @@ export class StationScene extends Phaser.Scene {
               const payout = getTireServicePayout(this.state);
               addCash(this.state, payout);
               recordFacilityTransaction(this.state, 'tireService', payout, false);
+              recordDailyMetric(this.state, {
+                carsServed: 1,
+                facilityName: 'Lastik & Bakım',
+                facilityRevenue: payout,
+              });
               this.state.stats.tiresServiced += 1;
               soundEngine.playCashRegister(false);
               this.burstParticles(fv.x, fv.y - 8, 'p_spark', isBattery ? 4 : 9);
               this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} Bakım`, '#f59e0b');
+              this.handleCatalogVisit(this.resolveVehicleCatalogId(fv.texKey), fv.x, fv.y - 44);
               this.handleContractResult(
                 recordContractProgress(this.state, 'special', 1),
                 fv.x,
@@ -6730,10 +7872,17 @@ export class StationScene extends Phaser.Scene {
               const payout = getEvChargePayout(this.state);
               addCash(this.state, payout);
               recordFacilityTransaction(this.state, 'evCharger', payout, false);
+              recordDailyMetric(this.state, {
+                carsServed: 1,
+                evCharged: 1,
+                facilityName: 'EV Hızlı Şarj',
+                facilityRevenue: payout,
+              });
               this.state.stats.evCharged += 1;
               soundEngine.playEvChime();
               this.burstParticles(fv.x, fv.y - 8, 'p_spark', isBattery ? 4 : 10);
               this.spawnFloatingText(fv.x, fv.y - 32, `+${formatTL(payout)} EV Şarj`, '#22c55e');
+              this.handleCatalogVisit(this.resolveVehicleCatalogId(fv.texKey, 'ev'), fv.x, fv.y - 44);
               this.handleContractResult(
                 recordContractProgress(this.state, 'special', 1),
                 fv.x,
@@ -7218,18 +8367,30 @@ export class StationScene extends Phaser.Scene {
 
         if (ped.pauseTimer <= 0) {
           if (this.state.started) {
-            const payout = getPedestrianShopPayout(
-              this.state,
-              ped.destination,
-              this.getOccupiedParkingCount()
-            );
-            addCash(this.state, payout);
-            recordFacilityTransaction(this.state, ped.destination, payout, false);
-            const label = ped.destination === 'market' ? 'Market' : 'Kafe';
-            const color = ped.destination === 'market' ? '#f87171' : '#fbbf24';
-            this.spawnFloatingText(ped.x, ped.y - 20, `+${formatTL(payout)} ${label}`, color);
-            this.bus.emit('facility:serviceComplete', { facility: ped.destination, amount: payout });
-            this.bus.emit('state:changed');
+            const supplyId: SupplyId = ped.destination === 'market' ? 'marketStock' : 'cafeStock';
+            if (isSupplyEmpty(this.state, supplyId)) {
+              if (Math.random() < 0.45) {
+                this.spawnFloatingText(ped.x, ped.y - 20, 'Stok Bitti!', '#f59e0b');
+              }
+            } else {
+              consumeSupply(this.state, supplyId, ped.destination === 'market' ? 1.8 : 2.0);
+              const payout = getPedestrianShopPayout(
+                this.state,
+                ped.destination,
+                this.getOccupiedParkingCount()
+              );
+              addCash(this.state, payout);
+              recordFacilityTransaction(this.state, ped.destination, payout, false);
+              recordDailyMetric(this.state, {
+                facilityName: ped.destination === 'market' ? '7/24 Market' : 'Otoyol Kafe',
+                facilityRevenue: payout,
+              });
+              const label = ped.destination === 'market' ? 'Market' : 'Kafe';
+              const color = ped.destination === 'market' ? '#f87171' : '#fbbf24';
+              this.spawnFloatingText(ped.x, ped.y - 20, `+${formatTL(payout)} ${label}`, color);
+              this.bus.emit('facility:serviceComplete', { facility: ped.destination, amount: payout });
+              this.bus.emit('state:changed');
+            }
           }
 
           ped.stage = 'returning';
@@ -7438,21 +8599,26 @@ export class StationScene extends Phaser.Scene {
     const fatigue = this.state.staffOps.fatigue;
     const eff = getStaffEfficiencyMultiplier(this.state);
     const reduceMotion = this.isReduceMotion();
+    const rosterAttendants = (this.state.staffRoster ?? []).filter((m) => m.role === 'attendant');
 
     if (this.staffRestBanner) {
       this.staffRestBanner.setVisible(resting && this.attendants.length > 0);
     }
 
+    const getLoungeSeat = (idx: number): { x: number; y: number } => ({
+      x: L.staffLoungePos.x + ((idx % 4) - 1.5) * 14,
+      y: L.staffLoungePos.y + 6 + Math.floor(idx / 4) * 10,
+    });
+
     if (resting) {
       for (const att of this.attendants) {
         att.assignedBay = null;
-        const restX = L.tankerLaneX + 10 + (att.index % 4) * 20;
-        const restY = L.walkwayY + 3 + Math.floor(att.index / 4) * 14;
-        const dx = restX - att.sprite.x;
-        const dy = restY - att.sprite.y;
+        const seat = getLoungeSeat(att.index);
+        const dx = seat.x - att.sprite.x;
+        const dy = seat.y - att.sprite.y;
         const dist = Math.hypot(dx, dy);
         if (dist > 2) {
-          const step = Math.min(dist, 64 * simDt);
+          const step = Math.min(dist, 68 * simDt);
           att.sprite.x += (dx / dist) * step;
           att.sprite.y += (dy / dist) * step;
           att.sprite.setRotation(Math.atan2(dy, dx));
@@ -7470,8 +8636,14 @@ export class StationScene extends Phaser.Scene {
         .map((v) => v.bayIndex)
     );
 
+    const isMemberResting = (idx: number): boolean => rosterAttendants[idx]?.status === 'resting';
+
     const claimedBays = new Set<number>();
     for (const att of this.attendants) {
+      if (isMemberResting(att.index)) {
+        att.assignedBay = null;
+        continue;
+      }
       if (att.assignedBay !== null && !busyFuelingBays.has(att.assignedBay)) {
         att.assignedBay = null;
       }
@@ -7481,7 +8653,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     for (const att of this.attendants) {
-      if (att.assignedBay !== null) continue;
+      if (att.assignedBay !== null || isMemberResting(att.index)) continue;
       for (const bayIdx of busyFuelingBays) {
         if (!claimedBays.has(bayIdx)) {
           att.assignedBay = bayIdx;
@@ -7497,7 +8669,11 @@ export class StationScene extends Phaser.Scene {
     for (const att of this.attendants) {
       let tx = att.homeX;
       let ty = att.homeY;
-      if (att.assignedBay !== null && L.pumpBays[att.assignedBay]) {
+      if (isMemberResting(att.index)) {
+        const seat = getLoungeSeat(att.index);
+        tx = seat.x;
+        ty = seat.y;
+      } else if (att.assignedBay !== null && L.pumpBays[att.assignedBay]) {
         const bay = L.pumpBays[att.assignedBay];
         tx = bay.pumpX - 42;
         ty = bay.pumpY;
@@ -8258,6 +9434,15 @@ export class StationScene extends Phaser.Scene {
       rvis.nightOverlay.setAlpha(active ? lampStrength * 0.86 : 0);
     }
 
+    const eastOpen = Boolean(this.state.eastWingUnlocked);
+    for (const hvis of this.hospitalityVisuals.values()) {
+      const active = eastOpen && hvis.unlocked;
+      hvis.glow.setTint(facilityTone).setAlpha(active ? lampStrength * 0.24 : 0);
+      hvis.nightOverlay.setAlpha(active ? lampStrength * 0.86 : 0);
+    }
+    this.supplyRampNightOverlay?.setAlpha(lampStrength * 0.82);
+    this.staffLoungeNightOverlay?.setAlpha(lampStrength * 0.84);
+
     for (const glow of this.streetLampGlows) {
       glow.setTint(streetTone).setAlpha(lampStrength * 0.16);
     }
@@ -8349,7 +9534,11 @@ export class StationScene extends Phaser.Scene {
 
       rg.lineStyle(1.4, 0xbae6fd, 0.42);
       rg.beginPath();
-      const rainRespawnTop = this.state.rearLandUnlocked ? L.rearLandRect.y - 80 : -120;
+      const rainRespawnTop = this.state.eastWingUnlocked
+        ? L.plazaRect.y - 80
+        : this.state.rearLandUnlocked
+          ? L.rearLandRect.y - 80
+          : -120;
       for (let i = 0; i < activeCount; i++) {
         const drop = this.rainDrops[i];
         drop.x -= drop.speed * 0.22 * dt;
@@ -8370,7 +9559,11 @@ export class StationScene extends Phaser.Scene {
       const season = getCurrentSeason(this.state);
       if (season.snow && !this.isReduceMotion() && this.state.settings.quality !== 'battery') {
         const snowCount = this.state.settings.quality === 'high' ? this.snowFlakes.length : 42;
-        const snowTop = this.state.rearLandUnlocked ? L.rearLandRect.y - 60 : -100;
+        const snowTop = this.state.eastWingUnlocked
+          ? L.plazaRect.y - 60
+          : this.state.rearLandUnlocked
+            ? L.rearLandRect.y - 60
+            : -100;
         sg.fillStyle(0xf1f5f9, 0.62);
         for (let i = 0; i < snowCount; i++) {
           const f = this.snowFlakes[i];
@@ -8603,6 +9796,7 @@ export class StationScene extends Phaser.Scene {
   private getGiftRevealKey(payload: GiftRevealPayload): string {
     if (payload.kind === 'facility') return `facility:${payload.id ?? ''}`;
     if (payload.kind === 'rearFacility') return `rearFacility:${payload.id ?? ''}`;
+    if (payload.kind === 'hospitality') return `hospitality:${payload.id ?? ''}`;
     if (payload.kind === 'office') return 'office';
     if (payload.kind === 'pump') return `pump:${payload.pumpIndex ?? -1}`;
     if (payload.kind === 'parkingLot') return 'parkingLot';
@@ -8612,6 +9806,7 @@ export class StationScene extends Phaser.Scene {
   private getGiftBoxScale(kind: GiftRevealPayload['kind']): number {
     if (kind === 'facility') return 1.22;
     if (kind === 'rearFacility') return 1.18;
+    if (kind === 'hospitality') return 1.24;
     if (kind === 'office') return 1.22;
     if (kind === 'pump') return 1.08;
     if (kind === 'parkingLot') return 1.25;
@@ -8625,6 +9820,8 @@ export class StationScene extends Phaser.Scene {
       this.syncShopSpecialists();
     } else if (payload.kind === 'rearFacility') {
       this.updateRearFacilityVisuals(false);
+    } else if (payload.kind === 'hospitality') {
+      this.updateHospitalityVisuals(false);
     } else if (payload.kind === 'office') {
       this.updateOfficeVisuals(false);
     } else if (payload.kind === 'pump') {
@@ -8677,6 +9874,10 @@ export class StationScene extends Phaser.Scene {
       const rfPlot = L.rearFacilityPlots.find((p) => p.id === payload.id);
       return rfPlot ? { x: rfPlot.x, y: rfPlot.y } : null;
     }
+    if (payload.kind === 'hospitality') {
+      const hPlot = L.hospitalityPlots.find((p) => p.id === payload.id);
+      return hPlot ? { x: hPlot.x, y: hPlot.y } : null;
+    }
     if (payload.kind === 'office') {
       return { x: L.officePlot.x, y: L.officePlot.y };
     }
@@ -8708,6 +9909,9 @@ export class StationScene extends Phaser.Scene {
         this.hiddenRevealPrevLevel.set(key, Math.max(0, cur - 1));
       } else if (payload.kind === 'rearFacility' && payload.id) {
         const cur = this.state.rearFacilities?.[payload.id as RearFacilityId] ?? 0;
+        this.hiddenRevealPrevLevel.set(key, Math.max(0, cur - 1));
+      } else if (payload.kind === 'hospitality' && payload.id) {
+        const cur = this.state.hospitality?.[payload.id as HospitalityFacilityId] ?? 0;
         this.hiddenRevealPrevLevel.set(key, Math.max(0, cur - 1));
       } else if (payload.kind === 'office') {
         this.hiddenRevealPrevLevel.set(key, Math.max(1, (this.state.officeLevel ?? 1) - 1));
@@ -8832,6 +10036,15 @@ export class StationScene extends Phaser.Scene {
         this.playRevealPopIn(rvis.sprite, targetScale);
         if (rvis.nightOverlay.visible) {
           this.playRevealPopIn(rvis.nightOverlay, targetScale);
+        }
+      }
+    } else if (entry.payload.kind === 'hospitality' && entry.payload.id) {
+      const hvis = this.hospitalityVisuals.get(entry.payload.id as HospitalityFacilityId);
+      if (hvis) {
+        const targetScale = this.getHospitalityLevelScale(hvis.baseScale, Math.max(1, hvis.level));
+        this.playRevealPopIn(hvis.sprite, targetScale);
+        if (hvis.nightOverlay.visible) {
+          this.playRevealPopIn(hvis.nightOverlay, targetScale);
         }
       }
     } else if (entry.payload.kind === 'office') {
@@ -9067,6 +10280,13 @@ export class StationScene extends Phaser.Scene {
       activeGiftBoxCount: this.activeGiftBoxes.length,
       hiddenRevealCount: this.hiddenForReveal.size,
       rearFacilityVehicles: this.rearFacilityVehicles.length,
+      eastWingUnlocked: Boolean(this.state.eastWingUnlocked),
+      hospitalityVehicles: this.motelVehicles.length + this.dinerVehicles.length,
+      helicopterActive: Boolean(this.helicopter),
+      supplyTruckActive: Boolean(this.supplyTruck),
+      catalogUnlockedCount: VEHICLE_CATALOG_IDS.filter(
+        (id) => Boolean(this.state.vehicleCatalog?.[id]?.unlocked)
+      ).length,
       season: getCurrentSeason(this.state).id,
       activeTheftCount: this.vehicles.filter((v) => v.isFuelThief).length,
       pumpOrientation: 'horizontal-stacked' as const,
@@ -9380,8 +10600,16 @@ export class StationScene extends Phaser.Scene {
         fv.dist < 250
     );
     if (evEntering) return true;
-    return this.rearFacilityVehicles.some(
+    const rearEntering = this.rearFacilityVehicles.some(
       (rv) => rv.stage === 'entering' && rv.y > entryLimitY + 12 && rv.dist < 240
+    );
+    if (rearEntering) return true;
+    const motelEntering = this.motelVehicles.some(
+      (mv) => mv.stage === 'entering' && mv.y > entryLimitY + 12 && mv.dist < 320
+    );
+    if (motelEntering) return true;
+    return this.dinerVehicles.some(
+      (dv) => dv.stage === 'entering' && dv.y > entryLimitY + 12 && dv.dist < 320
     );
   }
 
@@ -9512,6 +10740,17 @@ export class StationScene extends Phaser.Scene {
             const reward = getRearFacilityServiceReward(this.state, rv.facilityId);
             if (reward > 0) {
               addCash(this.state, reward);
+              const facName =
+                rv.facilityId === 'detailGarage'
+                  ? 'VIP Detay Garajı'
+                  : rv.facilityId === 'driverRest'
+                    ? 'Şoför Dinlenme'
+                    : 'Yakıt Silosu';
+              recordDailyMetric(this.state, {
+                carsServed: 1,
+                facilityName: facName,
+                facilityRevenue: reward,
+              });
               if (rv.facilityId === 'detailGarage') {
                 soundEngine.playCashRegister(true);
                 this.burstParticles(rv.x, rv.y - 8, 'p_spark', isBattery ? 4 : 8);
@@ -9524,6 +10763,7 @@ export class StationScene extends Phaser.Scene {
                 this.burstParticles(rv.x, rv.y - 6, 'p_spark', isBattery ? 3 : 6);
                 this.spawnFloatingText(rv.x, rv.y - 28, `+${formatTL(reward)} Silo İkmal`, '#4ade80');
               }
+              this.handleCatalogVisit(this.resolveVehicleCatalogId(rv.texKey), rv.x, rv.y - 42);
               this.bus.emit('state:changed');
             }
           }
@@ -9642,7 +10882,7 @@ export class StationScene extends Phaser.Scene {
     let barColor = 0x22c55e;
 
     if (facilityId === 'detailGarage') {
-      const choices = ['car_vip', 'car_vip', 'car_suv_0', 'car_sedan_2'];
+      const choices = ['veh_supercar', 'veh_limousine', 'car_vip', 'veh_classic_club', 'car_suv_0'];
       texKey = choices[Math.floor(Math.random() * choices.length)];
       baseScale = 0.36;
       speed = 118;
@@ -9650,7 +10890,7 @@ export class StationScene extends Phaser.Scene {
       barColor = 0xf59e0b;
       physicalLen = 48;
     } else if (facilityId === 'driverRest') {
-      const choices = ['car_truck', 'car_van', 'car_minibus_0'];
+      const choices = ['car_truck', 'veh_camper', 'car_van', 'car_minibus_0'];
       texKey = choices[Math.floor(Math.random() * choices.length)];
       baseScale = texKey === 'car_truck' ? 0.34 : 0.37;
       speed = 104;
@@ -9686,6 +10926,7 @@ export class StationScene extends Phaser.Scene {
     this.rearFacilityVehicles.push({
       id: this.nextRearVehicleId++,
       facilityId,
+      texKey,
       stage: 'entering',
       path,
       dist: 0,
@@ -9733,5 +10974,999 @@ export class StationScene extends Phaser.Scene {
       y: startY,
       alpha: 1,
     });
+  }
+
+  // =========================================================================
+  // v19.0 Live Hospitality Traffic (Motel, Drive-Thru Diner, VIP Helicopter)
+  // & Animated Supply Truck
+  // =========================================================================
+
+  private destroyMotelVehicle(mv: MotelVehicle): void {
+    mv.sprite.destroy();
+    mv.headlight.destroy();
+  }
+
+  private destroyDinerVehicle(dv: DinerVehicle): void {
+    dv.sprite.destroy();
+    dv.headlight.destroy();
+    dv.barBg.destroy();
+    dv.barFill.destroy();
+  }
+
+  private destroyHelicopter(): void {
+    if (!this.helicopter) return;
+    this.helicopter.shadow.destroy();
+    this.helicopter.bodySprite.destroy();
+    this.helicopter.nightOverlay.destroy();
+    this.helicopter.rotorSprite.destroy();
+    this.helicopter.vipPed?.destroy();
+    this.helicopter = null;
+  }
+
+  private destroySupplyTruck(): void {
+    if (!this.supplyTruck) return;
+    this.supplyTruck.sprite.destroy();
+    this.supplyTruck.headlight.destroy();
+    this.supplyTruck.pillContainer.destroy();
+    this.supplyTruck = null;
+  }
+
+  private handleMotelDawnCheckout(guests: number, revenue: number): void {
+    if (!this.layout) return;
+    const L = this.layout;
+    const motelPlot = L.hospitalityPlots.find((p) => p.id === 'motel');
+
+    if (guests > 0 && revenue > 0 && this.state.started) {
+      soundEngine.playCashRegisterChime();
+      if (motelPlot) {
+        this.burstParticles(motelPlot.x, motelPlot.y - 10, 'p_spark', 14);
+        this.spawnFloatingText(
+          motelPlot.x,
+          motelPlot.y - 34,
+          `+${formatTL(revenue)} Otel Çıkış (${guests} Oda)`,
+          '#fde047',
+          { pill: true, pillColor: 0xf59e0b, fontSize: '13px' }
+        );
+      }
+    }
+
+    // Stagger parked motel car departures so they never overlap on plazaRoadY
+    let staggerIdx = 0;
+    for (const mv of this.motelVehicles) {
+      if (mv.stage === 'parked') {
+        mv.exitDelaySec = staggerIdx * 1.65 + 0.15;
+        staggerIdx += 1;
+      }
+    }
+  }
+
+  private pickHospitalityVehicleTexture(): string {
+    const activeEventId = this.state?.activeEvent?.id;
+    const r = Math.random();
+    if (activeEventId === 'classic_meetup') {
+      if (r < 0.35) return 'veh_classic_club';
+      if (r < 0.65) return 'veh_beetle';
+    } else if (activeEventId === 'biker_convoy') {
+      if (r < 0.45) return 'veh_motorcycle';
+    }
+    if (r < 0.14) return 'veh_camper';
+    if (r < 0.24) return 'veh_beetle';
+    if (r < 0.32) return 'veh_classic_club';
+    if (r < 0.39) return 'veh_rally';
+    if (r < 0.45) return 'veh_motorcycle';
+    if (r < 0.51) return 'veh_supercar';
+    if (r < 0.74) return `car_sedan_${Math.floor(Math.random() * 4)}`;
+    return `car_suv_${Math.floor(Math.random() * 3)}`;
+  }
+
+  private spawnMotelVehicle(slotIndex: number): void {
+    const L = this.layout;
+    const path = getMotelEntryPathForLayout(L, slotIndex);
+    const startPose = samplePathAtDistance(path, 0);
+    const texKey = this.pickHospitalityVehicleTexture();
+    const catalogId = this.resolveVehicleCatalogId(texKey);
+    const baseScale = texKey === 'veh_motorcycle' ? 0.32 : 0.34;
+    const physicalLen = 42;
+
+    const headlight = this.add
+      .image(startPose.x, startPose.y, 'headlight_cone')
+      .setOrigin(0, 0.5)
+      .setScale(0.68, 0.42)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(29);
+    const sprite = this.add
+      .image(startPose.x, startPose.y, texKey)
+      .setScale(baseScale)
+      .setRotation(startPose.angle)
+      .setDepth(13.6);
+
+    this.motelVehicles.push({
+      id: this.nextHospitalityVehicleId++,
+      slotIndex,
+      texKey,
+      catalogId,
+      stage: 'entering',
+      path,
+      dist: 0,
+      speed: 112,
+      waitTimer: 0,
+      stuckSec: 0,
+      exitDelaySec: -1,
+      baseScale,
+      physicalLen,
+      sprite,
+      headlight,
+      x: startPose.x,
+      y: startPose.y,
+      angle: startPose.angle,
+    });
+  }
+
+  private spawnDinerVehicle(queueSlot: number, dinerLevel: number): void {
+    const L = this.layout;
+    const path = getDinerEntryPathForLayout(L, queueSlot);
+    const startPose = samplePathAtDistance(path, 0);
+    const texKey = this.pickHospitalityVehicleTexture();
+    const catalogId = this.resolveVehicleCatalogId(texKey);
+    const baseScale = texKey === 'veh_motorcycle' ? 0.32 : 0.34;
+    const physicalLen = 42;
+    const orderDuration = Math.max(3.2, 6.2 - (dinerLevel - 1) * 0.55);
+
+    const headlight = this.add
+      .image(startPose.x, startPose.y, 'headlight_cone')
+      .setOrigin(0, 0.5)
+      .setScale(0.68, 0.42)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(29);
+    const sprite = this.add
+      .image(startPose.x, startPose.y, texKey)
+      .setScale(baseScale)
+      .setRotation(startPose.angle)
+      .setDepth(13.6);
+    const barW = 28;
+    const barBg = this.add
+      .rectangle(startPose.x, startPose.y - 20, barW, 5, 0x0b1426, 0.9)
+      .setStrokeStyle(1, 0x475569, 0.9)
+      .setVisible(false)
+      .setDepth(27);
+    const barFill = this.add
+      .rectangle(startPose.x - (barW - 2) * 0.5, startPose.y - 20, 0, 3, 0xf59e0b, 1)
+      .setOrigin(0, 0.5)
+      .setVisible(false)
+      .setDepth(27);
+
+    this.dinerVehicles.push({
+      id: this.nextHospitalityVehicleId++,
+      queueSlot,
+      texKey,
+      catalogId,
+      stage: 'entering',
+      path,
+      dist: 0,
+      speed: 112,
+      waitTimer: 0,
+      stuckSec: 0,
+      orderProgress: 0,
+      orderDuration,
+      baseScale,
+      physicalLen,
+      sprite,
+      headlight,
+      barBg,
+      barFill,
+      x: startPose.x,
+      y: startPose.y,
+      angle: startPose.angle,
+    });
+  }
+
+  private spawnHelicopter(): void {
+    if (!this.layout || this.helicopter) return;
+    const L = this.layout;
+    const startX = L.worldW + 150;
+    const startY = L.plazaRect.y - 115;
+    const targetX = L.helipadCenter.x;
+    const targetY = L.helipadCenter.y;
+    const exitX = -165;
+    const exitY = L.plazaRect.y - 120;
+
+    const shadow = this.add
+      .ellipse(startX + 26, startY + 34, 88, 48, 0x0f172a, 0.14)
+      .setDepth(26.5);
+    const bodySprite = this.add
+      .image(startX, startY, 'helicopter_body_day')
+      .setScale(1.22)
+      .setRotation(Math.atan2(targetY - startY, targetX - startX))
+      .setDepth(27.5);
+    const nightOverlay = this.add
+      .image(startX, startY, 'helicopter_body_night')
+      .setScale(1.22)
+      .setRotation(bodySprite.rotation)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(28.5);
+    const rotorSprite = this.add
+      .image(startX, startY, 'helicopter_rotor')
+      .setScale(1.22)
+      .setDepth(27.8);
+
+    this.helicopter = {
+      stage: 'approaching',
+      timer: 0,
+      duration: 2.8,
+      startX,
+      startY,
+      targetX,
+      targetY,
+      exitX,
+      exitY,
+      x: startX,
+      y: startY,
+      altitude: 1.0,
+      rotorAngle: 0,
+      rotorSpeed: 22,
+      shadow,
+      bodySprite,
+      nightOverlay,
+      rotorSprite,
+      vipPedProgress: 0,
+      payoutDone: false,
+    };
+
+    if (this.state.started) {
+      soundEngine.playHelicopterRotor();
+    }
+  }
+
+  private updateHospitalityTraffic(simDt: number, lightsOn: boolean, nightFactor: number): void {
+    if (!this.layout) return;
+    const L = this.layout;
+    const eastOpen = Boolean(this.state.eastWingUnlocked);
+    const isBattery = this.state.settings.quality === 'battery';
+
+    // ------------------------------------------------------------------
+    // 1. MINI OTEL (up to 3 parked cars + guest check-ins up to capacity)
+    // ------------------------------------------------------------------
+    const motelLvl = eastOpen ? (this.state.hospitality?.motel ?? 0) : 0;
+    if (
+      this.state.started &&
+      motelLvl >= 1 &&
+      !this.hiddenForReveal.has('hospitality:motel')
+    ) {
+      this.motelSpawnTimer -= simDt;
+      if (this.motelSpawnTimer <= 0) {
+        const cap = getMotelCapacity(this.state);
+        const occupiedSlots = new Set(
+          this.motelVehicles.filter((m) => m.stage !== 'exiting').map((m) => m.slotIndex)
+        );
+        let freeSlot = -1;
+        for (let s = 0; s < L.motelParkingSlots.length; s++) {
+          if (!occupiedSlots.has(s)) {
+            freeSlot = s;
+            break;
+          }
+        }
+        const alreadyEntering = this.motelVehicles.some((m) => m.stage === 'entering');
+        if (
+          freeSlot !== -1 &&
+          !alreadyEntering &&
+          this.isEntranceClear(50) &&
+          !this.isRearRampBusy(L.plazaRoadY)
+        ) {
+          this.spawnMotelVehicle(freeSlot);
+          this.motelSpawnTimer = Math.max(5.5, 11.5 - motelLvl * 1.1) + Math.random() * 3.5;
+        } else {
+          // If visual bays are full but room capacity still has vacancies, gently fill rooms over time
+          if (freeSlot === -1 && this.state.motelGuestsCheckedIn < cap) {
+            this.state.motelGuestsCheckedIn = Math.min(cap, this.state.motelGuestsCheckedIn + 1);
+            this.bus.emit('state:changed');
+          }
+          this.motelSpawnTimer = 2.4;
+        }
+      }
+    }
+
+    for (let i = this.motelVehicles.length - 1; i >= 0; i--) {
+      const mv = this.motelVehicles[i];
+      if (mv.stage === 'entering') {
+        const occupants = this.collectRoadOccupants();
+        const blocked = this.isPathBlockedAhead(
+          `mt_${mv.id}`,
+          mv.x,
+          mv.y,
+          mv.angle,
+          mv.physicalLen,
+          'entering',
+          mv.waitTimer,
+          occupants,
+          mv.stuckSec
+        );
+        if (blocked) {
+          mv.waitTimer += simDt;
+          mv.stuckSec += simDt;
+          if (mv.stuckSec >= 3.0) {
+            mv.stuckSec = 0;
+            mv.waitTimer = 0;
+          }
+        } else {
+          mv.waitTimer = 0;
+          mv.stuckSec = 0;
+          mv.dist += mv.speed * simDt;
+        }
+        const pose = samplePathAtDistance(mv.path, mv.dist);
+        mv.x = pose.x;
+        mv.y = pose.y;
+        mv.angle = pose.angle;
+
+        if (mv.dist >= mv.path.totalLength) {
+          mv.stage = 'parked';
+          mv.waitTimer = 0;
+          mv.stuckSec = 0;
+          mv.angle = -Math.PI / 2;
+          const cap = getMotelCapacity(this.state);
+          if (cap > 0 && this.state.motelGuestsCheckedIn < cap) {
+            const perCar = Math.max(1, Math.ceil(cap / 3));
+            this.state.motelGuestsCheckedIn = Math.min(cap, this.state.motelGuestsCheckedIn + perCar);
+            this.spawnFloatingText(mv.x, mv.y - 24, 'Otel Giriş', '#93c5fd');
+            this.bus.emit('state:changed');
+          }
+          this.handleCatalogVisit(mv.catalogId, mv.x, mv.y - 36);
+        }
+      } else if (mv.stage === 'parked') {
+        if (mv.exitDelaySec >= 0) {
+          mv.exitDelaySec -= simDt;
+          if (mv.exitDelaySec <= 0) {
+            // Check plazaRoadY clearance below the stall before pulling out
+            const pullOutBusy = this.collectRoadOccupants().some(
+              (o) =>
+                o.uid !== `mt_${mv.id}` &&
+                Math.abs(o.y - L.plazaRoadY) < 28 &&
+                Math.abs(o.x - mv.x) < 62
+            );
+            if (!pullOutBusy) {
+              mv.stage = 'exiting';
+              mv.path = getMotelExitPathForLayout(L, mv.slotIndex);
+              mv.dist = 0;
+              mv.waitTimer = 0;
+              mv.stuckSec = 0;
+            } else {
+              mv.exitDelaySec = 0.55;
+            }
+          }
+        }
+      } else if (mv.stage === 'exiting') {
+        const occupants = this.collectRoadOccupants();
+        const blocked = this.isPathBlockedAhead(
+          `mt_${mv.id}`,
+          mv.x,
+          mv.y,
+          mv.angle,
+          mv.physicalLen,
+          'exiting',
+          mv.waitTimer,
+          occupants,
+          mv.stuckSec
+        );
+        if (blocked) {
+          mv.waitTimer += simDt;
+          mv.stuckSec += simDt;
+          if (mv.stuckSec >= 3.0) {
+            mv.stuckSec = 0;
+            mv.waitTimer = 0;
+          }
+        } else {
+          mv.waitTimer = 0;
+          mv.stuckSec = 0;
+          mv.dist += mv.speed * 1.08 * simDt;
+        }
+        const pose = samplePathAtDistance(mv.path, mv.dist);
+        mv.x = pose.x;
+        mv.y = pose.y;
+        mv.angle = pose.angle;
+
+        if (mv.dist >= mv.path.totalLength) {
+          this.destroyMotelVehicle(mv);
+          this.motelVehicles.splice(i, 1);
+          continue;
+        }
+      }
+
+      mv.sprite.setPosition(mv.x, mv.y).setRotation(mv.angle);
+      const hx = mv.x + Math.cos(mv.angle) * 18;
+      const hy = mv.y + Math.sin(mv.angle) * 18;
+      mv.headlight
+        .setPosition(hx, hy)
+        .setRotation(mv.angle)
+        .setAlpha(lightsOn && mv.stage !== 'parked' ? 0.3 : 0);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. 24 SAAT DRIVE-THRU LOKANTA (sequential 3-slot queue [0],[1],[2])
+    // ------------------------------------------------------------------
+    const dinerLvl = eastOpen ? (this.state.hospitality?.diner ?? 0) : 0;
+    if (
+      this.state.started &&
+      dinerLvl >= 1 &&
+      !this.hiddenForReveal.has('hospitality:diner')
+    ) {
+      this.dinerSpawnTimer -= simDt;
+      if (this.dinerSpawnTimer <= 0) {
+        const anyEntering = this.dinerVehicles.some((d) => d.stage === 'entering');
+        const activeNonExiting = this.dinerVehicles.filter((d) => d.stage !== 'exiting');
+        const hasSlot0 = activeNonExiting.some((d) => d.queueSlot === 0);
+        const hasSlot1 = activeNonExiting.some((d) => d.queueSlot === 1);
+        const hasSlot2 = activeNonExiting.some((d) => d.queueSlot === 2);
+
+        // Only target a slot strictly behind the rear-most occupied slot so entering cars never pass through queued cars
+        let targetSlot = -1;
+        if (!hasSlot2 && !hasSlot1 && !hasSlot0) targetSlot = 0;
+        else if (!hasSlot2 && !hasSlot1) targetSlot = 1;
+        else if (!hasSlot2) targetSlot = 2;
+
+        if (
+          targetSlot !== -1 &&
+          !anyEntering &&
+          this.isEntranceClear(50) &&
+          !this.isRearRampBusy(L.plazaRoadY)
+        ) {
+          this.spawnDinerVehicle(targetSlot, dinerLvl);
+          const bikerMult = this.state.activeEvent?.id === 'biker_convoy' ? 0.7 : 1.0;
+          this.dinerSpawnTimer =
+            (Math.max(4.5, 8.8 - dinerLvl * 0.75) + Math.random() * 2.5) *
+            bikerMult *
+            (isBattery ? 1.25 : 1.0);
+        } else {
+          this.dinerSpawnTimer = 1.2;
+        }
+      }
+    }
+
+    // Advance sequential queue slots cleanly once the slot ahead is free & clear by >= 48px
+    const slot0 = L.dinerQueueSlots[0];
+    const slot1 = L.dinerQueueSlots[1];
+    const slot0Taken = this.dinerVehicles.some((d) => d.stage !== 'exiting' && d.queueSlot === 0);
+    const slot0ClearOfExit = !this.dinerVehicles.some(
+      (d) => d.stage === 'exiting' && Math.hypot(d.x - slot0.x, d.y - slot0.y) < 48
+    );
+    if (!slot0Taken && slot0ClearOfExit) {
+      const car1 = this.dinerVehicles.find((d) => d.stage === 'queued' && d.queueSlot === 1);
+      if (car1) {
+        car1.queueSlot = 0;
+        car1.stage = 'advancing';
+        car1.path = buildSmoothPath([{ x: car1.x, y: car1.y }, { x: slot0.x, y: slot0.y }], 6);
+        car1.dist = 0;
+      }
+    }
+    const slot1Taken = this.dinerVehicles.some((d) => d.stage !== 'exiting' && d.queueSlot === 1);
+    const slot1ClearOfCar0 = !this.dinerVehicles.some(
+      (d) => d.queueSlot === 0 && Math.hypot(d.x - slot1.x, d.y - slot1.y) < 48
+    );
+    if (!slot1Taken && slot1ClearOfCar0) {
+      const car2 = this.dinerVehicles.find((d) => d.stage === 'queued' && d.queueSlot === 2);
+      if (car2) {
+        car2.queueSlot = 1;
+        car2.stage = 'advancing';
+        car2.path = buildSmoothPath([{ x: car2.x, y: car2.y }, { x: slot1.x, y: slot1.y }], 6);
+        car2.dist = 0;
+      }
+    }
+
+    for (let i = this.dinerVehicles.length - 1; i >= 0; i--) {
+      const dv = this.dinerVehicles[i];
+      if (dv.stage === 'entering' || dv.stage === 'advancing') {
+        const occupants = this.collectRoadOccupants();
+        const blocked = this.isPathBlockedAhead(
+          `dn_${dv.id}`,
+          dv.x,
+          dv.y,
+          dv.angle,
+          dv.physicalLen,
+          'entering',
+          dv.waitTimer,
+          occupants,
+          dv.stuckSec
+        );
+        if (blocked) {
+          dv.waitTimer += simDt;
+          dv.stuckSec += simDt;
+          if (dv.stuckSec >= 3.0) {
+            dv.stuckSec = 0;
+            dv.waitTimer = 0;
+          }
+        } else {
+          dv.waitTimer = 0;
+          dv.stuckSec = 0;
+          dv.dist += (dv.stage === 'advancing' ? 62 : dv.speed) * simDt;
+        }
+        const pose = samplePathAtDistance(dv.path, dv.dist);
+        dv.x = pose.x;
+        dv.y = pose.y;
+        dv.angle = pose.angle;
+
+        if (dv.dist >= dv.path.totalLength) {
+          dv.waitTimer = 0;
+          dv.stuckSec = 0;
+          dv.angle = 0;
+          if (dv.queueSlot === 0) {
+            dv.stage = 'ordering';
+            dv.barBg.setVisible(true);
+            dv.barFill.setVisible(true);
+          } else {
+            dv.stage = 'queued';
+          }
+        }
+      } else if (dv.stage === 'ordering') {
+        const outOfStock = isSupplyEmpty(this.state, 'dinerStock');
+        const innerBarW = 26;
+        dv.barBg.setPosition(dv.x, dv.y - 20).setVisible(true);
+        dv.barFill
+          .setPosition(dv.x - innerBarW * 0.5, dv.y - 20)
+          .setFillStyle(outOfStock ? 0xef4444 : 0xf59e0b, 1)
+          .setVisible(true);
+
+        if (!outOfStock) {
+          dv.orderProgress = Math.min(1, dv.orderProgress + simDt / Math.max(2, dv.orderDuration));
+        }
+        dv.barFill.width = Math.round(innerBarW * dv.orderProgress);
+
+        if (dv.orderProgress >= 1 && !outOfStock) {
+          consumeSupply(this.state, 'dinerStock', 2.5);
+          if (this.state.started) {
+            const payout = getDinerOrderPayout(this.state);
+            if (payout > 0) {
+              addCash(this.state, payout);
+              recordDailyMetric(this.state, {
+                carsServed: 1,
+                facilityName: 'Drive-Thru Lokanta',
+                facilityRevenue: payout,
+              });
+              soundEngine.playCashRegister(false);
+              this.burstParticles(dv.x, dv.y - 6, 'p_spark', isBattery ? 3 : 6);
+              this.spawnFloatingText(dv.x, dv.y - 26, `+${formatTL(payout)} Drive-Thru`, '#fbbf24');
+              this.bus.emit('state:changed');
+            }
+            this.handleCatalogVisit(dv.catalogId, dv.x, dv.y - 40);
+          }
+          dv.stage = 'exiting';
+          dv.barBg.setVisible(false);
+          dv.barFill.setVisible(false);
+          dv.path = getDinerExitPathForLayout(L);
+          dv.dist = 0;
+          dv.waitTimer = 0;
+          dv.stuckSec = 0;
+        }
+      } else if (dv.stage === 'exiting') {
+        const occupants = this.collectRoadOccupants();
+        const blocked = this.isPathBlockedAhead(
+          `dn_${dv.id}`,
+          dv.x,
+          dv.y,
+          dv.angle,
+          dv.physicalLen,
+          'exiting',
+          dv.waitTimer,
+          occupants,
+          dv.stuckSec
+        );
+        if (blocked) {
+          dv.waitTimer += simDt;
+          dv.stuckSec += simDt;
+          if (dv.stuckSec >= 3.0) {
+            dv.stuckSec = 0;
+            dv.waitTimer = 0;
+          }
+        } else {
+          dv.waitTimer = 0;
+          dv.stuckSec = 0;
+          dv.dist += dv.speed * 1.08 * simDt;
+        }
+        const pose = samplePathAtDistance(dv.path, dv.dist);
+        dv.x = pose.x;
+        dv.y = pose.y;
+        dv.angle = pose.angle;
+
+        if (dv.dist >= dv.path.totalLength) {
+          this.destroyDinerVehicle(dv);
+          this.dinerVehicles.splice(i, 1);
+          continue;
+        }
+      }
+
+      dv.sprite.setPosition(dv.x, dv.y).setRotation(dv.angle);
+      const hx = dv.x + Math.cos(dv.angle) * 18;
+      const hy = dv.y + Math.sin(dv.angle) * 18;
+      dv.headlight
+        .setPosition(hx, hy)
+        .setRotation(dv.angle)
+        .setAlpha(lightsOn && dv.stage !== 'queued' ? 0.28 : 0);
+    }
+
+    // ------------------------------------------------------------------
+    // 3. VIP HELİKOPTER (periodic fly-in, landing, VIP guest & takeoff)
+    // ------------------------------------------------------------------
+    const heliLvl = eastOpen ? (this.state.hospitality?.helipad ?? 0) : 0;
+    if (
+      this.state.started &&
+      heliLvl >= 1 &&
+      !this.hiddenForReveal.has('hospitality:helipad') &&
+      !this.helicopter
+    ) {
+      this.helicopterTimer -= simDt;
+      if (this.helicopterTimer <= 0) {
+        this.spawnHelicopter();
+        const baseInterval = Math.max(20, 32 - (heliLvl - 1) * 4.5);
+        this.helicopterTimer = baseInterval + Math.random() * 8;
+      }
+    }
+
+    if (this.helicopter) {
+      const h = this.helicopter;
+      const reduceMotion = this.isReduceMotion();
+      h.timer += simDt;
+
+      if (h.stage === 'approaching') {
+        const t = Math.min(1, h.timer / h.duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        h.x = Phaser.Math.Linear(h.startX, h.targetX, ease);
+        h.y = Phaser.Math.Linear(h.startY, h.targetY, ease);
+        h.altitude = Phaser.Math.Linear(1.0, 0.55, ease);
+        h.rotorSpeed = 22;
+        if (t >= 1) {
+          h.stage = 'descending';
+          h.timer = 0;
+          h.duration = 2.0;
+        }
+      } else if (h.stage === 'descending') {
+        const t = Math.min(1, h.timer / h.duration);
+        const ease = 1 - Math.pow(1 - t, 2);
+        h.x = h.targetX;
+        h.y = h.targetY;
+        h.altitude = Phaser.Math.Linear(0.55, 0, ease);
+        h.rotorSpeed = Phaser.Math.Linear(22, 12, ease);
+        // Smoothly level orientation onto pad
+        const currentRot = h.bodySprite.rotation;
+        const targetRot = -Math.PI * 0.15;
+        h.bodySprite.setRotation(Phaser.Math.Angle.RotateTo(currentRot, targetRot, simDt * 1.8));
+        if (t >= 1) {
+          h.stage = 'landed';
+          h.timer = 0;
+          h.duration = 4.2;
+          h.altitude = 0;
+          this.handleCatalogVisit('helicopter', h.targetX, h.targetY - 38);
+          h.vipPed = this.add
+            .image(h.targetX, h.targetY + 18, 'pedestrian_0')
+            .setScale(0.46)
+            .setDepth(21.6);
+          h.vipPedProgress = 0;
+        }
+      } else if (h.stage === 'landed') {
+        const t = Math.min(1, h.timer / h.duration);
+        h.altitude = 0;
+        h.rotorSpeed = t < 0.72 ? Math.max(3.5, 12 - t * 14) : Phaser.Math.Linear(3.5, 16, (t - 0.72) / 0.28);
+
+        if (h.vipPed) {
+          const heliPlot = L.hospitalityPlots.find((p) => p.id === 'helipad');
+          const carpetEndY = L.plazaRoadY - 6;
+          const startPedY = (heliPlot ? heliPlot.y : h.targetY) + 18;
+          const walkOut = t < 0.42 ? t / 0.42 : t < 0.62 ? 1 : Math.max(0, (1 - t) / 0.38);
+          const bob = reduceMotion ? 0 : Math.sin(this.clockSec * 11) * 1.1;
+          h.vipPed.setPosition(h.targetX + bob * 0.4, Phaser.Math.Linear(startPedY, carpetEndY, walkOut));
+          h.vipPed.setRotation(t < 0.5 ? Math.PI / 2 : -Math.PI / 2);
+          h.vipPed.setAlpha(walkOut > 0.04 ? 1 : 0.2);
+        }
+
+        if (!h.payoutDone && t >= 0.45 && this.state.started) {
+          h.payoutDone = true;
+          const payout = getHelipadVipPayout(this.state);
+          if (payout > 0) {
+            addCash(this.state, payout);
+            recordDailyMetric(this.state, {
+              carsServed: 1,
+              facilityName: 'VIP Helikopter Pisti',
+              facilityRevenue: payout,
+            });
+            soundEngine.playCashRegister(true);
+            this.burstParticles(h.targetX, h.targetY - 12, 'p_spark', isBattery ? 6 : 16);
+            this.spawnFloatingText(
+              h.targetX,
+              h.targetY - 38,
+              `+${formatTL(payout)} VIP Helikopter!`,
+              '#fde047',
+              { pill: true, pillColor: 0xf59e0b, fontSize: '13.5px' }
+            );
+            this.bus.emit('state:changed');
+          }
+        }
+
+        if (t >= 1) {
+          h.vipPed?.destroy();
+          h.vipPed = undefined;
+          h.stage = 'ascending';
+          h.timer = 0;
+          h.duration = 1.8;
+          if (this.state.started) {
+            soundEngine.playHelicopterRotor();
+          }
+        }
+      } else if (h.stage === 'ascending') {
+        const t = Math.min(1, h.timer / h.duration);
+        const ease = t * t;
+        h.x = h.targetX;
+        h.y = h.targetY;
+        h.altitude = Phaser.Math.Linear(0, 0.55, ease);
+        h.rotorSpeed = Phaser.Math.Linear(16, 23, ease);
+        const departAngle = Math.atan2(h.exitY - h.targetY, h.exitX - h.targetX);
+        h.bodySprite.setRotation(Phaser.Math.Angle.RotateTo(h.bodySprite.rotation, departAngle, simDt * 2.2));
+        if (t >= 1) {
+          h.stage = 'departing';
+          h.timer = 0;
+          h.duration = 2.8;
+        }
+      } else if (h.stage === 'departing') {
+        const t = Math.min(1, h.timer / h.duration);
+        const ease = t * t;
+        h.x = Phaser.Math.Linear(h.targetX, h.exitX, ease);
+        h.y = Phaser.Math.Linear(h.targetY, h.exitY, ease);
+        h.altitude = Phaser.Math.Linear(0.55, 1.0, ease);
+        h.rotorSpeed = 23;
+        if (t >= 1) {
+          this.destroyHelicopter();
+          return;
+        }
+      }
+
+      if (this.helicopter) {
+        const scale = Phaser.Math.Linear(0.88, 1.22, h.altitude);
+        const hoverY = reduceMotion ? 0 : Math.sin(this.clockSec * 5) * 1.4 * h.altitude;
+        const bodyY = h.y - h.altitude * 22 + hoverY;
+        h.rotorAngle += (reduceMotion ? 4 : h.rotorSpeed) * simDt;
+
+        h.shadow
+          .setPosition(h.x + 8 + h.altitude * 26, h.y + 8 + h.altitude * 32)
+          .setScale(Phaser.Math.Linear(0.76, 1.18, h.altitude))
+          .setAlpha(Phaser.Math.Linear(0.36, 0.12, h.altitude));
+        h.bodySprite.setPosition(h.x, bodyY).setScale(scale);
+        h.nightOverlay
+          .setPosition(h.x, bodyY)
+          .setScale(scale)
+          .setRotation(h.bodySprite.rotation)
+          .setAlpha(nightFactor > 0.08 ? nightFactor * 0.9 : 0);
+        h.rotorSprite
+          .setPosition(h.x, bodyY)
+          .setScale(scale)
+          .setRotation(h.rotorAngle)
+          .setAlpha(h.rotorSpeed > 12 ? 0.72 : 0.92);
+      }
+    }
+  }
+
+  private enqueueSupplyTruck(
+    target: SupplyId | 'all',
+    deliveries: Partial<Record<SupplyId, number>>
+  ): void {
+    const normalized: Partial<Record<SupplyId, number>> = {};
+    for (const key of ['marketStock', 'cafeStock', 'dinerStock'] as const) {
+      const v = deliveries[key];
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        normalized[key] = v;
+      }
+    }
+    this.state.supplyTruckActive = true;
+
+    if (this.supplyTruck) {
+      // Merge into active truck if still arriving or unloading
+      if (this.supplyTruck.stage !== 'leaving') {
+        for (const key of ['marketStock', 'cafeStock', 'dinerStock'] as const) {
+          const add = normalized[key] ?? 0;
+          if (add > 0) {
+            this.supplyTruck.deliveries[key] = (this.supplyTruck.deliveries[key] ?? 0) + add;
+          }
+        }
+        return;
+      }
+      this.pendingSupplyDispatch = { target, deliveries: normalized };
+      return;
+    }
+
+    if (this.layout && this.isEntranceClear(64)) {
+      this.spawnSupplyTruck(target, normalized);
+    } else {
+      this.pendingSupplyDispatch = { target, deliveries: normalized };
+    }
+  }
+
+  private spawnSupplyTruck(
+    target: SupplyId | 'all',
+    deliveries: Partial<Record<SupplyId, number>>
+  ): void {
+    if (!this.layout) return;
+    const L = this.layout;
+    const path = getSupplyTruckEntryPathForLayout(L);
+    const startPose = samplePathAtDistance(path, 0);
+
+    const headlight = this.add
+      .image(startPose.x, startPose.y, 'headlight_cone')
+      .setOrigin(0, 0.5)
+      .setScale(0.7, 0.48)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0)
+      .setDepth(29);
+    const sprite = this.add
+      .image(startPose.x, startPose.y, 'veh_supply_truck')
+      .setScale(0.48)
+      .setRotation(startPose.angle)
+      .setDepth(20);
+
+    const pillBg = this.add
+      .rectangle(0, 0, 108, 24, 0x0b1220, 0.94)
+      .setStrokeStyle(1.3, 0x38bdf8, 0.9);
+    const pillTxt = this.add
+      .text(0, -4, 'Mal Boşaltılıyor...', {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '9.5px',
+        fontStyle: '800',
+        color: '#e0f2fe',
+        strokeThickness: 0,
+        resolution: this.getTextResolution(),
+      })
+      .setOrigin(0.5);
+    const barBg = this.add.rectangle(0, 6, 86, 4, 0x1e293b, 0.95);
+    const barFill = this.add.rectangle(-43, 6, 0, 3, 0x38bdf8, 1).setOrigin(0, 0.5);
+    const pillContainer = this.add
+      .container(startPose.x, startPose.y - 30, [pillBg, pillTxt, barBg, barFill])
+      .setDepth(28.6)
+      .setVisible(false);
+
+    this.supplyTruck = {
+      stage: 'arriving',
+      target,
+      deliveries,
+      path,
+      dist: 0,
+      speed: 112,
+      waitTimer: 0,
+      stuckSec: 0,
+      unloadElapsed: 0,
+      unloadDuration: 2.6,
+      sprite,
+      headlight,
+      pillContainer,
+      barFill,
+      x: startPose.x,
+      y: startPose.y,
+      angle: startPose.angle,
+    };
+    this.state.supplyTruckActive = true;
+  }
+
+  private updateSupplyTruck(simDt: number, lightsOn: boolean): void {
+    if (!this.layout) return;
+    const L = this.layout;
+
+    if (!this.supplyTruck && this.pendingSupplyDispatch) {
+      if (this.isEntranceClear(64)) {
+        const next = this.pendingSupplyDispatch;
+        this.pendingSupplyDispatch = null;
+        this.spawnSupplyTruck(next.target, next.deliveries);
+      }
+      return;
+    }
+
+    const truck = this.supplyTruck;
+    if (!truck) return;
+
+    if (truck.stage === 'arriving') {
+      const occupants = this.collectRoadOccupants();
+      const blocked = this.isPathBlockedAhead(
+        'supply_truck',
+        truck.x,
+        truck.y,
+        truck.angle,
+        62,
+        'entering',
+        truck.waitTimer,
+        occupants,
+        truck.stuckSec
+      );
+      if (blocked) {
+        truck.waitTimer += simDt;
+        truck.stuckSec += simDt;
+        if (truck.stuckSec >= 2.8) {
+          truck.stuckSec = 0;
+          truck.waitTimer = 0;
+        }
+      } else {
+        truck.waitTimer = 0;
+        truck.stuckSec = 0;
+        truck.dist += truck.speed * simDt;
+      }
+      const pose = samplePathAtDistance(truck.path, truck.dist);
+      truck.x = pose.x;
+      truck.y = pose.y;
+      truck.angle = pose.angle;
+
+      if (truck.dist >= truck.path.totalLength) {
+        truck.stage = 'unloading';
+        truck.waitTimer = 0;
+        truck.stuckSec = 0;
+        truck.angle = -Math.PI / 2;
+        truck.pillContainer.setPosition(truck.x, truck.y - 30).setVisible(true);
+      }
+    } else if (truck.stage === 'unloading') {
+      truck.unloadElapsed += simDt;
+      const progress = Math.min(1, truck.unloadElapsed / truck.unloadDuration);
+      truck.barFill.width = Math.round(86 * progress);
+      truck.pillContainer.setPosition(truck.x, truck.y - 30);
+
+      if (truck.unloadElapsed >= truck.unloadDuration) {
+        applySupplyDelivery(this.state, truck.deliveries);
+        if (this.state.started) {
+          soundEngine.playTruckUnload();
+        }
+        this.handleCatalogVisit('supply_truck', truck.x, truck.y - 42);
+        this.burstParticles(truck.x, truck.y - 8, 'p_spark', 10);
+        this.spawnFloatingText(truck.x, truck.y - 30, '+Stok Dolu!', '#4ade80', {
+          pill: true,
+          pillColor: 0x22c55e,
+          fontSize: '12.5px',
+        });
+        this.bus.emit('supply:delivered', { target: truck.target });
+        this.bus.emit('state:changed');
+        this.updateStockWarningBadges();
+
+        truck.stage = 'leaving';
+        truck.pillContainer.setVisible(false);
+        truck.path = getSupplyTruckExitPathForLayout(L);
+        truck.dist = 0;
+        truck.waitTimer = 0;
+        truck.stuckSec = 0;
+      }
+    } else if (truck.stage === 'leaving') {
+      const occupants = this.collectRoadOccupants();
+      const blocked = this.isPathBlockedAhead(
+        'supply_truck',
+        truck.x,
+        truck.y,
+        truck.angle,
+        62,
+        'exiting',
+        truck.waitTimer,
+        occupants,
+        truck.stuckSec
+      );
+      if (blocked) {
+        truck.waitTimer += simDt;
+        truck.stuckSec += simDt;
+        if (truck.stuckSec >= 2.8) {
+          truck.stuckSec = 0;
+          truck.waitTimer = 0;
+        }
+      } else {
+        truck.waitTimer = 0;
+        truck.stuckSec = 0;
+        truck.dist += truck.speed * 1.1 * simDt;
+      }
+      const pose = samplePathAtDistance(truck.path, truck.dist);
+      truck.x = pose.x;
+      truck.y = pose.y;
+      truck.angle = pose.angle;
+
+      if (truck.dist >= truck.path.totalLength) {
+        this.destroySupplyTruck();
+        if (!this.pendingSupplyDispatch) {
+          this.state.supplyTruckActive = false;
+        }
+        this.bus.emit('state:changed');
+        return;
+      }
+    }
+
+    truck.sprite.setPosition(truck.x, truck.y).setRotation(truck.angle);
+    truck.headlight
+      .setPosition(truck.x + Math.cos(truck.angle) * 28, truck.y + Math.sin(truck.angle) * 28)
+      .setRotation(truck.angle)
+      .setAlpha(lightsOn && truck.stage !== 'unloading' ? 0.65 : 0);
   }
 }

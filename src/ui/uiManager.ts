@@ -1,4 +1,5 @@
 import { iconSvg } from '../assets/svgIcons';
+import { getVehicleCatalogPreviewDataUrl } from '../assets/v19ExpansionTextures';
 import { soundEngine } from '../core/audio';
 import {
   ACHIEVEMENTS,
@@ -7,6 +8,8 @@ import {
   BRAND_COLOR_THEMES,
   CAMPAIGN_LIST,
   DYNAMIC_EVENTS,
+  EAST_WING_REQUIRED_OFFICE_LEVEL,
+  EAST_WING_UNLOCK_COST,
   FACILITY_ID_LIST,
   FACILITY_PRICE_POLICIES,
   FACILITY_UPGRADES,
@@ -14,6 +17,8 @@ import {
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
   FUEL_TYPE_LIST,
+  HOSPITALITY_FACILITY_DEFS,
+  HOSPITALITY_FACILITY_IDS,
   INVESTMENT_UPGRADES,
   LOAN_OFFERS,
   LOYALTY_TIERS,
@@ -30,6 +35,10 @@ import {
   STAFF_UPGRADES,
   STATION_EXPANSIONS,
   STATION_UPGRADES,
+  SUPPLY_DEFS,
+  SUPPLY_IDS,
+  VEHICLE_CATALOG_DEFS,
+  VEHICLE_CATALOG_IDS,
   getBrandColorTheme,
   getFacilitySubUpgradesFor,
   getOfficeLevelDef,
@@ -39,14 +48,18 @@ import {
   buildStatsExportCsv,
   buildStatsExportJson,
   buildStatsSummaryText,
+  buyEastWing,
   buyFacilitySubUpgrade,
   buyFacilityUpgrade,
+  buyHospitalityUpgrade,
   buyInvestmentUpgrade,
   buyOfficeUpgrade,
   buyRearFacilityUpgrade,
   buyRearLand,
   buyStaffUpgrade,
   buyStationUpgrade,
+  canBuyEastWing,
+  canBuyHospitalityUpgrade,
   canBuyInvestment,
   canBuyOfficeUpgrade,
   canBuyRearFacilityUpgrade,
@@ -62,15 +75,20 @@ import {
   getBranchMultiplier,
   getCurrentSeason,
   getCustomerReviews,
+  getDinerOrderPayout,
   getEffectiveStarRating,
   getFacilityIncomePerMinute,
   getFacilitySubUpgradeCost,
   getFinanceSummary,
   getFuelRetailPrice,
+  getHelipadVipPayout,
+  getHospitalityUpgradeCost,
   getInstantRotationCost,
   getMaxFuelCapacity,
   getMaxPumpsAllowed,
   getMaxStaffAllowed,
+  getMotelCapacity,
+  getMotelNightlyRate,
   getOfficeUpgradeCost,
   getParkingCapacity,
   getParkingMarketBonus,
@@ -84,7 +102,9 @@ import {
   getRequiredOfficeLevelForRearFacilityLevel,
   getRequiredOfficeLevelForStationUpgrade,
   getStaffEfficiencyMultiplier,
+  getStaffPromoteCost,
   getStaffTrainingCost,
+  getSupplyOrderQuote,
   getTankerRefillQuote,
   getTotalActiveFuelingLanes,
   getUnclaimedAchievementCount,
@@ -94,6 +114,7 @@ import {
   isGodMode,
   isHeavyTruckBayUnlocked,
   launchCampaign,
+  promoteStaffMember,
   repayLoanEarly,
   resolveDecision,
   selectOrBuyBrandColor,
@@ -120,6 +141,7 @@ import { exportSaveCode, extractSaveData, importSaveCode } from '../core/saveSys
 import type {
   BrandColorId,
   CampaignId,
+  DailyZReport,
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
@@ -128,6 +150,7 @@ import type {
   FpsMode,
   FuelType,
   GameSpeed,
+  HospitalityFacilityId,
   InvestmentId,
   NightLightTone,
   PricingPolicy,
@@ -138,6 +161,7 @@ import type {
   ShiftMode,
   StaffId,
   StationUpgradeId,
+  SupplyId,
   TabId,
   ThemeMode,
   TimeLockMode,
@@ -150,6 +174,7 @@ export interface UiCallbacks {
   onHardReset: () => void;
   onImportSave: (data: SaveData, migratedFromV1: boolean) => void;
   onDispatchTanker: (target: FuelType | 'all', auto: boolean) => void;
+  onDispatchSupply: (target: SupplyId | 'all', auto: boolean) => void;
   onStartGame: (stationName: string) => void;
 }
 
@@ -188,6 +213,7 @@ export class UIManager {
   private importInputEl: HTMLTextAreaElement;
   private importErrorEl: HTMLElement;
   private importApplyEl: HTMLButtonElement;
+  private zReportOverlayEl: HTMLElement;
 
   private darkMediaQuery: MediaQueryList | null =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -209,6 +235,8 @@ export class UIManager {
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
   private selectedShopId: FacilityId | null = null;
   private modalOpen = false;
+  private activeZReport: DailyZReport | null = null;
+  private queuedZReport: DailyZReport | null = null;
 
   constructor(
     private state: RuntimeGameState,
@@ -233,6 +261,17 @@ export class UIManager {
     this.importInputEl = document.getElementById('import-code-input') as HTMLTextAreaElement;
     this.importErrorEl = document.getElementById('import-dialog-error')!;
     this.importApplyEl = document.getElementById('import-dialog-apply') as HTMLButtonElement;
+
+    const existingZ = document.getElementById('z-report-overlay');
+    if (existingZ) {
+      this.zReportOverlayEl = existingZ;
+    } else {
+      this.zReportOverlayEl = document.createElement('div');
+      this.zReportOverlayEl.id = 'z-report-overlay';
+      this.zReportOverlayEl.className = 'z-report-overlay';
+      this.zReportOverlayEl.hidden = true;
+      document.body.appendChild(this.zReportOverlayEl);
+    }
 
     if (!this.state.hasExistingSave) {
       try {
@@ -589,12 +628,14 @@ export class UIManager {
       if (val === 'confirm' && fn) {
         fn();
       }
+      this.flushQueuedZReport();
     });
 
     this.importDialog.addEventListener('close', () => {
       this.importDialog.returnValue = '';
       this.importErrorEl.hidden = true;
       this.importErrorEl.textContent = '';
+      this.flushQueuedZReport();
     });
 
     this.importInputEl.addEventListener('input', () => {
@@ -669,24 +710,32 @@ export class UIManager {
     });
 
     this.bus.on('scene:focusUpgrade', (payload) => {
-      const { openShopId, openOffice, openRearLand } = payload;
+      const { openShopId, openOffice, openRearLand, openEastWing } = payload;
       if (!this.state.started) return;
       soundEngine.playUiClick();
       soundEngine.triggerHaptic(10);
 
-      const targetTab: TabId = openOffice ? 'station' : openRearLand ? 'facilities' : payload.tab;
+      const targetTab: TabId = openOffice
+        ? 'station'
+        : openRearLand || openEastWing
+          ? 'facilities'
+          : payload.tab;
       const targetSelector =
         payload.selector ||
         (openOffice
           ? '[data-card-id="office-hq"]'
-          : openRearLand
-            ? this.state.rearLandUnlocked
-              ? '#rear-land-section'
-              : '[data-card-id="rear-land-unlock"]'
-            : '');
+          : openEastWing
+            ? this.state.eastWingUnlocked
+              ? '#east-wing-section'
+              : '[data-card-id="east-wing-unlock"]'
+            : openRearLand
+              ? this.state.rearLandUnlocked
+                ? '#rear-land-section'
+                : '[data-card-id="rear-land-unlock"]'
+              : '');
 
       if (targetTab === 'facilities') {
-        if (!openRearLand && openShopId && (this.state.facilities[openShopId] ?? 0) >= 1) {
+        if (!openRearLand && !openEastWing && openShopId && (this.state.facilities[openShopId] ?? 0) >= 1) {
           this.selectedShopId = openShopId;
         } else {
           this.selectedShopId = null;
@@ -725,6 +774,11 @@ export class UIManager {
         const target =
           (targetSelector ? this.tabContentEl.querySelector<HTMLElement>(targetSelector) : null) ??
           (openOffice ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="office-hq"]') : null) ??
+          (openEastWing
+            ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="east-wing-unlock"]') ??
+              this.tabContentEl.querySelector<HTMLElement>('[data-card-id^="hospitality-"]') ??
+              this.tabContentEl.querySelector<HTMLElement>('#east-wing-section')
+            : null) ??
           (openRearLand
             ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="rear-land-unlock"]') ??
               this.tabContentEl.querySelector<HTMLElement>('#rear-land-section')
@@ -771,6 +825,7 @@ export class UIManager {
     });
 
     this.bus.on('game:reset', () => {
+      this.dismissZReport(true);
       this.closeModal();
       this.applyDisplayPreferences();
       this.renderAll(true);
@@ -805,6 +860,27 @@ export class UIManager {
 
     this.bus.on('staff:breakStarted', () => {
       if (this.state.activeTab === 'staff') {
+        this.renderActiveTab(true);
+      }
+    });
+
+    this.bus.on('day:zReport', (report) => {
+      if (!this.state.started || this.state.settings.showDailyReport !== true) return;
+      if (this.modalOpen || this.confirmDialog.open || this.importDialog.open) {
+        this.queuedZReport = report;
+        return;
+      }
+      this.showZReportModal(report);
+    });
+
+    this.bus.on('supply:delivered', () => {
+      if (this.modalOpen && this.state.activeTab === 'facilities') {
+        this.renderActiveTab(true);
+      }
+    });
+
+    this.bus.on('catalog:unlocked', () => {
+      if (this.modalOpen && this.state.activeTab === 'stats') {
         this.renderActiveTab(true);
       }
     });
@@ -918,6 +994,7 @@ export class UIManager {
       } else if (action === 'open-menu') {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
+        this.dismissZReport(true);
         this.closeModal();
         this.state.started = false;
         this.renderStartOverlay();
@@ -1008,6 +1085,19 @@ export class UIManager {
       }
     });
 
+    // Z-Report Overlay dismissal
+    this.zReportOverlayEl.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const isBackdrop = target === this.zReportOverlayEl;
+      const dismissBtn = target.closest<HTMLButtonElement>('button[data-action="dismiss-z-report"]');
+      if (isBackdrop || dismissBtn) {
+        soundEngine.unlock();
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(8);
+        this.dismissZReport(false);
+      }
+    });
+
     // Tab Content button clicks
     this.tabContentEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
@@ -1086,6 +1176,60 @@ export class UIManager {
         } else {
           soundEngine.playError();
           if (res.reason) this.showToast(res.reason, 'warn');
+        }
+      } else if (action === 'buy-east-wing') {
+        const res = buyEastWing(this.state);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic([14, 24, 14]);
+          this.closeModal();
+          this.bus.emit('eastWing:unlocked');
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Konaklama Plazası açılamadı.', 'warn');
+        }
+      } else if (action === 'buy-hospitality') {
+        const id = btn.dataset.id as HospitalityFacilityId;
+        const prevLevel = this.state.hospitality?.[id] ?? 0;
+        const res = buyHospitalityUpgrade(this.state, id);
+        if (res.ok) {
+          const shouldReveal = !this.state.settings.giftOnlyOnUnlock || prevLevel === 0;
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          if (shouldReveal) {
+            this.bus.emit('scene:giftReveal', { kind: 'hospitality', id });
+            this.closeModal();
+          }
+          this.bus.emit('hospitality:bought', { id, level: res.level });
+          this.bus.emit('state:changed');
+        } else {
+          soundEngine.playError();
+          if (res.reason) this.showToast(res.reason, 'warn');
+        }
+      } else if (action === 'order-supply') {
+        const raw = btn.dataset.id;
+        const target: SupplyId | 'all' =
+          raw === 'marketStock' || raw === 'cafeStock' || raw === 'dinerStock' ? raw : 'all';
+        soundEngine.triggerHaptic(10);
+        this.callbacks.onDispatchSupply(target, false);
+      } else if (action === 'promote-staff') {
+        const memberId = btn.dataset.id ?? '';
+        const res = promoteStaffMember(this.state, memberId);
+        if (res.ok && res.member) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('staff:promoted', {
+            memberId: res.member.id,
+            name: res.member.name,
+            role: res.member.role,
+            level: res.member.level,
+          });
+          this.bus.emit('state:changed');
+          this.showToast(`${res.member.name} terfi etti! (Sv.${res.member.level}/5)`, 'gold');
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Terfi için yeterli bakiye yok.', 'warn');
         }
       } else if (action === 'take-loan') {
         const offerId = btn.dataset.id ?? '';
@@ -1488,6 +1632,11 @@ export class UIManager {
           for (const ft of FUEL_TYPE_LIST) {
             this.state.fuels[ft] = cap;
           }
+          if (this.state.supplies) {
+            for (const sid of SUPPLY_IDS) {
+              this.state.supplies[sid] = 100;
+            }
+          }
         }
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(nextEnabled ? [10, 18, 10] : 10);
@@ -1502,6 +1651,21 @@ export class UIManager {
             ? 'God Mode açıldı! Tüm yükseltmeler ve yakıtlar sınırsız.'
             : 'God Mode kapatıldı. Normal ekonomi aktif.',
           nextEnabled ? 'gold' : 'info'
+        );
+      } else if (action === 'toggle-daily-report') {
+        const nextVal = this.state.settings.showDailyReport === false;
+        this.state.settings.showDailyReport = nextVal;
+        if (!nextVal) {
+          this.dismissZReport(true);
+        }
+        soundEngine.playUiClick();
+        soundEngine.triggerHaptic(10);
+        this.bus.emit('settings:changed');
+        this.callbacks.onManualSave();
+        this.renderActiveTab(true);
+        this.showToast(
+          nextVal ? 'Gün Sonu Z-Raporu kartı açıldı.' : 'Gün Sonu Z-Raporu kartı kapatıldı.',
+          'info'
         );
       } else if (action === 'set-gift-mode') {
         const onlyOnUnlock = btn.dataset.val === 'unlock';
@@ -2254,7 +2418,135 @@ export class UIManager {
       if (restLbl) {
         restLbl.textContent = resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola (12sn)';
       }
+
+      if (Array.isArray(this.state.staffRoster)) {
+        for (const member of this.state.staffRoster) {
+          const energy = Math.max(0, Math.min(100, Math.round(member.energy)));
+          const eVal = this.tabContentEl.querySelector<HTMLElement>(`[data-bind="roster-energy-val-${member.id}"]`);
+          if (eVal) eVal.textContent = `%${energy}`;
+          const eBar = this.tabContentEl.querySelector<HTMLElement>(`[data-bind="roster-energy-bar-${member.id}"]`);
+          if (eBar) {
+            eBar.style.width = `${energy}%`;
+            eBar.className = `fuel-bar-fill ${energy >= 50 ? 'tone-ok' : energy >= 22 ? 'tone-warn' : 'tone-danger'}`;
+          }
+        }
+      }
+      return;
     }
+
+    if (this.state.activeTab === 'facilities' && !this.selectedShopId) {
+      const god = isGodMode(this.state);
+      for (const sid of SUPPLY_IDS) {
+        const pct = god ? 100 : Math.max(0, Math.min(100, Math.round(this.state.supplies?.[sid] ?? 100)));
+        const tone = god || pct >= 50 ? 'tone-ok' : pct >= 20 ? 'tone-warn' : 'tone-danger';
+        const valEl = this.tabContentEl.querySelector<HTMLElement>(`[data-bind="supply-pct-${sid}"]`);
+        if (valEl) valEl.textContent = god ? '%100 GOD' : `%${pct}`;
+        const barEl = this.tabContentEl.querySelector<HTMLElement>(`[data-bind="supply-bar-${sid}"]`);
+        if (barEl) {
+          barEl.style.width = `${pct}%`;
+          barEl.className = `fuel-bar-fill ${tone}`;
+        }
+      }
+    }
+  }
+
+  private showZReportModal(report: DailyZReport): void {
+    this.activeZReport = report;
+    const isProfit = report.netProfit >= 0;
+    const netText = `${isProfit ? '+' : '-'}${formatTL(Math.abs(report.netProfit))}`;
+    this.zReportOverlayEl.innerHTML = `
+      <article class="z-report-card" data-card-id="z-report-modal" role="dialog" aria-modal="true" aria-labelledby="z-report-title">
+        <div class="z-report-head">
+          <div class="z-report-title-wrap">
+            <span class="z-report-icon">${iconSvg('clipboard', 19)}</span>
+            <div>
+              <span class="z-report-kicker">GÜN SONU Z-RAPORU</span>
+              <h2 id="z-report-title" class="z-report-title">Gün ${report.dayNumber} Özeti</h2>
+            </div>
+          </div>
+          <span class="z-report-day-pill">Gün #${report.dayNumber}</span>
+        </div>
+
+        <div class="z-report-kpi-grid">
+          <div class="z-report-kpi">
+            <span>Hizmet Edilen Araç</span>
+            <strong>${report.carsServed}</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>EV Şarj</span>
+            <strong>${report.evCharged}</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>Satılan Yakıt</span>
+            <strong>${formatLiters(report.litersSold)}</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>Motel Çıkışı</span>
+            <strong>${report.motelCheckouts}</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>En Yüksek Bahşiş</span>
+            <strong>${formatTL(report.highestTip)}</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>Yeni Keşfedilen Araç</span>
+            <strong>${report.newVehiclesUnlocked}</strong>
+          </div>
+        </div>
+
+        <div class="z-report-top-facility">
+          <div class="z-report-top-left">
+            <span class="z-report-top-label">${iconSvg('trophy', 14)} En Çok Kazandıran Tesis</span>
+            <strong>${escapeHtml(report.topFacilityName)}</strong>
+          </div>
+          <span class="z-report-top-rev">${formatTL(report.topFacilityRevenue)}</span>
+        </div>
+
+        <div class="z-report-finance-row">
+          <div class="z-report-fin-box is-income">
+            <span>Toplam Gelir</span>
+            <strong>${formatTL(report.revenueTotal)}</strong>
+          </div>
+          <div class="z-report-fin-box is-expense">
+            <span>Toplam Gider</span>
+            <strong>${formatTL(report.expenseTotal)}</strong>
+          </div>
+          <div class="z-report-fin-box ${isProfit ? 'is-net-pos' : 'is-net-neg'}">
+            <span>Net Kâr</span>
+            <strong>${netText}</strong>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-primary z-report-dismiss-btn" data-action="dismiss-z-report">
+          ${iconSvg('sun', 16)}
+          <span>Yeni Güne Başla</span>
+        </button>
+      </article>
+    `;
+    this.zReportOverlayEl.hidden = false;
+  }
+
+  private dismissZReport(clearQueue: boolean): void {
+    this.activeZReport = null;
+    if (clearQueue) {
+      this.queuedZReport = null;
+    }
+    this.zReportOverlayEl.hidden = true;
+    this.zReportOverlayEl.innerHTML = '';
+  }
+
+  private flushQueuedZReport(): void {
+    if (!this.queuedZReport) return;
+    if (!this.state.started || this.state.settings.showDailyReport !== true) {
+      this.queuedZReport = null;
+      return;
+    }
+    if (this.modalOpen || this.confirmDialog.open || this.importDialog.open || this.activeZReport) {
+      return;
+    }
+    const next = this.queuedZReport;
+    this.queuedZReport = null;
+    this.showZReportModal(next);
   }
 
   private openModal(tab: TabId): void {
@@ -2279,6 +2571,7 @@ export class UIManager {
     this.modalOpen = false;
     this.mgmtModalEl.hidden = true;
     this.renderTabBar();
+    this.flushQueuedZReport();
   }
 
   private renderTabBar(): void {
@@ -2388,7 +2681,13 @@ export class UIManager {
       const rotCost = getInstantRotationCost(s);
       const canRot = s.cash >= rotCost ? '1' : '0';
       const resting = s.staffOps.restingSec > 0 ? '1' : '0';
-      return `sf|${godSig}|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}`;
+      const rosterSig = (Array.isArray(s.staffRoster) ? s.staffRoster : [])
+        .map((m) => {
+          const promAff = m.level >= 5 ? 'M' : god || s.cash >= getStaffPromoteCost(m) ? '1' : '0';
+          return `${m.id}:${m.level}:${m.status[0]}:${m.shift[0]}:${promAff}`;
+        })
+        .join(',');
+      return `sf|${godSig}|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}|rs:${rosterSig}`;
     }
     if (s.activeTab === 'facilities') {
       const afford = FACILITY_UPGRADES.map((u) => {
@@ -2453,7 +2752,29 @@ export class UIManager {
                 : '0';
         return `${check.level}${stateTag}`;
       }).join(',');
-      return `fc|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|${Object.values(s.facilities).join(',')}`;
+      const eastWingCheck = canBuyEastWing(s);
+      const eastWingSig = `${s.eastWingUnlocked ? 1 : 0}:${eastWingCheck.ok ? 1 : 0}:${s.motelGuestsCheckedIn ?? 0}`;
+      const hospSig = HOSPITALITY_FACILITY_IDS.map((id) => {
+        const check = canBuyHospitalityUpgrade(s, id);
+        const tag =
+          check.level >= check.maxLevel
+            ? 'M'
+            : check.requiredOfficeLevel !== undefined
+              ? `O${check.requiredOfficeLevel}`
+              : check.ok
+                ? '1'
+                : '0';
+        return `${check.level}${tag}`;
+      }).join(',');
+      const supplySig = SUPPLY_IDS.map((sid) => {
+        const pctBucket = Math.floor((s.supplies?.[sid] ?? 100) / 5);
+        const q = getSupplyOrderQuote(s, sid);
+        const can = !s.supplyTruckActive && q.missing >= 1 && (god || s.cash >= q.cost) ? '1' : '0';
+        return `${pctBucket}${can}`;
+      }).join(',');
+      const supplyAllQ = getSupplyOrderQuote(s, 'all');
+      const supplyAllCan = !s.supplyTruckActive && supplyAllQ.missing >= 1 && (god || s.cash >= supplyAllQ.cost) ? '1' : '0';
+      return `fc|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|ew:${eastWingSig}|hp:${hospSig}|sup:${s.supplyTruckActive ? 1 : 0}:${s.staff.warehouseClerk ?? 0}:${supplySig}:${supplyAllCan}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(getEffectiveStarRating(s) * 10);
@@ -2464,12 +2785,17 @@ export class UIManager {
       }).join(',');
       const facLvlsSig = FACILITY_ID_LIST.map((id) => s.facilities[id] ?? 0).join(',');
       const rearLvlsSig = REAR_FACILITY_IDS.map((id) => s.rearFacilities?.[id] ?? 0).join(',');
+      const hospLvlsSig = HOSPITALITY_FACILITY_IDS.map((id) => s.hospitality?.[id] ?? 0).join(',');
+      const catalogSig = VEHICLE_CATALOG_IDS.map((vid) => {
+        const entry = s.vehicleCatalog?.[vid];
+        return entry ? `${entry.unlocked ? 1 : 0}:${entry.count}` : '0:0';
+      }).join(',');
       const loanActive = Boolean(s.loan?.active && s.loan.remaining > 0.5);
       const loanRemBucket = loanActive ? Math.round((s.loan?.remaining ?? 0) / 100) : 0;
       const loanCanRepay = loanActive && s.cash >= Math.ceil(s.loan.remaining) ? 1 : 0;
       const finance = getFinanceSummary(s);
       const netProfitBucket = Math.round(finance.netProfitPerMin / 50);
-      return `stat|off:${officeLvl}|rl:${s.rearLandUnlocked ? 1 : 0}|pp:${s.pricingPolicy}|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}|rf:${rearLvlsSig}|ln:${loanActive ? 1 : 0}:${loanRemBucket}:${loanCanRepay}|np:${netProfitBucket}`;
+      return `stat|off:${officeLvl}|rl:${s.rearLandUnlocked ? 1 : 0}|ew:${s.eastWingUnlocked ? 1 : 0}|pp:${s.pricingPolicy}|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}|rf:${rearLvlsSig}|hp:${hospLvlsSig}|vc:${catalogSig}|ln:${loanActive ? 1 : 0}:${loanRemBucket}:${loanCanRepay}|np:${netProfitBucket}`;
     }
     const unlockedBrands = Array.isArray(s.unlockedBrandColors) ? s.unlockedBrandColors : ['crimson'];
     const brandAff = BRAND_COLOR_IDS.map((id) => {
@@ -2479,7 +2805,7 @@ export class UIManager {
       return s.cash >= def.cost ? '1' : '0';
     }).join('');
     const seasonId = getCurrentSeason(s).id;
-    return `set|${godSig}|sn:${seasonId}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
+    return `set|${godSig}|sn:${seasonId}|dr:${s.settings.showDailyReport !== false ? 1 : 0}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -3381,6 +3707,23 @@ export class UIManager {
 
     const god = isGodMode(this.state);
     const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
+    const resolveStaffIcon = (icon: string): string => {
+      if (icon === 'warehouse') return 'truck';
+      if (icon === 'valet') return 'car';
+      return icon;
+    };
+    const staffRoleLabelMap: Record<StaffId, string> = {
+      attendant: 'Pompacı',
+      cashier: 'Kasiyer',
+      ledSign: 'Tabela Uzmanı',
+      manager: 'İstasyon Müdürü',
+      technician: 'Teknisyen',
+      security: 'Güvenlik',
+      detailer: 'Detay Uzmanı',
+      barista: 'Barista',
+      valet: 'Vale',
+      warehouseClerk: 'Depo Görevlisi',
+    };
     const cardsHtml = STAFF_UPGRADES.map((def) => {
       const lvl = this.state.staff[def.id];
       const effectiveMax = god ? def.maxLevel : Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
@@ -3403,7 +3746,7 @@ export class UIManager {
       return `
         <article class="upgrade-card staff-upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="staff-${def.id}">
           <div class="staff-card-top">
-            <div class="card-icon card-icon-gold">${iconSvg(def.icon, 19)}</div>
+            <div class="card-icon card-icon-gold">${iconSvg(resolveStaffIcon(def.icon), 19)}</div>
             <div class="card-info">
               <div class="card-head">
                 <h3>${def.name}</h3>
@@ -3465,6 +3808,90 @@ export class UIManager {
       `;
     }).join('');
 
+    const roster = Array.isArray(this.state.staffRoster) ? this.state.staffRoster : [];
+    const rosterHtml =
+      roster.length === 0
+        ? `
+          <div class="roster-empty-hint">
+            Henüz işe alınmış personel yok. Yukarıdan personel işe aldığında isimli ekip kartları ve terfi seçenekleri burada görünür.
+          </div>
+        `
+        : `
+          <div class="roster-grid">
+            ${roster
+              .map((member) => {
+                const lvl = Math.max(1, Math.min(5, Math.floor(member.level)));
+                const maxed = lvl >= 5;
+                const promCost = getStaffPromoteCost(member);
+                const canPromote = !maxed && (god || this.state.cash >= promCost);
+                const energy = Math.max(0, Math.min(100, Math.round(member.energy)));
+                const energyTone = energy >= 50 ? 'tone-ok' : energy >= 22 ? 'tone-warn' : 'tone-danger';
+                const isDay = member.shift !== 'night';
+                const statusText =
+                  member.status === 'resting'
+                    ? 'Dinleniyor'
+                    : member.status === 'swap'
+                      ? 'Vardiya Değişimi'
+                      : 'Görevde';
+                const statusCls =
+                  member.status === 'resting'
+                    ? 'is-resting'
+                    : member.status === 'swap'
+                      ? 'is-swap'
+                      : 'is-working';
+                const starsHtml = Array.from({ length: 5 }, (_, idx) =>
+                  `<span class="roster-star ${idx < lvl ? 'is-filled' : ''}">${iconSvg('star', 11)}</span>`
+                ).join('');
+                const roleLabel = staffRoleLabelMap[member.role] ?? member.role;
+                return `
+                  <article class="roster-card" data-member-id="${escapeHtml(member.id)}">
+                    <div class="roster-card-head">
+                      <div class="roster-name-wrap">
+                        <strong class="roster-name">${escapeHtml(member.name)}</strong>
+                        <span class="roster-role-badge">${escapeHtml(roleLabel)}</span>
+                      </div>
+                      <span class="level-tag roster-lvl-pill">Sv.${lvl}/5</span>
+                    </div>
+
+                    <div class="roster-meta-row">
+                      <span class="roster-stars" aria-label="Seviye ${lvl} / 5">${starsHtml}</span>
+                      <div class="roster-pills">
+                        <span class="roster-shift-pill ${isDay ? 'is-day' : 'is-night'}">
+                          ${iconSvg(isDay ? 'sun' : 'moon', 11)}
+                          <span>${isDay ? 'Gündüz' : 'Gece'}</span>
+                        </span>
+                        <span class="roster-status-pill ${statusCls}">${statusText}</span>
+                      </div>
+                    </div>
+
+                    <div class="roster-energy-row">
+                      <span class="roster-energy-label">Enerji</span>
+                      <div class="fuel-bar-track roster-energy-track">
+                        <div class="fuel-bar-fill ${energyTone}" data-bind="roster-energy-bar-${escapeHtml(member.id)}" style="width:${energy}%"></div>
+                      </div>
+                      <span class="roster-energy-val" data-bind="roster-energy-val-${escapeHtml(member.id)}">%${energy}</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      class="btn ${maxed ? 'btn-secondary' : canPromote ? 'btn-gold' : 'btn-secondary'} roster-promote-btn ${maxed ? 'is-maxed' : ''}"
+                      data-action="promote-staff"
+                      data-id="${escapeHtml(member.id)}"
+                      ${!canPromote ? 'disabled' : ''}
+                    >
+                      ${
+                        maxed
+                          ? `${iconSvg('check', 13)} <span>MAKS</span>`
+                          : `${iconSvg('award', 13)} <span>Terfi Et (${formatTL(promCost)})</span>`
+                      }
+                    </button>
+                  </article>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+
     return `
       <div id="shift-ops-section" class="panel-section">
         <div class="section-row">
@@ -3515,6 +3942,14 @@ export class UIManager {
           <span class="section-hint">Saha büyüdükçe kadro limiti artar</span>
         </div>
         <div class="cards-grid staff-cards-grid">${cardsHtml}</div>
+      </div>
+
+      <div class="panel-section" data-card-id="staff-roster-panel">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('staff', 15)} Aktif Personel Kadrosu</h2>
+          <span class="section-hint">${roster.length} İsimli Personel • Sv.1–5 Terfi</span>
+        </div>
+        ${rosterHtml}
       </div>
     `;
   }
@@ -3910,6 +4345,230 @@ export class UIManager {
       rearLandSectionContentHtml = `<div class="cards-grid">${rearCardsHtml}</div>`;
     }
 
+    // v19.0 Live Supply Chain Panel
+    const clerkLvl = Math.max(0, Math.floor(this.state.staff?.warehouseClerk ?? 0));
+    const supplyRowsHtml = SUPPLY_IDS.map((sid) => {
+      const sDef = SUPPLY_DEFS[sid];
+      const pct = god ? 100 : Math.max(0, Math.min(100, Math.round(this.state.supplies?.[sid] ?? 100)));
+      const tone = god || pct >= 50 ? 'tone-ok' : pct >= 20 ? 'tone-warn' : 'tone-danger';
+      const quote = getSupplyOrderQuote(this.state, sid);
+      const canOrder = !this.state.supplyTruckActive && !god && quote.missing >= 1 && this.state.cash >= quote.cost;
+      const btnText = this.state.supplyTruckActive
+        ? 'Yolda'
+        : god
+          ? 'GOD'
+          : quote.missing < 1
+            ? 'Dolu'
+            : formatTL(quote.cost);
+      const isBuilt =
+        sid === 'marketStock'
+          ? (this.state.facilities.market ?? 0) >= 1
+          : sid === 'cafeStock'
+            ? (this.state.facilities.highwayCafe ?? 0) >= 1
+            : (this.state.hospitality?.diner ?? 0) >= 1;
+      return `
+        <div class="supply-bar-row ${!isBuilt ? 'is-unbuilt' : ''}">
+          <div class="supply-bar-info">
+            <div class="supply-bar-head">
+              <strong class="supply-bar-name">${escapeHtml(sDef.facilityLabel)}</strong>
+              <span class="supply-bar-pct ${tone}" data-bind="supply-pct-${sid}">${god ? '%100 GOD' : `%${pct}`}</span>
+            </div>
+            <div class="fuel-bar-track supply-bar-track">
+              <div class="fuel-bar-fill ${tone}" data-bind="supply-bar-${sid}" style="width:${pct}%"></div>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn ${canOrder ? 'btn-gold' : 'btn-secondary'} supply-order-btn"
+            data-action="order-supply"
+            data-id="${sid}"
+            ${!canOrder ? 'disabled' : ''}
+          >
+            ${iconSvg('truck', 13)}
+            <span>${btnText}</span>
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const allSupplyQuote = getSupplyOrderQuote(this.state, 'all');
+    const canOrderAllSupply =
+      !this.state.supplyTruckActive && !god && allSupplyQuote.missing >= 1 && this.state.cash >= allSupplyQuote.cost;
+    const allSupplyBtnText = this.state.supplyTruckActive
+      ? 'Tedarik Kamyoneti Yolda...'
+      : god
+        ? 'Tüm Stoklar %100 (God Mode)'
+        : allSupplyQuote.missing < 1
+          ? 'Tüm Stoklar Dolu'
+          : `Tüm Stokları Doldur (${formatTL(allSupplyQuote.cost)})`;
+
+    const supplySectionHtml = `
+      <div id="supply-chain-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('truck', 15)} Canlı Raf &amp; Tedarik Zinciri</h2>
+          <span class="section-hint">${this.state.supplyTruckActive ? 'Kamyonet yolda' : 'Market, Kafe & Lokanta stokları'}</span>
+        </div>
+        <article class="supply-chain-card" data-card-id="supply-chain-panel">
+          ${
+            clerkLvl >= 1
+              ? `
+            <div class="supply-clerk-badge">
+              ${iconSvg('check', 13)}
+              <span>Depo Görevlisi Sv.${clerkLvl} • %25 altında otomatik ikmal • -%${clerkLvl * 6} toptan indirim</span>
+            </div>
+          `
+              : ''
+          }
+          <div class="supply-rows-list">${supplyRowsHtml}</div>
+          <button
+            type="button"
+            class="btn ${canOrderAllSupply ? 'btn-gold' : 'btn-secondary'} supply-order-all-btn"
+            data-action="order-supply"
+            data-id="all"
+            ${!canOrderAllSupply ? 'disabled' : ''}
+          >
+            ${iconSvg('truck', 14)}
+            <span>${allSupplyBtnText}</span>
+          </button>
+        </article>
+      </div>
+    `;
+
+    // v19.0 East Wing & Hospitality Plaza Section
+    const hospIconMap: Record<HospitalityFacilityId, string> = {
+      motel: 'lounge',
+      diner: 'cafe',
+      helipad: 'crown',
+    };
+
+    let eastWingBannerHtml = '';
+    if (!this.state.eastWingUnlocked) {
+      const eastCheck = canBuyEastWing(this.state);
+      const needsRear = !god && !this.state.rearLandUnlocked;
+      const needsOffice = !god && officeLevel < EAST_WING_REQUIRED_OFFICE_LEVEL;
+      const eastLocked = needsRear || needsOffice;
+      const eastPct = god
+        ? 100
+        : Math.max(0, Math.min(100, (this.state.cash / Math.max(1, EAST_WING_UNLOCK_COST)) * 100));
+      const lockBadgeHtml = needsRear
+        ? `<span class="office-gate-pill is-rear-lock">${iconSvg('expand', 11)} Arka Arazi Gerekli</span>`
+        : needsOffice
+          ? `<span class="office-gate-pill">${iconSvg('building', 11)} Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL} Gerekli</span>`
+          : `<span class="office-unlock-pill">${iconSvg('check', 11)} Koşullar Hazır</span>`;
+      const btnLabel = needsRear
+        ? 'Arka Arazi Gerekli'
+        : needsOffice
+          ? `Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL} Gerekli`
+          : `Aç (${formatTL(EAST_WING_UNLOCK_COST)})`;
+
+      eastWingBannerHtml = `
+        <article class="rear-land-banner east-wing-banner ${eastCheck.ok ? 'is-ready' : ''} ${eastLocked ? 'is-office-locked' : ''}" data-card-id="east-wing-unlock">
+          <div class="rear-land-head">
+            <div class="rear-land-title-wrap">
+              <span class="rear-land-icon">${iconSvg('crown', 18)}</span>
+              <div>
+                <h3 class="rear-land-title">Konaklama Plazası</h3>
+                <span class="rear-land-price-tag">${formatTL(EAST_WING_UNLOCK_COST)}</span>
+              </div>
+            </div>
+            ${lockBadgeHtml}
+          </div>
+          <p class="rear-land-desc">
+            Doğu kanadında otoyolun en prestijli yaşam kompleksini aç: Mini Otel / Motel, 24 Saat Drive-Thru Lokanta ve VIP Helikopter Pisti inşa edilebilir.
+          </p>
+          <div class="rear-land-highlights">
+            <span class="expansion-hl-chip">${iconSvg('lounge', 11)} Mini Otel / Motel</span>
+            <span class="expansion-hl-chip">${iconSvg('cafe', 11)} 24 Saat Drive-Thru</span>
+            <span class="expansion-hl-chip">${iconSvg('crown', 11)} VIP Helikopter Pisti</span>
+          </div>
+          <div class="expansion-action-row">
+            <div class="expansion-progress-wrap">
+              <div class="fuel-bar-track expansion-bar-track">
+                <div class="fuel-bar-fill ${eastCheck.ok ? 'tone-ok' : 'tone-gold'}" style="width:${eastPct.toFixed(1)}%"></div>
+              </div>
+              <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, EAST_WING_UNLOCK_COST))} / ${formatTL(EAST_WING_UNLOCK_COST)}</span>
+            </div>
+            <button
+              type="button"
+              class="btn ${eastCheck.ok ? 'btn-gold' : 'btn-secondary'} rear-land-buy-btn"
+              data-action="buy-east-wing"
+              ${!eastCheck.ok ? 'disabled' : ''}
+            >
+              ${iconSvg(eastLocked ? 'building' : 'crown', 14)}
+              <span>${btnLabel}</span>
+            </button>
+          </div>
+        </article>
+      `;
+    }
+
+    let hospitalityCardsHtml = '';
+    if (this.state.eastWingUnlocked || god) {
+      const hCards = HOSPITALITY_FACILITY_IDS.map((hid) => {
+        const def = HOSPITALITY_FACILITY_DEFS[hid];
+        const check = canBuyHospitalityUpgrade(this.state, hid);
+        const lvl = check.level;
+        const maxed = lvl >= def.maxLevel;
+        const officeLocked = !god && !maxed && officeLevel < def.requiredOfficeLevel;
+        const cost = getHospitalityUpgradeCost(hid, lvl);
+        const canBuy = check.ok;
+        const iconName = hospIconMap[hid] ?? 'building';
+
+        let liveSummary = 'İnşa Edilmedi';
+        if (hid === 'motel') {
+          liveSummary =
+            lvl === 0
+              ? 'İnşa Edilmedi • Gece konaklama & şafak ödemesi'
+              : `Oda: ${getMotelCapacity(this.state)} • Gece Ücreti: ${formatTL(getMotelNightlyRate(this.state))}`;
+        } else if (hid === 'diner') {
+          liveSummary =
+            lvl === 0
+              ? 'İnşa Edilmedi • 7/24 Drive-Thru sipariş geliri'
+              : `Sipariş: ${formatTL(getDinerOrderPayout(this.state))} • +₺${lvl * 140}/sn`;
+        } else if (hid === 'helipad') {
+          liveSummary =
+            lvl === 0
+              ? 'İnşa Edilmedi • VIP helikopter inişleri'
+              : `VIP İniş: ${formatTL(getHelipadVipPayout(this.state))} • +%${lvl * 22} Motel`;
+        }
+
+        return `
+          <article class="upgrade-card hospitality-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="hospitality-${hid}">
+            <div class="card-icon card-icon-gold">${iconSvg(iconName, 21)}</div>
+            <div class="card-info">
+              <div class="card-head">
+                <h3>${escapeHtml(def.name)}</h3>
+                <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+              </div>
+              <p class="card-desc">${escapeHtml(def.description)}</p>
+              <div class="card-effect">${escapeHtml(liveSummary)}</div>
+              ${
+                officeLocked
+                  ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${def.requiredOfficeLevel} Gerekli</span></div>`
+                  : ''
+              }
+            </div>
+            <button
+              type="button"
+              class="buy-btn buy-btn-stacked ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+              data-action="buy-hospitality"
+              data-id="${hid}"
+              ${!canBuy ? 'disabled' : ''}
+            >
+              ${
+                maxed
+                  ? `${iconSvg('check', 15)} <span>MAKS</span>`
+                  : officeLocked
+                    ? `<span class="buy-btn-label">Ofis Sv.${def.requiredOfficeLevel}</span><span class="buy-btn-cost">Gerekli</span>`
+                    : `<span class="buy-btn-label">${lvl === 0 ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+              }
+            </button>
+          </article>
+        `;
+      }).join('');
+      hospitalityCardsHtml = `<div class="cards-grid">${hCards}</div>`;
+    }
+
     return `
       <div class="panel-section">
         <div class="section-row">
@@ -3919,12 +4578,23 @@ export class UIManager {
         <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
       </div>
 
+      ${supplySectionHtml}
+
       <div id="rear-land-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('expand', 15)} Arka Arazi Kompleksi</h2>
           <span class="section-hint">${this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
         </div>
         ${rearLandSectionContentHtml}
+      </div>
+
+      <div id="east-wing-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('crown', 15)} Konaklama &amp; Yaşam Plazası</h2>
+          <span class="section-hint">${this.state.eastWingUnlocked ? '3 Seviyeli Doğu Kanadı Tesisi' : `Arka Arazi + Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL}`}</span>
+        </div>
+        ${eastWingBannerHtml}
+        ${hospitalityCardsHtml}
       </div>
     `;
   }
@@ -4338,6 +5008,7 @@ export class UIManager {
               <div class="finance-row"><span>Dükkanlar</span><strong>${formatTL(finance.shopIncomePerMin)}</strong></div>
               <div class="finance-row"><span>Otopark</span><strong>${formatTL(finance.parkingIncomePerMin)}</strong></div>
               <div class="finance-row"><span>Arka Tesisler</span><strong>${formatTL(finance.rearIncomePerMin)}</strong></div>
+              <div class="finance-row"><span>Konaklama Plazası</span><strong>${formatTL(finance.hospitalityIncomePerMin)}</strong></div>
             </div>
             <div class="finance-col is-expense">
               <div class="finance-col-head">
@@ -4359,6 +5030,8 @@ export class UIManager {
           </div>
         </article>
       </div>
+
+      ${this.buildVehicleCatalogSection()}
 
       <div class="panel-section">
         <div class="section-row">
@@ -4405,6 +5078,56 @@ export class UIManager {
           <span class="section-hint">${this.state.claimedAchievements.length}/${ACHIEVEMENTS.length} tamamlandı</span>
         </div>
         <div class="ach-list">${achHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildVehicleCatalogSection(): string {
+    const categoryLabelMap: Record<'standard' | 'rare' | 'service' | 'vip', string> = {
+      standard: 'Standart',
+      rare: 'Nadir',
+      service: 'Servis',
+      vip: 'VIP',
+    };
+    let unlockedCount = 0;
+    const cardsHtml = VEHICLE_CATALOG_IDS.map((vid) => {
+      const def = VEHICLE_CATALOG_DEFS[vid];
+      const entry = this.state.vehicleCatalog?.[vid] ?? { unlocked: false, count: 0, firstSeenDay: -1 };
+      if (entry.unlocked) unlockedCount += 1;
+      const imgSrc = getVehicleCatalogPreviewDataUrl(def.id, !entry.unlocked);
+      const catLabel = categoryLabelMap[def.category] ?? 'Standart';
+      return `
+        <article class="catalog-card ${entry.unlocked ? 'is-unlocked' : 'is-locked'} is-cat-${def.category}" data-vehicle-id="${def.id}">
+          <div class="catalog-img-wrap">
+            <img class="catalog-veh-img" src="${imgSrc}" alt="${escapeHtml(def.name)}" loading="lazy" />
+          </div>
+          <div class="catalog-card-body">
+            <div class="catalog-card-top">
+              <span class="catalog-cat-pill is-cat-${def.category}">${catLabel}</span>
+              ${
+                entry.unlocked
+                  ? `<span class="catalog-count-pill">${entry.count} kez</span>`
+                  : `<span class="catalog-reward-pill">+${formatTL(def.discoveryReward)}</span>`
+              }
+            </div>
+            <h3 class="catalog-veh-name">${entry.unlocked ? escapeHtml(def.name) : '???'}</h3>
+            <p class="catalog-veh-desc">${
+              entry.unlocked
+                ? escapeHtml(def.description)
+                : `${catLabel} kategorisinde keşfedilmeyi bekliyor.`
+            }</p>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <div class="panel-section" data-card-id="stats-vehicle-catalog">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('car', 15)} Araç Koleksiyonu &amp; Galeri</h2>
+          <span class="catalog-progress-badge">Keşfedilen: ${unlockedCount} / ${VEHICLE_CATALOG_IDS.length}</span>
+        </div>
+        <div class="catalog-grid">${cardsHtml}</div>
       </div>
     `;
   }
@@ -4514,6 +5237,16 @@ export class UIManager {
             <p>Gün döngüsüyle otomatik değişir; trafik ve kafe/market talebini etkiler</p>
           </div>
           <span class="season-status-pill">${escapeHtml(season.label)}</span>
+        </div>
+
+        <div class="setting-row" data-card-id="settings-daily-report">
+          <div class="setting-info">
+            <h3 class="setting-heading-icon">${iconSvg('clipboard', 17)}<span>Gün Sonu Z-Raporu</span></h3>
+            <p>Her gece yarısı günlük ciro, gider, net kâr ve keşif özet kartını gösterir</p>
+          </div>
+          <button type="button" class="toggle-btn ${st.showDailyReport !== false ? 'is-on' : ''}" data-action="toggle-daily-report" aria-pressed="${st.showDailyReport !== false ? 'true' : 'false'}">
+            ${st.showDailyReport !== false ? 'Açık' : 'Kapalı'}
+          </button>
         </div>
 
         <div class="setting-row setting-col">

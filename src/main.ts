@@ -4,13 +4,16 @@ import {
   DYNAMIC_EVENTS,
   FUEL_TYPES,
   SEASON_DEFS,
+  SUPPLY_DEFS,
   createInitialSaveData,
   createRuntimeState,
 } from './core/config';
 import {
   addCash,
   computeOfflineEarnings,
+  getSupplyOrderQuote,
   getTankerRefillQuote,
+  isGodMode,
   recordIncomeSecondSample,
   spendCash,
   stepEconomy,
@@ -23,7 +26,7 @@ import {
   loadGameSafe,
   saveGameAtomic,
 } from './core/saveSystem';
-import type { FuelType } from './core/types';
+import type { FuelType, SupplyId } from './core/types';
 import { createStationGame } from './game/createGame';
 import { UIManager } from './ui/uiManager';
 
@@ -122,9 +125,55 @@ function bootstrap(): void {
     bus.emit('state:changed');
   };
 
+  const dispatchSupplyTruck = (target: SupplyId | 'all', auto: boolean) => {
+    if (state.supplyTruckActive) return;
+    const quote = getSupplyOrderQuote(state, target);
+    const label = target === 'all' ? 'Tüm dükkanlar' : SUPPLY_DEFS[target].facilityLabel;
+
+    if (quote.missing <= 0.01) {
+      if (!auto) {
+        soundEngine.playError();
+        bus.emit('toast', {
+          text: target === 'all' ? 'Tüm dükkan stokları zaten dolu.' : `${label} stoğu zaten dolu.`,
+          tone: 'warn',
+        });
+      }
+      return;
+    }
+
+    if (!isGodMode(state) && state.cash < quote.cost) {
+      if (!auto) {
+        soundEngine.playError();
+        bus.emit('toast', {
+          text: `Tedarik siparişi için ${formatTL(quote.cost)} gerekiyor.`,
+          tone: 'warn',
+        });
+      }
+      return;
+    }
+
+    spendCash(state, quote.cost);
+    state.supplyTruckActive = true;
+    bus.emit('supply:dispatch', {
+      target,
+      deliveries: quote.deliveries,
+      cost: quote.cost,
+      auto,
+    });
+
+    bus.emit('toast', {
+      text: auto
+        ? `Depo görevlisi otomatik tedarik sevk etti: ${label} (${formatTL(quote.cost)})`
+        : `Tedarik kamyoneti yola çıktı: ${label} (${formatTL(quote.cost)})`,
+      tone: 'info',
+    });
+    bus.emit('state:changed');
+  };
+
   const ui = new UIManager(state, bus, {
     onManualSave: performSave,
     onDispatchTanker: dispatchTanker,
+    onDispatchSupply: dispatchSupplyTruck,
     onStartGame: (stationName: string) => {
       state.stationName = stationName;
       state.started = true;
@@ -213,6 +262,25 @@ function bootstrap(): void {
         : `Kaçak araç yakalandı! +${formatTL(amount)}`,
       tone: 'success',
     });
+  });
+
+  bus.on('catalog:unlocked', ({ name, reward }) => {
+    bus.emit('toast', {
+      text: `Yeni araç keşfedildi: ${name} (+${formatTL(reward)})!`,
+      tone: 'gold',
+    });
+  });
+
+  bus.on('eastWing:unlocked', () => {
+    performSave();
+    bus.emit('toast', {
+      text: 'Konaklama & Yaşam Plazası açıldı! Mini Otel, Drive-Thru Lokanta ve VIP Helikopter Pisti artık hazır.',
+      tone: 'gold',
+    });
+  });
+
+  bus.on('hospitality:bought', () => {
+    performSave();
   });
 
   if (loaded.recoveredFromBackup) {
@@ -319,6 +387,23 @@ function bootstrap(): void {
 
     if (events.shouldAutoDispatchTanker) {
       dispatchTanker(events.autoTankerTarget, true);
+    }
+
+    if (events.autoSupplyOrder) {
+      dispatchSupplyTruck(events.autoSupplyOrder, true);
+    }
+
+    if (events.motelDawnCheckout && events.motelDawnCheckout.guests > 0) {
+      bus.emit('motel:dawnCheckout', events.motelDawnCheckout);
+      bus.emit('toast', {
+        text: `Otel sabah çıkışı: ${events.motelDawnCheckout.guests} oda (+${formatTL(events.motelDawnCheckout.revenue)})!`,
+        tone: 'gold',
+      });
+    }
+
+    if (events.dailyReportGenerated) {
+      bus.emit('day:zReport', events.dailyReportGenerated);
+      performSave();
     }
 
     sampleAccumSec += dt;
