@@ -9,6 +9,10 @@ import type {
   CompetitorState,
   DailyTrackerState,
   DailyZReport,
+  DecorSlotDef,
+  DecorSlotId,
+  DecorationDef,
+  DecorationId,
   DynamicEventDef,
   DynamicEventId,
   FacilityId,
@@ -16,6 +20,7 @@ import type {
   FacilityStatRecord,
   FacilitySubUpgradeDef,
   FacilitySubUpgradeId,
+  FestivalThemeId,
   FlagStyle,
   FuelMarketTier,
   FuelType,
@@ -111,6 +116,282 @@ export const FLAG_STYLES: Array<{ id: FlagStyle; label: string; desc: string }> 
   { id: 'star', label: 'Yıldız', desc: 'Merkezinde parlak yıldız amblemli prestij bayrağı.' },
   { id: 'wave', label: 'Dalga', desc: 'Akışkan yatay şeritlerle dinamik otoyol bayrağı.' },
   { id: 'diamond', label: 'Elmas', desc: 'Geometrik elmas desenli modern istasyon bayrağı.' },
+];
+
+export const DECORATION_IDS: readonly DecorationId[] = [
+  'flower_bed',
+  'park_bench',
+  'lantern_post',
+  'olive_planter',
+  'flag_trio',
+  'topiary_arch',
+  'stone_fountain',
+  'cafe_cart',
+  'gazebo_pergola',
+  'clock_tower',
+  'koi_pond',
+  'horse_statue',
+];
+
+export const DECORATION_DEFS: Record<DecorationId, DecorationDef> = {
+  flower_bed: {
+    id: 'flower_bed',
+    name: 'Lale & Çiçeklik',
+    category: 'landscape',
+    description: 'Mevsimlik laleler ve bakımlı çiçek bordürüyle istasyona taze renk katar.',
+    cost: 6_500,
+    starBonus: 0.03,
+    hasNightGlow: false,
+  },
+  park_bench: {
+    id: 'park_bench',
+    name: 'Ahşap Oturma Bankı',
+    category: 'comfort',
+    description: 'Mola veren sürücüler için sıcak aydınlatmalı konforlu dinlenme bankı.',
+    cost: 7_500,
+    starBonus: 0.03,
+    hasNightGlow: true,
+  },
+  lantern_post: {
+    id: 'lantern_post',
+    name: 'Nostaljik Fener Direği',
+    category: 'comfort',
+    description: 'Ferforje gövdeli fener direğiyle gece yürüyüş yollarını zarifçe aydınlatır.',
+    cost: 9_500,
+    starBonus: 0.04,
+    hasNightGlow: true,
+  },
+  olive_planter: {
+    id: 'olive_planter',
+    name: 'Zeytin Ağacı Saksısı',
+    category: 'landscape',
+    description: 'Akdeniz esintili taş saksı içinde budanmış bodur zeytin ağacı.',
+    cost: 11_000,
+    starBonus: 0.04,
+    hasNightGlow: false,
+  },
+  flag_trio: {
+    id: 'flag_trio',
+    name: 'Mini Bayrak Seti',
+    category: 'prestige',
+    description: 'Üçlü gönder setiyle istasyonun kurumsal kimliğini ve görünürlüğünü güçlendirir.',
+    cost: 14_000,
+    starBonus: 0.04,
+    hasNightGlow: false,
+  },
+  topiary_arch: {
+    id: 'topiary_arch',
+    name: 'Şekilli Çit & Kemer',
+    category: 'landscape',
+    description: 'Özenle budanmış yeşil kemer geçişiyle peyzaj düzenine şıklık katar.',
+    cost: 16_500,
+    starBonus: 0.05,
+    hasNightGlow: false,
+  },
+  stone_fountain: {
+    id: 'stone_fountain',
+    name: 'Taş Fıskiye',
+    category: 'prestige',
+    description: 'Çok katmanlı taş süs fıskiyesi ve gece su altı ışıklarıyla prestij kazandırır.',
+    cost: 18_000,
+    starBonus: 0.06,
+    hasNightGlow: true,
+  },
+  cafe_cart: {
+    id: 'cafe_cart',
+    name: 'Dondurma & Limonata Arabası',
+    category: 'comfort',
+    description: 'Tenteli nostaljik servis arabasıyla yolculuk molalarını keyifli hale getirir.',
+    cost: 24_000,
+    starBonus: 0.06,
+    hasNightGlow: true,
+  },
+  gazebo_pergola: {
+    id: 'gazebo_pergola',
+    name: 'Ahşap Kamelya',
+    category: 'comfort',
+    description: 'Gölgelik çatılı ve fenerli ahşap kamelya ile ailelere ferah mola alanı sunar.',
+    cost: 34_000,
+    starBonus: 0.08,
+    hasNightGlow: true,
+  },
+  clock_tower: {
+    id: 'clock_tower',
+    name: 'Dekoratif Saat Kulesi',
+    category: 'prestige',
+    description: 'Aydınlatmalı kadranıyla otoyoldan seçilen ikonik meydan saat kulesi.',
+    cost: 42_000,
+    starBonus: 0.1,
+    hasNightGlow: true,
+  },
+  koi_pond: {
+    id: 'koi_pond',
+    name: 'Süs Havuzu & Köprü',
+    category: 'landscape',
+    description: 'Ahşap köprülü ve ışık yansımalı huzurlu süs havuzu düzenlemesi.',
+    cost: 48_000,
+    starBonus: 0.11,
+    hasNightGlow: true,
+  },
+  horse_statue: {
+    id: 'horse_statue',
+    name: 'Bronz At Heykeli',
+    category: 'prestige',
+    description: 'Mermer kaideli ve spot ışıklı bronz heykel ile zirve prestij simgesi.',
+    cost: 55_000,
+    starBonus: 0.12,
+    hasNightGlow: true,
+  },
+};
+
+export const DECOR_SLOT_IDS: readonly DecorSlotId[] = [
+  'forecourt_sw_1',
+  'forecourt_se_1',
+  'forecourt_mid_w',
+  'forecourt_mid_e',
+  'front_terrace_w',
+  'front_terrace_e',
+  'rear_west_1',
+  'rear_center_1',
+  'rear_center_2',
+  'rear_east_1',
+  'plaza_west',
+  'plaza_mid_left',
+  'plaza_mid_right',
+  'plaza_east',
+];
+
+export const DECOR_SLOT_DEFS: Record<DecorSlotId, DecorSlotDef> = {
+  forecourt_sw_1: {
+    id: 'forecourt_sw_1',
+    label: 'Ön Saha Güneybatı Köşesi',
+    zone: 'forecourt',
+  },
+  forecourt_se_1: {
+    id: 'forecourt_se_1',
+    label: 'Ön Saha Güneydoğu Köşesi',
+    zone: 'forecourt',
+  },
+  forecourt_mid_w: {
+    id: 'forecourt_mid_w',
+    label: 'Batı Servis Yeşil Alanı',
+    zone: 'forecourt',
+  },
+  forecourt_mid_e: {
+    id: 'forecourt_mid_e',
+    label: 'Otopark Orta Peyzaj Adası',
+    zone: 'forecourt',
+  },
+  front_terrace_w: {
+    id: 'front_terrace_w',
+    label: 'Market Yanı Ön Teras',
+    zone: 'forecourt',
+  },
+  front_terrace_e: {
+    id: 'front_terrace_e',
+    label: 'Kafe Yanı Ön Teras',
+    zone: 'forecourt',
+  },
+  rear_west_1: {
+    id: 'rear_west_1',
+    label: 'Arka Bulvar Batı Bandı',
+    zone: 'rearLand',
+  },
+  rear_center_1: {
+    id: 'rear_center_1',
+    label: 'Arka Bulvar Merkez Batı',
+    zone: 'rearLand',
+  },
+  rear_center_2: {
+    id: 'rear_center_2',
+    label: 'Arka Bulvar Merkez Doğu',
+    zone: 'rearLand',
+  },
+  rear_east_1: {
+    id: 'rear_east_1',
+    label: 'Arka Bulvar Doğu Bandı',
+    zone: 'rearLand',
+  },
+  plaza_west: {
+    id: 'plaza_west',
+    label: 'Plaza Batı Köşesi',
+    zone: 'plaza',
+  },
+  plaza_mid_left: {
+    id: 'plaza_mid_left',
+    label: 'Otel–Lokanta Arası Meydan',
+    zone: 'plaza',
+  },
+  plaza_mid_right: {
+    id: 'plaza_mid_right',
+    label: 'Lokanta–Pist Arası Meydan',
+    zone: 'plaza',
+  },
+  plaza_east: {
+    id: 'plaza_east',
+    label: 'Plaza Doğu Köşesi',
+    zone: 'plaza',
+  },
+};
+
+export const FESTIVAL_THEME_IDS: readonly FestivalThemeId[] = [
+  'auto',
+  'new_year',
+  'spring_fest',
+  'republic_fest',
+  'none',
+];
+
+export const FESTIVAL_THEMES: Array<{ id: FestivalThemeId; label: string; desc: string }> = [
+  {
+    id: 'auto',
+    label: 'Otomatik (Mevsime Göre)',
+    desc: 'Kışın Yılbaşı Işıkları, ilkbaharda Bahar Çiçek Festivali otomatik açılır.',
+  },
+  {
+    id: 'new_year',
+    label: 'Yılbaşı Işıkları',
+    desc: 'Kanopi ve binalarda renkli yılbaşı ışıkları ile kış şenliği süslemeleri.',
+  },
+  {
+    id: 'spring_fest',
+    label: 'Bahar Çiçek Festivali',
+    desc: 'Çiçekli flamalar ve bahar çelenkleriyle canlı istasyon atmosferi.',
+  },
+  {
+    id: 'republic_fest',
+    label: 'Bayram Süslemesi',
+    desc: 'Kırmızı-beyaz bayrak dizileri ve şölen aydınlatmasıyla kutlama görünümü.',
+  },
+  {
+    id: 'none',
+    label: 'Kapalı',
+    desc: 'Özel gün süslemelerini kapatır ve standart istasyon görünümünü korur.',
+  },
+];
+
+export const TURKISH_CITY_PLATES: readonly string[] = [
+  '34 İST',
+  '06 ANK',
+  '35 İZM',
+  '07 ANT',
+  '16 BRS',
+  '01 ADN',
+  '42 KNY',
+  '61 TRB',
+  '26 ESK',
+  '55 SMS',
+  '33 MRS',
+  '41 KCL',
+];
+
+export const HAPPY_REACTION_TEXTS: readonly string[] = [
+  'Harika!',
+  'Çok Hızlı',
+  'Tertemiz',
+  'Teşekkürler',
+  'Süper Hizmet',
+  '5 Yıldız',
 ];
 
 export const FUEL_THEFT_BASE_REWARD = 180;
@@ -660,6 +941,18 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 ];
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'v22.0',
+    date: '26 Aralık 2026',
+    title: '3-Yönlü Araçlar, Dekorasyon Dükkanı, Plakalar & Bayram Temaları',
+    items: [
+      'Tüm araçlar (29 tip) için 2.5D Ön, Arka ve Yan görünümler eklendi; dikey hareketlerde yan yan kayma sorunu tamamen çözüldü ve far/stop yönleri hizalandı.',
+      '12 çeşit özel çizimli 2.5D peyzaj ve dekorasyon ürünü (Taş Fıskiye, Saat Kulesi, Süs Havuzu, Bronz Heykel, Kamelya, Dondurma Arabası vb.) ile istasyon genelinde 14 yerleştirme alanı eklendi.',
+      'İstasyona girişte ve Konaklama Plazası ayrımında 2.5D yön tabelaları eklendi.',
+      'Araçlara Türk şehir plakaları (34, 06, 35, 07...) ve memnun müşteri teşekkür baloncukları eklendi.',
+      'Ayarlar sekmesine Özel Gün & Festival Teması (Yılbaşı Işıkları, Bahar Çiçek Festivali, Bayram Süslemesi) eklendi.',
+    ],
+  },
   {
     version: 'v21.0',
     date: '26 Aralık 2026',
@@ -2737,6 +3030,8 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     staffRoster: [],
     vehicleCatalog: createInitialVehicleCatalog(),
     lastDailyReport: null,
+    decorations: {},
+    ownedDecorations: [],
     missionIndex: 0,
     claimedAchievements: [],
     stats: {
@@ -2784,6 +3079,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       giftOnlyOnUnlock: false,
       flagStyle: 'classic',
       showDailyReport: true,
+      festivalTheme: 'auto',
     },
   };
 }
@@ -2901,12 +3197,18 @@ export function createRuntimeState(
     giftOnlyOnUnlock?: unknown;
     flagStyle?: unknown;
     showDailyReport?: unknown;
+    festivalTheme?: unknown;
   };
   const flagStyle: FlagStyle =
     typeof rawSettings.flagStyle === 'string' &&
     FLAG_STYLE_IDS.includes(rawSettings.flagStyle as FlagStyle)
       ? (rawSettings.flagStyle as FlagStyle)
       : 'classic';
+  const festivalTheme: FestivalThemeId =
+    typeof rawSettings.festivalTheme === 'string' &&
+    FESTIVAL_THEME_IDS.includes(rawSettings.festivalTheme as FestivalThemeId)
+      ? (rawSettings.festivalTheme as FestivalThemeId)
+      : 'auto';
 
   const rawTheftCaught = Number(
     (save.stats as { theftCaught?: unknown } | undefined)?.theftCaught ?? 0
@@ -3010,6 +3312,23 @@ export function createRuntimeState(
         }
       : null;
 
+  const decorations: Partial<Record<DecorSlotId, DecorationId>> = {};
+  if (maybeV5.decorations && typeof maybeV5.decorations === 'object') {
+    for (const slotId of DECOR_SLOT_IDS) {
+      const val = maybeV5.decorations[slotId];
+      if (typeof val === 'string' && DECORATION_IDS.includes(val as DecorationId)) {
+        decorations[slotId] = val as DecorationId;
+      }
+    }
+  }
+  const rawOwnedDecor = Array.isArray(maybeV5.ownedDecorations)
+    ? maybeV5.ownedDecorations.filter(
+        (d): d is DecorationId => typeof d === 'string' && DECORATION_IDS.includes(d as DecorationId)
+      )
+    : [];
+  const placedDecorIds = Object.values(decorations).filter((v): v is DecorationId => Boolean(v));
+  const ownedDecorations: DecorationId[] = Array.from(new Set<DecorationId>([...rawOwnedDecor, ...placedDecorIds]));
+
   const dayTime = Number.isFinite(save.dayTimeHours) ? save.dayTimeHours : 10.5;
 
   return {
@@ -3038,6 +3357,8 @@ export function createRuntimeState(
     staffRoster,
     vehicleCatalog,
     lastDailyReport,
+    decorations,
+    ownedDecorations,
     dailyTracker: createInitialDailyTracker(),
     motelGuestsCheckedIn: 0,
     supplyTruckActive: false,
@@ -3056,6 +3377,7 @@ export function createRuntimeState(
       giftOnlyOnUnlock: Boolean(rawSettings.giftOnlyOnUnlock),
       flagStyle,
       showDailyReport: rawSettings.showDailyReport !== false,
+      festivalTheme,
     },
     started: false,
     activeTab: 'station',

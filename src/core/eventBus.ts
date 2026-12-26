@@ -1,10 +1,13 @@
 import type {
   BrandColorId,
   DailyZReport,
+  DecorSlotId,
+  DecorationId,
   DynamicEventId,
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
+  FestivalThemeId,
   FlagStyle,
   FuelType,
   HospitalityFacilityId,
@@ -54,6 +57,7 @@ export interface GameEvents {
     openOffice?: boolean;
     openRearLand?: boolean;
     openEastWing?: boolean;
+    openDecorSlot?: DecorSlotId;
   };
   'scene:giftReveal': {
     kind: 'facility' | 'pump' | 'parkingLot' | 'airWater' | 'rearFacility' | 'office' | 'hospitality';
@@ -104,6 +108,8 @@ export interface GameEvents {
   'catalog:unlocked': { id: VehicleCatalogId; name: string; reward: number };
   'day:zReport': DailyZReport;
   'motel:dawnCheckout': { guests: number; revenue: number };
+  'decor:changed': { slotId?: DecorSlotId; decorId?: DecorationId | null };
+  'festival:changed': { theme: FestivalThemeId };
 }
 
 type Handler<T> = (payload: T) => void;

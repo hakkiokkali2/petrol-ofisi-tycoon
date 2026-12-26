@@ -6,6 +6,9 @@ import {
   CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
+  DECORATION_DEFS,
+  DECOR_SLOT_DEFS,
+  DECOR_SLOT_IDS,
   DYNAMIC_EVENTS,
   EAST_WING_REQUIRED_OFFICE_LEVEL,
   EAST_WING_UNLOCK_COST,
@@ -65,10 +68,13 @@ import type {
   CampaignId,
   CustomerReviewItem,
   DailyZReport,
+  DecorSlotId,
+  DecorationId,
   DynamicEventId,
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
+  FestivalThemeId,
   FinanceSummary,
   FleetContractState,
   FuelMarketTier,
@@ -116,6 +122,99 @@ export function getCurrentSeason(state: RuntimeGameState): SeasonDef {
   const dayCount = Number.isFinite(state.dayCount) ? Math.max(0, Math.floor(state.dayCount)) : 0;
   const idx = Math.floor(dayCount / 2) % SEASON_ORDER.length;
   return SEASON_DEFS[SEASON_ORDER[idx]];
+}
+
+// ============================================================
+// v22.0 14-Slot Decoration Shop & Festival Themes
+// ============================================================
+
+export function isDecorSlotUnlocked(state: RuntimeGameState, slotId: DecorSlotId): boolean {
+  const slot = DECOR_SLOT_DEFS[slotId];
+  if (!slot) return false;
+  if (slot.zone === 'forecourt') return true;
+  if (slot.zone === 'rearLand') return Boolean(state.rearLandUnlocked) || isGodMode(state);
+  return Boolean(state.eastWingUnlocked) || isGodMode(state);
+}
+
+export function getDecorationStarBonus(state: RuntimeGameState): number {
+  if (!state.decorations) return 0;
+  let sum = 0;
+  for (const slotId of DECOR_SLOT_IDS) {
+    if (!isDecorSlotUnlocked(state, slotId)) continue;
+    const decorId = state.decorations[slotId];
+    if (!decorId) continue;
+    const def = DECORATION_DEFS[decorId];
+    if (def && Number.isFinite(def.starBonus) && def.starBonus > 0) {
+      sum += def.starBonus;
+    }
+  }
+  return Math.round(Math.min(0.9, sum) * 100) / 100;
+}
+
+export function buyOrPlaceDecoration(
+  state: RuntimeGameState,
+  slotId: DecorSlotId,
+  decorId: DecorationId
+): { ok: boolean; cost: number; alreadyOwned: boolean; reason?: string } {
+  const slot = DECOR_SLOT_DEFS[slotId];
+  const def = DECORATION_DEFS[decorId];
+  if (!slot || !def) {
+    return { ok: false, cost: 0, alreadyOwned: false, reason: 'Geçersiz dekorasyon veya alan.' };
+  }
+  if (!state.decorations) {
+    state.decorations = {};
+  }
+  if (!Array.isArray(state.ownedDecorations)) {
+    state.ownedDecorations = [];
+  }
+  const alreadyOwned = state.ownedDecorations.includes(decorId);
+  if (!isDecorSlotUnlocked(state, slotId)) {
+    const reason =
+      slot.zone === 'rearLand'
+        ? 'Bu alan için önce Arka Araziyi satın almalısın.'
+        : 'Bu alan için önce Konaklama Plazasını açmalısın.';
+    return { ok: false, cost: def.cost, alreadyOwned, reason };
+  }
+  if (state.decorations[slotId] === decorId) {
+    return {
+      ok: false,
+      cost: 0,
+      alreadyOwned,
+      reason: 'Bu dekorasyon zaten bu alanda kurulu.',
+    };
+  }
+  const god = isGodMode(state);
+  const cost = god ? 0 : def.cost;
+  if (!god && state.cash < cost) {
+    return { ok: false, cost: def.cost, alreadyOwned, reason: 'Yetersiz bakiye.' };
+  }
+  spendCash(state, cost);
+  state.decorations[slotId] = decorId;
+  if (!alreadyOwned) {
+    state.ownedDecorations.push(decorId);
+  }
+  return { ok: true, cost, alreadyOwned };
+}
+
+export function removeDecoration(state: RuntimeGameState, slotId: DecorSlotId): boolean {
+  if (!state.decorations || !state.decorations[slotId]) {
+    return false;
+  }
+  delete state.decorations[slotId];
+  return true;
+}
+
+export function getActiveFestivalTheme(
+  state: RuntimeGameState
+): Exclude<FestivalThemeId, 'auto'> {
+  const pref = state.settings?.festivalTheme ?? 'auto';
+  if (pref === 'new_year' || pref === 'spring_fest' || pref === 'republic_fest' || pref === 'none') {
+    return pref;
+  }
+  const seasonId = getCurrentSeason(state).id;
+  if (seasonId === 'winter') return 'new_year';
+  if (seasonId === 'spring') return 'spring_fest';
+  return 'none';
 }
 
 export function computeFuelTheftReward(state: RuntimeGameState): number {
@@ -1186,7 +1285,11 @@ export function getEffectiveStarRating(state: RuntimeGameState): number {
   const driverRestLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.driverRest ?? 0)));
   const greenParkLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.greenPark ?? 0)));
   const rearStarBonus = driverRestLvl * 0.08 + greenParkLvl * 0.14;
-  const raw = state.starRating + getAirWaterReputationBonus(state) + rearStarBonus;
+  const raw =
+    state.starRating +
+    getAirWaterReputationBonus(state) +
+    rearStarBonus +
+    getDecorationStarBonus(state);
   return Math.round(Math.min(5.0, Math.max(1.0, raw)) * 100) / 100;
 }
 
@@ -2274,6 +2377,7 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.rearFacilities = createInitialRearFacilities();
   state.eastWingUnlocked = false;
   state.hospitality = createInitialHospitalityState();
+  state.decorations = {};
   state.supplies = createInitialSupplyState();
   state.staffRoster = [];
   state.motelGuestsCheckedIn = 0;

@@ -1,4 +1,7 @@
+import { DECOR_SLOT_DEFS } from '../core/config';
 import type {
+  DecorSlotId,
+  DecorZone,
   FacilityId,
   FuelType,
   HospitalityFacilityId,
@@ -88,6 +91,20 @@ export interface FacilityServiceSlotMap {
   highwayCafe: Vec2[];
 }
 
+export interface DecorSlotLayout {
+  id: DecorSlotId;
+  label: string;
+  zone: DecorZone;
+  x: number;
+  y: number;
+}
+
+export interface WayfindingSignLayout {
+  x: number;
+  y: number;
+  kind: 'entrance' | 'plaza';
+}
+
 export interface StationLayout {
   tier: StationExpansionTier;
   worldW: number;
@@ -144,6 +161,8 @@ export interface StationLayout {
   supplyRampPos: Vec2;
   supplyTruckStopPos: Vec2;
   staffLoungePos: Vec2;
+  decorSlots: DecorSlotLayout[];
+  wayfindingSigns: WayfindingSignLayout[];
 }
 
 interface TierGeometrySpec {
@@ -747,6 +766,73 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     }
   }
 
+  // v22.0 14-Slot Decoration Layout (6 forecourt, 4 rearLand boulevard, 4 plaza)
+  const makeDecorSlot = (id: DecorSlotId, x: number, y: number): DecorSlotLayout => ({
+    id,
+    label: DECOR_SLOT_DEFS[id].label,
+    zone: DECOR_SLOT_DEFS[id].zone,
+    x: Math.round(x),
+    y: Math.round(y),
+  });
+
+  const parkingMedianY = Math.round(
+    (spec.parkingPockets[0].y + spec.parkingPockets[0].h + spec.parkingPockets[1].y) / 2
+  );
+  const decorSlots: DecorSlotLayout[] = [
+    makeDecorSlot('forecourt_sw_1', Math.max(22, spec.forecourtBounds.x + 22), canopyCenterY - 82),
+    makeDecorSlot(
+      'forecourt_se_1',
+      Math.min(spec.worldW - 20, spec.forecourtBounds.x + spec.forecourtBounds.w - 18),
+      Math.round((spec.parkingAreaRect.y + spec.parkingAreaRect.h + spec.ledSignPos.y) / 2)
+    ),
+    makeDecorSlot(
+      'forecourt_mid_w',
+      Math.max(22, spec.forecourtBounds.x + 22),
+      Math.round((spec.upperExitY + spec.airWaterPos.y) / 2)
+    ),
+    makeDecorSlot(
+      'forecourt_mid_e',
+      Math.round(spec.parkingAreaRect.x + spec.parkingAreaRect.w * 0.5),
+      parkingMedianY
+    ),
+    makeDecorSlot(
+      'front_terrace_w',
+      Math.round((tirePlot.bounds.x + tirePlot.bounds.w + marketPlot.bounds.x) / 2),
+      spec.serviceApronY
+    ),
+    makeDecorSlot(
+      'front_terrace_e',
+      Math.round((marketPlot.bounds.x + marketPlot.bounds.w + cafePlot.bounds.x) / 2),
+      spec.serviceApronY
+    ),
+    makeDecorSlot('rear_west_1', rearEvRect.x + 52, rearMidStripY),
+    makeDecorSlot('rear_center_1', rearEvRect.x + rearEvRect.w - 36, rearMidStripY),
+    makeDecorSlot('rear_center_2', rearSolarRect.x + 38, rearMidStripY),
+    makeDecorSlot('rear_east_1', rearSolarRect.x + rearSolarRect.w - 42, rearMidStripY),
+    makeDecorSlot('plaza_west', Math.round(plazaRect.x + plazaSidePad * 0.5), motelPlot.y + 16),
+    makeDecorSlot(
+      'plaza_mid_left',
+      Math.round((motelPlot.bounds.x + motelPlot.bounds.w + dinerPlot.bounds.x) / 2),
+      motelPlot.y + 18
+    ),
+    makeDecorSlot(
+      'plaza_mid_right',
+      Math.round((dinerPlot.bounds.x + dinerPlot.bounds.w + helipadPlot.bounds.x) / 2),
+      dinerPlot.y + 18
+    ),
+    makeDecorSlot(
+      'plaza_east',
+      Math.round(plazaRect.x + plazaRect.w - plazaSidePad * 0.5),
+      helipadPlot.y + 16
+    ),
+  ];
+
+  // v22.0 2.5D Wayfinding Signs (entrance shoulder & Rear/Plaza junction)
+  const wayfindingSigns: WayfindingSignLayout[] = [
+    { x: Math.round(spec.entryX - 30), y: Math.round(spec.highwayTopY - 12), kind: 'entrance' },
+    { x: Math.round(rearEntryX + 46), y: Math.round(rearLandRect.y + 14), kind: 'plaza' },
+  ];
+
   return {
     tier: spec.tier,
     worldW: spec.worldW,
@@ -812,6 +898,8 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     supplyRampPos,
     supplyTruckStopPos,
     staffLoungePos,
+    decorSlots,
+    wayfindingSigns,
   };
 }
 

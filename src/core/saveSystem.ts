@@ -2,8 +2,11 @@ import {
   AD_BUDGET_TIERS,
   BRAND_COLOR_IDS,
   CAMPAIGN_DEFS,
+  DECORATION_IDS,
+  DECOR_SLOT_IDS,
   FACILITY_ID_LIST,
   FACILITY_SUB_UPGRADE_IDS,
+  FESTIVAL_THEME_IDS,
   FLAG_STYLE_IDS,
   FUEL_MARKET_TIERS,
   FUEL_TYPE_LIST,
@@ -40,10 +43,13 @@ import type {
   CampaignId,
   CompetitorState,
   DailyZReport,
+  DecorSlotId,
+  DecorationId,
   FacilityId,
   FacilityPriceTier,
   FacilityStatRecord,
   FacilitySubUpgradeId,
+  FestivalThemeId,
   FlagStyle,
   FleetContractState,
   FpsMode,
@@ -167,6 +173,38 @@ function normalizeFlagStyle(val: unknown): FlagStyle {
     return val as FlagStyle;
   }
   return 'classic';
+}
+
+function normalizeFestivalTheme(val: unknown): FestivalThemeId {
+  if (typeof val === 'string' && FESTIVAL_THEME_IDS.includes(val as FestivalThemeId)) {
+    return val as FestivalThemeId;
+  }
+  return 'auto';
+}
+
+function normalizeDecorations(raw: unknown): Partial<Record<DecorSlotId, DecorationId>> {
+  const r = asRecord(raw);
+  const out: Partial<Record<DecorSlotId, DecorationId>> = {};
+  for (const slotId of DECOR_SLOT_IDS) {
+    const val = r[slotId];
+    if (typeof val === 'string' && DECORATION_IDS.includes(val as DecorationId)) {
+      out[slotId] = val as DecorationId;
+    }
+  }
+  return out;
+}
+
+function normalizeOwnedDecorations(
+  raw: unknown,
+  placed: Partial<Record<DecorSlotId, DecorationId>>
+): DecorationId[] {
+  const valid = Array.isArray(raw)
+    ? raw.filter(
+        (d): d is DecorationId => typeof d === 'string' && DECORATION_IDS.includes(d as DecorationId)
+      )
+    : [];
+  const fromPlaced = Object.values(placed).filter((v): v is DecorationId => Boolean(v));
+  return Array.from(new Set<DecorationId>([...valid, ...fromPlaced]));
 }
 
 function normalizeShiftMode(val: unknown): ShiftMode {
@@ -734,6 +772,8 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     staffRoster: [],
     vehicleCatalog: createInitialVehicleCatalog(),
     lastDailyReport: null,
+    decorations: {},
+    ownedDecorations: [],
     dayCount: clampInt(d.dayCount, 0, 0, 1e9),
     stats: {
       ...asRecord(d.stats),
@@ -746,6 +786,7 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
       showDailyReport: settings.showDailyReport !== false,
+      festivalTheme: normalizeFestivalTheme(settings.festivalTheme),
     },
   };
 }
@@ -858,6 +899,11 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),
     lastDailyReport: normalizeDailyZReport(state.lastDailyReport),
+    decorations: normalizeDecorations(state.decorations),
+    ownedDecorations: normalizeOwnedDecorations(
+      state.ownedDecorations,
+      normalizeDecorations(state.decorations)
+    ),
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -916,6 +962,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       giftOnlyOnUnlock: Boolean(state.settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(state.settings.flagStyle),
       showDailyReport: state.settings.showDailyReport !== false,
+      festivalTheme: normalizeFestivalTheme(state.settings.festivalTheme),
     },
   };
 }
@@ -1082,6 +1129,11 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     staffRoster: normalizeStaffRoster(record.staffRoster, normalizedStaff, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(record.vehicleCatalog),
     lastDailyReport: normalizeDailyZReport(record.lastDailyReport),
+    decorations: normalizeDecorations(record.decorations),
+    ownedDecorations: normalizeOwnedDecorations(
+      record.ownedDecorations,
+      normalizeDecorations(record.decorations)
+    ),
     missionIndex: clampInt(record.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(record.claimedAchievements)
       ? record.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -1137,6 +1189,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
       showDailyReport: settings.showDailyReport !== false,
+      festivalTheme: normalizeFestivalTheme(settings.festivalTheme),
     },
   };
 
@@ -1198,6 +1251,8 @@ export function saveGameAtomic(
       'staffRoster' in data &&
       'vehicleCatalog' in data &&
       'lastDailyReport' in data &&
+      'decorations' in data &&
+      'ownedDecorations' in data &&
       'nightLightTone' in data.settings &&
       (data.settings.nightLightTone === 'warm' || data.settings.nightLightTone === 'cool') &&
       'godMode' in data.settings &&
@@ -1205,6 +1260,8 @@ export function saveGameAtomic(
       'flagStyle' in data.settings &&
       FLAG_STYLE_IDS.includes(data.settings.flagStyle) &&
       'showDailyReport' in data.settings &&
+      'festivalTheme' in data.settings &&
+      FESTIVAL_THEME_IDS.includes(data.settings.festivalTheme) &&
       typeof data.dayCount === 'number' &&
       Number.isFinite(data.dayCount) &&
       typeof data.stats.theftCaught === 'number'

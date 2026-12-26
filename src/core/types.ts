@@ -17,6 +17,56 @@ export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 export type FlagStyle = 'classic' | 'star' | 'wave' | 'diamond';
 export type TabId = 'station' | 'staff' | 'facilities' | 'stats' | 'settings';
 
+export type DecorationId =
+  | 'stone_fountain'
+  | 'flower_bed'
+  | 'park_bench'
+  | 'olive_planter'
+  | 'flag_trio'
+  | 'clock_tower'
+  | 'horse_statue'
+  | 'gazebo_pergola'
+  | 'lantern_post'
+  | 'topiary_arch'
+  | 'koi_pond'
+  | 'cafe_cart';
+
+export type DecorSlotId =
+  | 'forecourt_sw_1'
+  | 'forecourt_se_1'
+  | 'forecourt_mid_w'
+  | 'forecourt_mid_e'
+  | 'front_terrace_w'
+  | 'front_terrace_e'
+  | 'rear_west_1'
+  | 'rear_center_1'
+  | 'rear_center_2'
+  | 'rear_east_1'
+  | 'plaza_west'
+  | 'plaza_mid_left'
+  | 'plaza_mid_right'
+  | 'plaza_east';
+
+export type DecorZone = 'forecourt' | 'rearLand' | 'plaza';
+
+export interface DecorationDef {
+  id: DecorationId;
+  name: string;
+  category: 'landscape' | 'comfort' | 'prestige';
+  description: string;
+  cost: number;
+  starBonus: number;
+  hasNightGlow: boolean;
+}
+
+export interface DecorSlotDef {
+  id: DecorSlotId;
+  label: string;
+  zone: DecorZone;
+}
+
+export type FestivalThemeId = 'auto' | 'none' | 'new_year' | 'spring_fest' | 'republic_fest';
+
 export interface SeasonDef {
   id: SeasonId;
   label: string;
@@ -476,6 +526,7 @@ export interface GameSettings extends GameSettingsV2 {
   giftOnlyOnUnlock: boolean;
   flagStyle: FlagStyle;
   showDailyReport: boolean;
+  festivalTheme: FestivalThemeId;
 }
 
 export interface GameStatsV1 {
@@ -618,6 +669,8 @@ export interface SaveDataV6
   staffRoster?: StaffMember[];
   vehicleCatalog?: Record<VehicleCatalogId, VehicleCatalogEntry>;
   lastDailyReport?: DailyZReport | null;
+  decorations?: Partial<Record<DecorSlotId, DecorationId>>;
+  ownedDecorations?: DecorationId[];
 }
 
 export type SaveData = SaveDataV6;
@@ -630,6 +683,8 @@ export interface RuntimeGameState extends SaveDataV6 {
   staffRoster: StaffMember[];
   vehicleCatalog: Record<VehicleCatalogId, VehicleCatalogEntry>;
   lastDailyReport: DailyZReport | null;
+  decorations: Partial<Record<DecorSlotId, DecorationId>>;
+  ownedDecorations: DecorationId[];
   dailyTracker: DailyTrackerState;
   motelGuestsCheckedIn: number;
   supplyTruckActive: boolean;

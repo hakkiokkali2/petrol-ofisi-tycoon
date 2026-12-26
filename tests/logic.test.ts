@@ -9,6 +9,10 @@ import {
   CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
   DECISION_POOL,
+  DECORATION_DEFS,
+  DECORATION_IDS,
+  DECOR_SLOT_DEFS,
+  DECOR_SLOT_IDS,
   DYNAMIC_EVENTS,
   EAST_WING_REQUIRED_OFFICE_LEVEL,
   EAST_WING_UNLOCK_COST,
@@ -16,10 +20,13 @@ import {
   FACILITY_PRICE_POLICIES,
   FACILITY_SUB_UPGRADES,
   FACILITY_SUB_UPGRADE_IDS,
+  FESTIVAL_THEMES,
+  FESTIVAL_THEME_IDS,
   FLAG_STYLES,
   FUEL_MARKET_TIERS,
   FUEL_THEFT_BASE_REWARD,
   FUEL_TYPE_LIST,
+  HAPPY_REACTION_TEXTS,
   HOSPITALITY_FACILITY_DEFS,
   HOSPITALITY_FACILITY_IDS,
   INVESTMENT_UPGRADES,
@@ -43,6 +50,7 @@ import {
   STATION_UPGRADES,
   SUPPLY_DEFS,
   SUPPLY_IDS,
+  TURKISH_CITY_PLATES,
   TURKISH_STAFF_NAMES,
   VEHICLE_CATALOG_DEFS,
   VEHICLE_CATALOG_IDS,
@@ -72,6 +80,7 @@ import {
   buyHospitalityUpgrade,
   buyInvestmentUpgrade,
   buyOfficeUpgrade,
+  buyOrPlaceDecoration,
   buyRearFacilityUpgrade,
   buyRearLand,
   buyStaffUpgrade,
@@ -89,6 +98,7 @@ import {
   expandStation,
   expandToNextBranch,
   finalizeDailyZReport,
+  getActiveFestivalTheme,
   getAirWaterFee,
   getAirWaterReputationBonus,
   getAvailableContracts,
@@ -97,6 +107,7 @@ import {
   getCarWashPayout,
   getCurrentSeason,
   getCustomerReviews,
+  getDecorationStarBonus,
   getDinerOrderPayout,
   getEffectiveStarRating,
   getEvChargePayout,
@@ -156,6 +167,7 @@ import {
   getUpgradeCost,
   getValetTurnoverMultiplier,
   handleSpecialCustomerServed,
+  isDecorSlotUnlocked,
   isDualSideFuelingUnlocked,
   isGodMode,
   isHeavyTruckBayUnlocked,
@@ -171,6 +183,7 @@ import {
   recordLoyaltyVisit,
   recordVehicleCatalogVisit,
   registerComboTapWithOverdrive,
+  removeDecoration,
   repayLoanEarly,
   resolveDecision,
   selectOrBuyBrandColor,
@@ -4834,14 +4847,17 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
   assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
 
-  // PATCH_NOTES latest is v21.0 and v19.0 entry remains intact with 6 bullets and zero Unicode emojis
-  assert.equal(PATCH_NOTES[0].version, 'v21.0');
-  assert.ok(PATCH_NOTES[0].items.length >= 5);
+  // PATCH_NOTES latest is v22.0 while v21.0 and v19.0 entries remain intact with zero Unicode emojis
+  assert.equal(PATCH_NOTES[0].version, 'v22.0');
+  assert.equal(PATCH_NOTES[0].items.length, 5);
+  const v21Note = PATCH_NOTES.find((n) => n.version === 'v21.0');
+  assert.ok(v21Note, 'v21.0 patch note should exist');
+  assert.ok(v21Note.items.length >= 5);
   const v19Note = PATCH_NOTES.find((n) => n.version === 'v19.0');
   assert.ok(v19Note, 'v19.0 patch note should exist');
   assert.equal(v19Note.items.length, 6);
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  for (const note of [PATCH_NOTES[0], v19Note]) {
+  for (const note of [PATCH_NOTES[0], v21Note, v19Note]) {
     assert.equal(emojiRegex.test(note.title), false);
     for (const item of note.items) {
       assert.equal(emojiRegex.test(item), false);
@@ -5191,5 +5207,322 @@ test('v19.0 Hospitality Plaza, Supply Ramp & Staff Lounge layout across all 4 ti
     const supplyOut = getSupplyTruckExitPathForLayout(layout);
     const supplyOutEnd = samplePathAtDistance(supplyOut, supplyOut.totalLength);
     assert.ok(supplyOutEnd.x > layout.worldW, `Tier ${tier}: supply truck exit must exit right`);
+  }
+});
+
+test('v22.0 12 Decorations, 14 Slots, zone gating, star bonus cap (0.90), removeDecoration & God Mode bypass', () => {
+  // 12 Decoration definitions & 14 Slot definitions (6 forecourt, 4 rearLand, 4 plaza)
+  assert.equal(DECORATION_IDS.length, 12);
+  assert.equal(DECOR_SLOT_IDS.length, 14);
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  for (const id of DECORATION_IDS) {
+    const def = DECORATION_DEFS[id];
+    assert.ok(def, `Missing decoration def for ${id}`);
+    assert.ok(def.cost >= 6_500 && def.cost <= 55_000);
+    assert.ok(def.starBonus >= 0.03 && def.starBonus <= 0.12);
+    assert.equal(emojiRegex.test(def.name), false);
+    assert.equal(emojiRegex.test(def.description), false);
+  }
+  assert.equal(DECORATION_DEFS.flower_bed.cost, 6_500);
+  assert.equal(DECORATION_DEFS.flower_bed.starBonus, 0.03);
+  assert.equal(DECORATION_DEFS.flower_bed.hasNightGlow, false);
+  assert.equal(DECORATION_DEFS.stone_fountain.cost, 18_000);
+  assert.equal(DECORATION_DEFS.stone_fountain.starBonus, 0.06);
+  assert.equal(DECORATION_DEFS.stone_fountain.hasNightGlow, true);
+  assert.equal(DECORATION_DEFS.horse_statue.cost, 55_000);
+  assert.equal(DECORATION_DEFS.horse_statue.starBonus, 0.12);
+  assert.equal(DECORATION_DEFS.horse_statue.hasNightGlow, true);
+
+  const forecourtSlots = DECOR_SLOT_IDS.filter((id) => DECOR_SLOT_DEFS[id].zone === 'forecourt');
+  const rearSlots = DECOR_SLOT_IDS.filter((id) => DECOR_SLOT_DEFS[id].zone === 'rearLand');
+  const plazaSlots = DECOR_SLOT_IDS.filter((id) => DECOR_SLOT_DEFS[id].zone === 'plaza');
+  assert.equal(forecourtSlots.length, 6);
+  assert.equal(rearSlots.length, 4);
+  assert.equal(plazaSlots.length, 4);
+  for (const sid of DECOR_SLOT_IDS) {
+    assert.equal(emojiRegex.test(DECOR_SLOT_DEFS[sid].label), false);
+  }
+
+  const rt = createRuntimeState(createInitialSaveData('Dekor v22'), true);
+  rt.started = true;
+  rt.starRating = 3.5;
+  rt.cash = 100_000;
+
+  // Zone gating: forecourt unlocked initially; rearLand & plaza locked
+  assert.equal(isDecorSlotUnlocked(rt, 'forecourt_sw_1'), true);
+  assert.equal(isDecorSlotUnlocked(rt, 'rear_west_1'), false);
+  assert.equal(isDecorSlotUnlocked(rt, 'plaza_west'), false);
+
+  const lockedRear = buyOrPlaceDecoration(rt, 'rear_west_1', 'flower_bed');
+  assert.equal(lockedRear.ok, false);
+  const lockedPlaza = buyOrPlaceDecoration(rt, 'plaza_west', 'flower_bed');
+  assert.equal(lockedPlaza.ok, false);
+
+  // Buying & placing into forecourt slot deducts cash, records ownedDecorations, lifts effective star rating
+  const ratingBefore = getEffectiveStarRating(rt);
+  const cashBefore = rt.cash;
+  const firstPlace = buyOrPlaceDecoration(rt, 'forecourt_sw_1', 'stone_fountain');
+  assert.equal(firstPlace.ok, true);
+  assert.equal(firstPlace.cost, 18_000);
+  assert.equal(firstPlace.alreadyOwned, false);
+  assert.equal(rt.cash, cashBefore - 18_000);
+  assert.equal(rt.decorations.forecourt_sw_1, 'stone_fountain');
+  assert.ok(rt.ownedDecorations.includes('stone_fountain'));
+  assert.equal(getDecorationStarBonus(rt), 0.06);
+  assert.equal(getEffectiveStarRating(rt), Math.round((ratingBefore + 0.06) * 100) / 100);
+
+  // Placing same item into the exact same slot is rejected cleanly with 0 cost
+  const dupSameSlot = buyOrPlaceDecoration(rt, 'forecourt_sw_1', 'stone_fountain');
+  assert.equal(dupSameSlot.ok, false);
+  assert.equal(dupSameSlot.cost, 0);
+
+  // Placing already-owned item into another slot marks alreadyOwned=true and charges cost
+  const secondPlace = buyOrPlaceDecoration(rt, 'forecourt_se_1', 'stone_fountain');
+  assert.equal(secondPlace.ok, true);
+  assert.equal(secondPlace.alreadyOwned, true);
+  assert.equal(secondPlace.cost, 18_000);
+  assert.equal(getDecorationStarBonus(rt), 0.12);
+
+  // Insufficient cash blocks placement
+  rt.cash = 1_000;
+  const broke = buyOrPlaceDecoration(rt, 'forecourt_mid_w', 'horse_statue');
+  assert.equal(broke.ok, false);
+  assert.equal(rt.decorations.forecourt_mid_w, undefined);
+
+  // removeDecoration clears slot & updates star bonus
+  assert.equal(removeDecoration(rt, 'forecourt_se_1'), true);
+  assert.equal(removeDecoration(rt, 'forecourt_se_1'), false);
+  assert.equal(getDecorationStarBonus(rt), 0.06);
+
+  // Unlock rearLand & eastWing and verify star bonus cap at 0.90 across all 14 slots
+  rt.rearLandUnlocked = true;
+  rt.eastWingUnlocked = true;
+  assert.equal(isDecorSlotUnlocked(rt, 'rear_west_1'), true);
+  assert.equal(isDecorSlotUnlocked(rt, 'plaza_west'), true);
+  rt.cash = 2_000_000;
+  for (const sid of DECOR_SLOT_IDS) {
+    buyOrPlaceDecoration(rt, sid, 'horse_statue');
+  }
+  assert.equal(getDecorationStarBonus(rt), 0.9);
+  assert.equal(getEffectiveStarRating(rt), 4.4); // 3.5 + 0.90
+
+  // God Mode bypasses zone locks and charges 0 cash
+  const godRt = createRuntimeState(createInitialSaveData('God Decor'), true);
+  godRt.cash = 0;
+  godRt.rearLandUnlocked = false;
+  godRt.eastWingUnlocked = false;
+  godRt.settings.godMode = true;
+  assert.equal(isDecorSlotUnlocked(godRt, 'rear_west_1'), true);
+  assert.equal(isDecorSlotUnlocked(godRt, 'plaza_east'), true);
+  const godRes = buyOrPlaceDecoration(godRt, 'plaza_east', 'clock_tower');
+  assert.equal(godRes.ok, true);
+  assert.equal(godRes.cost, 0);
+  assert.equal(godRt.cash, 0);
+  assert.equal(godRt.decorations.plaza_east, 'clock_tower');
+});
+
+test('v22.0 Festival Themes, Plates, Happy Reactions, EventBus & POT6 save round-trip/backward compatibility', () => {
+  // Festival themes, plates, and happy reactions config integrity (zero emojis)
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  assert.equal(FESTIVAL_THEME_IDS.length, 5);
+  assert.equal(FESTIVAL_THEMES.length, 5);
+  for (const theme of FESTIVAL_THEMES) {
+    assert.equal(emojiRegex.test(theme.label), false);
+    assert.equal(emojiRegex.test(theme.desc), false);
+  }
+  assert.equal(TURKISH_CITY_PLATES.length, 12);
+  assert.ok(TURKISH_CITY_PLATES.includes('34 İST'));
+  assert.ok(TURKISH_CITY_PLATES.includes('06 ANK'));
+  assert.equal(HAPPY_REACTION_TEXTS.length, 6);
+  for (const txt of [...TURKISH_CITY_PLATES, ...HAPPY_REACTION_TEXTS]) {
+    assert.equal(emojiRegex.test(txt), false);
+  }
+
+  // getActiveFestivalTheme auto resolution across all 4 seasons + manual overrides
+  const rt = createRuntimeState(createInitialSaveData('Festival v22'), true);
+  assert.equal(rt.settings.festivalTheme, 'auto');
+  // dayCount 0 -> spring
+  rt.dayCount = 0;
+  assert.equal(getCurrentSeason(rt).id, 'spring');
+  assert.equal(getActiveFestivalTheme(rt), 'spring_fest');
+  // dayCount 2 -> summer
+  rt.dayCount = 2;
+  assert.equal(getCurrentSeason(rt).id, 'summer');
+  assert.equal(getActiveFestivalTheme(rt), 'none');
+  // dayCount 4 -> autumn
+  rt.dayCount = 4;
+  assert.equal(getCurrentSeason(rt).id, 'autumn');
+  assert.equal(getActiveFestivalTheme(rt), 'none');
+  // dayCount 6 -> winter
+  rt.dayCount = 6;
+  assert.equal(getCurrentSeason(rt).id, 'winter');
+  assert.equal(getActiveFestivalTheme(rt), 'new_year');
+
+  // Manual overrides
+  rt.settings.festivalTheme = 'republic_fest';
+  assert.equal(getActiveFestivalTheme(rt), 'republic_fest');
+  rt.settings.festivalTheme = 'none';
+  assert.equal(getActiveFestivalTheme(rt), 'none');
+  rt.settings.festivalTheme = 'new_year';
+  rt.dayCount = 2; // summer
+  assert.equal(getActiveFestivalTheme(rt), 'new_year');
+
+  // EventBus v22.0 events
+  const bus = new EventBus();
+  const seen: string[] = [];
+  bus.on('decor:changed', (p) => seen.push(`decor:${p.slotId ?? 'all'}:${p.decorId ?? 'none'}`));
+  bus.on('festival:changed', (p) => seen.push(`fest:${p.theme}`));
+  bus.on('scene:focusUpgrade', (p) => seen.push(`focus:${p.openDecorSlot ?? 'none'}`));
+  bus.emit('decor:changed', { slotId: 'forecourt_sw_1', decorId: 'stone_fountain' });
+  bus.emit('festival:changed', { theme: 'republic_fest' });
+  bus.emit('scene:focusUpgrade', { tab: 'facilities', selector: '#decor', openDecorSlot: 'plaza_west' });
+  assert.deepEqual(seen, [
+    'decor:forecourt_sw_1:stone_fountain',
+    'fest:republic_fest',
+    'focus:plaza_west',
+  ]);
+
+  // POT6 save & storage round-trip for decorations, ownedDecorations, and festivalTheme
+  rt.cash = 300_000;
+  rt.rearLandUnlocked = true;
+  buyOrPlaceDecoration(rt, 'forecourt_sw_1', 'koi_pond');
+  buyOrPlaceDecoration(rt, 'rear_west_1', 'gazebo_pergola');
+  rt.settings.festivalTheme = 'republic_fest';
+
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(rt), storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.deepEqual(loaded.data.decorations, {
+    forecourt_sw_1: 'koi_pond',
+    rear_west_1: 'gazebo_pergola',
+  });
+  assert.ok(loaded.data.ownedDecorations?.includes('koi_pond'));
+  assert.ok(loaded.data.ownedDecorations?.includes('gazebo_pergola'));
+  assert.equal(loaded.data.settings.festivalTheme, 'republic_fest');
+
+  const pot6 = exportSaveCode(extractSaveData(rt));
+  const imported = importSaveCode(pot6);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.deepEqual(imported.data.decorations, {
+      forecourt_sw_1: 'koi_pond',
+      rear_west_1: 'gazebo_pergola',
+    });
+    assert.equal(imported.data.settings.festivalTheme, 'republic_fest');
+  }
+
+  // Backward compatibility: pre-v22 save missing decorations, ownedDecorations & festivalTheme (or invalid value)
+  const preV22 = JSON.parse(JSON.stringify(createInitialSaveData('Pre-v22'))) as Record<string, unknown>;
+  delete preV22.decorations;
+  delete preV22.ownedDecorations;
+  (preV22.settings as Record<string, unknown>).festivalTheme = 'invalid_theme';
+  const importedPre = importSaveCode(makeEnvelope(preV22));
+  assert.equal(importedPre.ok, true);
+  if (importedPre.ok) {
+    assert.deepEqual(importedPre.data.decorations, {});
+    assert.deepEqual(importedPre.data.ownedDecorations, []);
+    assert.equal(importedPre.data.settings.festivalTheme, 'auto');
+  }
+});
+
+test('v22.0 14 decorSlots & 2 wayfindingSigns layout bounds, separation & obstacle clearance across all 4 tiers', () => {
+  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
+
+  for (const tier of tiers) {
+    const layout = getStationLayout(tier);
+
+    // Exactly 14 decorSlots matching DECOR_SLOT_IDS and 2 wayfindingSigns (entrance + plaza)
+    assert.equal(layout.decorSlots.length, 14, `Tier ${tier}: expected 14 decorSlots`);
+    assert.deepEqual(
+      layout.decorSlots.map((s) => s.id),
+      [...DECOR_SLOT_IDS],
+      `Tier ${tier}: decorSlots IDs must match DECOR_SLOT_IDS`
+    );
+    assert.equal(layout.wayfindingSigns.length, 2, `Tier ${tier}: expected 2 wayfindingSigns`);
+    assert.deepEqual(
+      layout.wayfindingSigns.map((s) => s.kind),
+      ['entrance', 'plaza'],
+      `Tier ${tier}: wayfindingSigns must contain entrance and plaza`
+    );
+
+    const totemBox = { x: layout.totemPos.x - 44, y: layout.totemPos.y - 36, w: 88, h: 72 };
+    const ledBox = { x: layout.ledSignPos.x - 36, y: layout.ledSignPos.y - 18, w: 72, h: 36 };
+    const airWaterBox = { x: layout.airWaterPos.x - 16, y: layout.airWaterPos.y - 16, w: 32, h: 32 };
+
+    // Verify bounds, pairwise separation (>= 24px), and obstacle clearance for all 14 decorSlots
+    for (let i = 0; i < layout.decorSlots.length; i++) {
+      const slot = layout.decorSlots[i];
+      assert.ok(slot.x > 0 && slot.x < layout.worldW, `Tier ${tier} slot ${slot.id} x out of worldW`);
+      assert.ok(slot.y < layout.highwayTopY, `Tier ${tier} slot ${slot.id} encroaches highway`);
+
+      if (slot.zone === 'forecourt') {
+        assert.ok(
+          slot.y > 0 && slot.y < layout.highwayTopY,
+          `Tier ${tier} forecourt slot ${slot.id} must lie inside 0..highwayTopY`
+        );
+      } else if (slot.zone === 'rearLand') {
+        assert.equal(
+          pointInRect(slot.x, slot.y, layout.rearLandRect, 0),
+          true,
+          `Tier ${tier} rear slot ${slot.id} must lie inside rearLandRect`
+        );
+      } else {
+        assert.equal(
+          pointInRect(slot.x, slot.y, layout.plazaRect, 0),
+          true,
+          `Tier ${tier} plaza slot ${slot.id} must lie inside plazaRect`
+        );
+      }
+
+      // Must NOT sit inside canopyRect, pumpBays, tirBay, buildings, pockets, or signage
+      assert.equal(pointInRect(slot.x, slot.y, layout.canopyRect, 0), false, `Tier ${tier} ${slot.id} inside canopyRect`);
+      assert.equal(pointInRect(slot.x, slot.y, layout.officePlot.bounds, 0), false, `Tier ${tier} ${slot.id} inside officePlot`);
+      assert.equal(pointInRect(slot.x, slot.y, layout.rearSolarRect, 0), false, `Tier ${tier} ${slot.id} inside rearSolarRect`);
+      assert.equal(pointInRect(slot.x, slot.y, totemBox, 0), false, `Tier ${tier} ${slot.id} inside totem`);
+      assert.equal(pointInRect(slot.x, slot.y, ledBox, 0), false, `Tier ${tier} ${slot.id} inside ledSign`);
+      assert.equal(pointInRect(slot.x, slot.y, airWaterBox, 0), false, `Tier ${tier} ${slot.id} inside airWater`);
+      for (const bay of layout.pumpBays) {
+        assert.equal(pointInRect(slot.x, slot.y, bay.pumpBounds, 4), false, `Tier ${tier} ${slot.id} inside pump ${bay.index}`);
+      }
+      if (layout.tirBay) {
+        assert.equal(pointInRect(slot.x, slot.y, layout.tirBay.bounds, 4), false, `Tier ${tier} ${slot.id} inside tirBay`);
+      }
+      for (const plot of layout.facilityPlots) {
+        assert.equal(pointInRect(slot.x, slot.y, plot.bounds, 0), false, `Tier ${tier} ${slot.id} inside facility ${plot.id}`);
+      }
+      for (const rplot of layout.rearFacilityPlots) {
+        assert.equal(pointInRect(slot.x, slot.y, rplot.bounds, 0), false, `Tier ${tier} ${slot.id} inside rear ${rplot.id}`);
+      }
+      for (const hplot of layout.hospitalityPlots) {
+        assert.equal(pointInRect(slot.x, slot.y, hplot.bounds, 0), false, `Tier ${tier} ${slot.id} inside hospitality ${hplot.id}`);
+      }
+      for (const pocket of layout.parkingPockets) {
+        assert.equal(pointInRect(slot.x, slot.y, pocket, 0), false, `Tier ${tier} ${slot.id} inside parking pocket`);
+      }
+
+      for (let j = i + 1; j < layout.decorSlots.length; j++) {
+        const other = layout.decorSlots[j];
+        const dist = Math.hypot(slot.x - other.x, slot.y - other.y);
+        assert.ok(
+          dist >= 24,
+          `Tier ${tier}: decorSlots ${slot.id} & ${other.id} too close (${dist.toFixed(1)}px)`
+        );
+      }
+    }
+
+    // Verify wayfindingSigns stay within bounds and clear of major structures
+    for (const sign of layout.wayfindingSigns) {
+      assert.ok(sign.x > 0 && sign.x < layout.worldW, `Tier ${tier} sign ${sign.kind} x out of bounds`);
+      assert.ok(sign.y < layout.highwayTopY, `Tier ${tier} sign ${sign.kind} encroaches highway`);
+      assert.equal(pointInRect(sign.x, sign.y, layout.canopyRect, 4), false);
+      assert.equal(pointInRect(sign.x, sign.y, totemBox, 4), false);
+      for (const rplot of layout.rearFacilityPlots) {
+        assert.equal(pointInRect(sign.x, sign.y, rplot.bounds, 4), false);
+      }
+      for (const hplot of layout.hospitalityPlots) {
+        assert.equal(pointInRect(sign.x, sign.y, hplot.bounds, 4), false);
+      }
+    }
   }
 });
