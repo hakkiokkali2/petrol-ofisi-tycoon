@@ -5849,7 +5849,12 @@ export class StationScene extends Phaser.Scene {
     if (Math.abs(start.x - slot.x) <= 2) {
       return buildSmoothPath([start, slot], 12);
     }
-    return buildSmoothPath([start, { x: slot.x, y: start.y }, slot], 18);
+    // Stay in the entrance lane until the entire car has cleared the name board.
+    const entryX = this.layout.entryX;
+    const mergeY = Math.max(slot.y, this.layout.totemPos.y - 84);
+    const points = [start, { x: entryX, y: start.y }, { x: entryX, y: mergeY }];
+    if (mergeY > slot.y) points.push({ x: slot.x, y: mergeY });
+    return buildSmoothPath([...points, slot], 16);
   }
 
   private isEntryMergeClear(y: number): boolean {
@@ -7463,8 +7468,9 @@ export class StationScene extends Phaser.Scene {
     const fy = Math.sin(angle);
     const next = samplePathAtDistance(self.path, Math.min(self.path.totalLength, self.dist + 22));
     const priority = (v: RoadOccupant) => {
+      const waiting = Math.min(6, Math.floor(v.waitTimer / 3));
       const delivery = v.uid === 'tanker' || v.uid === 'supply_truck';
-      return (v.stage === 'exiting' ? 4 : 0) + (delivery ? 2 : 0)
+      return waiting + (v.stage === 'exiting' ? 4 : 0) + (delivery ? 2 : 0)
         + (Math.abs(v.x - this.layout.exitX) < 16 ? 1 : 0);
     };
     for (const other of occupants) {
@@ -7473,6 +7479,10 @@ export class StationScene extends Phaser.Scene {
       const dy = other.y - y;
       const gap = (selfLen + other.length) / 2 + 13;
       if (dx * dx + dy * dy > (gap + 32) ** 2) continue;
+      // Hold at the parking crossing until the outgoing stream has a body-length gap.
+      if (selfUid.startsWith('p_') && self.stage === 'entering' && other.stage === 'exiting'
+        && Math.abs(other.x - this.layout.exitX) < 18 && other.y < y + 24
+        && other.y > y - gap && x < this.layout.exitX - 22 && fx > 0.3) return true;
       const forward = dx * fx + dy * fy;
       const lateral = Math.abs(dx * fy - dy * fx);
       const dot = Math.cos(angle - other.angle);

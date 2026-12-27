@@ -865,7 +865,7 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
       lpg: canopyCenterY + 30,
     },
     canopyRect: { ...spec.canopyRect },
-    totemPos: { ...spec.totemPos },
+    totemPos: { x: Math.max(68, spec.queueX - 90), y: spec.totemPos.y },
     ledSignPos: {
       x: spec.exitX + Math.round((spec.worldW - spec.exitX) / 2),
       y: spec.ledSignPos.y,
