@@ -1,4 +1,7 @@
-import { advice, duties, lounge, operations, promotionPanel, supplyStatus } from './operations';
+import { SettingsPages } from './settingsPages';
+import './settingsPages.css';
+import './navigation.css';
+import { advice, duties, facilitySection, lounge, loungeAffordable, operations, promotionPanel, supplyStatus } from './operations';
 import { dailyWage, payroll, upgradeLounge } from '../core/economy';
 import { iconSvg } from '../assets/svgIcons';
 import { getVehicleCatalogPreviewDataUrl } from '../assets/v19ExpansionTextures';
@@ -32,7 +35,6 @@ import {
   LOYALTY_TIERS,
   OFFICE_LEVEL_DEFS,
   OFFICE_MAX_LEVEL,
-  PATCH_NOTES,
   PRICING_POLICIES,
   REAR_FACILITY_IDS,
   REAR_FACILITY_UPGRADES,
@@ -277,6 +279,15 @@ export class UIManager {
   private lastDecisionIconName = '';
   private lastComboIconName = '';
   private lastFtueStepRendered = -1;
+  private settingsPages = new SettingsPages();
+  private groups = { staff: 'hire', facilities: 'front', stats: 'overview' };
+  private pageScroll = new Map<string, number>();
+  private renderedPage = '';
+  private lastHtml = '';
+  private returnFocus: HTMLElement | null = null;
+  private pressedPointer: number | null = null;
+  private lastLoungeUpgrade = -Infinity;
+  private backButton = document.getElementById('panel-back') as HTMLButtonElement;
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
   private selectedShopId: FacilityId | null = null;
   private selectedDecorSlotId: DecorSlotId = 'forecourt_sw_1';
@@ -835,6 +846,12 @@ export class UIManager {
           this.stationSubTab = 'market';
         }
       }
+      if (targetTab === 'facilities') {
+        this.groups.facilities = facilitySection(payload);
+      }
+      if (targetTab === 'staff') {
+        this.groups.staff = targetSelector.includes('shift-') ? 'shift' : targetSelector.includes('roster') ? 'roster' : 'hire';
+      }
       this.openModal(targetTab);
 
       requestAnimationFrame(() => {
@@ -1140,6 +1157,22 @@ export class UIManager {
       }
     });
 
+    this.backButton.addEventListener('click', () => this.goBack());
+    window.addEventListener('keydown', e => {
+      if (!this.modalOpen || this.confirmDialog.open || this.importDialog.open || this.activeZReport) return;
+      if (e.key === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        this.goBack();
+      }
+    });
+    this.tabContentEl.addEventListener('pointerdown', e => { this.pressedPointer = e.pointerId; });
+    const release = (e: PointerEvent) => {
+      if (this.pressedPointer === e.pointerId) this.pressedPointer = null;
+    };
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', () => { this.pressedPointer = null; });
+
     // Management Modal backdrop & close button dismissal
     this.mgmtModalEl.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
@@ -1176,6 +1209,20 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
 
+      const tab = this.state.activeTab;
+      if (action === 'settings-page' && tab === 'settings' && this.settingsPages.open(btn.dataset.page)) {
+        this.renderActiveTab(true);
+        return;
+      }
+      if (action === 'section' && (tab === 'staff' || tab === 'facilities' || tab === 'stats') && btn.dataset.id) {
+        this.groups[tab] = btn.dataset.id;
+        this.renderActiveTab(true);
+        return;
+      }
+      if (action === 'visit-lounge') {
+        this.bus.emit('scene:focusUpgrade', { tab: 'facilities', selector: '#staff-lounge' });
+        return;
+      }
       if (action === 'bulk-promote') {
         this.confirmPromotion(btn.dataset.id ?? 'all');
         return;
@@ -1189,11 +1236,13 @@ export class UIManager {
         return;
       }
       if (action === 'lounge-upgrade') {
+        if (performance.now() - this.lastLoungeUpgrade < 450) return;
         if (!upgradeLounge(this.state)) {
           this.showToast('Bakiye veya ofis seviyesi yetersiz.', 'warn');
           return;
         }
         soundEngine.playUpgradeBuy();
+        this.lastLoungeUpgrade = performance.now();
         this.showToast('Dinlenme Ofisi Sv.' + this.state.loungeLevel, 'gold');
       } else if (action === 'break-policy' && this.state.officeLevel >= 2) {
         const id = btn.dataset.id;
@@ -1220,7 +1269,6 @@ export class UIManager {
           this.stationSubTab = sub;
           soundEngine.playUiClick();
           soundEngine.triggerHaptic(8);
-          this.tabContentEl.scrollTop = 0;
           this.renderActiveTab(true);
           this.renderStationLiveTimers();
         }
@@ -1481,14 +1529,12 @@ export class UIManager {
           this.selectedShopId = id;
           soundEngine.playUiClick();
           soundEngine.triggerHaptic(8);
-          this.tabContentEl.scrollTop = 0;
           this.renderActiveTab(true);
         }
       } else if (action === 'close-shop-detail') {
         this.selectedShopId = null;
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(8);
-        this.tabContentEl.scrollTop = 0;
         this.renderActiveTab(true);
       } else if (action === 'set-facility-price') {
         const facilityId = btn.dataset.facilityId as FacilityId | undefined;
@@ -2725,14 +2771,20 @@ export class UIManager {
     if (tab !== 'facilities') {
       this.selectedShopId = null;
     }
+    if (tab === 'settings') this.settingsPages.reset();
+    this.mgmtModalEl.dataset.tab = tab;
     this.state.activeTab = tab;
+    if (!this.modalOpen) {
+      this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      document.getElementById('app')!.inert = true;
+    }
     this.modalOpen = true;
     this.modalOpenedAtMs = performance.now();
     const tabMeta = TABS.find((t) => t.id === tab) ?? TABS[0];
     this.mgmtModalTitleEl.textContent = tabMeta.label;
     this.mgmtModalIconEl.innerHTML = iconSvg(tabMeta.icon, 16);
     this.mgmtModalEl.hidden = false;
-    this.tabContentEl.scrollTop = 0;
+    this.mgmtModalEl.querySelector<HTMLButtonElement>('[data-action="close-modal"]')?.focus({ preventScroll: true });
     this.renderTabBar();
     this.renderActiveTab(true);
     this.renderStationLiveTimers();
@@ -2741,8 +2793,15 @@ export class UIManager {
   private closeModal(): void {
     this.selectedShopId = null;
     if (!this.modalOpen && this.mgmtModalEl.hidden) return;
+    this.pageScroll.set(this.renderedPage, this.tabContentEl.scrollTop);
+    this.renderedPage = '';
+    this.pressedPointer = null;
     this.modalOpen = false;
     this.mgmtModalEl.hidden = true;
+    document.getElementById('app')!.inert = false;
+    this.returnFocus?.focus({ preventScroll: true });
+    this.returnFocus = null;
+    document.getElementById('panel-feedback')!.replaceChildren();
     this.renderTabBar();
     this.flushQueuedZReport();
   }
@@ -2950,7 +3009,11 @@ export class UIManager {
       const decorPlacedEntries = Object.entries(s.decorations ?? {});
       const decorPlacedSig = DECOR_SLOT_IDS.map((sid) => `${sid}:${s.decorations?.[sid] ?? ''}`).join(',');
       const decorAffSig = DECORATION_IDS.map((did) => (god || s.cash >= DECORATION_DEFS[did].cost ? '1' : '0')).join('');
-      return `fc|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|ew:${eastWingSig}|hp:${hospSig}|sup:${s.supplyTruckActive ? 1 : 0}:${s.staff.warehouseClerk ?? 0}:${supplySig}:${supplyAllCan}|dec:${this.selectedDecorSlotId}:${decorPlacedEntries.length}:${decorAffSig}:${decorPlacedSig}|${Object.values(s.facilities).join(',')}`;
+      const rearStatus = this.groups.facilities === 'rear'
+        ? [s.loungeLevel, loungeAffordable(s), s.loungeSeats?.join(), s.investments.solarFarm, canBuyInvestment(s, 'solarFarm').ok,
+          s.staffRoster.some(m => m.status === 'resting') ? Math.floor(s.stats.playTimeSec) : '',
+          s.staffRoster.filter(m => m.status === 'resting').map(m => m.id).join()].join(':') : '';
+      return `fc|${rearStatus}|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|ew:${eastWingSig}|hp:${hospSig}|sup:${s.supplyTruckActive ? 1 : 0}:${s.staff.warehouseClerk ?? 0}:${supplySig}:${supplyAllCan}|dec:${this.selectedDecorSlotId}:${decorPlacedEntries.length}:${decorAffSig}:${decorPlacedSig}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(getEffectiveStarRating(s) * 10);
@@ -2971,7 +3034,7 @@ export class UIManager {
       const loanCanRepay = loanActive && s.cash >= Math.ceil(s.loan.remaining) ? 1 : 0;
       const finance = getFinanceSummary(s);
       const netProfitBucket = Math.round(finance.netProfitPerMin / 50);
-      return `stat|off:${officeLvl}|rl:${s.rearLandUnlocked ? 1 : 0}|ew:${s.eastWingUnlocked ? 1 : 0}|pp:${s.pricingPolicy}|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}|rf:${rearLvlsSig}|hp:${hospLvlsSig}|vc:${catalogSig}|ln:${loanActive ? 1 : 0}:${loanRemBucket}:${loanCanRepay}|np:${netProfitBucket}`;
+      return `stat|${Math.round(s.dailyTracker.revenueTotal)}:${Math.round(s.dailyTracker.expenseTotal)}|off:${officeLvl}|rl:${s.rearLandUnlocked ? 1 : 0}|ew:${s.eastWingUnlocked ? 1 : 0}|pp:${s.pricingPolicy}|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}|rf:${rearLvlsSig}|hp:${hospLvlsSig}|vc:${catalogSig}|ln:${loanActive ? 1 : 0}:${loanRemBucket}:${loanCanRepay}|np:${netProfitBucket}`;
     }
     const unlockedBrands = Array.isArray(s.unlockedBrandColors) ? s.unlockedBrandColors : ['crimson'];
     const brandAff = BRAND_COLOR_IDS.map((id) => {
@@ -2986,6 +3049,7 @@ export class UIManager {
 
   private renderActiveTabIfNeeded(force: boolean): void {
     if (!this.modalOpen) return;
+    if (this.pressedPointer !== null) return;
     // Avoid disrupting active text typing or range dragging in Settings tab
     if (!force && this.state.activeTab === 'settings') {
       const activeEl = document.activeElement;
@@ -3000,26 +3064,62 @@ export class UIManager {
   }
 
   private renderActiveTab(forceResetSig: boolean): void {
+    if (!this.modalOpen || this.pressedPointer !== null) return;
     if (forceResetSig) {
       this.lastTabSignature = this.computeTabSignature();
     }
-    switch (this.state.activeTab) {
-      case 'station':
-        this.tabContentEl.innerHTML = this.buildStationTab();
-        break;
-      case 'staff':
-        this.tabContentEl.innerHTML = this.buildStaffTab();
-        break;
-      case 'facilities':
-        this.tabContentEl.innerHTML = this.buildFacilitiesTab();
-        break;
-      case 'stats':
-        this.tabContentEl.innerHTML = this.buildStatsTab();
-        break;
-      case 'settings':
-        this.tabContentEl.innerHTML = this.buildSettingsTab();
-        break;
+    const tab = this.state.activeTab;
+    const settings = this.settingsPages;
+    const page = tab === 'settings' ? settings.page : tab === 'station' ? this.stationSubTab
+      : tab === 'facilities' && this.selectedShopId ? this.selectedShopId : this.groups[tab];
+    const key = tab + '/' + page;
+    const samePage = this.renderedPage === key;
+    const content = this.tabContentEl;
+    if (this.renderedPage) this.pageScroll.set(this.renderedPage, content.scrollTop);
+    if (tab === 'settings') this.mgmtModalTitleEl.textContent = settings.title;
+    this.backButton.hidden = tab !== 'settings' || !settings.backLabel;
+    this.backButton.textContent = '‹ ' + settings.backLabel;
+    const html = tab === 'station' ? this.buildStationTab()
+      : tab === 'staff' ? this.buildStaffTab()
+      : tab === 'facilities' ? this.buildFacilitiesTab()
+      : tab === 'stats' ? this.buildStatsTab()
+      : settings.render(() => this.buildSettingsTab());
+    if (samePage && html === this.lastHtml) return;
+
+    const active = document.activeElement;
+    const focusKey = (el: HTMLElement) => el.id || el.closest('details')?.id + JSON.stringify(el.dataset);
+    const focus = active instanceof HTMLElement && content.contains(active) &&
+      (samePage || active.closest('.subtab-bar')) ? focusKey(active) : null;
+    const open = samePage ? Array.from(content.querySelectorAll('details[open]'), item => item.id) : [];
+    this.renderedPage = key;
+    this.lastHtml = html;
+    content.innerHTML = html;
+    for (const detail of content.querySelectorAll('details')) detail.open = open.includes(detail.id);
+    content.scrollTop = this.pageScroll.get(key) ?? 0;
+    if (focus) {
+      Array.from(content.querySelectorAll<HTMLElement>('button, input, summary'))
+        .find(el => focusKey(el) === focus)?.focus({ preventScroll: true });
+    } else if (tab === 'settings' && settings.backLabel && !samePage) {
+      this.backButton.focus({ preventScroll: true });
     }
+    if (tab === 'settings') settings.restoreFocus(content);
+  }
+
+  private goBack(): void {
+    if (this.state.activeTab === 'settings' && this.settingsPages.back()) {
+      this.renderActiveTab(true);
+    } else if (this.selectedShopId) {
+      this.selectedShopId = null;
+      this.renderActiveTab(true);
+    } else {
+      this.closeModal();
+    }
+  }
+
+  private sections(current: string, labels: Record<string, string>): string {
+    return `<nav class="subtab-bar section-nav" aria-label="Alt bölümler">${Object.entries(labels)
+      .map(([id, label]) => `<button type="button" data-action="section" data-id="${id}"
+        class="subtab-btn ${current === id ? 'is-active' : ''}" aria-pressed="${current === id}">${label}</button>`).join('')}</nav>`;
   }
 
   private buildStationTab(): string {
@@ -3529,7 +3629,7 @@ export class UIManager {
     `;
 
     const dualSideUnlocked = isDualSideFuelingUnlocked(this.state);
-    const heavyTruckUnlocked = isHeavyTruckBayUnlocked(this.state);
+
     const expMaxPumps = curExp.maxPumps;
     const stationCardsHtml = STATION_UPGRADES.map((def) => {
       if (def.id === 'parkingLot') {
@@ -3593,56 +3693,7 @@ export class UIManager {
       `;
     }).join('');
 
-    const investmentCardsHtml = INVESTMENT_UPGRADES.map((def) => {
-      const lvl = this.state.investments[def.id] ?? 0;
-      const maxed = lvl >= def.maxLevel;
-      const invCheck = canBuyInvestment(this.state, def.id);
-      const reqOffice = invCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForInvestment(def.id);
-      const officeLocked = !god && !maxed && officeLevel < reqOffice;
-      const tierLocked = !god && !maxed && !officeLocked && invCheck.requiredTier !== undefined;
-      const cost = invCheck.cost;
-      const canBuy = !maxed && invCheck.ok;
-      const isFeatured =
-        (def.id === 'dualSideFueling' && !dualSideUnlocked) ||
-        (def.id === 'heavyTruckBay' && !heavyTruckUnlocked);
-      return `
-        <article class="upgrade-card investment-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked || tierLocked ? 'is-expansion-capped' : ''} ${isFeatured ? 'is-featured-investment' : ''}" data-card-id="investment-${def.id}">
-          <div class="card-icon card-icon-investment">${iconSvg(def.icon, 20)}</div>
-          <div class="card-info">
-            <div class="card-head">
-              <h3>${def.name}</h3>
-              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
-            </div>
-            <p class="card-desc">${def.description}</p>
-            <div class="card-effect">${def.effectText(lvl)}</div>
-            ${
-              officeLocked
-                ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
-                : tierLocked
-                  ? `<div class="pump-lock-hint">${iconSvg('expand', 12)} <span>Saha Sv.${invCheck.requiredTier} gerekli</span></div>`
-                  : ''
-            }
-          </div>
-          <button
-            type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
-            data-action="buy-investment"
-            data-id="${def.id}"
-            ${!canBuy ? 'disabled' : ''}
-          >
-            ${
-              maxed
-                ? `${iconSvg('check', 15)} <span>MAKS</span>`
-                : officeLocked
-                  ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
-                  : tierLocked
-                    ? `<span>Saha Sv.${invCheck.requiredTier}</span>`
-                    : `<span>${formatTL(cost)}</span>`
-            }
-          </button>
-        </article>
-      `;
-    }).join('');
+    const investmentCardsHtml = this.buildInvestmentCards();
 
     return `
       ${officeSectionHtml}
@@ -3902,7 +3953,9 @@ export class UIManager {
       warehouseClerk: 'Depo Görevlisi',
     };
     const cardsHtml = STAFF_UPGRADES.map((def) => {
+      const training = this.groups.staff === 'training';
       const lvl = this.state.staff[def.id];
+      if (training && !lvl) return '';
       const effectiveMax = god ? def.maxLevel : Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
       const maxed = lvl >= def.maxLevel;
       const cappedByExpansion = !god && !maxed && lvl >= effectiveMax;
@@ -3947,7 +4000,7 @@ export class UIManager {
               }
             </div>
             <div class="staff-card-actions">
-              <button
+              ${!training ? `<button
                 type="button"
                 class="buy-btn staff-hire-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
                 data-action="buy-staff"
@@ -3963,8 +4016,7 @@ export class UIManager {
                         ? `<span>Saha Sv.${reqTier}</span>`
                         : `<span>${formatTL(cost)}</span>`
                 }
-              </button>
-              <button
+              </button>` : `<button
                 type="button"
                 class="train-btn ${trainMaxed ? 'is-maxed' : canTrain ? 'can-buy' : ''}"
                 data-action="train-staff"
@@ -3978,7 +4030,7 @@ export class UIManager {
                     ? `${iconSvg('check', 13)} <span>Eğt. Maks</span>`
                     : `${iconSvg('graduationCap', 13)} <span>Eğit ${formatTL(trainCost)}</span>`
                 }
-              </button>
+              </button>`}
             </div>
           </div>
         </article>
@@ -4071,8 +4123,15 @@ export class UIManager {
           </div>
         `;
 
-    return `
-      ${lounge(this.state, escapeHtml)}
+    const page = this.groups.staff;
+    const nav = this.sections(page, { hire: 'İşe Alım', roster: 'Kadro ve Terfi', training: 'Eğitim', shift: 'Vardiya' });
+    const onBreak = roster.filter(member => member.status === 'resting').length;
+    const summary = `<section class="ops-panel staff-summary">
+      <div><h3>${roster.length} çalışan · ${roster.length - onBreak} görevde · ${onBreak} molada</h3>
+        <p>Günlük bordro · ${formatTL(payroll(this.state))}</p></div>
+      <button type="button" data-action="visit-lounge">Dinlenme Ofisi ›</button>
+    </section>`;
+    if (page === 'shift') return nav + `
       <div id="shift-ops-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('coffeeBreak', 15)} Vardiya &amp; Dinlenme</h2>
@@ -4116,14 +4175,17 @@ export class UIManager {
         </div>
       </div>
 
+    `;
+    if (page !== 'roster') return nav + summary + `
       <div class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">Personel Ekibi (${STAFF_UPGRADES.length} Rol)</h2>
-          <span class="section-hint">Saha büyüdükçe kadro limiti artar</span>
+          <h2 class="section-title">${page === 'training' ? 'Personel Eğitimi' : 'Personel Ekibi'}</h2>
+          <span class="section-hint">${page === 'training' ? 'Her eğitim +%12 verim sağlar' : 'Saha büyüdükçe kadro limiti artar'}</span>
         </div>
-        <div class="cards-grid staff-cards-grid">${cardsHtml}</div>
+        <div class="cards-grid staff-cards-grid">${cardsHtml || 'Eğitim için önce personel işe al.'}</div>
       </div>
-
+    `;
+    return nav + `
       <div class="panel-section" data-card-id="staff-roster-panel">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('staff', 15)} Aktif Personel Kadrosu</h2>
@@ -4292,6 +4354,63 @@ export class UIManager {
     `;
   }
 
+  private buildInvestmentCards(solarOnly = false): string {
+    const god = isGodMode(this.state);
+    const officeLevel = this.state.officeLevel;
+    const dualSideUnlocked = isDualSideFuelingUnlocked(this.state);
+    const heavyTruckUnlocked = isHeavyTruckBayUnlocked(this.state);
+    return INVESTMENT_UPGRADES.filter(def => !solarOnly || def.id === 'solarFarm').map((def) => {
+      const lvl = this.state.investments[def.id] ?? 0;
+      const maxed = lvl >= def.maxLevel;
+      const invCheck = canBuyInvestment(this.state, def.id);
+      const reqOffice = invCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForInvestment(def.id);
+      const officeLocked = !god && !maxed && officeLevel < reqOffice;
+      const tierLocked = !god && !maxed && !officeLocked && invCheck.requiredTier !== undefined;
+      const cost = invCheck.cost;
+      const canBuy = !maxed && invCheck.ok;
+      const isFeatured =
+        (def.id === 'dualSideFueling' && !dualSideUnlocked) ||
+        (def.id === 'heavyTruckBay' && !heavyTruckUnlocked);
+      return `
+        <article class="upgrade-card investment-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked || tierLocked ? 'is-expansion-capped' : ''} ${isFeatured ? 'is-featured-investment' : ''}" data-card-id="investment-${def.id}">
+          <div class="card-icon card-icon-investment">${iconSvg(def.icon, 20)}</div>
+          <div class="card-info">
+            <div class="card-head">
+              <h3>${def.name}</h3>
+              <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
+            </div>
+            <p class="card-desc">${def.description}</p>
+            <div class="card-effect">${def.effectText(lvl)}</div>
+            ${
+              officeLocked
+                ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
+                : tierLocked
+                  ? `<div class="pump-lock-hint">${iconSvg('expand', 12)} <span>Saha Sv.${invCheck.requiredTier} gerekli</span></div>`
+                  : ''
+            }
+          </div>
+          <button
+            type="button"
+            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            data-action="buy-investment"
+            data-id="${def.id}"
+            ${!canBuy ? 'disabled' : ''}
+          >
+            ${
+              maxed
+                ? `${iconSvg('check', 15)} <span>MAKS</span>`
+                : officeLocked
+                  ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
+                  : tierLocked
+                    ? `<span>Saha Sv.${invCheck.requiredTier}</span>`
+                    : `<span>${formatTL(cost)}</span>`
+            }
+          </button>
+        </article>
+      `;
+    }).join('');
+  }
+
   private buildFacilitiesTab(): string {
     if (this.selectedShopId) {
       if ((this.state.facilities[this.selectedShopId] ?? 0) >= 1) {
@@ -4303,7 +4422,12 @@ export class UIManager {
     const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
 
     const god = isGodMode(this.state);
-    const cardsHtml = FACILITY_UPGRADES.map((def) => {
+    const page = this.groups.facilities;
+    const nav = this.sections(page, {
+      front: 'Ön Alan', rear: 'Arka Arazi', east: 'Konaklama', supply: 'Stok', decor: 'Dekorasyon',
+    });
+    if (page === 'decor') return nav + this.buildDecorShopSection();
+    const cardsHtml = FACILITY_UPGRADES.filter(def => (def.id === 'evCharger') === (page === 'rear')).map((def) => {
       const lvl = Math.max(0, Math.floor(this.state.facilities[def.id] ?? 0));
       const maxed = lvl >= def.maxLevel;
       const cost = getUpgradeCost(def, lvl);
@@ -4445,12 +4569,12 @@ export class UIManager {
             }
           </div>
           <p class="rear-land-desc">
-            Dükkanların arkasındaki geniş araziyi satın al: Gerçekçi yan yana EV Şarj İstasyonları, Güneş Çiftliği ve 4 yeni tesisin kilidini açar.
+            Dükkanların arkasındaki geniş araziyi satın al: EV Hızlı Şarj, Personel Dinlenme Ofisi, Güneş Çiftliği ve 4 yeni tesisin kilidini açar.
           </p>
           <div class="rear-land-highlights">
             <span class="expansion-hl-chip">${iconSvg('ev', 11)} EV Hızlı Şarj</span>
             <span class="expansion-hl-chip">${iconSvg('reserve', 11)} Ana Yakıt Silosu</span>
-            <span class="expansion-hl-chip">${iconSvg('lounge', 11)} TIR Dinlenme</span>
+            <span class="expansion-hl-chip">${iconSvg('lounge', 11)} Şoför Dinlenme</span>
             <span class="expansion-hl-chip">${iconSvg('detailer', 11)} VIP Detay Garajı</span>
             <span class="expansion-hl-chip">${iconSvg('sparkles', 11)} Yeşil Park</span>
           </div>
@@ -4751,7 +4875,8 @@ export class UIManager {
       hospitalityCardsHtml = `<div class="cards-grid">${hCards}</div>`;
     }
 
-    return `
+    if (page === 'supply') return nav + supplySectionHtml;
+    if (page === 'front') return nav + `
       <div class="panel-section">
         <div class="section-row">
           <h2 class="section-title">Yan Tesisler &amp; Kompleks</h2>
@@ -4760,16 +4885,23 @@ export class UIManager {
         <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
       </div>
 
-      ${supplySectionHtml}
-
+    `;
+    if (page === 'rear') return nav + `
       <div id="rear-land-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('expand', 15)} Arka Arazi Kompleksi</h2>
-          <span class="section-hint">${this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
+          <span class="section-hint">${this.state.rearLandUnlocked ? 'Personel ve müşteri hizmetleri' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
         </div>
-        ${rearLandSectionContentHtml}
+        ${this.state.rearLandUnlocked ? '' : rearLandSectionContentHtml}
+        <div class="cards-grid rear-services">
+          ${cardsHtml}
+          ${lounge(this.state, escapeHtml)}
+          ${this.buildInvestmentCards(true)}
+        </div>
       </div>
-
+      ${this.state.rearLandUnlocked ? rearLandSectionContentHtml : ''}
+    `;
+    return nav + `
       <div id="east-wing-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('crown', 15)} Konaklama &amp; Yaşam Plazası</h2>
@@ -4778,8 +4910,6 @@ export class UIManager {
         ${eastWingBannerHtml}
         ${hospitalityCardsHtml}
       </div>
-
-      ${this.buildDecorShopSection()}
     `;
   }
 
@@ -5158,6 +5288,28 @@ export class UIManager {
   }
 
   private buildStatsTab(): string {
+    const page = this.groups.stats;
+    const nav = this.sections(page, {
+      overview: 'Özet', finance: 'Finans', reports: 'Raporlar', reviews: 'Yorumlar', achievements: 'Başarımlar', catalog: 'Galeri',
+    });
+    if (page === 'catalog') return nav + this.buildVehicleCatalogSection();
+    if (page === 'overview') {
+      const today = this.state.dailyTracker;
+      return nav + `
+        <div class="panel-section">
+          <h2 class="section-title">Bugünkü performans</h2>
+          <div class="stats-grid">
+            <div class="stat-box"><span>Gelir</span><strong>${formatTL(today.revenueTotal)}</strong></div>
+            <div class="stat-box"><span>Gider</span><strong>${formatTL(today.expenseTotal)}</strong></div>
+            <div class="stat-box"><span>Net sonuç</span><strong>${formatTL(today.revenueTotal - today.expenseTotal)}</strong></div>
+            <div class="stat-box"><span>Hizmet verilen araç</span><strong>${today.carsServed}</strong></div>
+            <div class="stat-box"><span>Satılan yakıt</span><strong>${formatLiters(today.litersSold)}</strong></div>
+            <div class="stat-box"><span>En yüksek bahşiş</span><strong>${formatTL(today.highestTip)}</strong></div>
+          </div>
+        </div>
+        <div class="panel-section">${renderIncomeChartSvg(this.state.stats.incomeHistory)}</div>
+      `;
+    }
     const branchMult = getBranchMultiplier(this.state);
     const achHtml = ACHIEVEMENTS.map((a) => {
       const claimed = this.state.claimedAchievements.includes(a.id);
@@ -5336,37 +5488,7 @@ export class UIManager {
       })
       .join('');
 
-    return `
-      <div class="panel-section">
-        ${renderIncomeChartSvg(this.state.stats.incomeHistory)}
-      </div>
-
-      <div class="panel-section">
-        <h2 class="section-title">Genel İstatistikler</h2>
-        <div class="stats-grid">
-          <div class="stat-box"><span>Toplam Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
-          <div class="stat-box"><span>Hizmet Edilen Araç</span><strong>${this.state.stats.carsServed}</strong></div>
-          <div class="stat-box"><span>Satılan Yakıt</span><strong>${formatLiters(this.state.stats.litersSold)}</strong></div>
-          <div class="stat-box"><span>Pazar Payı</span><strong>${shareFormatted}</strong></div>
-          <div class="stat-box"><span>Sadakat Üyesi</span><strong>${this.state.loyalty.members}</strong></div>
-          <div class="stat-box"><span>Özel Müşteri</span><strong>${this.state.stats.specialServed}</strong></div>
-          <div class="stat-box"><span>Acil Öncelik</span><strong>${this.state.stats.emergencyServed}</strong></div>
-          <div class="stat-box"><span>İnfluencer</span><strong>${this.state.stats.influencersServed}</strong></div>
-          <div class="stat-box"><span>VIP Müşteri</span><strong>${this.state.stats.vipServed}</strong></div>
-          <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
-          <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
-          <div class="stat-box"><span>Tanker Sevki</span><strong>${this.state.stats.tankersCalled}</strong></div>
-          <div class="stat-box"><span>Yıkanan Araç</span><strong>${this.state.stats.carsWashed}</strong></div>
-          <div class="stat-box"><span>EV Şarj</span><strong>${this.state.stats.evCharged}</strong></div>
-          <div class="stat-box"><span>Lastik Bakım</span><strong>${this.state.stats.tiresServiced}</strong></div>
-          <div class="stat-box"><span>Temizlenen Leke</span><strong>${this.state.stats.spillsCleaned}</strong></div>
-          <div class="stat-box"><span>Tamamlanan Kontrat</span><strong>${this.state.stats.contractsCompleted}</strong></div>
-          <div class="stat-box"><span>Alınan Karar</span><strong>${this.state.stats.decisionsMade}</strong></div>
-          <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${getEffectiveStarRating(this.state).toFixed(1).replace('.', ',')}</strong></div>
-          <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
-        </div>
-      </div>
-
+    if (page === 'finance') return nav + `
       <div class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('coin', 15)} Finans &amp; Net Kâr/Zarar</h2>
@@ -5416,15 +5538,32 @@ export class UIManager {
           </div>
         </article>
       </div>
-
-      ${this.buildVehicleCatalogSection()}
-
+    `;
+    if (page === 'reports') return nav + `
       <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('star', 15)} Canlı Müşteri Yorumları</h2>
-          <span class="section-hint">${reviews.length} güncel değerlendirme</span>
+        <h2 class="section-title">Genel İstatistikler</h2>
+        <div class="stats-grid">
+          <div class="stat-box"><span>Toplam Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
+          <div class="stat-box"><span>Hizmet Edilen Araç</span><strong>${this.state.stats.carsServed}</strong></div>
+          <div class="stat-box"><span>Satılan Yakıt</span><strong>${formatLiters(this.state.stats.litersSold)}</strong></div>
+          <div class="stat-box"><span>Pazar Payı</span><strong>${shareFormatted}</strong></div>
+          <div class="stat-box"><span>Sadakat Üyesi</span><strong>${this.state.loyalty.members}</strong></div>
+          <div class="stat-box"><span>Özel Müşteri</span><strong>${this.state.stats.specialServed}</strong></div>
+          <div class="stat-box"><span>Acil Öncelik</span><strong>${this.state.stats.emergencyServed}</strong></div>
+          <div class="stat-box"><span>İnfluencer</span><strong>${this.state.stats.influencersServed}</strong></div>
+          <div class="stat-box"><span>VIP Müşteri</span><strong>${this.state.stats.vipServed}</strong></div>
+          <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
+          <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
+          <div class="stat-box"><span>Tanker Sevki</span><strong>${this.state.stats.tankersCalled}</strong></div>
+          <div class="stat-box"><span>Yıkanan Araç</span><strong>${this.state.stats.carsWashed}</strong></div>
+          <div class="stat-box"><span>EV Şarj</span><strong>${this.state.stats.evCharged}</strong></div>
+          <div class="stat-box"><span>Lastik Bakım</span><strong>${this.state.stats.tiresServiced}</strong></div>
+          <div class="stat-box"><span>Temizlenen Leke</span><strong>${this.state.stats.spillsCleaned}</strong></div>
+          <div class="stat-box"><span>Tamamlanan Kontrat</span><strong>${this.state.stats.contractsCompleted}</strong></div>
+          <div class="stat-box"><span>Alınan Karar</span><strong>${this.state.stats.decisionsMade}</strong></div>
+          <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${getEffectiveStarRating(this.state).toFixed(1).replace('.', ',')}</strong></div>
+          <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
         </div>
-        <div class="review-list" data-card-id="stats-reviews">${reviewsHtml}</div>
       </div>
 
       <div class="panel-section">
@@ -5457,7 +5596,17 @@ export class UIManager {
           </div>
         </div>
       </div>
-
+    `;
+    if (page === 'reviews') return nav + `
+      <div class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('star', 15)} Canlı Müşteri Yorumları</h2>
+          <span class="section-hint">${reviews.length} güncel değerlendirme</span>
+        </div>
+        <div class="review-list" data-card-id="stats-reviews">${reviewsHtml}</div>
+      </div>
+    `;
+    return nav + `
       <div class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('trophy', 17)} Başarımlar</h2>
@@ -5951,29 +6100,6 @@ export class UIManager {
           </div>
         </div>
 
-        <div class="setting-row setting-col patch-notes-card" data-card-id="settings-patch-notes">
-          <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('clipboard', 17)}<span>Güncelleme Notları</span></h3>
-            <p>Petrol Ofisi Tycoon son sürüm yenilikleri ve değişiklik özeti</p>
-          </div>
-          <div class="patch-notes-list">
-            ${PATCH_NOTES.map(
-              (entry, idx) => `
-                <article class="patch-note-entry ${idx === 0 ? 'is-latest' : ''}">
-                  <div class="patch-note-head">
-                    <span class="patch-version-pill ${idx === 0 ? 'is-latest' : ''}">${escapeHtml(entry.version)}</span>
-                    <span class="patch-note-date">${escapeHtml(entry.date)}</span>
-                  </div>
-                  <h4 class="patch-note-title">${escapeHtml(entry.title)}</h4>
-                  <ul class="patch-note-items">
-                    ${entry.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}
-                  </ul>
-                </article>
-              `
-            ).join('')}
-          </div>
-        </div>
-
         <div class="setting-actions">
           <button type="button" class="btn btn-secondary" data-action="manual-save">
             ${iconSvg('save', 17)}
@@ -5993,9 +6119,13 @@ export class UIManager {
     el.className = `toast toast-${tone}`;
     const iconName = tone === 'gold' ? 'sparkle' : tone === 'warn' ? 'alert' : tone === 'success' ? 'check' : 'pump';
     el.innerHTML = `${iconSvg(iconName, 16)}<span>${escapeHtml(text)}</span>`;
-    this.toastContainerEl.appendChild(el);
-    while (this.toastContainerEl.children.length > 3) {
-      this.toastContainerEl.firstElementChild?.remove();
+    if (this.modalOpen) {
+      document.getElementById('panel-feedback')!.replaceChildren(el);
+    } else {
+      this.toastContainerEl.appendChild(el);
+      while (this.toastContainerEl.children.length > 3) {
+        this.toastContainerEl.firstElementChild?.remove();
+      }
     }
     window.setTimeout(() => {
       el.classList.add('is-leaving');

@@ -1,6 +1,7 @@
+import type { GameEvents } from '../core/eventBus';
 import { FUEL_TYPE_LIST, FUEL_TYPES, SUPPLY_DEFS } from '../core/config';
 import { activeSupplies, getFinanceSummary, getMaxFuelCapacity, getFuelUnitWholesaleCost, getSupplyOrderQuote, getStaffPromoteCost,
-  loungeBonus, loungeCost, loungeSeats, payroll, supplyThreshold } from '../core/economy';
+  isGodMode, loungeBonus, loungeCost, loungeSeats, payroll, supplyThreshold } from '../core/economy';
 import { formatTL } from '../core/format';
 import type { RuntimeGameState, StaffId, DailyZReport } from '../core/types';
 
@@ -45,17 +46,17 @@ export function operations(s: RuntimeGameState): string {
     <p>${supplyStatus(s)} · ${s.tankerActive ? 'Tanker görevde' : s.upgrades.autoTanker ? 'Otomatik tanker açık' : 'Manuel tanker'}</p>
     <div class="ops-choices"><button data-action="ops-fuel">Yakıt yönetimi</button>
     <button data-action="ops-supply">Stokları yönet</button></div>
-    ${level >= 2 ? `<h4>Mola planı</h4><p>Yedek çalışan varsa %22, %30 veya %40 enerjide mola başlar.</p>
-    ${options('break-policy', s.breakPolicy ?? 'balanced', {peak:'Yoğun saat', balanced:'Dengeli', early:'Erken mola'})}` : ''}
-    ${level >= 3 ? `<h4>Yol tüketimi için ek stok</h4>
-    ${options('supply-policy', s.supplyPolicy ?? 'balanced', {economy:'Ekonomik +%10', balanced:'Dengeli +%25', safe:'Güvenli +%50'})}` : ''}
-    ${level >= 4 ? `<h4>Günlük bütçe tahmini</h4>
+    ${level >= 2 ? `<details id="mola"><summary>Mola planı</summary><p>Yedek çalışan varsa %22, %30 veya %40 enerjide mola başlar.</p>
+    ${options('break-policy', s.breakPolicy ?? 'balanced', {peak:'Yoğun saat', balanced:'Dengeli', early:'Erken mola'})}</details>` : ''}
+    ${level >= 3 ? `<details id="tedarik"><summary>Yol tüketimi için ek stok</summary>
+    ${options('supply-policy', s.supplyPolicy ?? 'balanced', {economy:'Ekonomik +%10', balanced:'Dengeli +%25', safe:'Güvenli +%50'})}</details>` : ''}
+    ${level >= 4 ? `<details id="butce"><summary>Günlük bütçe tahmini</summary>
     <p>Gelir ${formatTL(budget.grossIncomePerMin * 3)} · Bordro ${formatTL(payroll(s))}</p>
     <p>Son tüketime göre yakıt ${formatTL(fuelSpend)} · Ürün ${formatTL(supplySpend)}</p>
     <p>Tahmini net ${formatTL(budget.netProfitPerMin * 3 - fuelSpend - supplySpend)}</p>
     <p>Bugün gerçekleşen gider ${formatTL(s.dailyTracker.expenseTotal)}</p>
     <h4>Nakit uyarı eşiği</h4>${options('cash-reserve', String(s.cashReserve ?? 0), {'0':'Kapalı','5000':'5.000 TL','25000':'25.000 TL','100000':'100.000 TL'})}
-    ${s.cash < (s.cashReserve ?? 0) ? '<strong>Kasa uyarı eşiğinin altında.</strong>' : ''}` : ''}
+    ${s.cash < (s.cashReserve ?? 0) ? '<strong>Kasa uyarı eşiğinin altında.</strong>' : ''}</details>` : ''}
     <p>${level < 5 ? 'Sonraki ofis seviyesinde açılır · ' + ['', 'Mola planı', 'Tedarik politikası', 'Bütçe', 'İşletme danışmanı'][level] :
       s.lastDailyReport ? advice(s.lastDailyReport) : 'Danışman ilk gün sonunda rapor verecek.'}</p>
   </section>`;
@@ -66,6 +67,18 @@ export function advice(report: DailyZReport): string {
   if ((report.longestWait ?? 0) > 10) return 'Araçlar uzun süre bekledi. Dolum kapasitesini ve mola planını kontrol et.';
   if (report.netProfit < 0) return 'Giderler gelirden yüksek. Yeni işe alımdan önce bordroyu incele.';
   return 'Bugün belirgin bir darboğaz görülmedi.';
+}
+
+export function facilitySection({ selector, openDecorSlot, openEastWing, openRearLand, openShopId }: GameEvents['scene:focusUpgrade']) {
+  if (openDecorSlot || selector.includes('decor-')) return 'decor';
+  if (openEastWing || /east-wing|hospitality-/.test(selector)) return 'east';
+  if (selector.includes('supply-')) return 'supply';
+  if (openRearLand || /rear-|staff-lounge|evCharger|solarFarm/.test(selector) || openShopId === 'evCharger') return 'rear';
+  return 'front';
+}
+
+export function loungeAffordable(s: RuntimeGameState): boolean {
+  return isGodMode(s) || s.cash >= loungeCost[s.loungeLevel ?? 0];
 }
 
 export function lounge(s: RuntimeGameState, escape: (value: string) => string): string {
@@ -79,11 +92,13 @@ export function lounge(s: RuntimeGameState, escape: (value: string) => string): 
   });
   const requirement = !s.rearLandUnlocked ? 'Önce arka araziyi aç' : level >= 10 ? 'Maksimum seviye'
     : level >= s.officeLevel * 2 ? 'Yönetim Ofisi Sv.' + (s.officeLevel + 1) + ' gerekli' : '';
+  const tooExpensive = !loungeAffordable(s);
   return `<section class="ops-panel" id="staff-lounge">
     <h3>Personel Dinlenme Ofisi · ${level}/10</h3>
     <p>${seats.length}/${loungeSeats[level]} koltuk · Dinlenme +%${loungeBonus[level]} · Normal mola ${(62 / rate).toFixed(1)} sn</p>
     ${resting.join('')}
-    ${requirement || `<button data-action="lounge-upgrade">${level ? 'Geliştir' : 'İnşa et'} · ${formatTL(loungeCost[level])}</button>
+    ${requirement ? `<p>${requirement}</p>` : `<button type="button" data-action="lounge-upgrade" ${tooExpensive ? 'disabled' : ''}>${level ? 'Geliştir' : 'İnşa et'} · ${formatTL(loungeCost[level])}</button>
+    ${tooExpensive ? '<p>Bakiye yetersiz</p>' : ''}
     <p>Sonraki seviye · ${loungeSeats[level+1]} koltuk · +%${loungeBonus[level+1]} dinlenme hızı</p>`}
   </section>`;
 }

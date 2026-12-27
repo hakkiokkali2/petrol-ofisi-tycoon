@@ -1,0 +1,64 @@
+.settings-menu {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+
+.settings-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px;
+  background: transparent;
+  border: 0;
+  text-align: start;
+  color: var(--text-main);
+  font-size: .94rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.settings-link + .settings-link { border-top: 1px solid var(--border-subtle); }
+.settings-link:first-child { border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.settings-link:last-child { border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.settings-link .svg-icon { color: var(--crimson-text); flex-shrink: 0; }
+.settings-link > :last-child {
+  margin-inline-start: auto;
+  font-size: 1.35rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.settings-link:is(:hover, :focus-visible) { background: var(--bg-subtle); }
+.settings-link:focus-visible { outline: 2px solid var(--crimson); outline-offset: -2px; }
+.settings-archive .settings-link { min-height: 46px; font-variant-numeric: tabular-nums; }
+.settings-archive .settings-link:first-child { color: var(--crimson-text); }
+
+.settings-release.patch-note-entry {
+  background: var(--bg-surface);
+  padding: clamp(14px, 3vw, 24px);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.settings-release .patch-note-date { font-size: .8rem; color: var(--crimson-text); }
+.settings-release .patch-note-title { font-size: 1.1rem; line-height: 1.35; }
+.settings-release .patch-note-items { font-size: .9rem; line-height: 1.55; gap: .65em; }
+.settings-release li::marker { color: var(--crimson-text); }
+
+.settings-list :is(button, input) { min-block-size: 44px; }
+.settings-list :is(.setting-heading-icon, .setting-row:not(.setting-col)) { flex-wrap: wrap; }
+.settings-list .setting-row:not(.setting-col) .setting-info { flex: 1 1 9rem; min-width: 0; }
+.settings-list .setting-info p { line-height: 1.45; }
+.settings-list .setting-row { overflow-wrap: anywhere; }
+.settings-list .seg-group { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.8rem), 1fr)); }
+.settings-list :is(.brand-color-grid, .backup-actions, .setting-actions) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+.settings-list :is(.btn, .brand-swatch-name, .flag-style-label, .festival-btn-label) { white-space: normal; }
+.settings-list .festival-btn { flex-basis: 7rem; }

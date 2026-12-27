@@ -274,6 +274,7 @@ textarea:focus-visible {
    ========================================================================== */
 .app-shell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   width: 100%;
   height: 100dvh;
@@ -422,7 +423,7 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  min-width: 0;
+  flex: none;
 }
 
 .hud-cash {
@@ -472,6 +473,7 @@ textarea:focus-visible {
 
 .fuel-mini-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 2px;
@@ -667,6 +669,10 @@ textarea:focus-visible {
 /* ZONE 2: LIVE PHASER STAGE (~50%) */
 .stage-zone {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 8px;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -698,26 +704,26 @@ textarea:focus-visible {
 }
 
 body:has(#management-modal:not([hidden])) #game-container,
-body:has(#menu-modal:not([hidden])) #game-container,
-body:has(#confirm-modal:not([hidden])) #game-container,
-body:has(#import-modal:not([hidden])) #game-container,
+body:has(.game-dialog[open]) #game-container,
 body:has(#z-report-overlay:not([hidden])) #game-container,
 body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   pointer-events: none !important;
 }
 
 .stage-overlay {
-  position: absolute;
-  inset: 0;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  /* Let the dock follow the actual height of the weather and mission row. */
+  display: contents;
   pointer-events: none;
+}
+
+.stage-top-row,
+.stage-bottom-row {
+  margin-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right));
   z-index: 10;
 }
 
 .stage-top-row {
+  margin-top: 8px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -725,6 +731,7 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 }
 
 .env-pill {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -743,7 +750,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .env-sep {
@@ -788,7 +796,9 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 
 .mission-pill {
   pointer-events: auto;
-  max-width: 224px;
+  flex: 0 0 min(224px, 46%);
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 6px 10px;
   border-radius: 11px;
   background: var(--bg-surface-alpha);
@@ -817,6 +827,13 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 .mission-icon {
   color: var(--crimson);
   display: inline-flex;
+}
+
+.mission-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .mission-progress-row {
@@ -857,6 +874,9 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 }
 
 .stage-bottom-row {
+  grid-row: 3;
+  align-self: end;
+  margin-bottom: max(8px, env(safe-area-inset-bottom));
   display: flex;
   align-items: flex-end;
   justify-content: flex-start;
@@ -1288,10 +1308,9 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 
 /* UPPER-LEFT FLOATING ICON DOCK (RIGHT BELOW CLOCK/BORSA PILL) */
 .left-dock {
-  position: absolute;
-  top: 54px;
-  left: max(10px, env(safe-area-inset-left, 0px));
-  transform: none;
+  grid-row: 2;
+  justify-self: start;
+  margin-left: max(10px, env(safe-area-inset-left));
   z-index: 40;
   display: flex;
   flex-direction: row;
@@ -1312,10 +1331,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
-  min-block-size: 42px;
-  min-inline-size: 42px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: 10px;
   color: var(--text-secondary);
@@ -1370,8 +1387,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 }
 
 .mgmt-modal-card {
-  width: min(92vw, 520px);
-  max-height: min(76vh, 76dvh);
+  width: 100%;
+  max-height: min(100%, 90dvh);
   border-radius: 16px;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
@@ -1424,10 +1441,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 }
 
 .mgmt-modal-close {
-  width: 40px;
-  height: 40px;
-  min-block-size: 40px;
-  min-inline-size: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
@@ -1445,6 +1460,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 }
 
 .tab-content {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -1455,9 +1472,32 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-.mgmt-modal-card .cards-grid,
-.mgmt-modal-card .ach-list {
-  grid-template-columns: minmax(0, 1fr);
+@media (min-width: 600px) {
+  .mgmt-modal-card {
+    width: min(100%, 760px);
+    max-height: min(100%, 86dvh);
+  }
+}
+
+@media (min-width: 1024px) {
+  .mgmt-modal-card {
+    width: min(100%, 940px);
+    max-height: min(100%, 84dvh);
+  }
+
+  .tab-content {
+    padding: 16px 18px 18px;
+  }
+}
+
+#management-modal[data-tab="settings"] .mgmt-modal-card {
+  max-width: 680px;
+}
+
+@media (max-height: 500px) {
+  .mgmt-modal-header {
+    padding-block: 3px;
+  }
 }
 
 @supports not (scrollbar-color: auto) {
@@ -1473,12 +1513,6 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   }
   .tab-content::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
-  }
-}
-
-@media (min-width: 641px) {
-  .left-dock {
-    z-index: 55;
   }
 }
 
@@ -1798,6 +1832,7 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 
 .fuel-card-stock-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 6px;
@@ -2652,6 +2687,7 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 }
 
 .staff-card-footer {
+  margin-top: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2675,6 +2711,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 
 .staff-card-actions {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   flex-direction: row;
   align-items: center;
   gap: 5px;
@@ -2730,11 +2768,17 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 /* Upgrade / Staff / Facility / Investment Cards */
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
   gap: 7px;
 }
 
+.cards-grid,
+.roster-grid,
+.ach-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(300px, 19rem)), 1fr));
+}
+
 .upgrade-card {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr) auto;
   align-items: center;
@@ -2786,6 +2830,7 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 5px;
@@ -2794,7 +2839,7 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 .card-head h3 {
   margin: 0;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 8rem;
   font-size: 0.81rem;
   font-weight: 800;
   line-height: 1.2;
@@ -3065,11 +3110,11 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 
 .ach-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 7px;
 }
 
 .ach-card {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
@@ -3084,6 +3129,44 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 .ach-card.is-ready {
   border-color: var(--amber);
   background: var(--amber-soft);
+}
+
+/* Use the actual card width, including on tablets with two columns. */
+@container (width < 22rem) {
+  .upgrade-card > .card-info,
+  .ach-card > .ach-body {
+    grid-column: 2 / -1;
+  }
+
+  .upgrade-card > .buy-btn,
+  .ach-card > :last-child {
+    grid-column: 1 / -1;
+    align-self: end;
+  }
+
+  .upgrade-card > .buy-btn-stacked {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .ach-card > span {
+    justify-self: end;
+  }
+}
+
+@container (width < 24rem) {
+  .fuel-card,
+  .supply-rows-list .supply-bar-row,
+  .contract-card {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
+.tab-content button {
+  max-width: 100%;
+  white-space: normal;
 }
 
 .ach-card.is-claimed {
@@ -3428,7 +3511,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   background: var(--overlay-backdrop);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -3441,7 +3525,9 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 
 .start-card {
   width: min(440px, 100%);
-  max-height: 92dvh;
+  max-height: min(100%, 90dvh);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   overflow-y: auto;
   padding: 22px;
   border-radius: 20px;
@@ -3451,6 +3537,11 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.start-card > *,
+.z-report-card > * {
+  flex-shrink: 0;
 }
 
 .start-brand {
@@ -3660,7 +3751,8 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   align-items: center;
   gap: 6px;
   pointer-events: none;
-  z-index: 80;
+  z-index: 45;
+  overflow-wrap: anywhere;
 }
 
 .toast {
@@ -3717,6 +3809,8 @@ dialog.game-dialog {
   background: transparent;
   color: var(--text-main);
   max-width: min(400px, calc(100vw - 28px));
+  max-height: min(90dvh, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
   width: 100%;
 }
 
@@ -3755,6 +3849,7 @@ dialog.game-dialog::backdrop {
 
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -3956,13 +4051,13 @@ body.reduce-motion .share-split-you {
   }
 }
 
-/* COMPACT PHONE ADJUSTMENTS (<= 540px width) */
-@media (max-width: 540px) {
+/* Keep the fuel meters clear of the brand and the HUD controls. */
+@media (max-width: 48.75rem) {
   .top-hud {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     gap: 6px;
-    padding: max(6px, env(safe-area-inset-top, 0px)) 8px 6px;
+    padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
   }
 
   .hud-left {
@@ -3982,6 +4077,7 @@ body.reduce-motion .share-split-you {
     grid-row: 2;
     justify-content: space-between;
     gap: 5px;
+    flex-wrap: wrap;
   }
 
   .hud-money-group {
@@ -3998,8 +4094,8 @@ body.reduce-motion .share-split-you {
   }
 
   .fuel-tri-group {
-    flex: 1 1 0;
-    min-width: 126px;
+    flex: 1 1 8.75rem;
+    min-width: 0;
     max-width: none;
     gap: 3px;
   }
@@ -4027,7 +4123,21 @@ body.reduce-motion .share-split-you {
     gap: 4px;
     flex-shrink: 0;
   }
+}
 
+@media (max-width: 599px), (pointer: coarse) {
+  :is(#app, #management-modal, #start-overlay, #z-report-overlay, .game-dialog) button,
+  #top-hud [data-action="focus-fuel-market"] {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .fuel-mini {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 599px) {
   .subtab-btn {
     padding: 5px 4px;
     font-size: 0.72rem;
@@ -4136,14 +4246,6 @@ body.reduce-motion .share-split-you {
     font-size: 0.6rem;
   }
 
-  .cards-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .mission-pill {
-    max-width: 170px;
-  }
-
   .event-banner {
     max-width: min(240px, 100%);
   }
@@ -4170,19 +4272,9 @@ body.reduce-motion .share-split-you {
   }
 
   .left-dock {
-    top: 64px;
-    left: max(8px, env(safe-area-inset-left, 0px));
     padding: 5px 6px;
     gap: 5px;
     border-radius: 14px;
-  }
-
-  .left-dock .tab-btn {
-    width: 42px;
-    height: 42px;
-    min-block-size: 42px;
-    min-inline-size: 42px;
-    border-radius: 10px;
   }
 
   .decision-card {
@@ -4196,12 +4288,17 @@ body.reduce-motion .share-split-you {
     gap: 4px;
   }
 
-  .left-dock .tab-btn {
-    width: 40px;
-    height: 40px;
-    min-block-size: 40px;
-    min-inline-size: 40px;
-    border-radius: 9px;
+  .hud-brand-sub {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  .start-resume-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .start-card {
+    padding: 14px;
   }
 }
 
@@ -4570,7 +4667,8 @@ body.reduce-motion .share-split-you {
 
 .facility-card-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
   gap: 6px;
   padding-top: 7px;
   border-top: 1px solid var(--border-subtle);
@@ -5319,9 +5417,6 @@ body.reduce-motion .shop-perf-bar-fill {
   font-weight: 800;
   color: var(--text-main);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .finance-kpi.is-positive {
@@ -5393,6 +5488,7 @@ body.reduce-motion .shop-perf-bar-fill {
 
 .finance-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -6105,7 +6201,6 @@ body.reduce-motion .shop-perf-bar-fill {
 
 .roster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
   gap: 8px;
   min-width: 0;
 }
@@ -6295,15 +6390,9 @@ body.reduce-motion .shop-perf-bar-fill {
 
 .catalog-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
   gap: 8px;
   min-width: 0;
-}
-
-@media (min-width: 780px) {
-  .catalog-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 
 .catalog-card {
@@ -6462,7 +6551,8 @@ body.reduce-motion .shop-perf-bar-fill {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   background: var(--dialog-backdrop);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -6473,8 +6563,10 @@ body.reduce-motion .shop-perf-bar-fill {
 }
 
 .z-report-card {
-  width: min(440px, 100%);
-  max-height: 90dvh;
+  width: min(560px, 100%);
+  max-height: min(100%, 90dvh);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -6488,6 +6580,12 @@ body.reduce-motion .shop-perf-bar-fill {
 }
 
 .z-report-head {
+  position: sticky;
+  top: -16px;
+  background: var(--bg-surface);
+  margin-block: -16px -10px;
+  padding-block: 16px 10px;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -6575,6 +6673,7 @@ body.reduce-motion .shop-perf-bar-fill {
 
 .z-report-top-facility {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -6647,9 +6746,6 @@ body.reduce-motion .shop-perf-bar-fill {
   font-weight: 800;
   color: var(--text-main);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .z-report-fin-box.is-net-pos {

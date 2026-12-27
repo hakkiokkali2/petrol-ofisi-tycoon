@@ -1,4 +1,7 @@
+import { facilitySection, lounge } from '../src/ui/operations';
 import { computeOfflineEarnings, dailyWage, payroll, upgradeLounge, supplyThreshold } from '../src/core/economy';
+import { SettingsPages, versionLabel } from '../src/ui/settingsPages';
+import { cameraPanLimit, crossedDragThreshold, zoomAnchorOffset } from '../src/game/camera';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -4872,10 +4875,9 @@ test('v19.0 31-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
   assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
 
-  // PATCH_NOTES latest is v24.0 while v22.3, v22.0, v21.0 and v19.0 entries remain intact with zero Unicode emojis
-  assert.equal(PATCH_NOTES[0].version, 'v24.0');
-  assert.ok(PATCH_NOTES[0].items.length >= 5);
-  assert.equal(PATCH_NOTES[1].version, 'v23.0');
+  // Historical records stay available regardless of the current release.
+  assert.ok(PATCH_NOTES.some(note => note.version === 'v24.0' && note.items.length >= 5));
+  assert.ok(PATCH_NOTES.some(note => note.version === 'v23.0'));
   const v223Note = PATCH_NOTES.find((n) => n.version === 'v22.3');
   assert.ok(v223Note, 'v22.3 patch note should exist');
   assert.equal(v223Note.items.length, 5);
@@ -5722,4 +5724,129 @@ test('v24 two-hour cap and distinct showroom entries', () => {
     assert.ok(recordVehicleCatalogVisit(s, id).newlyUnlocked);
     assert.equal(recordVehicleCatalogVisit(s, id).reward, 0);
   }
+});
+
+test('v25 settings menu and archive defer details and order releases numerically', () => {
+  const pages = new SettingsPages();
+  const noControls = () => assert.fail('Menu and archive should not construct settings controls');
+  const menu = pages.render(noControls);
+  assert.equal((menu.match(/data-action="settings-page"/g) ?? []).length, 6);
+  assert.equal((menu.match(/Güncelleme Notları/g) ?? []).length, 1);
+  assert.doesNotMatch(menu, /patch-note-entry|volume-slider|data-page="v\d/);
+  assert.equal(pages.open('notes'), true);
+  const list = pages.render(noControls);
+  assert.doesNotMatch(list, /patch-note-entry|patch-note-items|Aralık/);
+  const ids = [...list.matchAll(/data-page="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(new Set(ids).size, PATCH_NOTES.length);
+  assert.equal(ids.length, PATCH_NOTES.length);
+  assert.deepEqual(ids.slice(ids.indexOf('v25.0'), ids.indexOf('v19.0') + 1), [
+    'v25.0', 'v24.0', 'v23.0', 'v22.3', 'v22.2', 'v22.1', 'v22.0', 'v21.0', 'v20.1', 'v20.0', 'v19.0',
+  ]);
+  assert.ok(ids.includes('v14.1') && ids.indexOf('v10.0') < ids.indexOf('v9.0'));
+  assert.equal(versionLabel('v25.0'), 'V.25');
+  assert.equal(versionLabel('v22.1'), 'V.22.1');
+  assert.equal(versionLabel('v22.10'), 'V.22.10');
+  for (const note of PATCH_NOTES) {
+    assert.equal(list.includes(note.title), false);
+    assert.ok(list.includes(`>${versionLabel(note.version)}<`));
+    assert.ok(pages.open(note.version));
+    const detail = pages.render(noControls);
+    assert.equal((detail.match(/<article /g) ?? []).length, 1);
+    assert.equal((detail.match(/<li>/g) ?? []).length, note.items.length);
+    assert.ok(detail.includes(note.date));
+    assert.ok(detail.includes(note.title.replaceAll('&', '&amp;')));
+    assert.ok(pages.back());
+  }
+});
+
+test('v25 settings back restores the selected row without disturbing scroll', () => {
+  const pages = new SettingsPages();
+  const focused: string[] = [];
+  const content = {
+    querySelector: (selector: string) => ({
+      focus(options: FocusOptions) {
+        assert.equal(options.preventScroll, true);
+        focused.push(selector);
+      },
+    }),
+  } as unknown as HTMLElement;
+  assert.equal(pages.back(), false);
+  assert.equal(pages.open('v24.0'), false);
+  assert.ok(pages.open('notes'));
+  assert.equal(pages.open('missing'), false);
+  assert.ok(pages.open('v24.0'));
+  assert.equal(pages.title, 'V.24');
+  assert.equal(pages.backLabel, 'Güncelleme Notları');
+  assert.ok(pages.back());
+  assert.equal(pages.page, 'notes');
+  pages.restoreFocus(content);
+  assert.equal(pages.backLabel, 'Ayarlar');
+  assert.ok(pages.back());
+  assert.equal(pages.page, 'menu');
+  pages.restoreFocus(content);
+  pages.restoreFocus(content);
+  assert.deepEqual(focused, ['[data-page="v24.0"]', '[data-page="notes"]']);
+  assert.ok(pages.open('display'));
+  assert.equal(pages.page, 'display');
+  pages.reset();
+  assert.equal(pages.backLabel, '');
+});
+
+test('v25 dragging starts only beyond six CSS pixels in any direction', () => {
+  assert.equal(crossedDragThreshold(6, 0), false);
+  assert.equal(crossedDragThreshold(0, -6), false);
+  assert.equal(crossedDragThreshold(4, -4), false);
+  assert.equal(crossedDragThreshold(-4, 5), true);
+  assert.equal(crossedDragThreshold(0, 6.01), true);
+});
+
+test('v25 zoom keeps the same world point under the pointer', () => {
+  for (const distance of [-540, 0, 128, 960]) {
+    for (const [before, after] of [[1, 2.4], [2.4, 1], [1.5, 1.5]]) {
+      const offset = zoomAnchorOffset(distance, before, after);
+      assert.ok(Math.abs(offset + distance / after - distance / before) < 1e-9);
+    }
+  }
+});
+
+test('v25 camera pan stops at world edges and centers a smaller world', () => {
+  assert.equal(cameraPanLimit(1280, 1920), 0);
+  assert.equal(cameraPanLimit(1280, 1280), 0);
+  assert.equal(cameraPanLimit(1280, 800), 240);
+  assert.equal(cameraPanLimit(1280, 1920 / 2.4), 240);
+});
+
+test('v25 map shortcuts and management links route to the correct facility section', () => {
+  const section = (selector: string) => facilitySection({ tab: 'facilities', selector });
+  for (const target of ['#staff-lounge', '#rear-land-section', 'facility-evCharger', 'investment-solarFarm', 'rear-driverRest']) {
+    assert.equal(section(target), 'rear');
+  }
+  assert.equal(section('supply-chain-panel'), 'supply');
+  assert.equal(section('hospitality-motel'), 'east');
+  assert.equal(section('decor-shop-panel'), 'decor');
+  assert.equal(section('facility-market'), 'front');
+  assert.equal(facilitySection({ tab: 'facilities', selector: '', openEastWing: true }), 'east');
+});
+
+test('v25 lounge card checks land, funds, office requirements and max level', () => {
+  const s = createRuntimeState(createInitialSaveData('Ofis'), false);
+  const card = () => lounge(s, name => name);
+  assert.match(card(), /Önce arka araziyi aç/);
+  s.rearLandUnlocked = true;
+  s.cash = 3499;
+  assert.match(card(), /lounge-upgrade" disabled/);
+  s.cash = 3500;
+  assert.doesNotMatch(card(), /disabled/);
+  assert.ok(upgradeLounge(s));
+  assert.equal(s.cash, 0);
+  s.loungeLevel = 2;
+  assert.match(card(), /Yönetim Ofisi Sv.2 gerekli/);
+  s.officeLevel = 5;
+  s.cash = 2000000;
+  for (let level = 2; level < 10; level++) {
+    assert.match(card(), /lounge-upgrade/);
+    assert.ok(upgradeLounge(s));
+  }
+  assert.match(card(), /Maksimum seviye/);
+  assert.doesNotMatch(card(), /lounge-upgrade/);
 });

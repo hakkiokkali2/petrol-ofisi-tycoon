@@ -1017,6 +1017,19 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'v25.0',
+    date: '28 Aralık 2026',
+    title: 'Yönetim menüleri ve harita kontrolleri',
+    items: [
+      'Yönetim pencereleri ekran boyutuna uyum sağlıyor. İstasyon, personel ve tesis işlemleri kendi bölümlerinde toplandı.',
+      'Ayarlar altı bölüme ayrıldı. Güncelleme Notları bölümünde bir sürüm seçerek o sürümün yeniliklerini okuyabilirsiniz.',
+      'İstatistikler günlük sonuçlarla açılıyor. Araç görselleri galeriye girdiğinizde yükleniyor.',
+      'Personel Dinlenme Ofisini Tesisler içindeki Arka Arazi bölümünde bulabilirsiniz. Personel ekranından veya haritadaki binadan da aynı karta ulaşabilirsiniz.',
+      'Haritayı farenin sol tuşuyla sürükleyebilir, tekerlekle işaretçinin bulunduğu noktaya yakınlaşabilirsiniz.',
+      'Geniş ekranlarda gece aydınlatması ve yağmur haritanın kenarlarına kadar uzanıyor.',
+    ],
+  },
+  {
     version: 'v24.0',
     date: '27 Aralık 2026',
     title: 'Yaşayan İstasyon',
@@ -1054,6 +1067,23 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: 'v22.2',
+    date: '26 Aralık 2026',
+    title: 'Yönetim penceresinin dokunma düzeltmesi',
+    items: [
+      'Bir binaya veya dekorasyon alanına dokunduğunuzda açılan pencerenin parmağınızı kaldırınca hemen kapanması düzeltildi.',
+    ],
+  },
+  {
+    version: 'v22.1',
+    date: '26 Aralık 2026',
+    title: 'Yeni pompa adaları ve pencere kontrolleri',
+    items: [
+      'Yakıt pompaları ve pompa adaları yeniden çizildi.',
+      'Yönetim penceresi açıkken dokunuşların arkadaki haritaya geçmesi engellendi.',
+    ],
+  },
+  {
     version: 'v22.0',
     date: '26 Aralık 2026',
     title: '3-Yönlü Araçlar, Dekorasyon Dükkanı, Plakalar & Bayram Temaları',
@@ -1075,6 +1105,26 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
       'Ayakta duran 3D yakıt pompaları, 3D totem, çiçekli konfor tabelası, gövdeli ağaçlar ve şirin 2.5D yürüyen karakterler eklendi.',
       'Tüm araçlar, tanker, TIR ve helikopter 3/4 yan profil görünüme geçirildi; gerçek ön–arka derinlik (Y-sorting) sistemi eklendi.',
       'En uzak zoom\'da serbest kaydırma, 2 parmak yakınlaştırma ve pencere arkası tıklama koruması korundu.',
+    ],
+  },
+  {
+    version: 'v20.1',
+    date: '26 Aralık 2026',
+    title: 'İki parmakla yakınlaştırma',
+    items: [
+      'Pencere kapalıyken iki parmakla yakınlaştırmayı engelleyen hata düzeltildi.',
+      'Motel ve helikopter pistini daha rahat görmek için haritanın üst kısmına boşluk eklendi.',
+      'Ofis ve kafe girişlerinin önündeki kutular kaldırıldı.',
+    ],
+  },
+  {
+    version: 'v20.0',
+    date: '26 Aralık 2026',
+    title: 'Konaklama alanında gezinme',
+    items: [
+      'En uzak görünümde de haritayı kaydırarak motele, lokantaya ve helikopter pistine ulaşabilirsiniz.',
+      'Z raporu ve diğer pencereler kapanırken yanlışlıkla haritadaki bir nesneyi seçme sorunu giderildi.',
+      'Konaklama alanına gelen araçların geliş aralıkları ayarlandı.',
     ],
   },
   {
@@ -1123,6 +1173,133 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
       'Her dükkan için 3 alt yükseltme, fiyat kademesi (Uygun / Normal / Yüksek) ve gelir takibi eklendi.',
       'Otopark, Vale ve Hava & Su İstasyonu ile çapraz satış komboları eklendi.',
       'Gece aydınlatma tonu (Sıcak / Soğuk) ve kurumsal marka renk temaları eklendi.',
+    ],
+  },
+  {
+    version: 'v15.0',
+    date: '25 Aralık 2026',
+    title: 'Araç servisleri ve gece aydınlatması',
+    items: [
+      'Oto yıkamaya hareketli fırça, lastik bakımına hidrolik lift ve elektrikli araçlara şarj kablosu eklendi.',
+      'Taksi ve minibüsler trafiğe katıldı. Gece ışıkları için sıcak ve soğuk ton seçenekleri geldi.',
+    ],
+  },
+  {
+    version: 'v14.1',
+    date: '25 Aralık 2026',
+    title: 'Dokunmatik harita düzeltmeleri',
+    items: [
+      'Tek parmakla kaydırırken istemeden yakınlaştırma ve açık pencerenin arkasına dokunma sorunları giderildi.',
+    ],
+  },
+  {
+    version: 'v14.0',
+    date: '25 Aralık 2026',
+    title: 'Dükkanları ayrı ayrı yönetme',
+    items: [
+      'Dükkanlara sekiz görsel seviye ve toplam 15 alt yükseltme eklendi.',
+      'Her dükkanın fiyatını ayrı belirleyebilir, satışlarını izleyebilir ve çapraz satış bonusları kazanabilirsiniz.',
+    ],
+  },
+  {
+    version: 'v13.0',
+    date: '25 Aralık 2026',
+    title: 'Ayarları koruyan sıfırlama',
+    items: [
+      'Oyun kaydını sıfırladığınızda tema ve ayarlarınız korunuyor.',
+      'Hediye açılış sırası düzeltildi ve istasyon içindeki beyaz rota çizgileri kaldırıldı.',
+    ],
+  },
+  {
+    version: 'v12.0',
+    date: '24 Aralık 2026',
+    title: 'İstasyonun marka renkleri',
+    items: [
+      'Seçtiğiniz marka rengi haritaya ve menülere yansıyor. Tankerin giriş rotası tabeladan uzaklaştırıldı.',
+    ],
+  },
+  {
+    version: 'v11.0',
+    date: '24 Aralık 2026',
+    title: 'Hava ve su istasyonu',
+    items: [
+      'Hava ve su istasyonu ile market ve kafe önüne araç cepleri eklendi.',
+      'Hediye paketleri konfeti ve havai fişeklerle açılmaya başladı.',
+    ],
+  },
+  {
+    version: 'v10.0',
+    date: '24 Aralık 2026',
+    title: 'Yol ve çevre düzenlemesi',
+    items: [
+      'İstasyon çevresine ağaçlar, çalılar ve arka çit, yol kenarına bariyer ve sokak lambaları eklendi.',
+      'Menü simgeleri sol üst köşeye taşındı.',
+    ],
+  },
+  {
+    version: 'v9.0',
+    date: '24 Aralık 2026',
+    title: 'Tam ekran istasyon',
+    items: [
+      'Harita tam ekrana yayıldı. Yönetim pencerelerine soldaki simgelerden erişim sağlandı.',
+      'Otopark yenilendi ve araçların birbirini engellemesini azaltmak için geliş ve çıkış yolları ayrıldı.',
+    ],
+  },
+  {
+    version: 'v8.0',
+    date: '24 Aralık 2026',
+    title: 'Otopark ve vale',
+    items: [
+      'Otopark ve vale hizmete girdi. Pompa alanı açıldı ve marka ile fiyat tabelası sol alta taşındı.',
+    ],
+  },
+  {
+    version: 'v7.0',
+    date: '24 Aralık 2026',
+    title: 'Dikey ekran ve yakınlaştırma',
+    items: [
+      'Dikey ekran düzeni sıkılaştırıldı, yazılar ve nesneler netleştirildi. İki parmakla art arda yakınlaştırma iyileştirildi.',
+    ],
+  },
+  {
+    version: 'v6.0',
+    date: '24 Aralık 2026',
+    title: 'Çift taraflı pompalar ve TIR peronu',
+    items: [
+      'Pompaların iki yanında dolum yapılmaya başladı. Araç kuyruğu ve TIR peronu haritaya eklendi.',
+    ],
+  },
+  {
+    version: 'v5.0',
+    date: '24 Aralık 2026',
+    title: 'Yeni görevler ve yatırımlar',
+    items: [
+      'Dört personel görevi ve altı yatırım seçeneği eklendi. Personel sınırı istasyonun büyüklüğüne bağlandı.',
+    ],
+  },
+  {
+    version: 'v4.0',
+    date: '24 Aralık 2026',
+    title: 'İstasyonu genişletme',
+    items: [
+      'İstasyon alanı dört kademede büyütülebilir hale geldi. Pompa sınırı bilgisi ve kamerayı sıfırlama düğmesi eklendi.',
+    ],
+  },
+  {
+    version: 'v2.0',
+    date: '24 Aralık 2026',
+    title: 'Yakıt çeşitleri ve filo sözleşmeleri',
+    items: [
+      'Üç ayrı yakıt deposu, yıldız puanı, yönetici kararları ve filo sözleşmeleri eklendi.',
+      'Tabletler için yatay ekran desteği ve kayıt koduyla ilerleme aktarımı geldi.',
+    ],
+  },
+  {
+    version: 'v1.0',
+    date: '23 Aralık 2026',
+    title: 'İlk istasyon',
+    items: [
+      'İlk sürümde yakıt satışı, tankerle ikmal, pompa geliştirme ve personel yönetimi yer aldı.',
     ],
   },
 ];

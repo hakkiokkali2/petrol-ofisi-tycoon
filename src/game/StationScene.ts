@@ -1,3 +1,4 @@
+import { cameraPanLimit, crossedDragThreshold, zoomAnchorOffset } from './camera';
 import { registerCatalogModel } from '../assets/v19ExpansionTextures';
 import { getRosterRoleSpeedMultiplier, loungeSeats } from '../core/economy';
 import Phaser from 'phaser';
@@ -763,6 +764,9 @@ export class StationScene extends Phaser.Scene {
   private tankerExitPath!: SampledPath;
 
   private outerGrassBackdrop?: Phaser.GameObjects.Rectangle;
+  private edgeTiles: Phaser.GameObjects.Image[] = [];
+  private edgeTileKey = '';
+  private visibleWorld = { left: 0, top: 0, width: 1, height: 1 };
   private groundImage!: Phaser.GameObjects.Image;
   private rearLandGfx?: Phaser.GameObjects.Graphics;
   private rearLandLockedPlaque?: Phaser.GameObjects.Container;
@@ -920,12 +924,7 @@ export class StationScene extends Phaser.Scene {
   private userZoomFactor = 1;
   private camOffsetX = 0;
   private camOffsetY = 0;
-  private isDraggingCamera = false;
-  private lastDragScreenX = 0;
-  private lastDragScreenY = 0;
-  private pinchActive = false;
-  private pinchStartDist = 0;
-  private pinchStartZoom = 1;
+  private cancelGesture?: () => void;
 
   // Overlap telemetry for QA verification
   private lastOverlapCount = 0;
@@ -1214,8 +1213,8 @@ export class StationScene extends Phaser.Scene {
     const ids = [
       'management-modal',
       'menu-modal',
-      'confirm-modal',
-      'import-modal',
+      'confirm-dialog',
+      'import-dialog',
       'start-overlay',
       'z-report-overlay',
     ];
@@ -1240,143 +1239,110 @@ export class StationScene extends Phaser.Scene {
   }
 
   private setupCameraControls(): void {
-    const touchTarget =
-      document.getElementById('game-container') ??
-      this.game?.canvas ??
-      (document.querySelector('#game-container canvas') as HTMLElement | null);
-
-    this.input.on(
-      'wheel',
-      (_pointer: Phaser.Input.Pointer, _gos: Phaser.GameObjects.GameObject[], _dx: number, dy: number) => {
-        if (!this.canInteractWithWorld()) return;
-        const prevZoom = this.userZoomFactor;
-        const nextZoom = Phaser.Math.Clamp(this.userZoomFactor * (dy > 0 ? 0.92 : 1.09), 1.0, 2.4);
-        this.userZoomFactor = dy > 0 && nextZoom < 1.02 ? 1.0 : nextZoom;
-        this.clampCameraOffsets();
-        this.applyCameraFit(this.scale.width, this.scale.height);
-        if (Math.abs(this.userZoomFactor - prevZoom) > 0.0001) {
-          this.emitZoomChanged();
-        }
-      }
-    );
-
-    if (!touchTarget) return;
-
-    const getTouchDist = (t1: Touch, t2: Touch): number =>
-      Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (!this.canInteractWithWorld()) {
-        this.pinchActive = false;
-        this.pinchStartDist = 0;
-        this.isDraggingCamera = false;
-        return;
-      }
-      if (e.touches.length >= 2) {
-        const dist = getTouchDist(e.touches[0], e.touches[1]);
-        this.pinchActive = true;
-        this.pinchStartDist = Math.max(10, dist);
-        this.pinchStartZoom = this.userZoomFactor;
-        this.isDraggingCamera = false;
-        if (e.cancelable) e.preventDefault();
-        return;
-      }
-      if (e.touches.length === 1) {
-        this.pinchActive = false;
-        this.pinchStartDist = 0;
-        // Allow single-finger pan at ALL zoom levels (including 1.0x) so Motel/Diner/Helipad are always reachable!
-        this.isDraggingCamera = true;
-        this.lastDragScreenX = e.touches[0].clientX;
-        this.lastDragScreenY = e.touches[0].clientY;
+    const canvas = this.game.canvas;
+    const points = new Map<number, PointerEvent>();
+    const probe = new Phaser.Input.Pointer(this.input.manager, -1);
+    let candidate: Phaser.GameObjects.GameObject | undefined;
+    let dragging = false;
+    const cancel = () => {
+      const ids = [...points.keys()];
+      points.clear();
+      candidate = undefined;
+      dragging = false;
+      for (const id of ids) {
+        if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
       }
     };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (!this.canInteractWithWorld()) {
-        this.pinchActive = false;
-        this.pinchStartDist = 0;
-        this.isDraggingCamera = false;
-        return;
-      }
-      // Genuine 2-finger pinch zoom only!
-      if (e.touches.length >= 2) {
-        const dist = getTouchDist(e.touches[0], e.touches[1]);
-        if (!this.pinchActive || this.pinchStartDist <= 10) {
-          this.pinchActive = true;
-          this.pinchStartDist = Math.max(10, dist);
-          this.pinchStartZoom = this.userZoomFactor;
-          this.isDraggingCamera = false;
-          if (e.cancelable) e.preventDefault();
-          return;
-        }
-        if (dist > 10) {
-          const prevZoom = this.userZoomFactor;
-          const targetZoom = Phaser.Math.Clamp(
-            this.pinchStartZoom * (dist / this.pinchStartDist),
-            1.0,
-            2.4
-          );
-          this.userZoomFactor = targetZoom;
-          this.clampCameraOffsets();
-          this.applyCameraFit(this.scale.width, this.scale.height);
-          if (Math.abs(this.userZoomFactor - prevZoom) > 0.0001) {
-            this.emitZoomChanged();
-          }
-        }
-        if (e.cancelable) e.preventDefault();
-        return;
-      }
-
-      // Single-finger pan at ALL zoom levels (NEVER zooms!)
-      this.pinchActive = false;
-      this.pinchStartDist = 0;
-      if (e.touches.length === 1 && this.isDraggingCamera) {
-        const cam = this.cameras?.main;
-        const effZoom = Math.max(0.2, cam?.zoom ?? 1);
-        const displayScaleX = Math.max(1, this.scale?.displayScale?.x || 1);
-        const displayScaleY = Math.max(1, this.scale?.displayScale?.y || 1);
-        const dx = ((e.touches[0].clientX - this.lastDragScreenX) * displayScaleX) / effZoom;
-        const dy = ((e.touches[0].clientY - this.lastDragScreenY) * displayScaleY) / effZoom;
-        this.lastDragScreenX = e.touches[0].clientX;
-        this.lastDragScreenY = e.touches[0].clientY;
-        this.camOffsetX -= dx;
-        this.camOffsetY -= dy;
-        this.clampCameraOffsets();
-        this.applyCameraFit(this.scale.width, this.scale.height);
-        if (e.cancelable) e.preventDefault();
-      }
+    this.cancelGesture = cancel;
+    const hit = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      probe.position.set((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height);
+      return this.input.sortGameObjects(this.input.hitTestPointer(probe), probe)[0];
     };
-
-    const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
-        this.pinchActive = false;
-        this.pinchStartDist = 0;
-      }
-      if (this.userZoomFactor < 1.02 && this.userZoomFactor !== 1.0) {
-        this.userZoomFactor = 1.0;
-        this.clampCameraOffsets();
-        this.applyCameraFit(this.scale.width, this.scale.height);
-        this.emitZoomChanged();
-      }
-      if (e.touches.length === 1) {
-        this.isDraggingCamera = true;
-        this.lastDragScreenX = e.touches[0].clientX;
-        this.lastDragScreenY = e.touches[0].clientY;
+    const transform = (x: number, y: number, dx: number, dy: number, factor: number) => {
+      const r = canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const sx = canvas.width / r.width;
+      const sy = canvas.height / r.height;
+      const oldZoom = this.baseCameraZoom * this.userZoomFactor;
+      const next = Phaser.Math.Clamp(factor, 1, 2.4);
+      const newZoom = this.baseCameraZoom * next;
+      this.camOffsetX += zoomAnchorOffset((x - r.left - r.width / 2) * sx, oldZoom, newZoom) - dx * sx / oldZoom;
+      this.camOffsetY += zoomAnchorOffset((y - r.top - r.height / 2) * sy, oldZoom, newZoom) - dy * sy / oldZoom;
+      this.userZoomFactor = next;
+      this.applyCameraFit(this.scale.width, this.scale.height);
+      if (newZoom !== oldZoom) this.emitZoomChanged();
+    };
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || !this.canInteractWithWorld()) return;
+      if (points.size >= 2) return cancel();
+      canvas.setPointerCapture(e.pointerId);
+      points.set(e.pointerId, e);
+      dragging = points.size > 1;
+      candidate = dragging ? undefined : hit(e);
+    };
+    const move = (e: PointerEvent) => {
+      const prev = points.get(e.pointerId);
+      if (!prev) return;
+      if (!this.canInteractWithWorld() || !(e.buttons & 1)) return cancel();
+      const dx = e.clientX - prev.clientX;
+      const dy = e.clientY - prev.clientY;
+      if (!dragging && !crossedDragThreshold(dx, dy)) return;
+      dragging = true;
+      candidate = undefined;
+      points.set(e.pointerId, e);
+      const other = [...points.values()].find(p => p.pointerId !== e.pointerId);
+      if (other) {
+        const distance = (p: PointerEvent) => Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY);
+        const ratio = distance(e) / Math.max(1, distance(prev));
+        transform((e.clientX + other.clientX) / 2, (e.clientY + other.clientY) / 2, dx / 2, dy / 2, this.userZoomFactor * ratio);
       } else {
-        this.isDraggingCamera = false;
+        transform(e.clientX, e.clientY, dx, dy, this.userZoomFactor);
       }
     };
-
-    touchTarget.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
-    touchTarget.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
-    touchTarget.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
-    touchTarget.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
-
-    this.events.once('shutdown', () => {
-      touchTarget.removeEventListener('touchstart', onTouchStart, true);
-      touchTarget.removeEventListener('touchmove', onTouchMove, true);
-      touchTarget.removeEventListener('touchend', onTouchEnd, true);
-      touchTarget.removeEventListener('touchcancel', onTouchEnd, true);
+    const up = (e: PointerEvent) => {
+      const prev = points.get(e.pointerId);
+      if (!prev) return;
+      points.delete(e.pointerId);
+      const target = candidate;
+      candidate = undefined;
+      if (points.size) return;
+      const tap = !dragging && !crossedDragThreshold(e.clientX - prev.clientX, e.clientY - prev.clientY);
+      dragging = false;
+      if (tap && target && this.canInteractWithWorld() && document.elementFromPoint(e.clientX, e.clientY) === canvas && hit(e) === target) {
+        target.emit('station:tap', probe);
+      }
+    };
+    const lost = (e: PointerEvent) => {
+      if (points.has(e.pointerId)) cancel();
+    };
+    const wheel = (e: WheelEvent) => {
+      if (!e.deltaY || !this.canInteractWithWorld()) return;
+      e.preventDefault();
+      cancel();
+      const next = this.userZoomFactor * (e.deltaY > 0 ? 0.92 : 1.09);
+      transform(e.clientX, e.clientY, 0, 0, e.deltaY > 0 && next < 1.02 ? 1 : next);
+    };
+    const controller = new AbortController();
+    const { signal } = controller;
+    canvas.addEventListener('pointerdown', down, { signal });
+    canvas.addEventListener('pointermove', move, { signal });
+    canvas.addEventListener('pointerup', up, { signal });
+    canvas.addEventListener('pointercancel', lost, { signal });
+    canvas.addEventListener('lostpointercapture', lost, { signal });
+    canvas.addEventListener('wheel', wheel, { signal, passive: false });
+    window.addEventListener('blur', cancel, { signal });
+    document.addEventListener('visibilitychange', cancel, { signal });
+    const onUpdate = () => {
+      if (points.size && !this.canInteractWithWorld()) cancel();
+    };
+    this.events.on('preupdate', onUpdate);
+    this.unsubscribers.push(() => {
+      cancel();
+      this.cancelGesture = undefined;
+      controller.abort();
+      this.events.off('preupdate', onUpdate);
+      probe.destroy();
     });
   }
 
@@ -1384,9 +1350,7 @@ export class StationScene extends Phaser.Scene {
     this.userZoomFactor = 1.0;
     this.camOffsetX = 0;
     this.camOffsetY = 0;
-    this.isDraggingCamera = false;
-    this.pinchActive = false;
-    this.pinchStartDist = 0;
+    this.cancelGesture?.();
     this.applyCameraFit(this.scale.width, this.scale.height);
     this.emitZoomChanged();
   }
@@ -1403,25 +1367,6 @@ export class StationScene extends Phaser.Scene {
     const maxY = this.layout.worldH;
     const totalH = maxY - minY;
     return { minY, maxY, totalH, centerY: (minY + maxY) / 2 };
-  }
-
-  private clampCameraOffsets(): void {
-    if (!this.layout) {
-      this.camOffsetX = 0;
-      this.camOffsetY = 0;
-      return;
-    }
-    const { totalH } = this.getCameraVerticalBounds();
-    const hasUpperWing = Boolean(this.state?.eastWingUnlocked || this.state?.rearLandUnlocked);
-    const zoomFactor = Math.max(1.0, this.userZoomFactor);
-    const zoomPanX = (this.layout.worldW * (zoomFactor - 1)) / (2 * zoomFactor);
-    const zoomPanY = (totalH * (zoomFactor - 1)) / (2 * zoomFactor);
-    const basePanX = hasUpperWing ? Math.min(180, this.layout.worldW * 0.16) : 0;
-    const basePanY = hasUpperWing ? Math.min(540, totalH * 0.48) : Math.min(140, totalH * 0.18);
-    const maxPanX = Math.max(zoomPanX, basePanX);
-    const maxPanY = Math.max(zoomPanY, basePanY);
-    this.camOffsetX = Phaser.Math.Clamp(this.camOffsetX, -maxPanX, maxPanX);
-    this.camOffsetY = Phaser.Math.Clamp(this.camOffsetY, -maxPanY, maxPanY);
   }
 
   private recomputePathsForLayout(): void {
@@ -1454,6 +1399,9 @@ export class StationScene extends Phaser.Scene {
   }
 
   private destroyLayoutWorldObjects(): void {
+    this.edgeTiles.forEach(tile => tile.destroy());
+    this.edgeTiles = [];
+    this.edgeTileKey = '';
     this.outerGrassBackdrop?.destroy();
     this.outerGrassBackdrop = undefined;
     this.groundImage?.destroy();
@@ -1707,11 +1655,6 @@ export class StationScene extends Phaser.Scene {
     this.snowGfx = this.add.graphics().setDepth(29.5);
     this.initRainPool();
 
-    if (this.ambientOverlay) {
-      this.ambientOverlay
-        .setPosition(this.layout.worldW / 2, this.layout.worldH / 2 - 200)
-        .setSize(this.layout.worldW + 1000, this.layout.worldH + 2400);
-    }
   }
 
   private handleStationExpanded(): void {
@@ -1829,6 +1772,7 @@ export class StationScene extends Phaser.Scene {
 
   private handleResize(gameSize?: Phaser.Structs.Size): void {
     if (!gameSize) return;
+    this.cancelGesture?.();
     this.applyCameraFit(gameSize.width, gameSize.height);
   }
 
@@ -1841,11 +1785,72 @@ export class StationScene extends Phaser.Scene {
     const baseZoom = Math.min((viewW * 0.99) / this.layout.worldW, (viewH * 0.98) / totalH);
     if (!Number.isFinite(baseZoom) || baseZoom <= 0) return;
     this.baseCameraZoom = baseZoom;
-    this.clampCameraOffsets();
+
     cam.setViewport(0, 0, viewW, viewH);
     cam.setZoom(this.baseCameraZoom * this.userZoomFactor);
+    // Keep room for the HUD without allowing a wide viewport to drift into empty land.
+    const limitX = cameraPanLimit(this.layout.worldW, viewW / cam.zoom) + Math.min(112, this.layout.worldW * 0.1);
+    const limitY = cameraPanLimit(totalH, viewH / cam.zoom) + Math.min(120, viewH * 0.14 / cam.zoom);
+    this.camOffsetX = Phaser.Math.Clamp(this.camOffsetX, -limitX, limitX);
+    this.camOffsetY = Phaser.Math.Clamp(this.camOffsetY, -limitY, limitY);
     cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, centerY + this.camOffsetY);
+    this.fitVisibleWorld();
     this.updateBadgeScalesForZoom();
+  }
+
+  private fitVisibleWorld(): void {
+    const cam = this.cameras.main;
+    if (!this.layout || !this.groundImage || !this.ambientOverlay || !cam?.zoom) return;
+    const cx = cam.scrollX + cam.width / 2;
+    const cy = cam.scrollY + cam.height / 2;
+    // Overscan also covers the small shake applied between camera updates.
+    const width = cam.width / cam.zoom + 32;
+    const height = cam.height / cam.zoom + 32;
+    const left = cx - width / 2;
+    const top = cy - height / 2;
+    this.visibleWorld = { left, top, width, height };
+    this.ambientOverlay.setPosition(cx, cy).setSize(width, height);
+    this.outerGrassBackdrop?.setPosition(cx, cy).setSize(width, height);
+    this.extendLandscape(left, top, left + width, top + height);
+  }
+
+  private extendLandscape(left: number, top: number, right: number, bottom: number): void {
+    const L = this.layout;
+    const key = this.groundImage.texture.key;
+    // Anchor each strip at the baked ground boundary so no tree is cut in half.
+    const size = 384;
+    const west = -400, east = L.worldW + 400, north = -280, south = L.worldH + 280;
+    const colsLeft = Math.ceil(Math.max(0, west - left) / size);
+    const colsRight = Math.ceil(Math.max(0, right - east) / size);
+    const rowsAbove = Math.ceil(Math.max(0, north - top) / size);
+    const rowsBelow = Math.ceil(Math.max(0, bottom - south) / size);
+    const y0 = Math.floor((top - L.highwayTopY) / size);
+    const y1 = Math.ceil((bottom - L.highwayTopY) / size);
+    const signature = [key, colsLeft, colsRight, rowsAbove, rowsBelow, y0, y1].join(':');
+    if (signature === this.edgeTileKey) return;
+    this.edgeTileKey = signature;
+    let count = 0;
+    const place = (x: number, y: number, road = false, width = size) => {
+      const tile = this.edgeTiles[count] ??= this.add.image(0, 0, key).setOrigin(0);
+      const variation = Math.abs(Math.round(x / size) * 17 + Math.round(y / size) * 7);
+      tile.setTexture(key + (road ? '_road' : '_meadow' + variation % 3))
+        .setDepth(road ? -2 : -3).setPosition(x, y).setVisible(true)
+        .setScale(width / size, 1).setFlipX(!road && variation % 2 === 1);
+      count++;
+    };
+    for (let col = -colsLeft; col < colsRight; col++) {
+      const x = (col < 0 ? west : east) + col * size;
+      place(x, L.highwayTopY, true);
+      for (let j = y0; j < y1; j++) place(x, L.highwayTopY + j * size);
+    }
+    const columns = Math.ceil((east - west) / size);
+    const step = (east - west) / columns;
+    for (let col = 0; col < columns; col++) {
+      for (let row = -rowsAbove; row < rowsBelow; row++) {
+        place(west + col * step, (row < 0 ? north : south) + row * size, false, step);
+      }
+    }
+    for (let i = count; i < this.edgeTiles.length; i++) this.edgeTiles[i].setVisible(false);
   }
 
   private getBadgeZoomBoost(): number {
@@ -1856,6 +1861,20 @@ export class StationScene extends Phaser.Scene {
     return 1.0 + ((0.92 - z) / 0.30) * 0.18;
   }
 
+  private badgeTitles = new WeakMap<Phaser.GameObjects.Text, string>();
+
+  private setBadgeTitle(text: Phaser.GameObjects.Text, title: string): void {
+    this.badgeTitles.set(text, title);
+    this.fitBadgeTitle(text);
+  }
+
+  private fitBadgeTitle(text: Phaser.GameObjects.Text): void {
+    const full = this.badgeTitles.get(text);
+    if (!full) return;
+    const label = this.getBadgeZoomBoost() > 1.06 ? full.split(' • ')[0] : full;
+    if (text.text !== label) text.setText(label);
+  }
+
   private applyPillBadgeLayout(
     bg: Phaser.GameObjects.Rectangle,
     text: Phaser.GameObjects.Text,
@@ -1863,11 +1882,13 @@ export class StationScene extends Phaser.Scene {
     pad = 12
   ): void {
     const boost = this.getBadgeZoomBoost();
+    this.fitBadgeTitle(text);
     const availW = Math.max(24, badgeW - pad);
-    bg.setScale(boost);
+    const horizontal = Math.min(boost, text === this.officeBadgeText ? 1 : 1.06);
+    bg.setScale(horizontal, boost);
     text.setScale(1, 1);
     const textFit = text.width > availW ? availW / text.width : 1;
-    text.setScale(textFit * boost, boost);
+    text.setScale(textFit * horizontal, boost);
   }
 
   private applyFacilityBadgeLayout(vis: FacilityVisual, plot: { id: FacilityId; x: number; w: number; bounds: { x: number; y: number; w: number } }): void {
@@ -1876,14 +1897,16 @@ export class StationScene extends Phaser.Scene {
     const hasShopperPill = plot.id === 'market' || plot.id === 'highwayCafe';
     const availW = badgeW - (hasShopperPill ? 16 : 12);
 
-    vis.levelBadgeBg.setScale(boost);
+    this.fitBadgeTitle(vis.levelText);
+    const horizontal = plot.id === 'evCharger' ? boost : 1;
+    vis.levelBadgeBg.setScale(horizontal, boost);
     vis.levelText.setScale(1, 1);
     const textFit = vis.levelText.width > availW ? availW / vis.levelText.width : 1;
-    vis.levelText.setScale(textFit * boost, boost);
+    vis.levelText.setScale(textFit * horizontal, boost);
 
     if (vis.shopperBadgeBg && vis.shopperBadgeText) {
       const badgeY = plot.bounds.y - 12;
-      const pillEdgeX = plot.x + (badgeW * 0.5 - 2) * boost;
+      const pillEdgeX = plot.x + (badgeW * 0.5 - 7) * horizontal;
       const pillEdgeY = badgeY - 10 * boost;
       vis.shopperBadgeBg.setPosition(pillEdgeX, pillEdgeY).setScale(boost);
       vis.shopperBadgeText.setPosition(pillEdgeX, pillEdgeY).setScale(boost);
@@ -1924,7 +1947,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     if (this.staffLoungeBadgeBg && this.staffLoungeBadgeText) {
-      this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, 130, 8);
+      this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, this.staffLoungeBadgeBg.width, 12);
     }
 
     for (const pill of this.stockWarningPills) {
@@ -1961,7 +1984,7 @@ export class StationScene extends Phaser.Scene {
       .zone(x, y, w, h)
       .setInteractive({ useHandCursor: true })
       .setDepth(depth);
-    zone.on('pointerdown', () => {
+    zone.on('station:tap', () => {
       soundEngine.unlock();
       if (!this.canInteractWithWorld()) return;
       soundEngine.playUiClick();
@@ -2667,6 +2690,13 @@ export class StationScene extends Phaser.Scene {
       ctx.fillRect(gx, oy + guardY - 0.7, 3, 1.4);
     }
 
+    // 384 is a common multiple of the lane, median and guardrail periods.
+    const scale = ctx.getTransform().a;
+    const roadHeight = L.highwayBottomY - L.highwayTopY + 11;
+    createHiDpiCanvasTexture(this, key + '_road', 384, roadHeight, edge => {
+      edge.drawImage(ctx.canvas, 0, (oy + L.highwayTopY) * scale, 384 * scale, roadHeight * scale, 0, 0, 384, roadHeight);
+    }, { maxScale: 1 });
+
     // Curated static outer landscaping (trees & bush clusters, 100% static — zero wind sway)
     const foliage = isSteppe
       ? {
@@ -2769,6 +2799,38 @@ export class StationScene extends Phaser.Scene {
         ctx.fill();
       }
     };
+
+    // Reuse the same foliage and grass for the edges without a viewport-sized texture.
+    for (let variant = 0; variant < 3; variant++) {
+      createHiDpiCanvasTexture(this, key + '_meadow' + variant, 384, 384, edge => {
+        edge.fillStyle = meadowBase;
+        edge.fillRect(0, 0, 384, 384);
+        for (let i = 0; i < 45; i++) {
+          edge.fillStyle = i % 2 ? 'rgba(255,255,180,0.055)' : 'rgba(12,57,18,0.05)';
+          edge.beginPath();
+          edge.ellipse(28 + 328 * hash01(i + 9), 20 + 344 * hash01(i + 50), 27, 14, 0, 0, Math.PI * 2);
+          edge.fill();
+        }
+        // Leave space for the road and shoulder at the top of each tile.
+        for (let i = 0; i < 12; i++) {
+          const seed = i + 101 * variant;
+          if (hash01(seed + 31) < 0.28) continue;
+          const x = (i % 4) * 92 + 32 + hash01(seed + 19) * 38;
+          const y = Math.floor(i / 4) * 86 + 130 + hash01(seed + 91) * 45;
+          const radius = 12 + hash01(seed + 17) * 10;
+          edge.fillStyle = foliage.shadow;
+          edge.beginPath();
+          edge.ellipse(x + 4, y + 8, radius, radius * 0.52, 0, 0, Math.PI * 2);
+          edge.fill();
+          for (const [offset, size, color] of [[0, 1, foliage.dark], [-3, 0.93, foliage.mid], [-8, 0.64, foliage.light]] as const) {
+            edge.fillStyle = color;
+            edge.beginPath();
+            edge.arc(x + offset * .45, y + offset, radius * size, 0, Math.PI * 2);
+            edge.fill();
+          }
+        }
+      }, { maxScale: 1 });
+    }
 
     // Upper outer landscaping (above rear perimeter fence: y < plotTop - 26, up to y = -240)
     const upperStartX = -260;
@@ -2961,7 +3023,7 @@ export class StationScene extends Phaser.Scene {
     const meadowHexStr = this.getSeasonMeadowBaseHex(initialBiome, initialSeason);
     const grassHex = Phaser.Display.Color.HexStringToColor(meadowHexStr).color;
     this.outerGrassBackdrop = this.add
-      .rectangle(L.worldW / 2, L.worldH / 2 - 200, L.worldW + 800, L.worldH + 2200, grassHex, 1)
+      .rectangle(0, 0, 1, 1, grassHex, 1)
       .setDepth(-5);
 
     const groundKey = this.bakeBiomeGroundTexture(initialBiome, initialSeason);
@@ -3079,6 +3141,7 @@ export class StationScene extends Phaser.Scene {
     const meadowHexStr = this.getSeasonMeadowBaseHex(biome, seasonId);
     const grassHex = Phaser.Display.Color.HexStringToColor(meadowHexStr).color;
     this.outerGrassBackdrop?.setFillStyle(grassHex, 1);
+    this.fitVisibleWorld();
     this.cameras.main?.setBackgroundColor(meadowHexStr);
 
     const treeScaleFactor = biome.treeCountScale > 1.0 ? Math.min(1.06, biome.treeCountScale) : 1.0;
@@ -3111,6 +3174,7 @@ export class StationScene extends Phaser.Scene {
     const meadowHexStr = this.getSeasonMeadowBaseHex(biome, season.id);
     const grassHex = Phaser.Display.Color.HexStringToColor(meadowHexStr).color;
     this.outerGrassBackdrop?.setFillStyle(grassHex, 1);
+    this.fitVisibleWorld();
     this.cameras.main?.setBackgroundColor(meadowHexStr);
 
     const tint = season.foliageTint;
@@ -3253,7 +3317,7 @@ export class StationScene extends Phaser.Scene {
       .setAlpha(0)
       .setDepth(28.45)
       .setVisible(false);
-    const solarBadgeY = sr.y - 12;
+    const solarBadgeY = L.rearEvRect.y - 12;
     const solarBadgeW = Math.min(sr.w, 186);
     this.rearSolarBadgeBg = this.add
       .rectangle(solarCx, solarBadgeY, solarBadgeW, 26, 0x0b1220, 0.94)
@@ -3278,8 +3342,8 @@ export class StationScene extends Phaser.Scene {
       sr.w,
       sr.h,
       10,
-      'station',
-      '[data-card-id="station-solarRoof"]'
+      'facilities',
+      '[data-card-id="investment-solarFarm"]'
     );
 
     // 5. 4 New Leveled Rear Facilities (L.rearFacilityPlots)
@@ -3712,7 +3776,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     if (this.officeBadgeText && this.officeBadgeBg) {
-      this.officeBadgeText.setText(isHidden ? 'Sürpriz!' : `Yönetim Ofisi • Sv.${rawLvl}`);
+      this.setBadgeTitle(this.officeBadgeText, isHidden ? 'Sürpriz!' : `Yönetim Ofisi • Sv.${rawLvl}`);
       this.officeBadgeText.setColor('#ffffff');
       this.officeBadgeBg.setStrokeStyle(1.5, 0x22c55e, 1);
       const opBadgeW = Math.min(this.layout.officePlot.w + 18, 174);
@@ -3824,7 +3888,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     if (this.rearSolarBadgeBg && this.rearSolarBadgeText) {
-      this.rearSolarBadgeText.setText(unlocked ? `Güneş Çiftliği • Sv.${solarTotalLvl}` : 'Güneş Çiftliği');
+      this.setBadgeTitle(this.rearSolarBadgeText, unlocked ? `Güneş Çiftliği • Sv.${solarTotalLvl}` : 'Güneş Çiftliği');
       this.rearSolarBadgeText.setColor(unlocked ? '#ffffff' : '#cbd5e1');
       this.rearSolarBadgeBg.setStrokeStyle(1.5, unlocked ? 0x22c55e : 0x64748b, 1);
       const solarBadgeW = Math.min(sr.w, 186);
@@ -3886,7 +3950,7 @@ export class StationScene extends Phaser.Scene {
         vis.glow.setAlpha(0);
       }
 
-      vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${rfPlot.label} • Sv.${lvl}` : rfPlot.label);
+      this.setBadgeTitle(vis.levelText, isHidden ? 'Sürpriz!' : lvl > 0 ? `${rfPlot.label} • Sv.${lvl}` : rfPlot.label);
       vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
       vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
       const badgeW = Math.min(rfPlot.w + 14, 182);
@@ -4078,22 +4142,22 @@ export class StationScene extends Phaser.Scene {
 
     const room = L.loungeRect;
     this.loungeZone = this.addFocusShortcutZone(L.staffLoungePos.x, L.staffLoungePos.y,
-      room.w, room.h, 10, 'staff', '#staff-lounge');
+      room.w, room.h, 10, 'facilities', '#staff-lounge');
     this.staffLoungeSprite = this.add.image(L.staffLoungePos.x, L.staffLoungePos.y, 'rear_locked_pad')
       .setDepth(5.8).setVisible(false);
     this.staffLoungeNightOverlay = this.add.image(L.staffLoungePos.x, L.staffLoungePos.y, 'p_glow')
       .setDisplaySize(room.w * .65, room.h * .75).setTint(0xffb04a)
       .setBlendMode(Phaser.BlendModes.ADD).setDepth(28.45).setVisible(false);
-    const loungeBadgeY = room.y + room.h - 4;
+    const loungeBadgeY = room.y - 12;
     this.staffLoungeBadgeBg = this.add
-      .rectangle(L.staffLoungePos.x, loungeBadgeY, 76, 17, 0x0b1220, 0.88)
+      .rectangle(L.staffLoungePos.x, loungeBadgeY, Math.min(room.w, 186), 26, 0x0b1220, 0.94)
       .setStrokeStyle(1, 0x64748b, 0.85)
       .setDepth(8)
       .setVisible(false);
     this.staffLoungeBadgeText = this.add
-      .text(L.staffLoungePos.x, loungeBadgeY, 'Dinlenme', {
+      .text(L.staffLoungePos.x, loungeBadgeY, 'Dinlenme Ofisi', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '10.5px',
+        fontSize: '15px',
         fontStyle: '700',
         color: '#e2e8f0',
         strokeThickness: 0,
@@ -4485,7 +4549,7 @@ export class StationScene extends Phaser.Scene {
       }
 
       const shortLabel = this.getHospitalityBadgeShortLabel(hPlot.id);
-      vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${shortLabel} • Sv.${lvl}` : shortLabel);
+      this.setBadgeTitle(vis.levelText, isHidden ? 'Sürpriz!' : lvl > 0 ? `${shortLabel} • Sv.${lvl}` : shortLabel);
       vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
       vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
       const badgeW = Math.min(hPlot.w + 10, 194);
@@ -4794,7 +4858,7 @@ export class StationScene extends Phaser.Scene {
         reservedBottomVehicleId: null,
       };
 
-      hitZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => this.handleBayTap(entity, pointer));
+      hitZone.on('station:tap', (pointer: Phaser.Input.Pointer) => this.handleBayTap(entity, pointer));
       this.pumps.push(entity);
     }
 
@@ -4848,7 +4912,7 @@ export class StationScene extends Phaser.Scene {
         .zone(tir.stopX, tirZoneY, Math.max(152, Math.round(tirDispW + 18)), Math.max(66, Math.round(tirDispH + 34)))
         .setInteractive({ useHandCursor: true })
         .setDepth(34);
-      this.tirBayShortcutZone.on('pointerdown', () => {
+      this.tirBayShortcutZone.on('station:tap', () => {
         soundEngine.unlock();
         if (!this.state.started) return;
         const tirCar = this.vehicles.find((v) => v.isTirBay && v.stage === 'fueling');
@@ -5208,10 +5272,8 @@ export class StationScene extends Phaser.Scene {
     this.overdriveGfx = this.add.graphics().setDepth(3.5).setVisible(false);
 
     // Day/Night ambient tint overlay (hidden in daylight to avoid GPU overdraw)
-    const w = this.layout?.worldW ?? 880;
-    const h = this.layout?.worldH ?? 680;
     this.ambientOverlay = this.add
-      .rectangle(w / 2, h / 2, w + 1000, h + 1200, 0x050b1d, 0)
+      .rectangle(0, 0, 1, 1, 0x050b1d, 0)
       .setVisible(false)
       .setDepth(28);
 
@@ -5220,14 +5282,11 @@ export class StationScene extends Phaser.Scene {
   }
 
   private initRainPool(): void {
-    const L = this.layout;
-    const topY = L.plazaRect.y - 80;
-    const spanH = L.worldH - topY + 180;
     this.rainDrops = [];
     for (let i = 0; i < 95; i++) {
       this.rainDrops.push({
-        x: -200 + Math.random() * (L.worldW + 400),
-        y: topY + Math.random() * spanH,
+        x: Math.random(),
+        y: Math.random(),
         len: 12 + Math.random() * 14,
         speed: 440 + Math.random() * 210,
       });
@@ -5235,8 +5294,8 @@ export class StationScene extends Phaser.Scene {
     this.snowFlakes = [];
     for (let i = 0; i < 68; i++) {
       this.snowFlakes.push({
-        x: -160 + Math.random() * (L.worldW + 320),
-        y: topY + Math.random() * spanH,
+        x: Math.random(),
+        y: Math.random(),
         r: 1.4 + Math.random() * 1.4,
         speedY: 28 + Math.random() * 24,
         driftAmp: 10 + Math.random() * 14,
@@ -5286,7 +5345,8 @@ export class StationScene extends Phaser.Scene {
     ];
     const key = textures[Math.floor(Math.random() * textures.length)];
     const y = dir === -1 ? L.highwayWestY : L.highwayEastY;
-    const x = startX ?? (dir === -1 ? L.worldW + 130 : -130);
+    const { left, width } = this.visibleWorld;
+    const x = startX ?? (dir === -1 ? Math.max(left + width, L.worldW) + 130 : Math.min(left, 0) - 130);
     const isHeavy = isV23HeavyKey(key) || key === 'car_truck' || key === 'car_bus';
     const isMoto = isV23MotoKey(key) || key === 'veh_motorcycle';
     const speed = isHeavy ? 96 + Math.random() * 44 : isMoto ? 148 + Math.random() * 64 : 125 + Math.random() * 70;
@@ -5497,7 +5557,7 @@ export class StationScene extends Phaser.Scene {
           vis.glow.setAlpha(0);
         }
 
-        vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
+        this.setBadgeTitle(vis.levelText, isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
         vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
         vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
         this.applyFacilityBadgeLayout(vis, plot);
@@ -5550,7 +5610,7 @@ export class StationScene extends Phaser.Scene {
         vis.shopperBadgeText?.setVisible(false);
       }
 
-      vis.levelText.setText(isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
+      this.setBadgeTitle(vis.levelText, isHidden ? 'Sürpriz!' : lvl > 0 ? `${plot.label} • Sv.${lvl}` : plot.label);
       vis.levelText.setColor(lvl > 0 ? '#ffffff' : '#cbd5e1');
       vis.levelBadgeBg.setStrokeStyle(1.5, lvl > 0 ? 0x22c55e : 0x64748b, 1);
       this.applyFacilityBadgeLayout(vis, plot);
@@ -5908,15 +5968,30 @@ export class StationScene extends Phaser.Scene {
     return true;
   }
 
+  private releaseRoadVisual(car: CustomerVehicle | ParkingVehicle | FacilityVehicle | RearFacilityVehicle | MotelVehicle | DinerVehicle): void {
+    const { left, width } = this.visibleWorld;
+    // The simulation still ends at the original route endpoint. Only the art
+    // continues across the visible highway, without any reservations or input.
+    if (car.stage === 'exiting' && car.dist >= car.path.totalLength &&
+        car.x > this.layout.worldW && car.x < left + width + 100) {
+      this.ambientCars.push({
+        x: car.x, y: car.y, dir: 1, speed: 160,
+        sprite: car.sprite, headlight: car.headlight,
+      });
+    } else {
+      car.sprite.destroy();
+      car.headlight.destroy();
+    }
+  }
+
   private destroyCustomerVehicle(car: CustomerVehicle): void {
     this.releaseVehicleReservation(car);
-    car.sprite.destroy();
+    this.releaseRoadVisual(car);
     car.fuelBadge.destroy();
     car.priorityBadge?.destroy();
     car.priorityRing?.destroy();
     car.theftPill?.destroy();
     car.theftPill = null;
-    car.headlight.destroy();
     car.barBg.destroy();
     car.barFill.destroy();
     car.patBarBg.destroy();
@@ -5925,18 +6000,16 @@ export class StationScene extends Phaser.Scene {
   }
 
   private destroyRearFacilityVehicle(rv: RearFacilityVehicle): void {
-    rv.sprite.destroy();
-    rv.headlight.destroy();
+    this.releaseRoadVisual(rv);
     rv.barBg.destroy();
     rv.barFill.destroy();
     rv.driverPed?.destroy();
   }
 
   private destroyFacilityVehicle(fv: FacilityVehicle): void {
-    fv.sprite.destroy();
+    this.releaseRoadVisual(fv);
     fv.liftShadow?.destroy();
     fv.mudOverlay?.destroy();
-    fv.headlight.destroy();
     fv.barBg.destroy();
     fv.barFill.destroy();
     fv.pctText?.destroy();
@@ -6536,7 +6609,7 @@ export class StationScene extends Phaser.Scene {
         TURKISH_CITY_PLATES[Math.floor(Math.random() * TURKISH_CITY_PLATES.length)] ?? '34 İST',
     };
 
-    hitZone.on('pointerdown', () => {
+    hitZone.on('station:tap', () => {
       soundEngine.unlock();
       if (car.isFuelThief) {
         if (!this.isAnyModalOpen()) {
@@ -6844,7 +6917,7 @@ export class StationScene extends Phaser.Scene {
       popScale: 0,
     };
 
-    hitZone.on('pointerdown', () => {
+    hitZone.on('station:tap', () => {
       soundEngine.unlock();
       if (fv.stage === 'servicing') {
         this.tapFacilityVehicle(fv);
@@ -7294,7 +7367,7 @@ export class StationScene extends Phaser.Scene {
       if (this.layout) {
         this.spawnFloatingText(
           this.layout.staffLoungePos.x,
-          this.layout.staffLoungePos.y - 24,
+          this.layout.staffLoungePos.y + 33,
           'Vardiya Değişimi',
           '#bae6fd'
         );
@@ -7595,7 +7668,8 @@ export class StationScene extends Phaser.Scene {
       this.applyVehicle25DPose(c.sprite, c.dir === 1 ? 0 : Math.PI, undefined, undefined, c.headlight, 50);
       c.headlight.setAlpha(lightsOn ? 0.58 : 0);
 
-      if ((c.dir === -1 && c.x < -180) || (c.dir === 1 && c.x > L.worldW + 180)) {
+      const { left, width } = this.visibleWorld;
+      if ((c.dir === -1 && c.x < Math.min(left, 0) - 180) || (c.dir === 1 && c.x > Math.max(left + width, L.worldW) + 180)) {
         c.sprite.destroy();
         c.headlight.destroy();
         this.ambientCars.splice(i, 1);
@@ -8467,8 +8541,7 @@ export class StationScene extends Phaser.Scene {
       }
       pv.releasePumpBay = undefined;
     }
-    pv.sprite.destroy();
-    pv.headlight.destroy();
+    this.releaseRoadVisual(pv);
     pv.barBg.destroy();
     pv.barFill.destroy();
   }
@@ -8943,7 +9016,7 @@ export class StationScene extends Phaser.Scene {
     for (const id of ['market', 'highwayCafe'] as const) {
       const vis = this.facilities.get(id);
       if (!vis?.shopperBadgeBg || !vis.shopperBadgeText) continue;
-      if (!vis.unlocked) {
+      if (!vis.unlocked || this.getBadgeZoomBoost() > 1.06) {
         vis.shopperBadgeBg.setVisible(false);
         vis.shopperBadgeText.setVisible(false);
         continue;
@@ -9072,11 +9145,13 @@ export class StationScene extends Phaser.Scene {
       else this.loungeZone.disableInteractive();
     }
     if (level >= 0) {
-      const title = level ? 'Dinlenme · Sv.' + level + ' · ' + (this.state.loungeSeats?.length ?? 0) + '/' + loungeSeats[level] : 'Dinlenme Ofisi +';
+      const title = level && this.getBadgeZoomBoost() <= 1.06
+        ? 'Ofis · Sv.' + level + ' · ' + (this.state.loungeSeats?.length ?? 0) + '/' + loungeSeats[level]
+        : 'Dinlenme Ofisi';
       if (this.staffLoungeBadgeText?.text !== title) {
         this.staffLoungeBadgeText?.setText(title);
         if (this.staffLoungeBadgeBg && this.staffLoungeBadgeText) {
-          this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, 130, 8);
+          this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, this.staffLoungeBadgeBg.width, 12);
         }
       }
     }
@@ -9674,7 +9749,7 @@ export class StationScene extends Phaser.Scene {
       hitZone,
     };
 
-    hitZone.on('pointerdown', () => this.cleanOilSpill(entity, false));
+    hitZone.on('station:tap', () => this.cleanOilSpill(entity, false));
     this.spills.push(entity);
   }
 
@@ -10105,7 +10180,7 @@ export class StationScene extends Phaser.Scene {
   }
 
   private updateAtmosphereAndRain(dt: number, nightFactor: number, isRain: boolean): void {
-    const L = this.layout;
+    const { left, top, width, height } = this.visibleWorld;
     const h = this.state.dayTimeHours;
     const biome = getBiomeByIndex(this.renderedBiomeIndex >= 0 ? this.renderedBiomeIndex : this.state.branchIndex);
 
@@ -10156,21 +10231,14 @@ export class StationScene extends Phaser.Scene {
 
       rg.lineStyle(1.4, 0xbae6fd, 0.42);
       rg.beginPath();
-      const rainRespawnTop = this.state.eastWingUnlocked
-        ? L.plazaRect.y - 80
-        : this.state.rearLandUnlocked
-          ? L.rearLandRect.y - 80
-          : -120;
       for (let i = 0; i < activeCount; i++) {
         const drop = this.rainDrops[i];
-        drop.x -= drop.speed * 0.22 * dt;
-        drop.y += drop.speed * dt;
-        if (drop.y > L.worldH + 120 || drop.x < -220) {
-          drop.x = -100 + Math.random() * (L.worldW + 320);
-          drop.y = rainRespawnTop - Math.random() * 60;
-        }
-        rg.moveTo(drop.x, drop.y);
-        rg.lineTo(drop.x - drop.len * 0.22, drop.y + drop.len);
+        drop.x = (1 + drop.x - drop.speed * 0.22 * dt / width) % 1;
+        drop.y = (drop.y + drop.speed * dt / height) % 1;
+        const x = left + drop.x * width;
+        const y = top + drop.y * height;
+        rg.moveTo(x, y);
+        rg.lineTo(x - drop.len * 0.22, y + drop.len);
       }
       rg.strokePath();
     }
@@ -10181,21 +10249,12 @@ export class StationScene extends Phaser.Scene {
       const season = getCurrentSeason(this.state);
       if (season.snow && !this.isReduceMotion() && this.state.settings.quality !== 'battery') {
         const snowCount = this.state.settings.quality === 'high' ? this.snowFlakes.length : 42;
-        const snowTop = this.state.eastWingUnlocked
-          ? L.plazaRect.y - 60
-          : this.state.rearLandUnlocked
-            ? L.rearLandRect.y - 60
-            : -100;
         sg.fillStyle(0xf1f5f9, 0.62);
         for (let i = 0; i < snowCount; i++) {
           const f = this.snowFlakes[i];
-          f.y += f.speedY * dt;
-          f.x += Math.sin(this.clockSec * 1.1 + f.driftPhase) * f.driftAmp * dt;
-          if (f.y > L.worldH + 80) {
-            f.y = snowTop - Math.random() * 40;
-            f.x = -120 + Math.random() * (L.worldW + 240);
-          }
-          sg.fillCircle(f.x, f.y, f.r);
+          f.y = (f.y + f.speedY * dt / height) % 1;
+          f.x = (1 + f.x + Math.sin(this.clockSec * 1.1 + f.driftPhase) * f.driftAmp * dt / width) % 1;
+          sg.fillCircle(left + f.x * width, top + f.y * height, f.r);
         }
       }
     }
@@ -10609,13 +10668,7 @@ export class StationScene extends Phaser.Scene {
       });
     }
 
-    container.on(
-      'pointerdown',
-      (_pointer: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
-        event?.stopPropagation();
-        this.unwrapGiftBox(entry);
-      }
-    );
+    container.on('station:tap', () => this.unwrapGiftBox(entry));
 
     this.activeGiftBoxes.push(entry);
   }
@@ -10976,7 +11029,7 @@ export class StationScene extends Phaser.Scene {
         .setInteractive({ useHandCursor: true })
         .setDepth(22);
 
-      zone.on('pointerdown', () => {
+      zone.on('station:tap', () => {
         soundEngine.unlock();
         if (!this.canInteractWithWorld()) return;
         if (!isDecorSlotUnlocked(this.state, slot.id)) return;
@@ -11580,15 +11633,7 @@ export class StationScene extends Phaser.Scene {
     const pill = this.add.container(car.x, car.y - 30, [bg, label]).setDepth(36);
     pill.setSize(pillW + 10, pillH + 10);
     pill.setInteractive({ useHandCursor: true });
-    pill.on(
-      'pointerdown',
-      (_p: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
-        event?.stopPropagation();
-        if (!this.isAnyModalOpen()) {
-          this.catchFuelThief(car, false);
-        }
-      }
-    );
+    pill.on('station:tap', () => this.catchFuelThief(car, false));
     car.theftPill = pill;
   }
 
@@ -12016,13 +12061,11 @@ export class StationScene extends Phaser.Scene {
   // =========================================================================
 
   private destroyMotelVehicle(mv: MotelVehicle): void {
-    mv.sprite.destroy();
-    mv.headlight.destroy();
+    this.releaseRoadVisual(mv);
   }
 
   private destroyDinerVehicle(dv: DinerVehicle): void {
-    dv.sprite.destroy();
-    dv.headlight.destroy();
+    this.releaseRoadVisual(dv);
     dv.barBg.destroy();
     dv.barFill.destroy();
   }
