@@ -56,6 +56,16 @@ import {
   hasDirectionalVehicleTextures,
 } from '../assets/vehicleDirectionalTextures';
 import {
+  generateV23VehicleTextures,
+  isV23HeavyKey,
+  isV23MotoKey,
+} from '../assets/v23VehiclesTextures';
+import {
+  generateV23CharacterTextures,
+  getStaffTextureKey,
+  pickPedestrianKeyForVehicle,
+} from '../assets/v23CharactersTextures';
+import {
   DECOR_TEX_H,
   DECOR_TEX_W,
   WAYFINDING_SIGN_H,
@@ -402,11 +412,11 @@ interface AttendantEntity {
   bobPhase: number;
 }
 
-type ShopSpecialistRole = 'technician' | 'detailer' | 'barista';
+type ShopSpecialistRole = 'technician' | 'detailer' | 'barista' | 'security' | 'warehouseClerk';
 
 interface ShopSpecialistEntity {
   role: ShopSpecialistRole;
-  facilityId: FacilityId;
+  facilityId?: FacilityId;
   sprite: Phaser.GameObjects.Image;
   baseX: number;
   baseY: number;
@@ -1000,9 +1010,11 @@ export class StationScene extends Phaser.Scene {
     generateRearAndOfficeBaseTextures(this);
     generateV19BaseTextures(this);
     generateDirectionalVehicleTextures(this);
+    generateV23VehicleTextures(this);
     generateV22DecorTextures(this);
     generateStationPropsTextures(this);
     this.ensureSpecialistTextures();
+    generateV23CharacterTextures(this);
 
     this.createDynamicLayers();
     this.createTanker();
@@ -5243,6 +5255,13 @@ export class StationScene extends Phaser.Scene {
       'car_sedan_1',
       'car_sedan_2',
       'car_sedan_3',
+      'car_hatch_0',
+      'car_hatch_1',
+      'veh_retro_sedan',
+      'veh_pickup',
+      'veh_shuttle',
+      'veh_reefer',
+      'veh_armored',
       'car_suv_0',
       'car_suv_1',
       'car_minibus_0',
@@ -5250,30 +5269,44 @@ export class StationScene extends Phaser.Scene {
       'car_ev_1',
       'car_taxi',
       'car_van',
+      'veh_motorcycle',
+      'moto_scooter',
+      'moto_cruiser',
+      'moto_adventure',
+      'moto_ev',
+      'heavy_dump_truck',
+      'heavy_concrete_mixer',
+      'heavy_lowbed',
+      'heavy_fire_truck',
+      'car_truck',
+      'car_bus',
     ];
     const key = textures[Math.floor(Math.random() * textures.length)];
     const y = dir === -1 ? L.highwayWestY : L.highwayEastY;
     const x = startX ?? (dir === -1 ? L.worldW + 130 : -130);
-    const speed = 125 + Math.random() * 70;
+    const isHeavy = isV23HeavyKey(key) || key === 'car_truck' || key === 'car_bus';
+    const isMoto = isV23MotoKey(key) || key === 'veh_motorcycle';
+    const speed = isHeavy ? 96 + Math.random() * 44 : isMoto ? 148 + Math.random() * 64 : 125 + Math.random() * 70;
 
     for (const c of this.ambientCars) {
-      if (c.dir === dir && Math.abs(c.x - x) < 120) return;
+      if (c.dir === dir && Math.abs(c.x - x) < (isHeavy ? 160 : 120)) return;
     }
 
     const headlight = this.add
       .image(x, y, 'headlight_cone')
       .setOrigin(0, 0.5)
-      .setScale(0.62, 0.52)
+      .setScale(isHeavy ? 0.72 : 0.62, 0.52)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0)
       .setDepth(10.6);
 
+    const scale = isHeavy ? 0.42 : isMoto ? 0.41 : key === 'car_van' ? 0.44 : 0.45;
     const sprite = this.add
       .image(x, y, key)
-      .setScale(key === 'car_van' ? 0.44 : 0.45)
+      .setScale(scale)
       .setDepth(this.getYSortDepth(y));
 
-    this.applyVehicle25DPose(sprite, dir === 1 ? 0 : Math.PI, undefined, undefined, headlight, 50);
+    this.applyVehicle25DPose(sprite, dir === 1 ? 0 : Math.PI, undefined, undefined, headlight, isHeavy ? 64 : 50);
 
     this.ambientCars.push({ sprite, headlight, x, y, dir, speed });
   }
@@ -5574,6 +5607,7 @@ export class StationScene extends Phaser.Scene {
 
     // 4. Sync Attendants (up to 8, positioned neatly along the top edge of canopy, clear of lanes)
     const targetCount = this.state.staff.attendant;
+    const rosterAttendants = (this.state.staffRoster ?? []).filter((m) => m.role === 'attendant');
     const attHomeY = Math.round((L.upperExitY + L.canopyRect.y) / 2) + 2;
     const usableW = Math.max(180, L.canopyRect.w - 48);
     const stepX = Math.min(48, usableW / Math.max(1, Math.min(8, Math.max(4, targetCount))));
@@ -5581,8 +5615,10 @@ export class StationScene extends Phaser.Scene {
       const idx = this.attendants.length;
       const homeX = Math.round(L.canopyRect.x + 28 + (idx % 8) * stepX);
       const homeY = attHomeY;
+      const rosterLvl = rosterAttendants[idx]?.level ?? 1;
+      const texKey = getStaffTextureKey('attendant', idx, rosterLvl);
       const sprite = this.add
-        .image(homeX, homeY, 'attendant')
+        .image(homeX, homeY, texKey)
         .setOrigin(0.5, 0.84)
         .setScale(0.74)
         .setDepth(this.getYSortDepth(homeY));
@@ -5600,6 +5636,14 @@ export class StationScene extends Phaser.Scene {
     while (this.attendants.length > targetCount) {
       const removed = this.attendants.pop();
       removed?.sprite.destroy();
+    }
+    for (let i = 0; i < this.attendants.length; i++) {
+      const att = this.attendants[i];
+      const rosterLvl = rosterAttendants[i]?.level ?? 1;
+      const desiredKey = getStaffTextureKey('attendant', i, rosterLvl);
+      if (att.sprite.texture.key !== desiredKey && this.textures.exists(desiredKey)) {
+        att.sprite.setTexture(desiredKey);
+      }
     }
 
     // 4b. Sync Visible In-Shop Uniformed Specialists (technician, detailer, barista)
@@ -6837,7 +6881,8 @@ export class StationScene extends Phaser.Scene {
 
     const startX = car.x + 12;
     const startY = car.y;
-    const texKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+    const carBaseKey = (car.sprite.getData('baseTexKey') as string | undefined) || car.sprite.texture.key;
+    const texKey = pickPedestrianKeyForVehicle(carBaseKey, car.kind);
 
     const sprite = this.add
       .image(startX, startY, texKey)
@@ -6878,7 +6923,8 @@ export class StationScene extends Phaser.Scene {
     const startX = pv.x - 14;
     const startY = pv.y;
     const laneX = Math.min(pv.x - 16, L.parkingAreaRect.x - 12);
-    const texKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+    const pvBaseKey = (pv.sprite.getData('baseTexKey') as string | undefined) || pv.sprite.texture.key;
+    const texKey = pickPedestrianKeyForVehicle(pvBaseKey);
 
     const sprite = this.add
       .image(startX, startY, texKey)
@@ -6931,7 +6977,7 @@ export class StationScene extends Phaser.Scene {
     const fromLeft = Math.random() < 0.5;
     const startX = fromLeft ? L.forecourtBounds.x + 8 : L.forecourtBounds.x + L.forecourtBounds.w - 8;
     const startY = L.walkwayY;
-    const texKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+    const texKey = pickPedestrianKeyForVehicle();
 
     const sprite = this.add
       .image(startX, startY, texKey)
@@ -6957,9 +7003,20 @@ export class StationScene extends Phaser.Scene {
     });
   }
 
+  private pickAnyMotorcycleTexture(): string {
+    const motos = ['veh_motorcycle', 'moto_scooter', 'moto_cruiser', 'moto_adventure', 'moto_ev'];
+    return motos[Math.floor(Math.random() * motos.length)];
+  }
+
   private getVehicleDisplayScale(kind: VehicleKind, texKey: string): number {
-    if (texKey === 'car_van') return 0.45;
-    if (texKey === 'veh_motorcycle') return 0.42;
+    if (texKey === 'car_van' || texKey === 'veh_pickup' || texKey === 'veh_shuttle' || texKey === 'veh_armored' || texKey === 'veh_reefer') {
+      return 0.45;
+    }
+    if (texKey === 'car_hatch_0' || texKey === 'car_hatch_1' || texKey === 'veh_retro_sedan') {
+      return 0.46;
+    }
+    if (texKey === 'veh_motorcycle' || isV23MotoKey(texKey)) return 0.42;
+    if (isV23HeavyKey(texKey)) return 0.42;
     if (texKey === 'veh_limousine') return 0.46;
     if (texKey === 'veh_camper') return 0.45;
     return getVehicleBaseScale(kind);
@@ -6969,17 +7026,23 @@ export class StationScene extends Phaser.Scene {
     const activeEventId = this.state?.activeEvent?.id;
     const r = Math.random();
     if (activeEventId === 'classic_meetup') {
-      if (r < 0.28) return 'veh_classic_club';
-      if (r < 0.54) return 'veh_beetle';
+      if (r < 0.25) return 'veh_classic_club';
+      if (r < 0.48) return 'veh_beetle';
+      if (r < 0.65) return 'veh_retro_sedan';
     } else if (activeEventId === 'biker_convoy') {
-      if (r < 0.34) return 'veh_motorcycle';
+      if (r < 0.36) return this.pickAnyMotorcycleTexture();
     }
     if (r < 0.05) return 'veh_beetle';
     if (r < 0.09) return 'veh_classic_club';
     if (r < 0.13) return 'veh_rally';
-    if (r < 0.24) return 'car_taxi';
-    if (r < 0.35) return 'car_van';
-    if (r < 0.72) return `car_sedan_${Math.floor(Math.random() * 4)}`;
+    if (r < 0.20) return 'veh_retro_sedan';
+    if (r < 0.28) return 'veh_pickup';
+    if (r < 0.34) return 'veh_shuttle';
+    if (r < 0.39) return 'veh_reefer';
+    if (r < 0.47) return 'car_taxi';
+    if (r < 0.54) return 'car_van';
+    if (r < 0.68) return `car_hatch_${Math.floor(Math.random() * 2)}`;
+    if (r < 0.85) return `car_sedan_${Math.floor(Math.random() * 4)}`;
     return `car_suv_${Math.floor(Math.random() * 3)}`;
   }
 
@@ -6988,8 +7051,12 @@ export class StationScene extends Phaser.Scene {
     switch (kind) {
       case 'taxi':
         return 'veh_taxi';
-      case 'courier':
+      case 'courier': {
+        const r = Math.random();
+        if (r < 0.36) return 'moto_scooter';
+        if (r < 0.58) return 'veh_reefer';
         return 'veh_courier';
+      }
       case 'influencer':
         return Math.random() < 0.35 ? 'veh_supercar' : 'veh_influencer';
       case 'ambulance':
@@ -6997,51 +7064,79 @@ export class StationScene extends Phaser.Scene {
       case 'police':
         return 'veh_police';
       case 'bus':
-        return 'car_bus';
-      case 'truck':
+        return Math.random() < 0.24 ? 'veh_shuttle' : 'car_bus';
+      case 'truck': {
+        const r = Math.random();
+        if (r < 0.26) return 'heavy_dump_truck';
+        if (r < 0.46) return 'heavy_concrete_mixer';
+        if (r < 0.60) return 'heavy_lowbed';
+        if (r < 0.70) return 'heavy_fire_truck';
         return 'car_truck';
+      }
       case 'vip': {
         const r = Math.random();
-        if (r < 0.36) return 'veh_supercar';
-        if (r < 0.62) return 'veh_limousine';
-        if (r < 0.78) return 'veh_rally';
+        if (r < 0.30) return 'veh_supercar';
+        if (r < 0.54) return 'veh_limousine';
+        if (r < 0.68) return 'veh_armored';
+        if (r < 0.82) return 'veh_rally';
         return 'car_vip';
       }
-      case 'ev':
+      case 'ev': {
+        const r = Math.random();
+        if (r < 0.25) return 'moto_ev';
         return `car_ev_${Math.floor(Math.random() * 2)}`;
-      case 'minibus':
-        return Math.random() < 0.24 ? 'veh_camper' : `car_minibus_${Math.floor(Math.random() * 2)}`;
+      }
+      case 'minibus': {
+        const r = Math.random();
+        if (r < 0.28) return 'veh_shuttle';
+        if (r < 0.48) return 'veh_camper';
+        if (r < 0.60) return 'veh_reefer';
+        return `car_minibus_${Math.floor(Math.random() * 2)}`;
+      }
       case 'suv': {
         const r = Math.random();
         if (activeEventId === 'classic_meetup') {
-          if (r < 0.30) return 'veh_classic_club';
-          if (r < 0.55) return 'veh_beetle';
+          if (r < 0.28) return 'veh_classic_club';
+          if (r < 0.50) return 'veh_beetle';
+          if (r < 0.66) return 'veh_retro_sedan';
         } else if (activeEventId === 'biker_convoy') {
-          if (r < 0.42) return 'veh_motorcycle';
+          if (r < 0.48) return this.pickAnyMotorcycleTexture();
         }
-        if (r < 0.10) return 'veh_camper';
-        if (r < 0.14) return 'veh_rally';
-        if (r < 0.17) return 'veh_limousine';
-        if (r < 0.27) return 'car_taxi';
-        if (r < 0.36) return 'car_van';
+        if (r < 0.16) return 'veh_pickup';
+        if (r < 0.22) return 'veh_armored';
+        if (r < 0.28) return 'veh_reefer';
+        if (r < 0.35) return 'moto_adventure';
+        if (r < 0.43) return 'veh_camper';
+        if (r < 0.48) return 'veh_rally';
+        if (r < 0.52) return 'veh_limousine';
+        if (r < 0.60) return 'car_taxi';
+        if (r < 0.68) return 'car_van';
         return `car_suv_${Math.floor(Math.random() * 3)}`;
       }
       case 'sedan':
       default: {
         const r = Math.random();
         if (activeEventId === 'classic_meetup') {
-          if (r < 0.36) return 'veh_classic_club';
-          if (r < 0.68) return 'veh_beetle';
+          if (r < 0.30) return 'veh_classic_club';
+          if (r < 0.58) return 'veh_beetle';
+          if (r < 0.78) return 'veh_retro_sedan';
         } else if (activeEventId === 'biker_convoy') {
-          if (r < 0.52) return 'veh_motorcycle';
+          if (r < 0.58) return this.pickAnyMotorcycleTexture();
         }
-        if (r < 0.05) return 'veh_beetle';
-        if (r < 0.09) return 'veh_classic_club';
-        if (r < 0.14) return 'veh_motorcycle';
-        if (r < 0.175) return 'veh_rally';
-        if (r < 0.21) return 'veh_supercar';
-        if (r < 0.32) return 'car_taxi';
-        if (r < 0.42) return 'car_van';
+        if (r < 0.04) return 'veh_beetle';
+        if (r < 0.07) return 'veh_classic_club';
+        if (r < 0.14) return 'veh_retro_sedan';
+        if (r < 0.28) return `car_hatch_${Math.floor(Math.random() * 2)}`;
+        if (r < 0.34) return 'veh_pickup';
+        if (r < 0.38) return 'moto_scooter';
+        if (r < 0.42) return 'moto_cruiser';
+        if (r < 0.46) return 'moto_adventure';
+        if (r < 0.49) return 'moto_ev';
+        if (r < 0.53) return 'veh_motorcycle';
+        if (r < 0.57) return 'veh_rally';
+        if (r < 0.60) return 'veh_supercar';
+        if (r < 0.68) return 'car_taxi';
+        if (r < 0.75) return 'car_van';
         return `car_sedan_${Math.floor(Math.random() * 4)}`;
       }
     }
@@ -7053,23 +7148,27 @@ export class StationScene extends Phaser.Scene {
     if (texKey === 'veh_supercar') return 'supercar';
     if (texKey === 'veh_rally') return 'rally';
     if (texKey === 'veh_limousine') return 'limousine';
-    if (texKey === 'veh_motorcycle') return 'motorcycle';
+    if (texKey === 'veh_motorcycle' || isV23MotoKey(texKey)) return 'motorcycle';
     if (texKey === 'veh_classic_club') return 'classic_club';
     if (texKey === 'veh_supply_truck') return 'supply_truck';
     if (texKey === 'car_ev_0') return 'ev_sedan';
     if (texKey === 'car_ev_1') return 'ev_suv';
     if (texKey === 'car_taxi' || texKey === 'veh_taxi' || kind === 'taxi') return 'taxi';
-    if (texKey === 'car_truck' || kind === 'truck') return 'tir';
+    if (texKey === 'car_truck' || isV23HeavyKey(texKey) || kind === 'truck') return 'tir';
     if (
       texKey === 'car_van' ||
       texKey === 'veh_courier' ||
+      texKey === 'veh_shuttle' ||
+      texKey === 'veh_reefer' ||
       texKey.startsWith('car_minibus_') ||
       kind === 'courier' ||
       kind === 'minibus'
     ) {
       return 'van';
     }
-    if (texKey.startsWith('car_suv_') || kind === 'suv') return 'suv';
+    if (texKey === 'veh_pickup' || texKey === 'veh_armored' || texKey.startsWith('car_suv_') || kind === 'suv') {
+      return 'suv';
+    }
     if (texKey === 'car_vip' || kind === 'vip') return 'supercar';
     if (kind === 'ev') return 'ev_sedan';
     return 'sedan';
@@ -9403,15 +9502,21 @@ export class StationScene extends Phaser.Scene {
     const L = this.layout;
     const isFacilityVisible = (id: FacilityId) =>
       (this.state.facilities[id] ?? 0) >= 1 && !this.hiddenForReveal.has(`facility:${id}`);
+    const getRoleMaxLevel = (role: ShopSpecialistRole): number => {
+      const members = (this.state.staffRoster ?? []).filter((m) => m.role === role);
+      if (members.length === 0) return 1;
+      return Math.max(...members.map((m) => m.level ?? 1));
+    };
 
-    // 1. Standing 2.5D Mechanic beside Tire Service bay
+    // 1. Standing 2.5D Mechanic beside Tire Service bay (royal-blue coveralls + wrench)
     if ((this.state.staff.technician ?? 0) >= 1 && isFacilityVisible('tireService')) {
       const plot = L.facilityPlots.find((p) => p.id === 'tireService');
       if (plot) {
         const baseX = plot.bounds.x + 12;
         const baseY = plot.y + 8;
+        const texKey = getStaffTextureKey('technician', 0, getRoleMaxLevel('technician'));
         const sprite = this.add
-          .image(baseX, baseY, 'staff_technician')
+          .image(baseX, baseY, texKey)
           .setOrigin(0.5, 0.84)
           .setScale(0.72)
           .setRotation(0)
@@ -9430,14 +9535,15 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // 2. Standing 2.5D Detailing Specialist beside Car Wash bay
+    // 2. Standing 2.5D Detailing Specialist beside Car Wash bay (teal waterproof apron + wand)
     if ((this.state.staff.detailer ?? 0) >= 1 && isFacilityVisible('carWash')) {
       const plot = L.facilityPlots.find((p) => p.id === 'carWash');
       if (plot) {
         const baseX = plot.bounds.x + 12;
         const baseY = plot.y + 8;
+        const texKey = getStaffTextureKey('detailer', 0, getRoleMaxLevel('detailer'));
         const sprite = this.add
-          .image(baseX, baseY, 'staff_detailer')
+          .image(baseX, baseY, texKey)
           .setOrigin(0.5, 0.84)
           .setScale(0.72)
           .setRotation(0)
@@ -9456,7 +9562,7 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    // 3. Standing 2.5D Barista / Chef along front sidewalk of Highway Cafe (or Market)
+    // 3. Standing 2.5D Barista / Market Clerk along front sidewalk of Highway Cafe (or Market)
     if ((this.state.staff.barista ?? 0) >= 1) {
       const targetId: FacilityId | null = isFacilityVisible('highwayCafe')
         ? 'highwayCafe'
@@ -9467,8 +9573,9 @@ export class StationScene extends Phaser.Scene {
       if (plot && targetId) {
         const baseX = plot.x;
         const baseY = L.walkwayY + 2;
+        const texKey = getStaffTextureKey('barista', 0, getRoleMaxLevel('barista'));
         const sprite = this.add
-          .image(baseX, baseY, 'staff_barista')
+          .image(baseX, baseY, texKey)
           .setOrigin(0.5, 0.84)
           .setScale(0.72)
           .setRotation(0)
@@ -9485,6 +9592,57 @@ export class StationScene extends Phaser.Scene {
           facingAngle: 0,
         });
       }
+    }
+
+    // 4. Patrolling 2.5D Uniformed Security Officer along the front forecourt / office walkway
+    if ((this.state.staff.security ?? 0) >= 1) {
+      const baseX = L.officePlot ? L.officePlot.x : L.forecourtBounds.x + 84;
+      const baseY = L.walkwayY + 3;
+      const texKey = getStaffTextureKey('security', 0, getRoleMaxLevel('security'));
+      const sprite = this.add
+        .image(baseX, baseY, texKey)
+        .setOrigin(0.5, 0.84)
+        .setScale(0.72)
+        .setRotation(0)
+        .setDepth(this.getYSortDepth(baseY));
+      this.shopSpecialists.push({
+        role: 'security',
+        sprite,
+        baseX,
+        baseY,
+        phase: 1.1,
+        axis: 'x',
+        range: 24,
+        facingAngle: 0,
+      });
+    }
+
+    // 5. High-Vis 2.5D Warehouse & Supply Clerk near Supply Ramp (or Market loading edge)
+    if ((this.state.staff.warehouseClerk ?? 0) >= 1) {
+      const marketPlot = L.facilityPlots.find((p) => p.id === 'market');
+      const baseX = L.supplyRampPos
+        ? L.supplyRampPos.x
+        : marketPlot
+          ? marketPlot.x + 26
+          : L.forecourtBounds.x + L.forecourtBounds.w - 72;
+      const baseY = L.supplyRampPos ? L.supplyRampPos.y + 8 : L.walkwayY + 2;
+      const texKey = getStaffTextureKey('warehouseClerk', 0, getRoleMaxLevel('warehouseClerk'));
+      const sprite = this.add
+        .image(baseX, baseY, texKey)
+        .setOrigin(0.5, 0.84)
+        .setScale(0.72)
+        .setRotation(0)
+        .setDepth(this.getYSortDepth(baseY));
+      this.shopSpecialists.push({
+        role: 'warehouseClerk',
+        sprite,
+        baseX,
+        baseY,
+        phase: 2.6,
+        axis: 'x',
+        range: 14,
+        facingAngle: 0,
+      });
     }
   }
 
@@ -9508,7 +9666,11 @@ export class StationScene extends Phaser.Scene {
           ? this.facilityVehicles.some((fv) => fv.facility === 'tireService' && fv.stage === 'servicing')
           : sp.role === 'detailer'
             ? this.facilityVehicles.some((fv) => fv.facility === 'carWash' && fv.stage === 'servicing')
-            : this.pedestrians.some((ped) => ped.destination === sp.facilityId && ped.stage === 'shopping');
+            : sp.role === 'security'
+              ? this.getNightFactor() > 0.35 || this.vehicles.some((v) => v.theftPill !== null)
+              : sp.role === 'warehouseClerk'
+                ? this.state.supplyTruckActive
+                : this.pedestrians.some((ped) => ped.destination === sp.facilityId && ped.stage === 'shopping');
 
       const rate = bayBusy ? 2.1 : 0.95;
       sp.phase += simDt * rate;
@@ -11717,7 +11879,7 @@ export class StationScene extends Phaser.Scene {
             soundEngine.playVipPolish();
           }
           if (rv.facilityId === 'driverRest') {
-            const pedKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+            const pedKey = pickPedestrianKeyForVehicle(rv.texKey);
             rv.driverPed = this.add
               .image(rv.x + 14, rv.y, pedKey)
               .setOrigin(0.5, 0.84)
@@ -11913,7 +12075,7 @@ export class StationScene extends Phaser.Scene {
     let barColor = 0x22c55e;
 
     if (facilityId === 'detailGarage') {
-      const choices = ['veh_supercar', 'veh_limousine', 'car_vip', 'veh_classic_club', 'car_suv_0'];
+      const choices = ['veh_supercar', 'veh_limousine', 'car_vip', 'veh_classic_club', 'veh_pickup', 'veh_armored', 'car_suv_0'];
       texKey = choices[Math.floor(Math.random() * choices.length)];
       baseScale = 0.36;
       speed = 118;
@@ -11921,13 +12083,24 @@ export class StationScene extends Phaser.Scene {
       barColor = 0xf59e0b;
       physicalLen = 48;
     } else if (facilityId === 'driverRest') {
-      const choices = ['car_truck', 'veh_camper', 'car_van', 'car_minibus_0'];
+      const choices = [
+        'car_truck',
+        'heavy_dump_truck',
+        'heavy_concrete_mixer',
+        'heavy_lowbed',
+        'veh_reefer',
+        'veh_shuttle',
+        'veh_camper',
+        'car_van',
+        'car_minibus_0',
+      ];
       texKey = choices[Math.floor(Math.random() * choices.length)];
-      baseScale = texKey === 'car_truck' ? 0.34 : 0.37;
+      const isHeavyRest = texKey === 'car_truck' || isV23HeavyKey(texKey);
+      baseScale = isHeavyRest ? 0.34 : 0.37;
       speed = 104;
       serviceDuration = Math.max(5.5, 8.8 - level * 0.45);
       barColor = 0x38bdf8;
-      physicalLen = texKey === 'car_truck' ? 62 : 50;
+      physicalLen = isHeavyRest ? 62 : 50;
     }
 
     const headlight = this.add
@@ -11985,7 +12158,7 @@ export class StationScene extends Phaser.Scene {
     const startY = L.rearUpperRoadY - 8;
     const targetX = slot.x + (Math.random() - 0.5) * 28;
     const targetY = slot.y - 20 - Math.random() * 14;
-    const pedKey = `pedestrian_${Math.floor(Math.random() * 3)}`;
+    const pedKey = pickPedestrianKeyForVehicle();
     const sprite = this.add
       .image(startX, startY, pedKey)
       .setOrigin(0.5, 0.84)
@@ -12077,18 +12250,22 @@ export class StationScene extends Phaser.Scene {
     const activeEventId = this.state?.activeEvent?.id;
     const r = Math.random();
     if (activeEventId === 'classic_meetup') {
-      if (r < 0.35) return 'veh_classic_club';
-      if (r < 0.65) return 'veh_beetle';
+      if (r < 0.30) return 'veh_classic_club';
+      if (r < 0.56) return 'veh_beetle';
+      if (r < 0.78) return 'veh_retro_sedan';
     } else if (activeEventId === 'biker_convoy') {
-      if (r < 0.45) return 'veh_motorcycle';
+      if (r < 0.52) return this.pickAnyMotorcycleTexture();
     }
-    if (r < 0.14) return 'veh_camper';
-    if (r < 0.24) return 'veh_beetle';
-    if (r < 0.32) return 'veh_classic_club';
-    if (r < 0.39) return 'veh_rally';
-    if (r < 0.45) return 'veh_motorcycle';
-    if (r < 0.51) return 'veh_supercar';
-    if (r < 0.74) return `car_sedan_${Math.floor(Math.random() * 4)}`;
+    if (r < 0.11) return 'veh_camper';
+    if (r < 0.18) return 'veh_beetle';
+    if (r < 0.24) return 'veh_classic_club';
+    if (r < 0.31) return 'veh_retro_sedan';
+    if (r < 0.39) return 'veh_pickup';
+    if (r < 0.44) return 'veh_rally';
+    if (r < 0.53) return this.pickAnyMotorcycleTexture();
+    if (r < 0.58) return 'veh_supercar';
+    if (r < 0.70) return `car_hatch_${Math.floor(Math.random() * 2)}`;
+    if (r < 0.85) return `car_sedan_${Math.floor(Math.random() * 4)}`;
     return `car_suv_${Math.floor(Math.random() * 3)}`;
   }
 
@@ -12098,7 +12275,7 @@ export class StationScene extends Phaser.Scene {
     const startPose = samplePathAtDistance(path, 0);
     const texKey = this.pickHospitalityVehicleTexture();
     const catalogId = this.resolveVehicleCatalogId(texKey);
-    const baseScale = texKey === 'veh_motorcycle' ? 0.32 : 0.34;
+    const baseScale = texKey === 'veh_motorcycle' || isV23MotoKey(texKey) ? 0.32 : 0.34;
     const physicalLen = 42;
 
     const headlight = this.add
@@ -12142,7 +12319,7 @@ export class StationScene extends Phaser.Scene {
     const startPose = samplePathAtDistance(path, 0);
     const texKey = this.pickHospitalityVehicleTexture();
     const catalogId = this.resolveVehicleCatalogId(texKey);
-    const baseScale = texKey === 'veh_motorcycle' ? 0.32 : 0.34;
+    const baseScale = texKey === 'veh_motorcycle' || isV23MotoKey(texKey) ? 0.32 : 0.34;
     const physicalLen = 42;
     const orderDuration = Math.max(3.2, 6.2 - (dinerLevel - 1) * 0.55);
 
@@ -12667,7 +12844,7 @@ export class StationScene extends Phaser.Scene {
           h.altitude = 0;
           this.handleCatalogVisit('helicopter', h.targetX, h.targetY - 38);
           h.vipPed = this.add
-            .image(h.targetX, h.targetY + 18, 'pedestrian_0')
+            .image(h.targetX, h.targetY + 18, pickPedestrianKeyForVehicle(undefined, 'helicopter'))
             .setOrigin(0.5, 0.84)
             .setScale(0.72)
             .setRotation(0)

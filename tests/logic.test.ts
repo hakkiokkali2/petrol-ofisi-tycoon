@@ -11,6 +11,21 @@ import {
   nextPowerOfTwo,
 } from '../src/assets/hiDpiTexture';
 import {
+  V23_ALL_VEHICLE_KEYS,
+  V23_CAR_KEYS,
+  V23_HEAVY_KEYS,
+  V23_MOTO_KEYS,
+  isV23HeavyKey,
+  isV23MotoKey,
+} from '../src/assets/v23VehiclesTextures';
+import {
+  PEDESTRIAN_COUNT,
+  PEDESTRIAN_KEYS,
+  STAFF_ROLE_VARIANT_COUNTS,
+  getStaffTextureKey,
+  pickPedestrianKeyForVehicle,
+} from '../src/assets/v23CharactersTextures';
+import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
   BRAND_COLOR_THEMES,
@@ -4855,9 +4870,12 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
   assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
 
-  // PATCH_NOTES latest is v22.3 while v22.0, v21.0 and v19.0 entries remain intact with zero Unicode emojis
-  assert.equal(PATCH_NOTES[0].version, 'v22.3');
+  // PATCH_NOTES latest is v23.0 while v22.3, v22.0, v21.0 and v19.0 entries remain intact with zero Unicode emojis
+  assert.equal(PATCH_NOTES[0].version, 'v23.0');
   assert.equal(PATCH_NOTES[0].items.length, 5);
+  const v223Note = PATCH_NOTES.find((n) => n.version === 'v22.3');
+  assert.ok(v223Note, 'v22.3 patch note should exist');
+  assert.equal(v223Note.items.length, 5);
   const v22Note = PATCH_NOTES.find((n) => n.version === 'v22.0');
   assert.ok(v22Note, 'v22.0 patch note should exist');
   assert.equal(v22Note.items.length, 5);
@@ -4868,7 +4886,7 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   assert.ok(v19Note, 'v19.0 patch note should exist');
   assert.equal(v19Note.items.length, 6);
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  for (const note of [PATCH_NOTES[0], v22Note, v21Note, v19Note]) {
+  for (const note of [PATCH_NOTES[0], v223Note, v22Note, v21Note, v19Note]) {
     assert.equal(emojiRegex.test(note.title), false);
     for (const item of note.items) {
       assert.equal(emojiRegex.test(item), false);
@@ -5597,4 +5615,66 @@ test('HiDPI canvas backing size & procedural texture supersampling scale selecti
   // Explicit maxScale override is honored
   assert.equal(computeHiDpiTextureScale(220, 160, 3, 4096, 2), 2);
 });
+
+test('v23.0 15 new vehicles (cars, motos, heavy dump trucks), 12 matched NPCs, and 6 uniformed human staff roles', () => {
+  // 7 passenger/commercial + 4 motorcycles + 4 heavy excavation/emergency trucks = 15 unique keys
+  assert.equal(V23_CAR_KEYS.length, 7);
+  assert.equal(V23_MOTO_KEYS.length, 4);
+  assert.equal(V23_HEAVY_KEYS.length, 4);
+  assert.equal(V23_ALL_VEHICLE_KEYS.length, 15);
+  assert.equal(new Set(V23_ALL_VEHICLE_KEYS).size, 15);
+
+  for (const k of V23_MOTO_KEYS) {
+    assert.equal(isV23MotoKey(k), true);
+    assert.equal(isV23HeavyKey(k), false);
+  }
+  for (const k of V23_HEAVY_KEYS) {
+    assert.equal(isV23HeavyKey(k), true);
+    assert.equal(isV23MotoKey(k), false);
+  }
+  assert.equal(isV23MotoKey('car_sedan_0'), false);
+  assert.equal(isV23HeavyKey('veh_pickup'), false);
+
+  // 12 distinct human NPCs
+  assert.equal(PEDESTRIAN_COUNT, 12);
+  assert.equal(PEDESTRIAN_KEYS.length, 12);
+  assert.equal(new Set(PEDESTRIAN_KEYS).size, 12);
+
+  // Vehicle-to-NPC matching
+  assert.equal(pickPedestrianKeyForVehicle('heavy_dump_truck', 'truck', 0.2), 'pedestrian_4');
+  assert.equal(pickPedestrianKeyForVehicle('heavy_concrete_mixer', 'truck', 0.5), 'pedestrian_4');
+  assert.equal(pickPedestrianKeyForVehicle('moto_cruiser', 'sedan', 0.5), 'pedestrian_5');
+  assert.equal(pickPedestrianKeyForVehicle('moto_scooter', 'courier', 0.5), 'pedestrian_8');
+  assert.equal(pickPedestrianKeyForVehicle('veh_limousine', 'vip', 0.2), 'pedestrian_6');
+  assert.equal(pickPedestrianKeyForVehicle(undefined, 'helicopter', 0.8), 'pedestrian_7');
+  assert.equal(pickPedestrianKeyForVehicle('veh_camper', 'minibus', 0.2), 'pedestrian_3');
+
+  // Balanced fallback covers all 12 pedestrian keys
+  const seen = new Set<string>();
+  for (let i = 0; i < 12; i++) {
+    seen.add(pickPedestrianKeyForVehicle(undefined, undefined, (i + 0.5) / 12));
+  }
+  assert.equal(seen.size, 12);
+
+  // 6 uniformed staff roles with human variations and Sv.4+ senior variants
+  assert.equal(STAFF_ROLE_VARIANT_COUNTS.attendant, 3);
+  assert.equal(STAFF_ROLE_VARIANT_COUNTS.technician, 2);
+  assert.equal(STAFF_ROLE_VARIANT_COUNTS.security, 2);
+  assert.equal(STAFF_ROLE_VARIANT_COUNTS.detailer, 2);
+  assert.equal(STAFF_ROLE_VARIANT_COUNTS.barista, 2);
+  assert.equal(STAFF_ROLE_VARIANT_COUNTS.warehouseClerk, 2);
+
+  assert.equal(getStaffTextureKey('attendant', 0, 1), 'staff_attendant_0');
+  assert.equal(getStaffTextureKey('attendant', 2, 3), 'staff_attendant_2');
+  assert.equal(getStaffTextureKey('attendant', 3, 4), 'staff_attendant_senior_0');
+  assert.equal(getStaffTextureKey('technician', 1, 2), 'staff_technician_1');
+  assert.equal(getStaffTextureKey('technician', 0, 5), 'staff_technician_senior_0');
+  assert.equal(getStaffTextureKey('security', 0, 1), 'staff_security_0');
+  assert.equal(getStaffTextureKey('security', 1, 4), 'staff_security_senior_1');
+  assert.equal(getStaffTextureKey('detailer', 0, 1), 'staff_detailer_0');
+  assert.equal(getStaffTextureKey('barista', 1, 4), 'staff_barista_senior_1');
+  assert.equal(getStaffTextureKey('warehouseClerk', 0, 1), 'staff_warehouse_0');
+  assert.equal(getStaffTextureKey('warehouseClerk', 1, 5), 'staff_warehouse_senior_1');
+});
+
 

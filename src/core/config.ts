@@ -942,6 +942,18 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'v23.0',
+    date: '27 Aralık 2026',
+    title: 'Yeni Araçlar, Motosikletler, Hafriyat Kamyonları & Gerçekçi İnsan Kadrosu',
+    items: [
+      '7 yeni binek ve ticari araç (Hatchback, 4x4 Pick-up, Nostalji Sedan, Servis Minibüsü, Zırhlı Banka Aracı, Soğuk Zincir Frigo) 3-yönlü 2.5D HiDPI olarak oyuna eklendi.',
+      '4 yeni motosiklet çeşidi (Kurye Scooter, Chopper/Cruiser, Enduro Macera Motoru, Elektrikli Moped) kasklı sürücüleriyle eklendi.',
+      '4 dev ağır vasıta ve şantiye aracı (Damperli Hafriyat Kamyonu, Beton Mikseri, Mini Ekskavatörlü Lowbed, İtfaiye Aracı) otoyol ve TIR peronuna eklendi.',
+      'NPC müşteri çeşitliliği 3 tipten 12 gerçekçi 2.5D karaktere çıkarıldı (şantiye baretli şoför, deri ceketli motorcu, iş insanı, turist, kurye vb.) ve indikleri araçla eşleştirildi.',
+      'Tüm çalışanlar (Pompacı, Teknisyen, Güvenlik, Oto Yıkama, Barista, Depo Görevlisi) farklı saç/ten varyasyonları, role özel iş kıyafetleri, el aletleri ve Sv.4+ kıdemli yaka şeridiyle gerçekçi insan olarak yenilendi.',
+    ],
+  },
+  {
     version: 'v22.3',
     date: '27 Aralık 2026',
     title: 'Ultra Net HiDPI Grafik Motoru & Mipmap Keskinleştirme',
