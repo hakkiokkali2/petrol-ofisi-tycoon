@@ -1721,109 +1721,60 @@ function drawRearEvDay(ctx: CanvasRenderingContext2D, w: number, h: number, leve
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // Rear support steel columns for Sv.4-5 slim solar canopy (drawn behind pillars)
-  if (level >= 4) {
-    for (const colX of [54, w / 2, w - 54]) {
-      ctx.fillStyle = '#475569';
-      ctx.strokeStyle = INK_COOL;
-      ctx.lineWidth = 1.4;
-      ctx.fillRect(colX - 4, 24, 8, 46);
-      ctx.strokeRect(colX - 4, 24, 8, 46);
-    }
+  // Brushed steel supports and raised turquoise fascia.
+  for (const x of [37, w - 37]) {
+    ctx.fillStyle = '#134257';
+    ctx.fillRect(x - 6, 24, 12, 56);
+    ctx.fillStyle = '#c2e3de';
+    ctx.fillRect(x - 4, 24, 6, 54);
+    draw25DShrub(ctx, x, 83, 11, true);
   }
-
-  // Optional standing EV totem sign on left for Sv.3+
+  for (const x of chargerXs) {
+    drawStandingEvPillar(ctx, x, 76, level);
+    ctx.strokeStyle = '#172937';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x + 9, 48);
+    ctx.bezierCurveTo(x + 32, 88, x + 12, 85, x + 12, 59);
+    ctx.stroke();
+    ctx.fillStyle = '#71ffdd';
+    ctx.fillRect(x - 6, 47, 12, 3);
+    ctx.fillRect(x - 3, 90, 6, 9);
+    ctx.fillRect(x - 6, 94, 12, 3);
+  }
+  const inset = 32 - level * 4;
+  const roof = ctx.createLinearGradient(0, 1, 0, 31);
+  roof.addColorStop(0, '#a0ffdb');
+  roof.addColorStop(.45, '#25cbbb');
+  roof.addColorStop(1, '#006871');
+  ctx.fillStyle = roof;
+  ctx.beginPath();
+  ctx.moveTo(inset + 18, 3);
+  ctx.lineTo(w - inset - 18, 3);
+  ctx.lineTo(w - inset, 22);
+  ctx.lineTo(inset, 22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#07546a';
+  rrect(ctx, inset, 19, w - inset * 2, 11, 4);
+  ctx.fill();
+  ctx.fillStyle = '#dcfffb';
+  ctx.fillRect(inset + 3, 20, w - inset * 2 - 6, 2);
   if (level >= 3) {
-    const tx = 34;
-    const ty = 24;
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = INK_COOL;
-    ctx.lineWidth = 1.5;
-    rrect(ctx, tx - 11, ty, 22, 48, 3);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#10b981';
-    rrect(ctx, tx - 9, ty + 3, 18, 12, 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 8px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('EV', tx, ty + 9.5);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 6.5px system-ui, sans-serif';
-    ctx.fillText('DC', tx, ty + 24);
-  }
-
-  // Standing upright DC fast-charging pillars
-  for (const cx of chargerXs) {
-    drawStandingEvPillar(ctx, cx, 76, level);
-  }
-
-  // Sv.4-5: Slim angled solar canopy overhang above the pillars (still showing pillars clearly below!)
-  if (level >= 4) {
-    const canX = 34;
-    const canW = w - 68;
-    const canY = 7;
-    const canH = 22;
-
-    // Subtle underside shadow band
-    ctx.fillStyle = '#1e293b';
-    rrect(ctx, canX + 4, canY + canH - 3, canW - 8, 6, 2);
-    ctx.fill();
-
-    // Tilted dark-blue photovoltaic roof plane
-    const pvG = ctx.createLinearGradient(canX, canY, canX, canY + canH);
-    pvG.addColorStop(0, '#214672');
-    pvG.addColorStop(0.55, '#163356');
-    pvG.addColorStop(1, '#0f2340');
-    ctx.fillStyle = pvG;
-    ctx.beginPath();
-    ctx.moveTo(canX + 10, canY);
-    ctx.lineTo(canX + canW - 10, canY);
-    ctx.lineTo(canX + canW, canY + canH);
-    ctx.lineTo(canX, canY + canH);
-    ctx.closePath();
-    ctx.fill();
-
-    // Crisp aluminum solar cell grid
-    ctx.save();
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
-    ctx.lineWidth = 0.9;
-    for (let sx = canX + 20; sx < canX + canW - 10; sx += 22) {
-      ctx.beginPath();
-      ctx.moveTo(sx + 3, canY);
-      ctx.lineTo(sx - 3, canY + canH);
-      ctx.stroke();
-    }
-    ctx.beginPath();
-    ctx.moveTo(canX, canY + canH * 0.5);
-    ctx.lineTo(canX + canW, canY + canH * 0.5);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(canX + 10, canY);
-    ctx.lineTo(canX + canW - 10, canY);
-    ctx.lineTo(canX + canW, canY + canH);
-    ctx.lineTo(canX, canY + canH);
-    ctx.closePath();
-    ctx.stroke();
-
-    // Crisp emerald trim fascia along canopy front edge
-    ctx.fillStyle = '#059669';
-    ctx.fillRect(canX + 2, canY + canH - 3.2, canW - 4, 3.6);
-    if (level === 5) {
-      drawSignPlaque(ctx, w / 2, canY + canH - 1, 96, 14, '#065f46', '#064e3b', '#a7f3d0', 'EV HIZLI ŞARJ', 8);
+    for (let x = 58; x < w - 65; x += 26) {
+      ctx.fillStyle = '#145272';
+      ctx.fillRect(x, 6, 23, 10);
+      ctx.fillStyle = '#6095ac';
+      ctx.fillRect(x, 10, 23, 1);
     }
   }
-
-  // Ornamental shrubs framing island ends
-  draw25DShrub(ctx, 18, 76, 7.5, false);
-  draw25DShrub(ctx, w - 18, 76, 7.5, true);
+  ctx.fillStyle = '#12364a';
+  rrect(ctx, w / 2 - 55, 8, 110, 21, 7);
+  ctx.fill();
+  ctx.fillStyle = '#c8fff1';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('EV  HIZLI ŞARJ', w / 2, 23);
   ctx.restore();
 }
 
@@ -2009,12 +1960,28 @@ function drawRearSolarDay(ctx: CanvasRenderingContext2D, w: number, h: number): 
   ctx.stroke();
   ctx.restore();
 
-  // Two staggered 3/4 oblique rows of tilted PV arrays
-  for (const rx of [24, 90, 156]) {
-    drawTiltedPvRack(ctx, rx, 22, 58, 26);
+  // Tilted photovoltaic tables with slim aluminium frames and diagonal reflections.
+  for (const y of [17, 61]) {
+    for (const x of [21, 88, 155]) {
+      drawTiltedPvRack(ctx, x, y, 61, 32);
+      ctx.fillStyle = 'rgba(162,232,255,.24)';
+      ctx.beginPath();
+      ctx.moveTo(x + 18, y + 3);
+      ctx.lineTo(x + 33, y + 3);
+      ctx.lineTo(x + 14, y + 29);
+      ctx.lineTo(x + 5, y + 29);
+      ctx.fill();
+    }
   }
-  for (const rx of [24, 90, 156]) {
-    drawTiltedPvRack(ctx, rx, 66, 58, 26);
+  for (const x of [12, 218, 290]) draw25DShrub(ctx, x, 20, 7, true);
+  for (let x = 12; x < 288; x += 14) {
+    if (x > 222 && x < 260) continue;
+    ctx.fillStyle = '#845334';
+    ctx.fillRect(x, 99, 4, 12);
+    ctx.fillStyle = '#ffe2a3';
+    ctx.fillRect(x, 102, 14, 3);
+    ctx.fillStyle = x % 4 ? '#fffbc1' : '#ff9355';
+    ctx.fillRect(x + 5, 108, 3, 3);
   }
 
   // Standing 2.5D inverter & battery control shed on right
@@ -2080,6 +2047,68 @@ function drawRearSolarNight(ctx: CanvasRenderingContext2D, _w: number, _h: numbe
   ] as const) {
     drawRadialLightPool(ctx, lx, ly, 18, 12, 'rgba(254, 240, 180, 0.36)', 'rgba(245, 158, 11, 0.08)');
   }
+}
+
+export function ensureLounge(scene: Phaser.Scene, level: number): string {
+  const key = 'personel_ofisi_' + level;
+  if (scene.textures.exists(key)) return key;
+  makeTex(scene, key, 300, 140, (ctx, w, h) => {
+    drawGrassApron(ctx, 3, 40, w - 6, h - 45, 14, 730, false);
+    const rect = (x: number, y: number, width: number, height: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, width, height);
+    };
+    rect(24, 97, 252, 25, '#c78e58');
+    for (let y = 98; y < 122; y += 5) rect(24, y, 252, 1, '#f7c98f');
+    const left = level >= 6 ? 27 : 51;
+    const width = w - left * 2;
+    drawCastShadow(ctx, left, 49, width, 60, 15, 9, .31);
+    rect(left, 38, width, 68, '#74442e');
+    for (let y = 40; y < 105; y += 6) rect(left + 2, y, width - 4, 5, '#eaa85f');
+    drawPitchedSlateRoof(ctx, left, 12, width, 34, 9, 13);
+    for (const x of [left + 13, w - left - 75]) {
+      const height = level >= 5 ? 42 : 26;
+      rect(x, 55, 62, height + 6, '#fff1cb');
+      for (let i = 0; i < 3; i++) {
+        rect(x + 3 + i * 19, 58, 17, height, '#23536a');
+        rect(x + 4 + i * 19, 60, 14, height / 2, '#78c3d2');
+        rect(x + 4 + i * 19, 61, 3, height - 8, '#bae5ec');
+      }
+    }
+    rect(130, 51, 40, 55, '#603420');
+    rect(135, 54, 30, 50, '#0e5859');
+    rect(139, 58, 22, 28, '#ffd58c');
+    rect(158, 90, 4, 4, '#ffc445');
+    rect(120, 106, 60, 6, '#ffe4ac');
+    rect(115, 112, 70, 5, '#965035');
+    if (level >= 2) for (const x of [23, 277]) draw25DShrub(ctx, x, 106, 14, true);
+    if (level >= 3) {
+      rect(202, 87, 24, 23, '#77462b');
+      rect(200, 84, 28, 5, '#fff1cc');
+      rect(211, 75, 11, 9, '#fff8ee');
+    }
+    if (level >= 4) {
+      for (let x = left; x < w - left; x += 12) rect(x, 43, 12, 12, x % 8 < 4 ? '#e85c39' : '#fff0c0');
+    }
+    if (level >= 7) {
+      rect(93, 9, 114, 22, '#6c4330');
+      for (let x = 98; x < 200; x += 18) rect(x, 12, 14, 14, '#ffe09a');
+    }
+    if (level >= 8) for (const x of [50, 73, 227, 250]) draw25DShrub(ctx, x, 28, 11, true);
+    if (level >= 9) for (const x of [16, 284]) draw25DTree(ctx, x, 91, .57, x, true);
+    if (level >= 10) for (let x = 38; x < 270; x += 12) rect(x, 46, 4, 5, '#ffed8c');
+    for (const x of [54, 232]) {
+      rect(x, 102, 5, 14, '#664330');
+      rect(x + 29, 102, 5, 14, '#664330');
+      rect(x - 2, 100, 38, 6, '#ffd58f');
+    }
+    rect(94, 29, 112, 20, '#124948');
+    ctx.fillStyle = '#fff4c6';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MOLA EVİ', 150, 44);
+  });
+  return key;
 }
 
 export function ensureRearSolarTextures(scene: Phaser.Scene): { dayKey: string; nightKey: string } {

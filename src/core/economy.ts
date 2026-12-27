@@ -37,6 +37,7 @@ import {
   STAFF_ID_LIST,
   STAFF_TRAINING_BASE_COST,
   STAFF_TRAINING_MAX_LEVEL,
+  STAFF_DEFS,
   STAFF_UPGRADES,
   STATION_EXPANSIONS,
   STATION_UPGRADES,
@@ -443,7 +444,7 @@ export function getFacilityServiceSpeedMultiplier(state: RuntimeGameState): numb
 }
 
 export function getBreakdownIntervalMultiplier(state: RuntimeGameState): number {
-  return Math.round((1 + state.staff.technician * 0.18) * 1000) / 1000;
+  return Math.round((1 + state.staff.technician * getRosterRoleSpeedMultiplier(state, 'technician') * 0.18) * 1000) / 1000;
 }
 
 export function isNightTime(state: RuntimeGameState): boolean {
@@ -457,7 +458,7 @@ export function getSecurityNightBonus(state: RuntimeGameState): {
   starGainMult: number;
   isNight: boolean;
 } {
-  const lvl = state.staff.security;
+  const lvl = state.staff.security * getRosterRoleSpeedMultiplier(state, 'security');
   const isNight = isNightTime(state);
   return {
     patienceMult: Math.round((1 + lvl * (isNight ? 0.18 : 0.08)) * 1000) / 1000,
@@ -959,6 +960,40 @@ export function applySupplyDelivery(
   }
 }
 
+export function stockBuffer(state: RuntimeGameState): number {
+  return state.supplyPolicy === 'safe' ? 1.5 : state.supplyPolicy === 'economy' ? 1.1 : 1.25;
+}
+
+export function supplyThreshold(state: RuntimeGameState, id: SupplyId): number {
+  const rate = state.supplyRates?.[id] ?? 0;
+  return Math.min(85, Math.max(25, Math.ceil(rate * 22 * stockBuffer(state))));
+}
+
+export function activeSupplies(state: RuntimeGameState): SupplyId[] {
+  return SUPPLY_IDS.filter(id => id === 'marketStock' ? state.facilities.market > 0
+    : id === 'cafeStock' ? state.facilities.highwayCafe > 0 : state.hospitality.diner > 0);
+}
+
+// Decay recent demand independently of deliveries. A positive stock change is not consumption.
+const lastInventory = new WeakMap<RuntimeGameState, Record<string, number>>();
+function trackDemand(state: RuntimeGameState, dt: number): void {
+  const previous = lastInventory.get(state) ?? {};
+  const decay = Math.exp(-dt / 20);
+  function sample(id: string, stock: number, rate = 0): number {
+    const used = Math.max(0, (previous[id] ?? stock) - stock);
+    previous[id] = stock;
+    return rate * decay + used / 20;
+  }
+  state.supplyRates ??= {};
+  state.fuelRates ??= {};
+  for (const id of SUPPLY_IDS) state.supplyRates[id] = sample(id, state.supplies[id], state.supplyRates[id]);
+  for (const id of FUEL_TYPE_LIST) state.fuelRates[id] = sample(id, state.fuels[id], state.fuelRates[id]);
+  lastInventory.set(state, previous);
+  if (activeSupplies(state).some(id => state.supplies[id] <= 0)) {
+    state.dailyTracker.shortageSec = (state.dailyTracker.shortageSec ?? 0) + dt;
+  }
+}
+
 export function shouldAutoOrderSupply(state: RuntimeGameState): SupplyId | 'all' | null {
   if ((state.staff?.warehouseClerk ?? 0) < 1) return null;
   if (state.supplyTruckActive) return null;
@@ -967,20 +1002,13 @@ export function shouldAutoOrderSupply(state: RuntimeGameState): SupplyId | 'all'
     state.supplies = createInitialSupplyState();
   }
 
-  const lowUnlocked: SupplyId[] = [];
-  if ((state.facilities?.market ?? 0) >= 1 && state.supplies.marketStock < 25) {
-    lowUnlocked.push('marketStock');
-  }
-  if ((state.facilities?.highwayCafe ?? 0) >= 1 && state.supplies.cafeStock < 25) {
-    lowUnlocked.push('cafeStock');
-  }
-  if ((state.hospitality?.diner ?? 0) >= 1 && state.supplies.dinerStock < 25) {
-    lowUnlocked.push('dinerStock');
-  }
-
-  if (lowUnlocked.length === 0) return null;
-  if (lowUnlocked.length >= 2) return 'all';
-  return lowUnlocked[0];
+  const low = activeSupplies(state).filter(id => state.supplies[id] < supplyThreshold(state, id));
+  if (!low.length) return null;
+  if (low.length === 1) return low[0];
+  if (getSupplyOrderQuote(state, 'all').cost <= state.cash) return 'all';
+  const remaining = (id: SupplyId) => state.supplies[id] / Math.max(0.01, state.supplyRates?.[id] ?? 0);
+  return low.sort((a, b) => remaining(a) - remaining(b))
+    .find(id => getSupplyOrderQuote(state, id).cost <= state.cash) ?? 'all';
 }
 
 // ============================================================
@@ -990,6 +1018,31 @@ export function shouldAutoOrderSupply(state: RuntimeGameState): SupplyId | 'all'
 export function syncStaffRosterWithCounts(state: RuntimeGameState): void {
   const existing = Array.isArray(state.staffRoster) ? state.staffRoster : [];
   state.staffRoster = buildSyncedStaffRoster(state.staff, existing, state.dayTimeHours);
+}
+
+export function dailyWage(member: Pick<StaffMember, 'role' | 'level'>): number {
+  return Math.round(STAFF_DEFS[member.role].wagePerMin * 3 * (1 + 0.15 * (member.level - 1)));
+}
+
+export function payroll(state: RuntimeGameState): number {
+  const base = STAFF_ID_LIST.reduce((sum, role) => sum + (state.staff[role] ?? 0) * dailyWage({ role, level: 1 }), 0);
+  if (!base) return 0;
+  const raises = state.staffRoster.reduce((sum, member) =>
+    sum + dailyWage(member) - dailyWage({ role: member.role, level: 1 }), 0);
+  return base + raises + SHIFT_MODES[state.staffOps.shiftMode].wagePerSec * 180;
+}
+
+export const loungeSeats = [0, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8];
+export const loungeBonus = [0, 10, 10, 15, 15, 20, 20, 25, 25, 30, 35];
+export const loungeCost = [3500, 5500, 8500, 13000, 20000, 30000, 45000, 65000, 95000, 140000];
+
+export function upgradeLounge(state: RuntimeGameState): boolean {
+  const level = state.loungeLevel ?? 0;
+  if (!state.rearLandUnlocked || level >= state.officeLevel * 2 || level >= 10) return false;
+  if (!isGodMode(state) && state.cash < loungeCost[level]) return false;
+  spendCash(state, loungeCost[level]);
+  state.loungeLevel = level + 1;
+  return true;
 }
 
 export function getStaffPromoteCost(member: StaffMember): number {
@@ -1032,7 +1085,7 @@ export function getRosterRoleSpeedMultiplier(state: RuntimeGameState, role: Staf
   let sum = 0;
   for (const m of members) {
     const lvl = Math.max(1, Math.min(5, Math.floor(m.level)));
-    sum += 1 + (lvl - 1) * 0.1;
+    sum += (m.status === 'resting' ? 0.5 : 1) * (1 + (lvl - 1) * 0.1);
   }
   return Math.round((sum / members.length) * 1000) / 1000;
 }
@@ -1047,6 +1100,7 @@ export function stepStaffRoster(state: RuntimeGameState, dt: number): { shiftSwa
   let shiftSwapped = false;
 
   if (state.lastShiftPeriod && state.lastShiftPeriod !== currentShift) {
+    state.loungeSeats = [];
     state.lastShiftPeriod = currentShift;
     shiftSwapped = true;
     for (const member of state.staffRoster) {
@@ -1063,6 +1117,10 @@ export function stepStaffRoster(state: RuntimeGameState, dt: number): { shiftSwa
   }
 
   const globalRest = (state.staffOps?.restingSec ?? 0) > 0;
+  const level = state.rearLandUnlocked ? state.loungeLevel ?? 0 : 0;
+  const seats = (state.loungeSeats ?? []).filter(id =>
+    state.staffRoster.some(m => m.id === id && m.status === 'resting')).slice(0, loungeSeats[level]);
+  state.loungeSeats = seats;
   const baseDrain =
     state.staffOps?.shiftMode === 'extended'
       ? 1.4
@@ -1076,7 +1134,10 @@ export function stepStaffRoster(state: RuntimeGameState, dt: number): { shiftSwa
       member.status = 'working';
     }
     if (globalRest || member.status === 'resting') {
-      member.energy = Math.min(100, Math.round((member.energy + 8.5 * safeDt) * 100) / 100);
+      member.status = 'resting';
+      if (seats.length < loungeSeats[level] && !seats.includes(member.id)) seats.push(member.id);
+      const bonus = seats.includes(member.id) ? loungeBonus[level] : 0;
+      member.energy = Math.min(100, Math.round((member.energy + 8.5 * (1 + bonus / 100) * safeDt) * 100) / 100);
       if (member.energy >= 80 && !globalRest) {
         member.status = 'working';
       }
@@ -1087,17 +1148,22 @@ export function stepStaffRoster(state: RuntimeGameState, dt: number): { shiftSwa
         Math.round((member.energy - baseDrain * levelDamp * safeDt) * 100) / 100
       );
       member.xp = Math.min(100, Math.round((member.xp + 0.6 * safeDt) * 100) / 100);
-      if (member.energy <= 18) {
+      const threshold = state.breakPolicy === 'early' ? 40 : state.breakPolicy === 'peak' ? 22 : 30;
+      const canRotate = level > 0 && member.energy <= threshold && seats.length < loungeSeats[level]
+        && state.staffRoster.some(m => m.role === member.role && m !== member && m.status === 'working')
+        && !state.staffRoster.some(m => m.role === member.role && m.status === 'resting');
+      if (member.energy <= 18 || canRotate) {
         member.status = 'resting';
       }
     }
   }
 
+  state.loungeSeats = seats.filter(id => state.staffRoster.some(m => m.id === id && m.status === 'resting'));
   return { shiftSwapped };
 }
 
 // ============================================================
-// v19.0 16-Vehicle Catalog & Daily Z-Report
+// v19.0 Vehicle Catalog & Daily Z-Report
 // ============================================================
 
 export function recordVehicleCatalogVisit(
@@ -1203,6 +1269,7 @@ export function finalizeDailyZReport(state: RuntimeGameState): DailyZReport {
   const revenueTotal = Math.round(t.revenueTotal);
   const expenseTotal = Math.round(t.expenseTotal);
   const report: DailyZReport = {
+    payroll: t.payroll, shortageSec: t.shortageSec, longestWait: t.longestWait,
     dayNumber: Math.max(1, Math.floor(state.dayCount ?? 1)),
     carsServed: t.carsServed,
     evCharged: t.evCharged,
@@ -1359,8 +1426,8 @@ export function getStaffEfficiencyMultiplier(state: RuntimeGameState): number {
 export function getGlobalProfitMultiplier(state: RuntimeGameState): number {
   const branchMult = getBranchMultiplier(state);
   const expansionMult = getStationExpansionDef(state.stationExpansion).profitMult;
-  const managerMult = 1 + state.staff.manager * 0.14;
-  const cashierMult = 1 + state.staff.cashier * 0.06;
+  const managerMult = 1 + state.staff.manager * getRosterRoleSpeedMultiplier(state, 'manager') * 0.14;
+  const cashierMult = 1 + state.staff.cashier * getRosterRoleSpeedMultiplier(state, 'cashier') * 0.06;
   const prestigeMult = 1 + state.investments.prestigeCanopy * 0.2;
   const eventMult =
     state.activeEvent?.id === 'golden_hour'
@@ -1552,8 +1619,8 @@ export function getPassiveIncomePerSec(state: RuntimeGameState): number {
   const cashierTrainingMult = 1 + state.staffOps.training.cashier * 0.12;
   const baristaTrainingMult = 1 + state.staffOps.training.barista * 0.12;
   const staffBase =
-    state.staff.cashier * 6 * cashierTrainingMult * staffEff +
-    state.staff.barista * 14 * baristaTrainingMult * staffEff +
+    state.staff.cashier * getRosterRoleSpeedMultiplier(state, 'cashier') * 6 * cashierTrainingMult * staffEff +
+    state.staff.barista * getRosterRoleSpeedMultiplier(state, 'barista') * 14 * baristaTrainingMult * staffEff +
     state.upgrades.solarRoof * 8;
   const investmentBase = state.investments.solarFarm * 120;
   const driverRestLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.driverRest ?? 0)));
@@ -1667,7 +1734,7 @@ export function getPedestrianShopPayout(
 ): number {
   const level = Math.max(1, state.facilities[facility]);
   const base = facility === 'market' ? 24 + level * 14 : 68 + level * 36;
-  const baristaMult = 1 + state.staff.barista * 0.18;
+  const baristaMult = 1 + state.staff.barista * getRosterRoleSpeedMultiplier(state, 'barista') * 0.18;
   const parkingMult = getParkingMarketBonus(state, occupiedParkingCount);
   const seasonCafeMult = getCurrentSeason(state).cafeMarketMult;
   const facilityRevMult = getFacilityRevenueMultiplier(state, facility);
@@ -1784,14 +1851,14 @@ export function getTapTipAmount(state: RuntimeGameState, kind: VehicleKind, comb
 
 export function getRepairBonus(state: RuntimeGameState): number {
   const branchMult = getBranchMultiplier(state);
-  const technicianMult = 1 + state.staff.technician * 0.15;
+  const technicianMult = 1 + state.staff.technician * getRosterRoleSpeedMultiplier(state, 'technician') * 0.15;
   return Math.round(
     (75 + state.upgrades.pumps * 30 + state.upgrades.fuelQuality * 20) * branchMult * technicianMult
   );
 }
 
 export function getSpillCleanBonus(state: RuntimeGameState): number {
-  const technicianMult = 1 + state.staff.technician * 0.15;
+  const technicianMult = 1 + state.staff.technician * getRosterRoleSpeedMultiplier(state, 'technician') * 0.15;
   return Math.round((55 + state.upgrades.pumps * 20) * getBranchMultiplier(state) * technicianMult);
 }
 
@@ -1976,7 +2043,7 @@ export function getTapFillBoost(state: RuntimeGameState): number {
 
 export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const policy = PRICING_POLICIES[state.pricingPolicy];
-  const ledMult = 1 + state.staff.ledSign * 0.14;
+  const ledMult = 1 + state.staff.ledSign * getRosterRoleSpeedMultiplier(state, 'ledSign') * 0.14;
   const eventMult =
     state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
   const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
@@ -2036,7 +2103,7 @@ export function pickFuelVehicleAndType(
   }
 
   const policy = PRICING_POLICIES[state.pricingPolicy];
-  const ledBonus = state.staff.ledSign * 0.025;
+  const ledBonus = state.staff.ledSign * getRosterRoleSpeedMultiplier(state, 'ledSign') * 0.025;
   const starVipMult = getStarRatingModifiers(state).vipMult;
   const securityVipMult = getSecurityNightBonus(state).vipWeightMult;
   const vipLoungeMult = 1 + state.investments.vipLounge * 0.22;
@@ -2374,6 +2441,14 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.investments = { ...fresh.investments };
   state.officeLevel = Math.max(1, getRequiredOfficeLevelForExpansion(state.stationExpansion));
   state.rearLandUnlocked = false;
+  state.loungeLevel = 0;
+  state.loungeSeats = [];
+  state.breakPolicy = 'balanced';
+  state.supplyPolicy = 'balanced';
+  state.cashReserve = 0;
+  state.supplyRates = {};
+  state.fuelRates = {};
+  lastInventory.delete(state);
   state.rearFacilities = createInitialRearFacilities();
   state.eastWingUnlocked = false;
   state.hospitality = createInitialHospitalityState();
@@ -3138,19 +3213,7 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
     rearIncomePerMin +
     hospitalityIncomePerMin;
 
-  const activeStaffCount =
-    state.staff.attendant +
-    state.staff.cashier +
-    state.staff.manager +
-    state.staff.technician +
-    state.staff.security +
-    state.staff.detailer +
-    state.staff.barista +
-    (state.staff.valet ?? 0) +
-    (state.staff.warehouseClerk ?? 0);
-  const shiftDef = SHIFT_MODES[state.staffOps.shiftMode] ?? SHIFT_MODES.standard;
-  const staffWagePerMin =
-    activeStaffCount > 0 ? Math.max(0, Math.round(shiftDef.wagePerSec * 60)) : 0;
+  const staffWagePerMin = Math.round(payroll(state) / 3);
 
   const adTier =
     AD_BUDGET_TIERS[Math.max(0, Math.min(AD_BUDGET_TIERS.length - 1, state.competitor.adBudgetLevel))];
@@ -3721,14 +3784,12 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
         100,
         state.staffOps.fatigue + shiftDef.fatiguePerSec * trainingDamp * simDt
       );
-      if (!god && shiftDef.wagePerSec > 0 && state.cash > 0) {
-        const wage = Math.min(state.cash, shiftDef.wagePerSec * simDt);
-        state.cash = Math.max(0, state.cash - wage);
-        if (state.dailyTracker) {
-          state.dailyTracker.expenseTotal += wage;
-        }
-      }
     }
+  }
+  if (!god && state.cash > 0) {
+    const wage = Math.min(state.cash, payroll(state) * simDt / 180);
+    state.dailyTracker.payroll = (state.dailyTracker.payroll ?? 0) + wage;
+    spendCash(state, wage);
   }
 
   // Named staff roster energy, rest, and shift swap updates
@@ -3752,10 +3813,12 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     }
   }
 
+  if (!god) trackDemand(state, simDt);
   // Auto-tanker check across all 3 fuel tanks
   if (state.upgrades.autoTanker > 0 && !state.tankerActive) {
     const maxCap = Math.max(1, getMaxFuelCapacity(state));
-    const anyLow = FUEL_TYPE_LIST.some((ft) => state.fuels[ft] / maxCap < 0.28);
+    const anyLow = FUEL_TYPE_LIST.some((ft) => state.fuels[ft] < Math.max(maxCap * 0.28,
+      Math.min(maxCap * 0.8, (state.fuelRates?.[ft] ?? 0) * 20 * stockBuffer(state))));
     if (anyLow) {
       const target = getUrgentTankTarget(state);
       const quote = getTankerRefillQuote(state, target);
@@ -3787,11 +3850,16 @@ export function recordIncomeSecondSample(state: RuntimeGameState): void {
 
 export function computeOfflineEarnings(state: RuntimeGameState, awaySec: number): number {
   if (awaySec < 30) return 0;
-  const capped = Math.min(awaySec, 4 * 3600); // max 4 hours
-  const passive = getPassiveIncomePerSec(state);
-  const baseStationRate = Math.max(2, state.upgrades.pumps * 4 * getBranchMultiplier(state));
-  const managerEff = 0.35 + state.staff.manager * 0.12;
-  return Math.round((passive + baseStationRate) * capped * Math.min(0.95, managerEff));
+  if (!Number.isFinite(awaySec) || isGodMode(state)) return 0;
+  const seconds = Math.min(awaySec, 7200);
+  const finance = getFinanceSummary(state);
+  const wholesale = getFuelUnitWholesaleCost(state, 'benzin');
+  const sale = Math.max(1, getFuelRetailPrice(state, 'benzin'));
+  const fuelCost = finance.fuelIncomePerMin * Math.min(1, wholesale / sale);
+  const netRate = Math.max(0, (finance.netProfitPerMin - fuelCost) / 60);
+  const stationRate = getPassiveIncomePerSec(state) + state.upgrades.pumps * 4 * getBranchMultiplier(state);
+  const efficiency = Math.min(0.3, 0.18 + state.staff.manager * getRosterRoleSpeedMultiplier(state, 'manager') * 0.03);
+  return Math.round(Math.min(netRate, stationRate) * seconds * efficiency);
 }
 
 function escapeCsvCell(value: string | number): string {

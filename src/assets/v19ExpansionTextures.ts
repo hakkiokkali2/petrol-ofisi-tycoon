@@ -4355,7 +4355,14 @@ const GALLERY_PAINTERS: Record<GalleryVehicleId, (ctx: CanvasRenderingContext2D)
   helicopter: drawGalleryHelicopter,
 };
 
-export function getVehicleCatalogPreviewDataUrl(id: GalleryVehicleId, locked: boolean): string {
+const modelImages = new Map<string, HTMLCanvasElement>();
+export function registerCatalogModel(id: string, source: HTMLCanvasElement): void {
+  modelImages.set(id, source);
+  catalogPreviewCache.delete(id + ':1');
+  catalogPreviewCache.delete(id + ':0');
+}
+
+export function getVehicleCatalogPreviewDataUrl(id: string, locked: boolean): string {
   const cacheKey = `${id}:${locked ? '1' : '0'}`;
   const cached = catalogPreviewCache.get(cacheKey);
   if (cached !== undefined) return cached;
@@ -4388,7 +4395,13 @@ export function getVehicleCatalogPreviewDataUrl(id: GalleryVehicleId, locked: bo
     drawShowroomShadow(outCtx, 120, 112, 92, 11);
   }
 
-  const painter = GALLERY_PAINTERS[id];
+  const model = modelImages.get(id);
+  const painter = GALLERY_PAINTERS[id as GalleryVehicleId] ?? ((ctx: CanvasRenderingContext2D) => {
+    if (!model) return;
+    const ratio = Number(model.width) / Number(model.height);
+    const width = Math.min(210, 100 * ratio);
+    ctx.drawImage(model, (GALLERY_W - width) / 2, 110 - width / ratio, width, width / ratio);
+  });
 
   if (!locked) {
     painter(outCtx);

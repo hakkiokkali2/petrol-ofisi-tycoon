@@ -1,3 +1,5 @@
+import { computeOfflineEarnings, dailyWage, payroll, upgradeLounge, supplyThreshold } from '../src/core/economy';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -2461,13 +2463,13 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
 
   // Zero Unicode emojis across all src/core/*.ts files and src/game/layout.ts
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  const coreDir = new URL('../src/core', import.meta.url).pathname;
+  const coreDir = fileURLToPath(new URL('../src/core', import.meta.url));
   for (const file of readdirSync(coreDir)) {
     if (!file.endsWith('.ts')) continue;
     const content = readFileSync(join(coreDir, file), 'utf8');
     assert.equal(emojiRegex.test(content), false, `Found Unicode emoji in src/core/${file}`);
   }
-  const layoutContent = readFileSync(new URL('../src/game/layout.ts', import.meta.url).pathname, 'utf8');
+  const layoutContent = readFileSync(fileURLToPath(new URL('../src/game/layout.ts', import.meta.url)), 'utf8');
   assert.equal(emojiRegex.test(layoutContent), false, 'Found Unicode emoji in src/game/layout.ts');
 });
 
@@ -4797,9 +4799,9 @@ test('v19.0 Named Staff Roster: auto-sync, promotion Sv.1..Sv.5, speed multiplie
   assert.equal(liveAttendants[0].shift, 'day');
 });
 
-test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.0, Audio, EventBus & POT6 round-trip', () => {
-  // 16 Vehicle Catalog definitions
-  assert.equal(VEHICLE_CATALOG_IDS.length, 16);
+test('v19.0 31-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.0, Audio, EventBus & POT6 round-trip', () => {
+  // 31 Vehicle Catalog definitions
+  assert.equal(VEHICLE_CATALOG_IDS.length, 31);
   for (const id of VEHICLE_CATALOG_IDS) {
     const def = VEHICLE_CATALOG_DEFS[id];
     assert.ok(def, `Missing catalog def for ${id}`);
@@ -4870,9 +4872,10 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
   assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
 
-  // PATCH_NOTES latest is v23.0 while v22.3, v22.0, v21.0 and v19.0 entries remain intact with zero Unicode emojis
-  assert.equal(PATCH_NOTES[0].version, 'v23.0');
-  assert.equal(PATCH_NOTES[0].items.length, 5);
+  // PATCH_NOTES latest is v24.0 while v22.3, v22.0, v21.0 and v19.0 entries remain intact with zero Unicode emojis
+  assert.equal(PATCH_NOTES[0].version, 'v24.0');
+  assert.ok(PATCH_NOTES[0].items.length >= 5);
+  assert.equal(PATCH_NOTES[1].version, 'v23.0');
   const v223Note = PATCH_NOTES.find((n) => n.version === 'v22.3');
   assert.ok(v223Note, 'v22.3 patch note should exist');
   assert.equal(v223Note.items.length, 5);
@@ -4994,7 +4997,7 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
     assert.equal(importedPre.data.settings.showDailyReport, true);
     assert.equal(importedPre.data.staffRoster?.length, 3);
     assert.equal(importedPre.data.lastDailyReport, null);
-    assert.equal(Object.keys(importedPre.data.vehicleCatalog ?? {}).length, 16);
+    assert.equal(Object.keys(importedPre.data.vehicleCatalog ?? {}).length, 31);
   }
 });
 
@@ -5122,9 +5125,9 @@ test('v19.0 Hospitality Plaza, Supply Ramp & Staff Lounge layout across all 4 ti
       { name: 'staffLoungePos', pos: layout.staffLoungePos },
     ]) {
       assert.equal(
-        pointInRect(pt.pos.x, pt.pos.y, layout.forecourtBounds, 0),
+        pointInRect(pt.pos.x, pt.pos.y, pt.name === 'staffLoungePos' ? layout.loungeRect : layout.forecourtBounds, 0),
         true,
-        `Tier ${tier}: ${pt.name} must lie inside forecourtBounds`
+        `Tier ${tier}: ${pt.name} must lie inside its assigned plot`
       );
       for (const target of clearanceTargets) {
         assert.equal(
@@ -5678,3 +5681,45 @@ test('v23.0 15 new vehicles (cars, motos, heavy dump trucks), 12 matched NPCs, a
 });
 
 
+
+test('v24 payroll, promotion, room limits and supply policy', () => {
+  const s = createRuntimeState(createInitialSaveData('V24'), true);
+  s.started = true;
+  s.cash = 500000;
+  s.staff.attendant = 3;
+  syncStaffRosterWithCounts(s);
+  const member = s.staffRoster[0];
+  const before = payroll(s);
+  const wage = dailyWage(member);
+  assert.ok(promoteStaffMember(s, member.id).ok);
+  assert.equal(payroll(s), before + dailyWage(member) - wage);
+  assert.ok(dailyWage(member) > wage);
+  assert.equal(upgradeLounge(s), false);
+  s.rearLandUnlocked = true;
+  assert.ok(upgradeLounge(s));
+  for (const m of s.staffRoster) {
+    m.energy = 17;
+    m.status = 'resting';
+  }
+  stepEconomy(s, 0.1);
+  assert.equal(s.loungeSeats?.length, 2);
+  assert.ok(Math.abs((s.dailyTracker.payroll ?? 0) - payroll(s) / 1800) < 0.001);
+  assert.ok(upgradeLounge(s));
+  assert.equal(upgradeLounge(s), false);
+  s.supplyRates = {marketStock: 2};
+  const normal = supplyThreshold(s, 'marketStock');
+  s.supplyPolicy = 'safe';
+  assert.ok(supplyThreshold(s, 'marketStock') > normal);
+});
+
+test('v24 two-hour cap and distinct showroom entries', () => {
+  const s = createRuntimeState(createInitialSaveData('V24'), true);
+  assert.equal(computeOfflineEarnings(s, 29), 0);
+  assert.ok(computeOfflineEarnings(s, 7200) > 0);
+  assert.equal(computeOfflineEarnings(s, 86400), computeOfflineEarnings(s, 7200));
+  assert.equal(new Set(VEHICLE_CATALOG_IDS).size, 31);
+  for (const id of VEHICLE_CATALOG_IDS) {
+    assert.ok(recordVehicleCatalogVisit(s, id).newlyUnlocked);
+    assert.equal(recordVehicleCatalogVisit(s, id).reward, 0);
+  }
+});

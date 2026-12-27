@@ -1,3 +1,5 @@
+import { registerCatalogModel } from '../assets/v19ExpansionTextures';
+import { getRosterRoleSpeedMultiplier, loungeSeats } from '../core/economy';
 import Phaser from 'phaser';
 import { createHiDpiCanvasTexture, getRenderDpr } from '../assets/hiDpiTexture';
 import {
@@ -18,6 +20,7 @@ import {
   ensureOfficeTexture,
   ensureRearEvTexture,
   ensureRearFacilityTexture,
+  ensureLounge,
   ensureRearSolarTextures,
   generateRearAndOfficeBaseTextures,
 } from '../assets/rearAndOfficeTextures';
@@ -44,8 +47,6 @@ import {
   HELIPAD_TEX_W,
   MOTEL_TEX_H,
   MOTEL_TEX_W,
-  STAFF_LOUNGE_H,
-  STAFF_LOUNGE_W,
   SUPPLY_RAMP_H,
   SUPPLY_RAMP_W,
   ensureHospitalityTexture,
@@ -56,6 +57,7 @@ import {
   hasDirectionalVehicleTextures,
 } from '../assets/vehicleDirectionalTextures';
 import {
+  V23_ALL_VEHICLE_KEYS,
   generateV23VehicleTextures,
   isV23HeavyKey,
   isV23MotoKey,
@@ -198,7 +200,7 @@ const PUMP_HORIZ_SCALE = 0.48;
 const TIR_BAY_SCALE = 0.48;
 const TANK_PAD_DISPLAY_SCALE = 0.44;
 const TOTEM_DISPLAY_SCALE = 0.62;
-const COMFORT_SIGN_SCALE = 0.62;
+const COMFORT_SIGN_SCALE = 0.46;
 const AIR_WATER_SCALE = 0.58;
 const GIFT_BOX_SCALE = 0.82;
 
@@ -234,6 +236,8 @@ function getVehiclePhysicalLength(kind: VehicleKind): number {
 
 interface RoadOccupant {
   uid: string;
+  path: SampledPath;
+  dist: number;
   x: number;
   y: number;
   angle: number;
@@ -282,7 +286,6 @@ interface CustomerVehicle {
   speed: number;
   waitTimer: number;
   stuckSec: number;
-  deadlockBypassTimer: number;
   fuelNeeded: number;
   fuelProgress: number; // 0..1
   fuelingElapsedSec: number;
@@ -353,7 +356,6 @@ interface ParkingVehicle {
   speed: number;
   waitTimer: number;
   stuckSec: number;
-  deadlockBypassTimer: number;
   parkTimer: number;
   parkDuration: number;
   baseScale: number;
@@ -882,6 +884,8 @@ export class StationScene extends Phaser.Scene {
     deliveries: Partial<Record<SupplyId, number>>;
   } | null = null;
   private stockWarningPills: StockWarningPill[] = [];
+  private loungeZone?: Phaser.GameObjects.Zone;
+  private drawnLounge = -1;
   private staffLoungeSprite?: Phaser.GameObjects.Image;
   private staffLoungeNightOverlay?: Phaser.GameObjects.Image;
   private staffLoungeBadgeBg?: Phaser.GameObjects.Rectangle;
@@ -1011,6 +1015,9 @@ export class StationScene extends Phaser.Scene {
     generateV19BaseTextures(this);
     generateDirectionalVehicleTextures(this);
     generateV23VehicleTextures(this);
+    for (const key of V23_ALL_VEHICLE_KEYS) {
+      registerCatalogModel(key, this.textures.get(key).getSourceImage() as HTMLCanvasElement);
+    }
     generateV22DecorTextures(this);
     generateStationPropsTextures(this);
     this.ensureSpecialistTextures();
@@ -1530,6 +1537,8 @@ export class StationScene extends Phaser.Scene {
     this.supplyRampSprite = undefined;
     this.supplyRampNightOverlay?.destroy();
     this.supplyRampNightOverlay = undefined;
+    this.loungeZone?.destroy();
+    this.drawnLounge = -1;
     this.staffLoungeSprite?.destroy();
     this.staffLoungeSprite = undefined;
     this.staffLoungeNightOverlay?.destroy();
@@ -1915,7 +1924,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     if (this.staffLoungeBadgeBg && this.staffLoungeBadgeText) {
-      this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, 76, 8);
+      this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, 130, 8);
     }
 
     for (const pill of this.stockWarningPills) {
@@ -4067,21 +4076,15 @@ export class StationScene extends Phaser.Scene {
       .setDepth(28.45)
       .setVisible(false);
 
-    // 5. Staff Break Lounge anchor (hidden visually so it never blocks Yönetim Ofisi doorway; staff still rest nearby)
-    const loungeScale = Math.min(0.48, 78 / STAFF_LOUNGE_W, 52 / STAFF_LOUNGE_H);
-    this.staffLoungeSprite = this.add
-      .image(L.staffLoungePos.x, L.staffLoungePos.y, 'staff_lounge_day')
-      .setScale(loungeScale)
-      .setDepth(5.8)
-      .setVisible(false);
-    this.staffLoungeNightOverlay = this.add
-      .image(L.staffLoungePos.x, L.staffLoungePos.y, 'staff_lounge_night')
-      .setScale(loungeScale)
-      .setBlendMode(Phaser.BlendModes.ADD)
-      .setAlpha(0)
-      .setDepth(28.45)
-      .setVisible(false);
-    const loungeBadgeY = L.staffLoungePos.y + 22;
+    const room = L.loungeRect;
+    this.loungeZone = this.addFocusShortcutZone(L.staffLoungePos.x, L.staffLoungePos.y,
+      room.w, room.h, 10, 'staff', '#staff-lounge');
+    this.staffLoungeSprite = this.add.image(L.staffLoungePos.x, L.staffLoungePos.y, 'rear_locked_pad')
+      .setDepth(5.8).setVisible(false);
+    this.staffLoungeNightOverlay = this.add.image(L.staffLoungePos.x, L.staffLoungePos.y, 'p_glow')
+      .setDisplaySize(room.w * .65, room.h * .75).setTint(0xffb04a)
+      .setBlendMode(Phaser.BlendModes.ADD).setDepth(28.45).setVisible(false);
+    const loungeBadgeY = room.y + room.h - 4;
     this.staffLoungeBadgeBg = this.add
       .rectangle(L.staffLoungePos.x, loungeBadgeY, 76, 17, 0x0b1220, 0.88)
       .setStrokeStyle(1, 0x64748b, 0.85)
@@ -4996,13 +4999,13 @@ export class StationScene extends Phaser.Scene {
       .setAlpha(0)
       .setDepth(28.45);
     this.comfortSignBrandTrim = this.add
-      .rectangle(L.ledSignPos.x, L.ledSignPos.y - 19.5, 116, 3.8, 0xdc2626, 0.94)
+      .rectangle(L.ledSignPos.x, L.ledSignPos.y - 14.5, 86, 3, 0xdc2626, 0.94)
       .setDepth(comfortDepth + 0.04);
 
     this.ledBillboardText = this.add
       .text(L.ledSignPos.x, L.ledSignPos.y - 2, 'KONFORLU\nPETROL OFİSİ', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '12.5px',
+        fontSize: '9.5px',
         fontStyle: '800',
         color: '#f8fafc',
         strokeThickness: 0,
@@ -6295,7 +6298,8 @@ export class StationScene extends Phaser.Scene {
     this.bus.emit('state:changed');
   }
 
-  private isEntranceClear(incomingLength = 62): boolean {
+  private isEntranceClear(incomingLength = 62, delivery = false): boolean {
+    if (!delivery && (this.pendingSupplyDispatch || (this.state.waitingCars ?? 0) >= 5)) return false;
     const L = this.layout;
     const spawnX = incomingLength >= 86 ? -120 : -70;
     const spawnY = L.highwayEastY;
@@ -6499,7 +6503,6 @@ export class StationScene extends Phaser.Scene {
       speed: spec.speed,
       waitTimer: 0,
       stuckSec: 0,
-      deadlockBypassTimer: 0,
       fuelNeeded,
       fuelProgress: 0,
       fuelingElapsedSec: 0,
@@ -7143,6 +7146,7 @@ export class StationScene extends Phaser.Scene {
   }
 
   private resolveVehicleCatalogId(texKey: string, kind?: VehicleKind): VehicleCatalogId {
+    if (V23_ALL_VEHICLE_KEYS.includes(texKey)) return texKey as VehicleCatalogId;
     if (texKey === 'veh_camper') return 'camper';
     if (texKey === 'veh_beetle') return 'beetle';
     if (texKey === 'veh_supercar') return 'supercar';
@@ -7339,6 +7343,7 @@ export class StationScene extends Phaser.Scene {
         (v.stage === 'queued' && v.dist < v.path.totalLength);
       list.push({
         uid: `c_${v.id}`,
+        path: v.path, dist: v.dist,
         x: v.x,
         y: v.y,
         angle: v.angle,
@@ -7352,6 +7357,7 @@ export class StationScene extends Phaser.Scene {
     for (const fv of this.facilityVehicles) {
       list.push({
         uid: `f_${fv.id}`,
+        path: fv.path, dist: fv.dist,
         x: fv.x,
         y: fv.y,
         angle: fv.angle,
@@ -7365,6 +7371,7 @@ export class StationScene extends Phaser.Scene {
     for (const pv of this.parkingVehicles) {
       list.push({
         uid: `p_${pv.id}`,
+        path: pv.path, dist: pv.dist,
         x: pv.x,
         y: pv.y,
         angle: pv.angle,
@@ -7378,6 +7385,7 @@ export class StationScene extends Phaser.Scene {
     for (const rv of this.rearFacilityVehicles) {
       list.push({
         uid: `rf_${rv.id}`,
+        path: rv.path, dist: rv.dist,
         x: rv.x,
         y: rv.y,
         angle: rv.angle,
@@ -7391,6 +7399,7 @@ export class StationScene extends Phaser.Scene {
     for (const mv of this.motelVehicles) {
       list.push({
         uid: `mt_${mv.id}`,
+        path: mv.path, dist: mv.dist,
         x: mv.x,
         y: mv.y,
         angle: mv.angle,
@@ -7404,6 +7413,7 @@ export class StationScene extends Phaser.Scene {
     for (const dv of this.dinerVehicles) {
       list.push({
         uid: `dn_${dv.id}`,
+        path: dv.path, dist: dv.dist,
         x: dv.x,
         y: dv.y,
         angle: dv.angle,
@@ -7417,6 +7427,7 @@ export class StationScene extends Phaser.Scene {
     if (this.supplyTruck) {
       list.push({
         uid: 'supply_truck',
+        path: this.supplyTruck.path, dist: this.supplyTruck.dist,
         x: this.supplyTruck.x,
         y: this.supplyTruck.y,
         angle: this.supplyTruck.angle,
@@ -7430,6 +7441,7 @@ export class StationScene extends Phaser.Scene {
     if (this.tanker && this.tanker.stage !== 'idle') {
       list.push({
         uid: 'tanker',
+        path: this.tanker.path, dist: this.tanker.dist,
         x: this.tanker.x,
         y: this.tanker.y,
         angle: this.tanker.angle,
@@ -7443,133 +7455,58 @@ export class StationScene extends Phaser.Scene {
     return list;
   }
 
-  private isPathBlockedAhead(
-    selfUid: string,
-    x: number,
-    y: number,
-    angle: number,
-    selfLen: number,
-    selfStage: string,
-    selfWaitTimer: number,
-    occupants: RoadOccupant[],
-    selfStuckSec = selfWaitTimer
-  ): boolean {
+  private isPathBlockedAhead(selfUid: string, occupants: RoadOccupant[]): boolean {
+    const self = occupants.find(v => v.uid === selfUid);
+    if (!self) return false;
+    const { x, y, angle, length: selfLen } = self;
     const fx = Math.cos(angle);
     const fy = Math.sin(angle);
-    const selfVertical = Math.abs(fy) > 0.55;
-    const selfHorizontal = Math.abs(fx) > 0.55;
-    const exitX = this.layout.exitX;
-    const selfNearExitX = Math.abs(x - exitX) <= 22;
-    const selfExitingDown = (selfStage === 'exiting' || selfNearExitX) && fy > 0.35;
-
+    const next = samplePathAtDistance(self.path, Math.min(self.path.totalLength, self.dist + 22));
+    const priority = (v: RoadOccupant) => {
+      const delivery = v.uid === 'tanker' || v.uid === 'supply_truck';
+      return (v.stage === 'exiting' ? 4 : 0) + (delivery ? 2 : 0)
+        + (Math.abs(v.x - this.layout.exitX) < 16 ? 1 : 0);
+    };
     for (const other of occupants) {
-      if (other.uid === selfUid) continue;
-
+      if (other === self) continue;
       const dx = other.x - x;
       const dy = other.y - y;
-      const distSq = dx * dx + dy * dy;
-      if (distSq > 230 * 230) continue;
-
-      const otherFx = Math.cos(other.angle);
-      const otherFy = Math.sin(other.angle);
-      const otherHorizontal = Math.abs(otherFx) > 0.55;
-      const otherVertical = Math.abs(otherFy) > 0.55;
-
-      // Parallel-lane separation: never treat a car on the parallel lane (|dx| > 26px) as blocking head-on
-      if (selfVertical && otherVertical && Math.abs(dx) > 26) {
-        continue;
+      const gap = (selfLen + other.length) / 2 + 13;
+      if (dx * dx + dy * dy > (gap + 32) ** 2) continue;
+      const forward = dx * fx + dy * fy;
+      const lateral = Math.abs(dx * fy - dy * fx);
+      const dot = Math.cos(angle - other.angle);
+      // Look along the actual curve. A car beside the bend isn't in the lane ahead.
+      const ahead = (next.x - x) * dx + (next.y - y) * dy > 0;
+      if (!ahead) continue;
+      if (dot > 0.75 && lateral < 23 && forward > 0 && forward < gap) {
+        if (other.moving || other.stage === 'queued') return true;
       }
-      // Parallel drive-in facility stalls (e.g. Tier 4 4-slot EV charger, |dx| >= 14px) never block each other
-      if (
-        selfUid.startsWith('f_') &&
-        other.uid.startsWith('f_') &&
-        selfVertical &&
-        otherVertical &&
-        Math.abs(dx) >= 14
-      ) {
-        continue;
-      }
-
-      const heavyExtra = selfLen >= 74 || other.length >= 74 ? 8 : 0;
-      const exitYieldExtra = selfStage === 'entering' && other.stage === 'exiting' ? 10 : 0;
-      const minGap = (selfLen + other.length) * 0.5 + 22 + heavyExtra + exitYieldExtra;
-
-      const fwd = dx * fx + dy * fy;
-      const lat = Math.abs(-dx * fy + dy * fx);
-
-      // Head-on / mutual standoff priority at stuckSec >= 1.8s:
-      // vehicle closer to exiting (on exitX / heading down) gets priority to clear first.
-      const headingDot = fx * otherFx + fy * otherFy;
-      const isHeadOn = headingDot < -0.45;
-      const otherNearExitX = Math.abs(other.x - exitX) <= 22;
-      const otherExitingDown = (other.stage === 'exiting' || otherNearExitX) && otherFy > 0.35;
-      const selfHasExitPriority =
-        selfExitingDown !== otherExitingDown
-          ? selfExitingDown
-          : (selfStage === 'exiting') !== (other.stage === 'exiting')
-            ? selfStage === 'exiting'
-            : selfNearExitX !== otherNearExitX
-              ? selfNearExitX
-              : Math.abs(x - other.x) > 2
-                ? x > other.x
-                : selfUid < other.uid;
-
-      const canBreakHeadOnStandoff =
-        other.moving &&
-        selfStuckSec >= 1.8 &&
-        (isHeadOn || other.stuckSec >= 1.2) &&
-        selfHasExitPriority;
-
-      // Mutual deadlock safety breaker without ever letting overlapping vehicles collide:
-      // only applies when BOTH are moving and stuck > 2.4s, and lets only the leader proceed.
-      const canBreakMutualDeadlock =
-        canBreakHeadOnStandoff ||
-        (other.moving &&
-          selfWaitTimer > 2.4 &&
-          other.waitTimer > 2.4 &&
-          (x > other.x + 2 || (Math.abs(x - other.x) <= 2 && selfUid < other.uid)));
-
-      // 1. Same-lane following / direct obstacle in front corridor
-      if (fwd > 4 && fwd < minGap && lat < 26) {
-        if (selfVertical && Math.abs(dx) > 26) {
-          continue;
-        }
-        if (canBreakHeadOnStandoff) {
-          continue;
-        }
-        if (canBreakMutualDeadlock && Math.sqrt(distSq) > (selfLen + other.length) * 0.48) {
-          continue;
-        }
-        return true;
-      }
-
-      // 2a. Merge / cross-traffic yield: vertical merging vehicle yields to horizontal cruising traffic (east or west)
-      if (selfVertical && otherHorizontal && other.moving) {
-        const approachingOrCrossing =
-          otherFx >= 0
-            ? other.x <= x + other.length * 0.5 + 18 && other.x >= x - other.length - 44
-            : other.x >= x - other.length * 0.5 - 18 && other.x <= x + other.length + 44;
-        if (approachingOrCrossing && fwd > -6 && fwd < minGap + 14 && lat < other.length * 0.5 + 24) {
-          if (canBreakMutualDeadlock) continue;
-          return true;
-        }
-      }
-
-      // 2b. Symmetric merge yield: horizontal vehicle exiting into vertical exitX yields to southbound traffic
-      if (selfHorizontal && otherVertical && other.moving && other.stage === 'exiting') {
-        const approachingVertical =
-          other.y <= y + other.length * 0.5 + 18 && other.y >= y - other.length - 46;
-        if (approachingVertical && fwd > 6 && fwd < minGap + 18 && lat < other.length * 0.5 + 24) {
-          if (canBreakMutualDeadlock) continue;
-          return true;
-        }
-      }
+      if (!other.moving) continue;
+      if (lateral > other.length / 2 + 14 || forward > gap) continue;
+      if (dot > 0.75 && lateral >= 23) continue;
+      const approaching = dx * Math.cos(other.angle) + dy * Math.sin(other.angle) < 0;
+      if (!approaching && lateral > 20) continue;
+      // A vehicle already crossing the lane clears it before the next one enters.
+      if (!approaching && lateral < 20 && forward > 0 && other.waitTimer < 0.8) return true;
+      // A single ordering for both participants prevents mutual yielding at intersections.
+      const rank = priority(self) - priority(other);
+      if (rank < 0 || (rank === 0 && selfUid > other.uid)) return true;
     }
     return false;
   }
 
   private measureVehicleSeparation(): void {
     const occ = this.collectRoadOccupants();
+    let waiting = 0;
+    for (const car of occ) {
+      if (car.stage === 'queued' || (car.moving && car.waitTimer > 0.5)) waiting++;
+      if (car.moving) {
+        const daily = this.state.dailyTracker;
+        daily.longestWait = Math.max(daily.longestWait ?? 0, car.waitTimer);
+      }
+    }
+    this.state.waitingCars = waiting;
     let overlaps = 0;
     let minGap = 999;
 
@@ -7786,32 +7723,11 @@ export class StationScene extends Phaser.Scene {
         }
 
         if (car.dist < car.path.totalLength) {
-          if (car.deadlockBypassTimer > 0) {
-            car.deadlockBypassTimer = Math.max(0, car.deadlockBypassTimer - simDt);
-          }
           const occupants = this.collectRoadOccupants();
-          const blocked =
-            car.deadlockBypassTimer > 0
-              ? false
-              : this.isPathBlockedAhead(
-                  `c_${car.id}`,
-                  car.x,
-                  car.y,
-                  car.angle,
-                  getVehiclePhysicalLength(car.kind),
-                  'queued',
-                  car.waitTimer,
-                  occupants,
-                  car.stuckSec
-                );
+          const blocked = this.isPathBlockedAhead(`c_${car.id}`, occupants);
           if (blocked) {
             car.waitTimer += simDt;
             car.stuckSec += simDt;
-            if (car.stuckSec >= 2.6) {
-              car.deadlockBypassTimer = 1.4;
-              car.stuckSec = 0;
-              car.waitTimer = 0;
-            }
           } else {
             car.waitTimer = 0;
             car.stuckSec = 0;
@@ -7826,7 +7742,6 @@ export class StationScene extends Phaser.Scene {
           car.angle = -Math.PI / 2;
           car.waitTimer = 0;
           car.stuckSec = 0;
-          car.deadlockBypassTimer = 0;
           car.queueWaitSec += simDt;
 
           // Frontmost queued car enters immediately when a pump bay+side is free and entryX merge is clear
@@ -7846,7 +7761,6 @@ export class StationScene extends Phaser.Scene {
               car.dist = 0;
               car.waitTimer = 0;
               car.stuckSec = 0;
-              car.deadlockBypassTimer = 0;
               car.stage = 'entering';
               car.queueSlotIndex = -1;
             }
@@ -7874,37 +7788,15 @@ export class StationScene extends Phaser.Scene {
               car.dist = 0;
               car.waitTimer = 0;
               car.stuckSec = 0;
-              car.deadlockBypassTimer = 0;
             }
           }
         }
       } else if (car.stage === 'entering') {
-        if (car.deadlockBypassTimer > 0) {
-          car.deadlockBypassTimer = Math.max(0, car.deadlockBypassTimer - simDt);
-        }
         const occupants = this.collectRoadOccupants();
-        const blocked =
-          car.deadlockBypassTimer > 0
-            ? false
-            : this.isPathBlockedAhead(
-                `c_${car.id}`,
-                car.x,
-                car.y,
-                car.angle,
-                getVehiclePhysicalLength(car.kind),
-                'entering',
-                car.waitTimer,
-                occupants,
-                car.stuckSec
-              );
+        const blocked = this.isPathBlockedAhead(`c_${car.id}`, occupants);
         if (blocked) {
           car.waitTimer += simDt;
           car.stuckSec += simDt;
-          if (car.stuckSec >= 2.6) {
-            car.deadlockBypassTimer = 1.4;
-            car.stuckSec = 0;
-            car.waitTimer = 0;
-          }
         } else {
           car.waitTimer = 0;
           car.stuckSec = 0;
@@ -7920,7 +7812,6 @@ export class StationScene extends Phaser.Scene {
           car.stage = 'fueling';
           car.waitTimer = 0;
           car.stuckSec = 0;
-          car.deadlockBypassTimer = 0;
           car.angle = 0; // Facing East neatly beside horizontal pump island or TIR dispenser
           car.fuelingElapsedSec = 0;
           const baseRate = getBaseFillRatePerSec(this.state, false) * (car.isTirBay ? 1.45 : 1.0);
@@ -7994,7 +7885,6 @@ export class StationScene extends Phaser.Scene {
           car.dist = 0;
           car.waitTimer = 0;
           car.stuckSec = 0;
-          car.deadlockBypassTimer = 0;
           car.fuelBadge.setVisible(false);
           car.priorityBadge?.setVisible(false);
           car.priorityRing?.setVisible(false);
@@ -8017,7 +7907,6 @@ export class StationScene extends Phaser.Scene {
           car.dist = 0;
           car.waitTimer = 0;
           car.stuckSec = 0;
-          car.deadlockBypassTimer = 0;
           car.fuelBadge.setVisible(false);
           car.priorityBadge?.setVisible(false);
           car.priorityRing?.setVisible(false);
@@ -8050,7 +7939,7 @@ export class StationScene extends Phaser.Scene {
                 pillColor: 0xf59e0b,
                 fontSize: '13px',
               });
-              this.handleCatalogVisit('tir', car.x, car.y - 44);
+              this.handleCatalogVisit(this.resolveVehicleCatalogId(car.texKey, car.kind), car.x, car.y - 44);
               this.handleContractResult(
                 recordContractProgress(this.state, 'cars', 1),
                 car.x,
@@ -8196,32 +8085,11 @@ export class StationScene extends Phaser.Scene {
             this.catchFuelThief(car, true);
           }
         }
-        if (car.deadlockBypassTimer > 0) {
-          car.deadlockBypassTimer = Math.max(0, car.deadlockBypassTimer - simDt);
-        }
         const occupants = this.collectRoadOccupants();
-        const blocked =
-          car.deadlockBypassTimer > 0
-            ? false
-            : this.isPathBlockedAhead(
-                `c_${car.id}`,
-                car.x,
-                car.y,
-                car.angle,
-                getVehiclePhysicalLength(car.kind),
-                'exiting',
-                car.waitTimer,
-                occupants,
-                car.stuckSec
-              );
+        const blocked = this.isPathBlockedAhead(`c_${car.id}`, occupants);
         if (blocked) {
           car.waitTimer += simDt;
           car.stuckSec += simDt;
-          if (car.stuckSec >= 2.6) {
-            car.deadlockBypassTimer = 1.4;
-            car.stuckSec = 0;
-            car.waitTimer = 0;
-          }
         } else {
           car.waitTimer = 0;
           car.stuckSec = 0;
@@ -8333,16 +8201,7 @@ export class StationScene extends Phaser.Scene {
 
       if (fv.stage === 'entering') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `f_${fv.id}`,
-          fv.x,
-          fv.y,
-          fv.angle,
-          56,
-          'entering',
-          fv.waitTimer,
-          occupants
-        );
+        const blocked = this.isPathBlockedAhead(`f_${fv.id}`, occupants);
         if (blocked) {
           fv.waitTimer += simDt;
         } else {
@@ -8522,16 +8381,7 @@ export class StationScene extends Phaser.Scene {
         }
       } else if (fv.stage === 'exiting') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `f_${fv.id}`,
-          fv.x,
-          fv.y,
-          fv.angle,
-          56,
-          'exiting',
-          fv.waitTimer,
-          occupants
-        );
+        const blocked = this.isPathBlockedAhead(`f_${fv.id}`, occupants);
         if (blocked) {
           fv.waitTimer += simDt;
         } else {
@@ -8702,7 +8552,6 @@ export class StationScene extends Phaser.Scene {
       speed: car.speed,
       waitTimer: 0,
       stuckSec: 0,
-      deadlockBypassTimer: 0,
       parkTimer: 0,
       parkDuration: this.computeParkingDuration(),
       baseScale,
@@ -8780,7 +8629,6 @@ export class StationScene extends Phaser.Scene {
       speed: VEHICLE_SPECS[kind].speed,
       waitTimer: 0,
       stuckSec: 0,
-      deadlockBypassTimer: 0,
       parkTimer: 0,
       parkDuration: this.computeParkingDuration(),
       baseScale,
@@ -8827,32 +8675,11 @@ export class StationScene extends Phaser.Scene {
       const pv = this.parkingVehicles[i];
 
       if (pv.stage === 'entering') {
-        if (pv.deadlockBypassTimer > 0) {
-          pv.deadlockBypassTimer = Math.max(0, pv.deadlockBypassTimer - simDt);
-        }
         const occupants = this.collectRoadOccupants();
-        const blocked =
-          pv.deadlockBypassTimer > 0
-            ? false
-            : this.isPathBlockedAhead(
-                `p_${pv.id}`,
-                pv.x,
-                pv.y,
-                pv.angle,
-                getVehiclePhysicalLength(pv.kind),
-                'entering',
-                pv.waitTimer,
-                occupants,
-                pv.stuckSec
-              );
+        const blocked = this.isPathBlockedAhead(`p_${pv.id}`, occupants);
         if (blocked) {
           pv.waitTimer += simDt;
           pv.stuckSec += simDt;
-          if (pv.stuckSec >= 2.6) {
-            pv.deadlockBypassTimer = 1.4;
-            pv.stuckSec = 0;
-            pv.waitTimer = 0;
-          }
         } else {
           pv.waitTimer = 0;
           pv.stuckSec = 0;
@@ -8878,7 +8705,6 @@ export class StationScene extends Phaser.Scene {
           pv.stage = 'parked';
           pv.waitTimer = 0;
           pv.stuckSec = 0;
-          pv.deadlockBypassTimer = 0;
           pv.angle = 0;
           pv.parkTimer = 0;
           pv.parkDuration = this.computeParkingDuration();
@@ -8916,37 +8742,15 @@ export class StationScene extends Phaser.Scene {
           pv.dist = 0;
           pv.waitTimer = 0;
           pv.stuckSec = 0;
-          pv.deadlockBypassTimer = 0;
           pv.barBg.setVisible(false);
           pv.barFill.setVisible(false);
         }
       } else if (pv.stage === 'exiting') {
-        if (pv.deadlockBypassTimer > 0) {
-          pv.deadlockBypassTimer = Math.max(0, pv.deadlockBypassTimer - simDt);
-        }
         const occupants = this.collectRoadOccupants();
-        const blocked =
-          pv.deadlockBypassTimer > 0
-            ? false
-            : this.isPathBlockedAhead(
-                `p_${pv.id}`,
-                pv.x,
-                pv.y,
-                pv.angle,
-                getVehiclePhysicalLength(pv.kind),
-                'exiting',
-                pv.waitTimer,
-                occupants,
-                pv.stuckSec
-              );
+        const blocked = this.isPathBlockedAhead(`p_${pv.id}`, occupants);
         if (blocked) {
           pv.waitTimer += simDt;
           pv.stuckSec += simDt;
-          if (pv.stuckSec >= 2.6) {
-            pv.deadlockBypassTimer = 1.4;
-            pv.stuckSec = 0;
-            pv.waitTimer = 0;
-          }
         } else {
           pv.waitTimer = 0;
           pv.stuckSec = 0;
@@ -9157,7 +8961,7 @@ export class StationScene extends Phaser.Scene {
 
     if (t.stage === 'arriving') {
       const occupants = this.collectRoadOccupants();
-      const blocked = this.isPathBlockedAhead('tanker', t.x, t.y, t.angle, 102, 'entering', t.waitTimer, occupants);
+      const blocked = this.isPathBlockedAhead('tanker', occupants);
       if (blocked) {
         t.waitTimer += simDt;
       } else {
@@ -9213,7 +9017,7 @@ export class StationScene extends Phaser.Scene {
       }
     } else if (t.stage === 'leaving') {
       const occupants = this.collectRoadOccupants();
-      const blocked = this.isPathBlockedAhead('tanker', t.x, t.y, t.angle, 102, 'exiting', t.waitTimer, occupants);
+      const blocked = this.isPathBlockedAhead('tanker', occupants);
       if (blocked) {
         t.waitTimer += simDt;
       } else {
@@ -9243,7 +9047,33 @@ export class StationScene extends Phaser.Scene {
     t.headlight.setAlpha(lightsOn ? 0.72 : 0);
   }
 
+  private updateLounge(): void {
+    if (!this.staffLoungeSprite || !this.loungeZone) return;
+    const level = this.state.rearLandUnlocked ? this.state.loungeLevel ?? 0 : -2;
+    if (level !== this.drawnLounge) {
+      this.drawnLounge = level;
+      const bounds = this.layout.loungeRect;
+      this.staffLoungeSprite.setTexture(level > 0 ? ensureLounge(this, level) : 'rear_locked_pad')
+        .setDisplaySize(bounds.w, bounds.h).setVisible(level >= 0);
+      this.staffLoungeNightOverlay?.setVisible(level > 0);
+      this.staffLoungeBadgeText?.setVisible(level >= 0);
+      this.staffLoungeBadgeBg?.setVisible(level >= 0);
+      if (level >= 0) this.loungeZone.setInteractive({ useHandCursor: true });
+      else this.loungeZone.disableInteractive();
+    }
+    if (level >= 0) {
+      const title = level ? 'Dinlenme · Sv.' + level + ' · ' + (this.state.loungeSeats?.length ?? 0) + '/' + loungeSeats[level] : 'Dinlenme Ofisi +';
+      if (this.staffLoungeBadgeText?.text !== title) {
+        this.staffLoungeBadgeText?.setText(title);
+        if (this.staffLoungeBadgeBg && this.staffLoungeBadgeText) {
+          this.applyPillBadgeLayout(this.staffLoungeBadgeBg, this.staffLoungeBadgeText, 130, 8);
+        }
+      }
+    }
+  }
+
   private updateAttendants(simDt: number): void {
+    this.updateLounge();
     const L = this.layout;
     const resting = this.state.staffOps.restingSec > 0;
     const fatigue = this.state.staffOps.fatigue;
@@ -9255,10 +9085,14 @@ export class StationScene extends Phaser.Scene {
       this.staffRestBanner.setVisible(resting && this.attendants.length > 0);
     }
 
-    const getLoungeSeat = (idx: number): { x: number; y: number } => ({
-      x: L.staffLoungePos.x + ((idx % 4) - 1.5) * 14,
-      y: L.staffLoungePos.y + 6 + Math.floor(idx / 4) * 10,
-    });
+    const getLoungeSeat = (idx: number) => {
+      const seat = this.state.loungeSeats?.indexOf(rosterAttendants[idx]?.id) ?? -1;
+      if (seat < 0) return { x: this.attendants[idx].homeX, y: this.attendants[idx].homeY };
+      return {
+        x: L.staffLoungePos.x + ((seat % 4) - 1.5) * 17,
+        y: L.staffLoungePos.y + 19 + Math.floor(seat / 4) * 9,
+      };
+    };
 
     if (resting) {
       for (const att of this.attendants) {
@@ -9269,7 +9103,7 @@ export class StationScene extends Phaser.Scene {
         const dist = Math.hypot(dx, dy);
         let bounce = 0;
         if (dist > 2) {
-          const step = Math.min(dist, 68 * simDt);
+          const step = Math.min(dist, 190 * simDt);
           att.x += (dx / dist) * step;
           att.y += (dy / dist) * step;
           if (Math.abs(dx) > 0.5) att.sprite.setFlipX(dx < 0);
@@ -9340,7 +9174,7 @@ export class StationScene extends Phaser.Scene {
       const dist = Math.hypot(dx, dy);
       let bounce = 0;
       if (dist > 2) {
-        const step = Math.min(dist, moveSpeed * simDt);
+        const step = Math.min(dist, (isMemberResting(att.index) ? 195 : moveSpeed) * simDt);
         att.x += (dx / dist) * step;
         att.y += (dy / dist) * step;
         if (Math.abs(dx) > 0.5) {
@@ -9652,7 +9486,19 @@ export class StationScene extends Phaser.Scene {
     const resting = this.state.staffOps.restingSec > 0;
 
     for (const sp of this.shopSpecialists) {
-      if (reduceMotion || resting) {
+      const member = this.state.staffRoster.find(m => m.role === sp.role);
+      const seat = member ? this.state.loungeSeats?.indexOf(member.id) ?? -1 : -1;
+      const destinationX = seat >= 0 ? this.layout.staffLoungePos.x + ((seat % 4) - 1.5) * 17 : sp.baseX;
+      const destinationY = seat >= 0 ? this.layout.staffLoungePos.y + 19 + Math.floor(seat / 4) * 9 : sp.baseY;
+      const distance = Math.hypot(destinationX - sp.sprite.x, destinationY - sp.sprite.y);
+      if (seat >= 0 || distance > sp.range + 6) {
+        const fraction = Math.min(1, 170 * simDt / Math.max(1, distance));
+        const y = sp.sprite.y + (destinationY - sp.sprite.y) * fraction;
+        sp.sprite.setPosition(sp.sprite.x + (destinationX - sp.sprite.x) * fraction, y)
+          .setDepth(this.getYSortDepth(y));
+        continue;
+      }
+      if (reduceMotion || resting || member?.status === 'resting') {
         sp.sprite
           .setPosition(sp.baseX, sp.baseY)
           .setRotation(0)
@@ -11839,24 +11685,10 @@ export class StationScene extends Phaser.Scene {
       const rv = this.rearFacilityVehicles[i];
       if (rv.stage === 'entering') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `rf_${rv.id}`,
-          rv.x,
-          rv.y,
-          rv.angle,
-          rv.physicalLen,
-          'entering',
-          rv.waitTimer,
-          occupants,
-          rv.stuckSec
-        );
+        const blocked = this.isPathBlockedAhead(`rf_${rv.id}`, occupants);
         if (blocked) {
           rv.waitTimer += simDt;
           rv.stuckSec += simDt;
-          if (rv.stuckSec >= 2.8) {
-            rv.stuckSec = 0;
-            rv.waitTimer = 0;
-          }
         } else {
           rv.waitTimer = 0;
           rv.stuckSec = 0;
@@ -11957,24 +11789,10 @@ export class StationScene extends Phaser.Scene {
         }
       } else if (rv.stage === 'exiting') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `rf_${rv.id}`,
-          rv.x,
-          rv.y,
-          rv.angle,
-          rv.physicalLen,
-          'exiting',
-          rv.waitTimer,
-          occupants,
-          rv.stuckSec
-        );
+        const blocked = this.isPathBlockedAhead(`rf_${rv.id}`, occupants);
         if (blocked) {
           rv.waitTimer += simDt;
           rv.stuckSec += simDt;
-          if (rv.stuckSec >= 2.8) {
-            rv.stuckSec = 0;
-            rv.waitTimer = 0;
-          }
         } else {
           rv.waitTimer = 0;
           rv.stuckSec = 0;
@@ -12488,24 +12306,10 @@ export class StationScene extends Phaser.Scene {
       const mv = this.motelVehicles[i];
       if (mv.stage === 'entering') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `mt_${mv.id}`,
-          mv.x,
-          mv.y,
-          mv.angle,
-          mv.physicalLen,
-          'entering',
-          mv.waitTimer,
-          occupants,
-          mv.stuckSec
-        );
+        const blocked = this.isPathBlockedAhead(`mt_${mv.id}`, occupants);
         if (blocked) {
           mv.waitTimer += simDt;
           mv.stuckSec += simDt;
-          if (mv.stuckSec >= 3.0) {
-            mv.stuckSec = 0;
-            mv.waitTimer = 0;
-          }
         } else {
           mv.waitTimer = 0;
           mv.stuckSec = 0;
@@ -12554,24 +12358,10 @@ export class StationScene extends Phaser.Scene {
         }
       } else if (mv.stage === 'exiting') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `mt_${mv.id}`,
-          mv.x,
-          mv.y,
-          mv.angle,
-          mv.physicalLen,
-          'exiting',
-          mv.waitTimer,
-          occupants,
-          mv.stuckSec
-        );
+        const blocked = this.isPathBlockedAhead(`mt_${mv.id}`, occupants);
         if (blocked) {
           mv.waitTimer += simDt;
           mv.stuckSec += simDt;
-          if (mv.stuckSec >= 3.0) {
-            mv.stuckSec = 0;
-            mv.waitTimer = 0;
-          }
         } else {
           mv.waitTimer = 0;
           mv.stuckSec = 0;
@@ -12670,24 +12460,10 @@ export class StationScene extends Phaser.Scene {
       const dv = this.dinerVehicles[i];
       if (dv.stage === 'entering' || dv.stage === 'advancing') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `dn_${dv.id}`,
-          dv.x,
-          dv.y,
-          dv.angle,
-          dv.physicalLen,
-          'entering',
-          dv.waitTimer,
-          occupants,
-          dv.stuckSec
-        );
+        const blocked = this.isPathBlockedAhead(`dn_${dv.id}`, occupants);
         if (blocked) {
           dv.waitTimer += simDt;
           dv.stuckSec += simDt;
-          if (dv.stuckSec >= 3.0) {
-            dv.stuckSec = 0;
-            dv.waitTimer = 0;
-          }
         } else {
           dv.waitTimer = 0;
           dv.stuckSec = 0;
@@ -12752,24 +12528,10 @@ export class StationScene extends Phaser.Scene {
         }
       } else if (dv.stage === 'exiting') {
         const occupants = this.collectRoadOccupants();
-        const blocked = this.isPathBlockedAhead(
-          `dn_${dv.id}`,
-          dv.x,
-          dv.y,
-          dv.angle,
-          dv.physicalLen,
-          'exiting',
-          dv.waitTimer,
-          occupants,
-          dv.stuckSec
-        );
+        const blocked = this.isPathBlockedAhead(`dn_${dv.id}`, occupants);
         if (blocked) {
           dv.waitTimer += simDt;
           dv.stuckSec += simDt;
-          if (dv.stuckSec >= 3.0) {
-            dv.stuckSec = 0;
-            dv.waitTimer = 0;
-          }
         } else {
           dv.waitTimer = 0;
           dv.stuckSec = 0;
@@ -12989,7 +12751,7 @@ export class StationScene extends Phaser.Scene {
       return;
     }
 
-    if (this.layout && this.isEntranceClear(64)) {
+    if (this.layout && this.isEntranceClear(64, true)) {
       this.spawnSupplyTruck(target, normalized);
     } else {
       this.pendingSupplyDispatch = { target, deliveries: normalized };
@@ -13044,11 +12806,11 @@ export class StationScene extends Phaser.Scene {
       deliveries,
       path,
       dist: 0,
-      speed: 112,
+      speed: 145,
       waitTimer: 0,
       stuckSec: 0,
       unloadElapsed: 0,
-      unloadDuration: 2.6,
+      unloadDuration: 2.6 / getRosterRoleSpeedMultiplier(this.state, 'warehouseClerk'),
       sprite,
       headlight,
       pillContainer,
@@ -13065,7 +12827,7 @@ export class StationScene extends Phaser.Scene {
     const L = this.layout;
 
     if (!this.supplyTruck && this.pendingSupplyDispatch) {
-      if (this.isEntranceClear(64)) {
+      if (this.isEntranceClear(64, true)) {
         const next = this.pendingSupplyDispatch;
         this.pendingSupplyDispatch = null;
         this.spawnSupplyTruck(next.target, next.deliveries);
@@ -13074,28 +12836,17 @@ export class StationScene extends Phaser.Scene {
     }
 
     const truck = this.supplyTruck;
+    this.state.supplyEta = truck && truck.stage !== 'leaving'
+      ? Math.ceil(Math.max(0, truck.path.totalLength - truck.dist) / truck.speed + truck.unloadDuration - truck.unloadElapsed)
+      : 0;
     if (!truck) return;
 
     if (truck.stage === 'arriving') {
       const occupants = this.collectRoadOccupants();
-      const blocked = this.isPathBlockedAhead(
-        'supply_truck',
-        truck.x,
-        truck.y,
-        truck.angle,
-        62,
-        'entering',
-        truck.waitTimer,
-        occupants,
-        truck.stuckSec
-      );
+      const blocked = this.isPathBlockedAhead('supply_truck', occupants);
       if (blocked) {
         truck.waitTimer += simDt;
         truck.stuckSec += simDt;
-        if (truck.stuckSec >= 2.8) {
-          truck.stuckSec = 0;
-          truck.waitTimer = 0;
-        }
       } else {
         truck.waitTimer = 0;
         truck.stuckSec = 0;
@@ -13144,24 +12895,10 @@ export class StationScene extends Phaser.Scene {
       }
     } else if (truck.stage === 'leaving') {
       const occupants = this.collectRoadOccupants();
-      const blocked = this.isPathBlockedAhead(
-        'supply_truck',
-        truck.x,
-        truck.y,
-        truck.angle,
-        62,
-        'exiting',
-        truck.waitTimer,
-        occupants,
-        truck.stuckSec
-      );
+      const blocked = this.isPathBlockedAhead('supply_truck', occupants);
       if (blocked) {
         truck.waitTimer += simDt;
         truck.stuckSec += simDt;
-        if (truck.stuckSec >= 2.8) {
-          truck.stuckSec = 0;
-          truck.waitTimer = 0;
-        }
       } else {
         truck.waitTimer = 0;
         truck.stuckSec = 0;

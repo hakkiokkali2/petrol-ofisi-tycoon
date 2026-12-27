@@ -144,6 +144,7 @@ export interface StationLayout {
   rearExitX: number;
   rearEvRect: RectBox;
   rearSolarRect: RectBox;
+  loungeRect: RectBox;
   rearFacilityPlots: RearFacilityPlot[];
   rearFacilityServiceSlots: Record<RearFacilityId, Vec2>;
   facilityPlots: FacilityPlot[];
@@ -572,10 +573,16 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
   const rearEvRect: RectBox = {
     x: spec.forecourtBounds.x + 48,
     y: spec.plotTopY - 146,
-    w: Math.round(spec.forecourtBounds.w * 0.48),
+    w: Math.round((spec.forecourtBounds.w - 128) * 0.4),
     h: 92,
   };
-  const rearSolarX = rearEvRect.x + rearEvRect.w + 24;
+  const loungeRect = {
+    x: rearEvRect.x + rearEvRect.w + 16,
+    y: rearEvRect.y,
+    w: Math.round((spec.forecourtBounds.w - 128) * 0.32),
+    h: rearEvRect.h,
+  };
+  const rearSolarX = loungeRect.x + loungeRect.w + 16;
   const rearSolarRect: RectBox = {
     x: rearSolarX,
     y: spec.plotTopY - 140,
@@ -692,8 +699,9 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
   const supplyRampPos: Vec2 = { x: supplyX, y: spec.walkwayY + 20 };
   const supplyTruckStopPos: Vec2 = { x: supplyX, y: spec.walkwayY + 38 };
 
-  // Staff break lounge directly below officePlot along the service apron (clear of officePlot, upperExitY, rearEntryX, airWaterPos)
-  const staffLoungePos: Vec2 = { x: officePlot.x, y: spec.serviceApronY };
+  const staffLoungePos: Vec2 = {
+    x: loungeRect.x + loungeRect.w / 2, y: loungeRect.y + loungeRect.h / 2,
+  };
 
   // Relocated EV Hızlı Şarj plot inside Rear Land (lower-left)
   const evPlot: FacilityPlot = {
@@ -858,7 +866,10 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     },
     canopyRect: { ...spec.canopyRect },
     totemPos: { ...spec.totemPos },
-    ledSignPos: { ...spec.ledSignPos },
+    ledSignPos: {
+      x: spec.exitX + Math.round((spec.worldW - spec.exitX) / 2),
+      y: spec.ledSignPos.y,
+    },
     airWaterPos: { ...spec.airWaterPos },
     airWaterServiceSlot: { ...spec.airWaterServiceSlot },
     pumpBays,
@@ -877,6 +888,7 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
     rearEntryX,
     rearExitX,
     rearEvRect,
+    loungeRect,
     rearSolarRect,
     rearFacilityPlots,
     rearFacilityServiceSlots,
@@ -1226,8 +1238,8 @@ export function getEvEntryPathForLayout(layout: StationLayout, slotIndex = 0): S
     [
       { x: -70, y: layout.highwayEastY },
       { x: layout.entryX, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.upperExitY },
-      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.entryX, y: layout.serviceApronY },
+      { x: layout.rearEntryX, y: layout.serviceApronY },
       { x: layout.rearEntryX, y: layout.rearRoadY },
       { x: slot.x, y: layout.rearRoadY },
       { x: slot.x, y: slot.y },
@@ -1262,8 +1274,8 @@ export function getRearFacilityEntryPathForLayout(
     [
       { x: -70, y: layout.highwayEastY },
       { x: layout.entryX, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.upperExitY },
-      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.entryX, y: layout.serviceApronY },
+      { x: layout.rearEntryX, y: layout.serviceApronY },
       { x: layout.rearEntryX, y: layout.rearUpperRoadY },
       { x: slot.x, y: layout.rearUpperRoadY },
       { x: slot.x, y: slot.y },
@@ -1297,8 +1309,8 @@ export function getMotelEntryPathForLayout(layout: StationLayout, slotIndex = 0)
     [
       { x: -70, y: layout.highwayEastY },
       { x: layout.entryX, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.upperExitY },
-      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.entryX, y: layout.serviceApronY },
+      { x: layout.rearEntryX, y: layout.serviceApronY },
       { x: layout.rearEntryX, y: layout.plazaRoadY },
       { x: slot.x, y: layout.plazaRoadY },
       { x: slot.x, y: slot.y },
@@ -1331,8 +1343,8 @@ export function getDinerEntryPathForLayout(layout: StationLayout, queueSlotIndex
     [
       { x: -70, y: layout.highwayEastY },
       { x: layout.entryX, y: layout.highwayEastY },
-      { x: layout.entryX, y: layout.upperExitY },
-      { x: layout.rearEntryX, y: layout.upperExitY },
+      { x: layout.entryX, y: layout.serviceApronY },
+      { x: layout.rearEntryX, y: layout.serviceApronY },
       { x: layout.rearEntryX, y: layout.plazaRoadY },
       { x: dinerEntryX, y: layout.plazaRoadY },
       { x: dinerEntryX, y: slot.y },
@@ -1365,8 +1377,8 @@ export function getSupplyTruckEntryPathForLayout(layout: StationLayout): Sampled
   return buildSmoothPath(
     [
       { x: -110, y: layout.highwayEastY },
-      { x: layout.parkingApproachX, y: layout.highwayEastY },
-      { x: layout.parkingApproachX, y: layout.upperExitY },
+      { x: layout.entryX, y: layout.highwayEastY },
+      { x: layout.entryX, y: layout.upperExitY },
       { x: layout.supplyTruckStopPos.x, y: layout.upperExitY },
       { x: layout.supplyTruckStopPos.x, y: layout.supplyTruckStopPos.y },
     ],

@@ -163,6 +163,21 @@ export type HospitalityFacilityId = 'motel' | 'diner' | 'helipad';
 export type SupplyId = 'marketStock' | 'cafeStock' | 'dinerStock';
 
 export type VehicleCatalogId =
+  | 'car_hatch_0'
+  | 'car_hatch_1'
+  | 'veh_pickup'
+  | 'veh_retro_sedan'
+  | 'veh_shuttle'
+  | 'veh_armored'
+  | 'veh_reefer'
+  | 'moto_scooter'
+  | 'moto_cruiser'
+  | 'moto_adventure'
+  | 'moto_ev'
+  | 'heavy_dump_truck'
+  | 'heavy_concrete_mixer'
+  | 'heavy_lowbed'
+  | 'heavy_fire_truck'
   | 'sedan'
   | 'taxi'
   | 'suv'
@@ -223,6 +238,9 @@ export interface VehicleCatalogEntry {
 }
 
 export interface DailyZReport {
+  payroll?: number;
+  shortageSec?: number;
+  longestWait?: number;
   dayNumber: number;
   carsServed: number;
   evCharged: number;
@@ -238,6 +256,9 @@ export interface DailyZReport {
 }
 
 export interface DailyTrackerState {
+  payroll?: number;
+  shortageSec?: number;
+  longestWait?: number;
   carsServed: number;
   evCharged: number;
   litersSold: number;
@@ -662,6 +683,10 @@ export interface SaveDataV6
   facilitySubUpgrades: Record<FacilitySubUpgradeId, number>;
   facilityPricing: Record<FacilityId, FacilityPriceTier>;
   facilityStats: Record<FacilityId, FacilityStatRecord>;
+  loungeLevel?: number;
+  breakPolicy?: 'balanced' | 'peak' | 'early';
+  supplyPolicy?: 'balanced' | 'economy' | 'safe';
+  cashReserve?: number;
   dayCount?: number;
   eastWingUnlocked?: boolean;
   hospitality?: Record<HospitalityFacilityId, number>;
@@ -676,6 +701,11 @@ export interface SaveDataV6
 export type SaveData = SaveDataV6;
 
 export interface RuntimeGameState extends SaveDataV6 {
+  waitingCars?: number;
+  supplyRates?: Partial<Record<SupplyId, number>>;
+  fuelRates?: Partial<Record<FuelType, number>>;
+  loungeSeats?: string[];
+  supplyEta?: number;
   dayCount: number;
   eastWingUnlocked: boolean;
   hospitality: Record<HospitalityFacilityId, number>;

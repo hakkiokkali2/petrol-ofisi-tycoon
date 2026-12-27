@@ -1,3 +1,5 @@
+import { advice, duties, lounge, operations, promotionPanel, supplyStatus } from './operations';
+import { dailyWage, payroll, upgradeLounge } from '../core/economy';
 import { iconSvg } from '../assets/svgIcons';
 import { getVehicleCatalogPreviewDataUrl } from '../assets/v19ExpansionTextures';
 import { getDecorationPreviewDataUrl } from '../assets/v22DecorTextures';
@@ -210,6 +212,34 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
 ];
 
 export class UIManager {
+  private catalogFilter = 'all';
+
+  private confirmPromotion(role: string): void {
+    const staff = this.state.staffRoster.filter(m => m.level < 5 && (role === 'all' || m.role === role));
+    const cost = staff.reduce((sum, m) => sum + getStaffPromoteCost(m), 0);
+    const extra = staff.reduce((sum, m) => sum + dailyWage({ ...m, level: m.level + 1 }) - dailyWage(m), 0);
+    const levels = staff.map(m => m.level);
+    const before = payroll(this.state);
+    const effects = [...new Set(staff.map(m => duties[m.role]))].join(', ');
+    if (!staff.length) return;
+    this.openConfirmDialog('Toplu terfi · ' + staff.length + ' çalışan',
+      `Tek seferlik ${formatTL(cost)}. Günlük bordro ${formatTL(before)} → ${formatTL(before + extra)}. ${effects} katkısı kişi başına +10 puan.`,
+      'Terfi ettir', false, () => {
+        if (staff.some((m, i) => m.level !== levels[i] || !this.state.staffRoster.includes(m))) {
+          this.showToast('Kadro değişti. Tekrar seçin.', 'warn');
+          return;
+        }
+        if (!isGodMode(this.state) && this.state.cash < cost) {
+          this.showToast('Yetersiz bakiye. Tek bir görev grubunu seçebilirsin.', 'warn');
+          return;
+        }
+        for (const member of staff) promoteStaffMember(this.state, member.id);
+        this.bus.emit('state:changed');
+        soundEngine.playUpgradeBuy();
+        this.renderActiveTab(true);
+        this.showToast(staff.length + ' çalışan terfi etti.', 'gold');
+      });
+  }
   private topHudEl: HTMLElement;
   private stageOverlayEl: HTMLElement;
   private decisionCardEl: HTMLElement;
@@ -1146,6 +1176,44 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
 
+      if (action === 'bulk-promote') {
+        this.confirmPromotion(btn.dataset.id ?? 'all');
+        return;
+      }
+      if (action === 'ops-fuel') {
+        this.tabContentEl.querySelector('#fuel-market-section')?.scrollIntoView({block:'start'});
+        return;
+      }
+      if (action === 'ops-supply') {
+        this.bus.emit('scene:focusUpgrade', {tab: 'facilities', selector: '[data-card-id="supply-chain-panel"]'});
+        return;
+      }
+      if (action === 'lounge-upgrade') {
+        if (!upgradeLounge(this.state)) {
+          this.showToast('Bakiye veya ofis seviyesi yetersiz.', 'warn');
+          return;
+        }
+        soundEngine.playUpgradeBuy();
+        this.showToast('Dinlenme Ofisi Sv.' + this.state.loungeLevel, 'gold');
+      } else if (action === 'break-policy' && this.state.officeLevel >= 2) {
+        const id = btn.dataset.id;
+        this.state.breakPolicy = id === 'early' || id === 'peak' ? id : 'balanced';
+      } else if (action === 'supply-policy' && this.state.officeLevel >= 3) {
+        const id = btn.dataset.id;
+        this.state.supplyPolicy = id === 'safe' || id === 'economy' ? id : 'balanced';
+      } else if (action === 'cash-reserve' && this.state.officeLevel >= 4) {
+        this.state.cashReserve = Number(btn.dataset.id);
+      } else if (action === 'catalog-filter') {
+        this.catalogFilter = btn.dataset.id ?? 'all';
+        this.renderActiveTab(true);
+        return;
+      }
+      if (['break-policy', 'supply-policy', 'cash-reserve', 'lounge-upgrade'].includes(action ?? '')) {
+        this.bus.emit('state:changed');
+        this.renderActiveTab(true);
+        return;
+      }
+
       if (action === 'set-station-subtab') {
         const sub = btn.dataset.subtab;
         if ((sub === 'ops' || sub === 'growth' || sub === 'market') && sub !== this.stationSubTab) {
@@ -2039,7 +2107,7 @@ export class UIManager {
             </div>
             ${
               this.state.offlineEarnedPending > 0
-                ? `<div class="offline-pill">${iconSvg('sparkle', 16)} <span>Yokluğunda (${formatDuration(this.state.offlineAwaySec)}) <strong>+${formatTL(this.state.offlineEarnedPending)}</strong> kazanıldı!</span></div>`
+                ? `<div class="offline-pill">${iconSvg('sparkle', 16)} <span>Yokluğunda (${formatDuration(this.state.offlineAwaySec)} · kazanca dahil ${formatDuration(Math.min(7200, this.state.offlineAwaySec))}) <strong>+${formatTL(this.state.offlineEarnedPending)}</strong> kazanıldı!</span></div>`
                 : ''
             }
           </div>
@@ -2532,6 +2600,8 @@ export class UIManager {
     }
 
     if (this.state.activeTab === 'facilities' && !this.selectedShopId) {
+      const delivery = this.tabContentEl.querySelector('[data-bind="supply-status"]');
+      if (delivery) delivery.textContent = supplyStatus(this.state);
       const god = isGodMode(this.state);
       for (const sid of SUPPLY_IDS) {
         const pct = god ? 100 : Math.max(0, Math.min(100, Math.round(this.state.supplies?.[sid] ?? 100)));
@@ -2614,6 +2684,9 @@ export class UIManager {
           </div>
         </div>
 
+        <div class="ops-summary">Maaş ${formatTL(report.payroll ?? 0)} · Stoksuz ${Math.round(report.shortageSec ?? 0)} sn · En uzun bekleme ${Math.round(report.longestWait ?? 0)} sn
+          ${this.state.officeLevel >= 5 ? '<p>' + advice(report) + '</p>' : ''}
+        </div>
         <button type="button" class="btn btn-primary z-report-dismiss-btn" data-action="dismiss-z-report">
           ${iconSvg('sun', 16)}
           <span>Yeni Güne Başla</span>
@@ -2759,7 +2832,7 @@ export class UIManager {
       const expPctBucket = expCheck.next
         ? Math.min(20, Math.floor((s.cash / Math.max(1, expCheck.next.cost)) * 20))
         : 20;
-      return `st|${godSig}|sub:${this.stationSubTab}|off:${officeLvl}:${officeAff}:${officePctBucket}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
+      return `st|${s.waitingCars}|${s.supplyEta}|${godSig}|sub:${this.stationSubTab}|off:${officeLvl}:${officeAff}:${officePctBucket}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
@@ -2787,7 +2860,7 @@ export class UIManager {
           return `${m.id}:${m.level}:${m.status[0]}:${m.shift[0]}:${promAff}`;
         })
         .join(',');
-      return `sf|${godSig}|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}|rs:${rosterSig}`;
+      return `sf|${s.loungeLevel}|${s.loungeSeats?.join()}|${godSig}|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}|rs:${rosterSig}`;
     }
     if (s.activeTab === 'facilities') {
       const afford = FACILITY_UPGRADES.map((u) => {
@@ -2995,7 +3068,7 @@ export class UIManager {
     `;
 
     if (this.stationSubTab === 'ops') {
-      return `${subTabBarHtml}${this.buildStationOpsSubTab()}`;
+      return `${subTabBarHtml}${operations(this.state)}${this.buildStationOpsSubTab()}`;
     }
     if (this.stationSubTab === 'growth') {
       return `${subTabBarHtml}${this.buildStationGrowthSubTab()}`;
@@ -3280,6 +3353,7 @@ export class UIManager {
             </div>
           </div>
 
+          <button class="btn btn-secondary" data-action="set-station-subtab" data-subtab="ops">Operasyon Merkezi</button>
           <p class="card-desc office-hq-desc">${escapeHtml(officeDef.description)}</p>
 
           <div class="office-caps-row">
@@ -3790,7 +3864,7 @@ export class UIManager {
         const active = ops.shiftMode === modeId;
         const shortName =
           modeId === 'standard' ? 'Standart' : modeId === 'extended' ? 'Yoğun' : 'Çift';
-        const wageLabel = def.wagePerSec > 0 ? formatRateTL(def.wagePerSec) : 'Ücretsiz';
+        const wageLabel = def.wagePerSec > 0 ? '+' + formatRateTL(def.wagePerSec) : 'Ek ücret yok';
         const speedPct = Math.round(def.speedMult * 100);
         return `
           <button
@@ -3863,7 +3937,7 @@ export class UIManager {
           </div>
           <div class="staff-card-footer">
             <div class="staff-card-meta">
-              <div class="card-effect">${def.effectText(lvl)}</div>
+              <div class="card-effect">${def.effectText(lvl)} · Başlangıç maaşı ${formatTL(dailyWage({role:def.id, level:1}))}/gün</div>
               ${
                 needsHigherOffice
                   ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${nextOfficeForStaff} Gerekli</span></div>`
@@ -3967,6 +4041,8 @@ export class UIManager {
                       </div>
                     </div>
 
+                    <p class="ops-pay">${formatTL(dailyWage(member))}/gün · ${duties[member.role]} katkısı %${100 + (lvl - 1) * 10}
+                    ${maxed ? '' : `<br>Terfi ile ${formatTL(dailyWage({...member, level: lvl + 1}))}/gün · %${100 + lvl * 10}`}</p>
                     <div class="roster-energy-row">
                       <span class="roster-energy-label">Enerji</span>
                       <div class="fuel-bar-track roster-energy-track">
@@ -3996,6 +4072,7 @@ export class UIManager {
         `;
 
     return `
+      ${lounge(this.state, escapeHtml)}
       <div id="shift-ops-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('coffeeBreak', 15)} Vardiya &amp; Dinlenme</h2>
@@ -4052,6 +4129,7 @@ export class UIManager {
           <h2 class="section-title">${iconSvg('staff', 15)} Aktif Personel Kadrosu</h2>
           <span class="section-hint">${roster.length} İsimli Personel • Sv.1–5 Terfi</span>
         </div>
+        ${promotionPanel(this.state, staffRoleLabelMap)}
         ${rosterHtml}
       </div>
     `;
@@ -4517,11 +4595,12 @@ export class UIManager {
               ? `
             <div class="supply-clerk-badge">
               ${iconSvg('check', 13)}
-              <span>Depo Görevlisi Sv.${clerkLvl} • %25 altında otomatik ikmal • -%${clerkLvl * 6} toptan indirim</span>
+              <span>Depo Görevlisi Sv.${clerkLvl} • Tüketime göre otomatik ikmal • -%${clerkLvl * 6} toptan indirim</span>
             </div>
           `
               : ''
           }
+          <p class="ops-summary" data-bind="supply-status">${supplyStatus(this.state)}</p>
           <div class="supply-rows-list">${supplyRowsHtml}</div>
           <button
             type="button"
@@ -5401,6 +5480,7 @@ export class UIManager {
       const def = VEHICLE_CATALOG_DEFS[vid];
       const entry = this.state.vehicleCatalog?.[vid] ?? { unlocked: false, count: 0, firstSeenDay: -1 };
       if (entry.unlocked) unlockedCount += 1;
+      if ((this.catalogFilter === 'open' && !entry.unlocked) || (this.catalogFilter === 'locked' && entry.unlocked)) return '';
       const imgSrc = getVehicleCatalogPreviewDataUrl(def.id, !entry.unlocked);
       const catLabel = categoryLabelMap[def.category] ?? 'Standart';
       return `
@@ -5417,11 +5497,11 @@ export class UIManager {
                   : `<span class="catalog-reward-pill">+${formatTL(def.discoveryReward)}</span>`
               }
             </div>
-            <h3 class="catalog-veh-name">${entry.unlocked ? escapeHtml(def.name) : '???'}</h3>
+            <h3 class="catalog-veh-name">${escapeHtml(def.name)}</h3>
             <p class="catalog-veh-desc">${
               entry.unlocked
-                ? escapeHtml(def.description)
-                : `${catLabel} kategorisinde keşfedilmeyi bekliyor.`
+                ? escapeHtml(def.description) + " · İlk keşif günü " + entry.firstSeenDay
+                : `${vid.startsWith('heavy_') ? 'Ağır vasıta peronunda hizmet ver.' : 'İlk ziyarette açılır.'}`
             }</p>
           </div>
         </article>
@@ -5432,9 +5512,13 @@ export class UIManager {
       <div class="panel-section" data-card-id="stats-vehicle-catalog">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('car', 15)} Araç Koleksiyonu &amp; Galeri</h2>
-          <span class="catalog-progress-badge">Keşfedilen: ${unlockedCount} / ${VEHICLE_CATALOG_IDS.length}</span>
+          <span class="catalog-progress-badge" title="Koleksiyon ilerlemesi">%${Math.round(100 * unlockedCount / VEHICLE_CATALOG_IDS.length)} · ${unlockedCount} / ${VEHICLE_CATALOG_IDS.length}</span>
         </div>
-        <div class="catalog-grid">${cardsHtml}</div>
+        <div class="ops-choices">
+          ${[['all','Tümü'],['open','Keşfedilen'],['locked','Kilitli']].map(([id,label]) =>
+            `<button data-action="catalog-filter" data-id="${id}" aria-pressed="${id === this.catalogFilter}">${label}</button>`).join('')}
+        </div>
+        <div class="catalog-grid">${cardsHtml || '<p>Bu grupta araç yok.</p>'}</div>
       </div>
     `;
   }

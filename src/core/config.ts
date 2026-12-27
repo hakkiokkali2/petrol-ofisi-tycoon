@@ -715,6 +715,21 @@ export const TURKISH_STAFF_NAMES: readonly string[] = [
 ];
 
 export const VEHICLE_CATALOG_IDS: readonly VehicleCatalogId[] = [
+  'car_hatch_0',
+  'car_hatch_1',
+  'veh_pickup',
+  'veh_retro_sedan',
+  'veh_shuttle',
+  'veh_armored',
+  'veh_reefer',
+  'moto_scooter',
+  'moto_cruiser',
+  'moto_adventure',
+  'moto_ev',
+  'heavy_dump_truck',
+  'heavy_concrete_mixer',
+  'heavy_lowbed',
+  'heavy_fire_truck',
   'sedan',
   'taxi',
   'suv',
@@ -734,6 +749,66 @@ export const VEHICLE_CATALOG_IDS: readonly VehicleCatalogId[] = [
 ];
 
 export const VEHICLE_CATALOG_DEFS: Record<VehicleCatalogId, VehicleCatalogDef> = {
+  car_hatch_0: {
+    id: 'car_hatch_0', name: 'Şehir Hatchback', category: 'standard',
+    description: 'Kısa gövdeli şehir otomobili.', discoveryReward: 300,
+  },
+  car_hatch_1: {
+    id: 'car_hatch_1', name: 'Sport Hatchback', category: 'standard',
+    description: 'Kompakt serinin sportif modeli.', discoveryReward: 350,
+  },
+  veh_pickup: {
+    id: 'veh_pickup', name: '4×4 Pick-up', category: 'standard',
+    description: 'Çift kabinli arazi aracı.', discoveryReward: 400,
+  },
+  veh_retro_sedan: {
+    id: 'veh_retro_sedan', name: 'Nostalji Sedan', category: 'standard',
+    description: 'Köşeli hatlarıyla bir yol klasiği.', discoveryReward: 450,
+  },
+  veh_shuttle: {
+    id: 'veh_shuttle', name: 'Servis Minibüsü', category: 'standard',
+    description: 'Yolcu taşıyan servis aracı.', discoveryReward: 500,
+  },
+  veh_armored: {
+    id: 'veh_armored', name: 'Zırhlı Banka Aracı', category: 'standard',
+    description: 'Özel kasalı zırhlı araç.', discoveryReward: 550,
+  },
+  veh_reefer: {
+    id: 'veh_reefer', name: 'Frigo Kamyonet', category: 'standard',
+    description: 'Soğuk zincir teslimat aracı.', discoveryReward: 600,
+  },
+  moto_scooter: {
+    id: 'moto_scooter', name: 'Kurye Scooter', category: 'rare',
+    description: 'Şehir trafiğinin çevik kuryesi.', discoveryReward: 650,
+  },
+  moto_cruiser: {
+    id: 'moto_cruiser', name: 'Cruiser', category: 'rare',
+    description: 'Uzun yol motosikleti.', discoveryReward: 700,
+  },
+  moto_adventure: {
+    id: 'moto_adventure', name: 'Enduro', category: 'rare',
+    description: 'Engebeli yolların gezgini.', discoveryReward: 750,
+  },
+  moto_ev: {
+    id: 'moto_ev', name: 'Elektrikli Moped', category: 'rare',
+    description: 'Sessiz elektrikli iki tekerlekli.', discoveryReward: 800,
+  },
+  heavy_dump_truck: {
+    id: 'heavy_dump_truck', name: 'Damperli Kamyon', category: 'service',
+    description: 'Hafriyat yükü taşır.', discoveryReward: 850,
+  },
+  heavy_concrete_mixer: {
+    id: 'heavy_concrete_mixer', name: 'Beton Mikseri', category: 'service',
+    description: 'Şantiyeye taze beton götürür.', discoveryReward: 900,
+  },
+  heavy_lowbed: {
+    id: 'heavy_lowbed', name: 'Lowbed', category: 'service',
+    description: 'İş makinesi taşıyan alçak dorse.', discoveryReward: 950,
+  },
+  heavy_fire_truck: {
+    id: 'heavy_fire_truck', name: 'İtfaiye Aracı', category: 'service',
+    description: 'Kırmızı acil müdahale aracı.', discoveryReward: 1000,
+  },
   sedan: {
     id: 'sedan',
     name: 'Şehir Sedanı',
@@ -941,6 +1016,19 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 ];
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'v24.0',
+    date: '27 Aralık 2026',
+    title: 'Yaşayan İstasyon',
+    items: [
+      'Kavşak geçişleri, çıkış önceliği ve tabela konumları düzenlendi. Tanker ve tedarik araçları için trafik akışı yenilendi.',
+      'EV Hızlı Şarj ve Güneş Çiftliği yenilendi. Aralarına 10 seviyeli Personel Dinlenme Ofisi geldi.',
+      'Günlük maaşlar, görev bazlı toplu terfi, mola planı ve enerji yenileme bonusları eklendi.',
+      'Operasyon Merkezi ile kuyrukları, stokları ve bütçeyi izleyebilir, tedarik politikanızı seçebilirsiniz.',
+      'Galeriye 15 araç eklendi. Artık 31 kartı keşfedebilirsiniz.',
+      'Çevrimdışı gelir en fazla iki saat için hesaplanır. Günlük raporda maaşlar ve darboğazlar gösterilir.',
+    ],
+  },
   {
     version: 'v23.0',
     date: '27 Aralık 2026',
@@ -1748,7 +1836,7 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
     id: 'warehouseClerk',
     name: 'Depo & Tedarik Görevlisi',
     description:
-      'Dükkan stokları %25 altına inince otomatik tedarik kamyoneti çağırır ve toptan indirim sağlar.',
+      'Tüketim hızına göre stoklar azalmadan tedarik kamyoneti çağırır ve toptan indirim sağlar.',
     icon: 'warehouse',
     baseCost: 950,
     costMultiplier: 1.72,
@@ -1761,7 +1849,7 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
 export const STAFF_DEFS: Record<StaffId, UpgradeDef<StaffId> & { wagePerMin: number }> = {
   attendant: { ...STAFF_UPGRADES[0], wagePerMin: 30 },
   cashier: { ...STAFF_UPGRADES[1], wagePerMin: 34 },
-  ledSign: { ...STAFF_UPGRADES[2], wagePerMin: 0 },
+  ledSign: { ...STAFF_UPGRADES[2], wagePerMin: 30 },
   manager: { ...STAFF_UPGRADES[3], wagePerMin: 68 },
   technician: { ...STAFF_UPGRADES[4], wagePerMin: 44 },
   security: { ...STAFF_UPGRADES[5], wagePerMin: 46 },
@@ -3378,6 +3466,10 @@ export function createRuntimeState(
     eastWingUnlocked,
     hospitality,
     supplies,
+    loungeLevel: maybeV5.loungeLevel ?? 0,
+    breakPolicy: maybeV5.breakPolicy ?? 'balanced',
+    supplyPolicy: maybeV5.supplyPolicy ?? 'balanced',
+    cashReserve: maybeV5.cashReserve ?? 0,
     staffRoster,
     vehicleCatalog,
     lastDailyReport,
