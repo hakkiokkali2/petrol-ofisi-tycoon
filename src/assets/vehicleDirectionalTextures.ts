@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { createHiDpiCanvasTexture } from './hiDpiTexture';
 
 /**
  * Petrol Ofisi Tycoon v22.0 — 3-Directional 2.5D Vehicle Textures Generator.
@@ -70,17 +71,7 @@ function makeCanvasTexture(
   height: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 ): void {
-  if (scene.textures.exists(key)) return;
-  const canvasTex = scene.textures.createCanvas(key, width, height);
-  if (!canvasTex) return;
-  const ctx = canvasTex.getContext();
-  ctx.clearRect(0, 0, width, height);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  draw(ctx, width, height);
-  canvasTex.refresh();
+  createHiDpiCanvasTexture(scene, key, width, height, draw);
 }
 
 function roundRect(

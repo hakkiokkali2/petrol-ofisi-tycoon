@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { createHiDpiCanvasTexture } from './hiDpiTexture';
 
 /**
  * Procedural 2.5D Front-Facing Oblique Diorama sprite generator (~40 deg elevation).
@@ -17,15 +18,7 @@ function makeCanvasTexture(
   height: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 ): void {
-  if (scene.textures.exists(key)) return;
-  const canvasTex = scene.textures.createCanvas(key, width, height);
-  if (!canvasTex) return;
-  const ctx = canvasTex.getContext();
-  ctx.clearRect(0, 0, width, height);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  draw(ctx, width, height);
-  canvasTex.refresh();
+  createHiDpiCanvasTexture(scene, key, width, height, draw);
 }
 
 function roundRect(

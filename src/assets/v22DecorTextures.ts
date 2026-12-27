@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { createHiDpiCanvasTexture } from './hiDpiTexture';
 
 /**
  * Petrol Ofisi Tycoon v22.0 — Hay Day / Cozy Tycoon 2.5D Decorations,
@@ -69,17 +70,7 @@ function makeTex(
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 ): void {
-  if (scene.textures.exists(key)) return;
-  const tex = scene.textures.createCanvas(key, w, h);
-  if (!tex) return;
-  const ctx = tex.getContext();
-  ctx.clearRect(0, 0, w, h);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  draw(ctx, w, h);
-  tex.refresh();
+  createHiDpiCanvasTexture(scene, key, w, h, draw);
 }
 
 function createRng(seed: number): () => number {
@@ -3263,12 +3254,14 @@ export function getDecorationPreviewDataUrl(id: DecorArtId): string {
 
   if (typeof document === 'undefined') return '';
 
+  const PREVIEW_SCALE = 2;
   const canvas = document.createElement('canvas');
-  canvas.width = DECOR_PREVIEW_SIZE;
-  canvas.height = DECOR_PREVIEW_SIZE;
+  canvas.width = DECOR_PREVIEW_SIZE * PREVIEW_SCALE;
+  canvas.height = DECOR_PREVIEW_SIZE * PREVIEW_SCALE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
+  ctx.scale(PREVIEW_SCALE, PREVIEW_SCALE);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.lineJoin = 'round';

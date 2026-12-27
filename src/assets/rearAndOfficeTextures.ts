@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { createHiDpiCanvasTexture } from './hiDpiTexture';
 
 /**
  * Petrol Ofisi Tycoon — Hay Day / Cozy Tycoon 2.5D Front-Facing Oblique Diorama Art
@@ -39,17 +40,7 @@ function makeTex(
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 ): void {
-  if (scene.textures.exists(key)) return;
-  const tex = scene.textures.createCanvas(key, w, h);
-  if (!tex) return;
-  const ctx = tex.getContext();
-  ctx.clearRect(0, 0, w, h);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  draw(ctx, w, h);
-  tex.refresh();
+  createHiDpiCanvasTexture(scene, key, w, h, draw);
 }
 
 function createRng(seed: number): () => number {

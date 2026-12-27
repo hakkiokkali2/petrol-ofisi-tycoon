@@ -3,6 +3,14 @@ import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  MAX_HIDPI_TEXTURE_EDGE,
+  MAX_RENDER_DPR,
+  computeCanvasBackingSize,
+  computeHiDpiTextureScale,
+  getRenderDpr,
+  nextPowerOfTwo,
+} from '../src/assets/hiDpiTexture';
+import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
   BRAND_COLOR_THEMES,
@@ -4847,9 +4855,12 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
   assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
 
-  // PATCH_NOTES latest is v22.0 while v21.0 and v19.0 entries remain intact with zero Unicode emojis
-  assert.equal(PATCH_NOTES[0].version, 'v22.0');
+  // PATCH_NOTES latest is v22.3 while v22.0, v21.0 and v19.0 entries remain intact with zero Unicode emojis
+  assert.equal(PATCH_NOTES[0].version, 'v22.3');
   assert.equal(PATCH_NOTES[0].items.length, 5);
+  const v22Note = PATCH_NOTES.find((n) => n.version === 'v22.0');
+  assert.ok(v22Note, 'v22.0 patch note should exist');
+  assert.equal(v22Note.items.length, 5);
   const v21Note = PATCH_NOTES.find((n) => n.version === 'v21.0');
   assert.ok(v21Note, 'v21.0 patch note should exist');
   assert.ok(v21Note.items.length >= 5);
@@ -4857,7 +4868,7 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   assert.ok(v19Note, 'v19.0 patch note should exist');
   assert.equal(v19Note.items.length, 6);
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  for (const note of [PATCH_NOTES[0], v21Note, v19Note]) {
+  for (const note of [PATCH_NOTES[0], v22Note, v21Note, v19Note]) {
     assert.equal(emojiRegex.test(note.title), false);
     for (const item of note.items) {
       assert.equal(emojiRegex.test(item), false);
@@ -5526,3 +5537,64 @@ test('v22.0 14 decorSlots & 2 wayfindingSigns layout bounds, separation & obstac
     }
   }
 });
+
+test('HiDPI canvas backing size & procedural texture supersampling scale selection + GPU clamping', () => {
+  // Headless Node environment safely defaults DPR to 1
+  assert.equal(getRenderDpr(), 1);
+  assert.equal(MAX_RENDER_DPR, 3);
+  assert.equal(MAX_HIDPI_TEXTURE_EDGE, 4096);
+
+  // Desktop 1x, Retina 2x, Mobile 3x, and >3x DPR clamping
+  const desktop1x = computeCanvasBackingSize(1280, 720, 1);
+  assert.equal(desktop1x.width, 1280);
+  assert.equal(desktop1x.height, 720);
+  assert.equal(desktop1x.effectiveDpr, 1);
+
+  const retina2x = computeCanvasBackingSize(1440, 900, 2);
+  assert.equal(retina2x.width, 2880);
+  assert.equal(retina2x.height, 1800);
+  assert.equal(retina2x.effectiveDpr, 2);
+
+  const mobile3x = computeCanvasBackingSize(390, 844, 3);
+  assert.equal(mobile3x.width, 1170);
+  assert.equal(mobile3x.height, 2532);
+  assert.equal(mobile3x.effectiveDpr, 3);
+
+  const capped4x = computeCanvasBackingSize(390, 844, 4);
+  assert.equal(capped4x.width, 1170);
+  assert.equal(capped4x.height, 2532);
+  assert.equal(capped4x.effectiveDpr, 3);
+
+  // Huge 4K viewport clamps effectiveDpr so backing buffer never exceeds maxEdge (4096)
+  const ultrawide = computeCanvasBackingSize(2560, 1440, 2, 4096);
+  assert.ok(ultrawide.width <= 4096 && ultrawide.height <= 4096);
+  assert.equal(ultrawide.width, 4096);
+
+  // Power-of-two helper for WebGL1 mipmap compatibility
+  assert.equal(nextPowerOfTwo(1), 1);
+  assert.equal(nextPowerOfTwo(128), 128);
+  assert.equal(nextPowerOfTwo(256), 256);
+  assert.equal(nextPowerOfTwo(340 * 2), 1024);
+  assert.equal(nextPowerOfTwo(296 * 2), 1024);
+  assert.equal(nextPowerOfTwo(2000 * 2), 4096);
+
+  // Small/medium sprites (vehicles, pumps, totems) get 3x on HiDPI (>=2x) and 2x on 1x;
+  // exact 128x128 decors get 2x -> exact 256x256 POT with zero wasted padding
+  assert.equal(computeHiDpiTextureScale(128, 128, 3), 2);
+  assert.equal(computeHiDpiTextureScale(220, 160, 2), 3);
+  assert.equal(computeHiDpiTextureScale(116, 68, 3), 3);
+  assert.equal(computeHiDpiTextureScale(116, 68, 1), 2);
+
+  // Building facades (340x296, 280x200, 420x140) get 2x supersampling
+  assert.equal(computeHiDpiTextureScale(340, 296, 3), 2);
+  assert.equal(computeHiDpiTextureScale(280, 200, 2), 2);
+  assert.equal(computeHiDpiTextureScale(420, 140, 1), 2);
+
+  // Huge world ground texture (2000x1500) gets 2x (4096 POT) on 4096+ GPUs, and safely drops to 1x on 2048 GPUs
+  assert.equal(computeHiDpiTextureScale(2000, 1500, 2, 4096), 2);
+  assert.equal(computeHiDpiTextureScale(2000, 1500, 2, 2048), 1);
+
+  // Explicit maxScale override is honored
+  assert.equal(computeHiDpiTextureScale(220, 160, 3, 4096, 2), 2);
+});
+

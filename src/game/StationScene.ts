@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { createHiDpiCanvasTexture, getRenderDpr } from '../assets/hiDpiTexture';
 import {
   FACILITY_TEX_H,
   FACILITY_TEX_W,
@@ -1177,8 +1178,8 @@ export class StationScene extends Phaser.Scene {
   }
 
   private getTextResolution(): number {
-    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    return Math.max(2.5, Math.min(dpr, 2) * 2);
+    const dpr = getRenderDpr();
+    return Math.min(4, Math.max(3, Math.ceil(dpr * 2)));
   }
 
   private emitZoomChanged(): void {
@@ -1313,8 +1314,10 @@ export class StationScene extends Phaser.Scene {
       if (e.touches.length === 1 && this.isDraggingCamera) {
         const cam = this.cameras?.main;
         const effZoom = Math.max(0.2, cam?.zoom ?? 1);
-        const dx = (e.touches[0].clientX - this.lastDragScreenX) / effZoom;
-        const dy = (e.touches[0].clientY - this.lastDragScreenY) / effZoom;
+        const displayScaleX = Math.max(1, this.scale?.displayScale?.x || 1);
+        const displayScaleY = Math.max(1, this.scale?.displayScale?.y || 1);
+        const dx = ((e.touches[0].clientX - this.lastDragScreenX) * displayScaleX) / effZoom;
+        const dy = ((e.touches[0].clientY - this.lastDragScreenY) * displayScaleY) / effZoom;
         this.lastDragScreenX = e.touches[0].clientX;
         this.lastDragScreenY = e.touches[0].clientY;
         this.camOffsetX -= dx;
@@ -1825,7 +1828,8 @@ export class StationScene extends Phaser.Scene {
   }
 
   private getBadgeZoomBoost(): number {
-    const z = this.cameras?.main?.zoom ?? 1;
+    const displayScale = Math.max(1, this.scale?.displayScale?.x || 1);
+    const z = (this.cameras?.main?.zoom ?? 1) / displayScale;
     if (z >= 0.92) return 1.0;
     if (z <= 0.62) return 1.18;
     return 1.0 + ((0.92 - z) / 0.30) * 0.18;
@@ -2126,10 +2130,7 @@ export class StationScene extends Phaser.Scene {
     const texW = L.worldW + PAD_X * 2;
     const texH = L.worldH + PAD_Y * 2;
 
-    const cTex = this.textures.createCanvas(key, texW, texH);
-    if (!cTex) return key;
-
-    const ctx = cTex.getContext();
+    createHiDpiCanvasTexture(this, key, texW, texH, (ctx) => {
     const ox = PAD_X;
     const oy = PAD_Y;
 
@@ -2857,7 +2858,7 @@ export class StationScene extends Phaser.Scene {
       seedIdx++;
     }
 
-    cTex.refresh();
+    });
     return key;
   }
 
@@ -9264,13 +9265,7 @@ export class StationScene extends Phaser.Scene {
       key: string,
       draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
     ) => {
-      if (this.textures.exists(key)) return;
-      const cTex = this.textures.createCanvas(key, 36, 44);
-      if (!cTex) return;
-      const ctx = cTex.getContext();
-      ctx.clearRect(0, 0, 36, 44);
-      draw(ctx, 36, 44);
-      cTex.refresh();
+      createHiDpiCanvasTexture(this, key, 36, 44, draw);
     };
 
     const drawRounded = (

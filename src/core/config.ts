@@ -942,6 +942,18 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'v22.3',
+    date: '27 Aralık 2026',
+    title: 'Ultra Net HiDPI Grafik Motoru & Mipmap Keskinleştirme',
+    items: [
+      'Oyun sahnesi artık cihazın gerçek ekran yoğunluğunda (Retina 2x / Mobil 3x DPR) çizilir; uzaktan bakışta ve yakınlaştırmada bulanıklık ve piksellenme giderildi.',
+      'Tüm dükkan cepheleri, yönetim ofisi, pompalar, araçlar, dekorlar, tabelalar ve zemin dokuları 2x-3x yüksek çözünürlükle yeniden üretildi.',
+      'WebGL trilinear mipmap ve anisotropic filtreleme eklendi; dükkan tabelaları, pompa ekranları ve ince çizgiler uzak görünümde bile net ve okunaklı hale getirildi.',
+      'Dekorasyon mağazası ve 16 araçlık galeri önizleme görselleri 2x yüksek çözünürlüğe yükseltildi.',
+      'Başlangıç ekranı kapandıktan sonra sahne tıklama/zoom kilidi ve HiDPI kamera kaydırma hassasiyeti düzeltildi.',
+    ],
+  },
+  {
     version: 'v22.0',
     date: '26 Aralık 2026',
     title: '3-Yönlü Araçlar, Dekorasyon Dükkanı, Plakalar & Bayram Temaları',

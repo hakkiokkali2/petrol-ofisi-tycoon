@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { createHiDpiCanvasTexture } from './hiDpiTexture';
 
 /**
  * Petrol Ofisi Tycoon v19.0 — Hay Day / Cozy Tycoon 2.5D Front-Facing Oblique
@@ -73,17 +74,7 @@ function makeTex(
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 ): void {
-  if (scene.textures.exists(key)) return;
-  const tex = scene.textures.createCanvas(key, w, h);
-  if (!tex) return;
-  const ctx = tex.getContext();
-  ctx.clearRect(0, 0, w, h);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  draw(ctx, w, h);
-  tex.refresh();
+  createHiDpiCanvasTexture(scene, key, w, h, draw);
 }
 
 function createRng(seed: number): () => number {
@@ -4371,12 +4362,14 @@ export function getVehicleCatalogPreviewDataUrl(id: GalleryVehicleId, locked: bo
 
   if (typeof document === 'undefined') return '';
 
+  const PREVIEW_SCALE = 2;
   const outCanvas = document.createElement('canvas');
-  outCanvas.width = GALLERY_W;
-  outCanvas.height = GALLERY_H;
+  outCanvas.width = GALLERY_W * PREVIEW_SCALE;
+  outCanvas.height = GALLERY_H * PREVIEW_SCALE;
   const outCtx = outCanvas.getContext('2d');
   if (!outCtx) return '';
 
+  outCtx.scale(PREVIEW_SCALE, PREVIEW_SCALE);
   outCtx.imageSmoothingEnabled = true;
   outCtx.imageSmoothingQuality = 'high';
   outCtx.lineJoin = 'round';
@@ -4402,10 +4395,11 @@ export function getVehicleCatalogPreviewDataUrl(id: GalleryVehicleId, locked: bo
   } else {
     // Render exact vehicle onto offscreen scratch layer, then silhouette-fill in cool dark slate
     const scratch = document.createElement('canvas');
-    scratch.width = GALLERY_W;
-    scratch.height = GALLERY_H;
+    scratch.width = GALLERY_W * PREVIEW_SCALE;
+    scratch.height = GALLERY_H * PREVIEW_SCALE;
     const sCtx = scratch.getContext('2d');
     if (sCtx) {
+      sCtx.scale(PREVIEW_SCALE, PREVIEW_SCALE);
       sCtx.imageSmoothingEnabled = true;
       sCtx.imageSmoothingQuality = 'high';
       sCtx.lineJoin = 'round';
@@ -4430,7 +4424,7 @@ export function getVehicleCatalogPreviewDataUrl(id: GalleryVehicleId, locked: bo
       sCtx.fillStyle = rimG;
       sCtx.fillRect(0, 0, GALLERY_W, 66);
 
-      outCtx.drawImage(scratch, 0, 0);
+      outCtx.drawImage(scratch, 0, 0, GALLERY_W, GALLERY_H);
     }
   }
 
