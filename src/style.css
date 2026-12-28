@@ -7498,13 +7498,19 @@ html[data-theme="dark"] .decor-img-wrap,
 .film-start{pointer-events:auto;border:1px solid var(--border-strong);color:var(--text-main);background:var(--bg-surface);border-radius:20px;padding:5px 10px;font:inherit;font-weight:700;cursor:pointer}
 .cinema #top-hud,.cinema #stage-zone>:not(#game-container),.cinema #stage-overlay>* {visibility:hidden!important}
 .cinema #stage-zone{position:fixed;inset:0}
-.cinema #game-container {filter:contrast(1.07) saturate(1.09)}
+.cinema #game-container {filter:saturate(1.04)}
 .film-frame{
   position:fixed;inset:0;width:100%;height:100%;padding:0;z-index:99999;cursor:pointer;outline:none;
   border:0;border-block:clamp(24px,8vh,130px) solid #050506;
-  background:rgba(4,5,8,var(--fade,1)) radial-gradient(ellipse at center,transparent 42%,rgba(5,9,19,.4));
+  background:rgba(4,5,8,var(--fade,1)) radial-gradient(ellipse at center,transparent 42%,rgba(5,9,19,.18));
   box-shadow:inset 0 0 80px #11182733;color:white
 }
 .film-frame span{position:absolute;bottom:-6vh;left:0;width:100%;font:500 12px system-ui;letter-spacing:.05em;animation:film-hint 5s both}
 @keyframes film-hint{0%,64%{opacity:.85}100%{opacity:0}}
 @media(pointer:coarse){.ops-panel button,.ops-choices button,.route-panel .route-actions button,.film-start{min-height:44px}}
+
+.camera-tools{margin:auto;width:min(340px,92vw);padding:18px;background:var(--bg-surface);color:var(--text-main);border:1px solid var(--border-strong);border-radius:16px}
+.camera-tools[open]{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.camera-tools::backdrop{background:#07102288}
+.camera-tools button{border:1px solid var(--border-strong);background:var(--bg-subtle);color:inherit;border-radius:10px;min-height:44px;cursor:pointer}
+.camera-tools strong,.camera-tools button:last-child{grid-column:1/-1}

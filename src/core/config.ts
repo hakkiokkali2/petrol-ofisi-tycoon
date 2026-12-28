@@ -1018,6 +1018,18 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'v28.0',
+    date: '28 Aralık 2026',
+    title: 'İstasyonun Hikâyesi',
+    items: [
+      'Film artık araç, insan ve işletme arasında geçiş yapıyor. Helikopter ve tanker gibi özel ziyaretleri de yakalayabilirsin.',
+      'Film yanındaki ◎ menüsünden birini takip et, canlı beklemeyi aç veya üç kamera açısını bu cihazda kaydet.',
+      'Gece daha aydınlık. Ayarlar içinden Loş, Dengeli veya Aydınlık seçebilirsin.',
+      'Gün sonu raporunda kâr, araç sayısı ve en uzun bekleme önceki günle karşılaştırılıyor.',
+      'Yağmur sonrası zemin yavaş kuruyor. Sonbaharda yapraklar rüzgârda sürükleniyor.'
+    ],
+  },
+  {
     version: 'v27.0',
     date: '28 Aralık 2026',
     title: 'Yaşayan İstasyon',
@@ -3509,7 +3521,7 @@ export function createRuntimeState(
   const rawDayCount = Number(maybeV5.dayCount ?? 0);
   const dayCount = Number.isFinite(rawDayCount) ? Math.max(0, Math.floor(rawDayCount)) : 0;
   const rawSettings = (save.settings ?? {}) as {
-    nightLightTone?: unknown;
+    nightLightTone?: unknown; nightBrightness?: unknown;
     godMode?: unknown;
     giftOnlyOnUnlock?: unknown;
     flagStyle?: unknown;
@@ -3698,6 +3710,7 @@ export function createRuntimeState(
     settings: {
       ...defaults.settings,
       ...save.settings,
+      nightBrightness: rawSettings.nightBrightness==='bright'||rawSettings.nightBrightness==='dim'?rawSettings.nightBrightness:'normal',
       nightLightTone: rawSettings.nightLightTone === 'cool' ? 'cool' : 'warm',
       godMode: Boolean(rawSettings.godMode),
       giftOnlyOnUnlock: Boolean(rawSettings.giftOnlyOnUnlock),

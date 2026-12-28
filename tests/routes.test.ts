@@ -128,7 +128,7 @@ test('V26 legacy station retains its levels and archive',()=>{
   assert.equal(s.routes.wins.length,15);
   assert.equal(s.routes.active,null);
   assert.ok(routeQuote(s,0).lock);
-  assert.equal(PATCH_NOTES[0].version,'v27.0');
+  assert.equal(PATCH_NOTES[0].version,'v28.0');
 });
 
 test('all 15 chapters are reachable, each transaction and completion only settles once',()=>{
@@ -329,4 +329,21 @@ test('reserved line first, auto waits during pause and respects active trips',()
   routeAction(s,'auto','off');
   run(s,1);
   assert.equal(s.routes.serial,1);
+});
+
+import { chooseSubject,nightShade } from '../src/game/filmDirector';
+test('film avoids recent subjects and handles an empty station',()=>{
+ assert.equal(chooseSubject([],[],0),undefined);
+ assert.equal(chooseSubject([{id:1},{id:2}],[1],0)?.id,2);
+ assert.equal(chooseSubject([{id:1}],[1],0)?.id,1);
+ assert.equal(nightShade(1,'normal'),.43);
+ assert.ok(nightShade(1,'bright')<nightShade(1,'dim'));
+});
+
+test('night brightness survives export and old settings default safely',()=>{
+ const s=ready();
+ s.settings.nightBrightness='bright';
+ assert.equal(resume(s).settings.nightBrightness,'bright');
+ delete s.settings.nightBrightness;
+ assert.equal(resume(s).settings.nightBrightness,'normal');
 });

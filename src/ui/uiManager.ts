@@ -519,7 +519,7 @@ export class UIManager {
     this.stageOverlayEl.innerHTML = `
       <div class="stage-top-row">
         <div class="env-pill">
-          <button type="button" class="film-start" data-action="film" title="Sinematik izle" aria-label="Sinematik izle">▶ Film</button>
+          <button type="button" class="film-start" data-action="film" title="Sinematik izle" aria-label="Sinematik izle">▶ Film</button><button class="film-start" data-action="camera-tools" aria-label="Kamera araçları">◎</button>
           <span class="env-item"><span data-bind="weather-icon"></span> <span data-bind="clock-weather"></span></span>
           <span class="env-sep"></span>
           <span class="env-item env-market-group" data-bind="market-wrap">
@@ -1118,6 +1118,7 @@ export class UIManager {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
         this.advanceFtue(true);
+      } else if(action==='camera-tools'){this.bus.emit('camera:tools');
       } else if (action === 'film') {
         this.bus.emit('camera:film');
       } else if (action === 'reset-camera') {
@@ -1810,6 +1811,10 @@ export class UIManager {
         soundEngine.triggerHaptic(10);
         this.bus.emit('settings:changed');
         this.renderActiveTab(true);
+      } else if(action==='night-brightness'){
+        const b=btn.dataset.val;
+        this.state.settings.nightBrightness=b==='dim'||b==='bright'?b:'normal';
+        this.bus.emit('settings:changed');this.renderActiveTab(true);
       } else if (action === 'set-night-light-tone') {
         const tone: NightLightTone = btn.dataset.val === 'cool' ? 'cool' : 'warm';
         this.state.settings.nightLightTone = tone;
@@ -2772,6 +2777,7 @@ export class UIManager {
           </div>
         </div>
 
+        ${report.prior?'<div class="ops-summary">Önceki güne göre · Araç '+(report.carsServed-report.prior.cars)+' · Kâr '+formatTL(report.netProfit-report.prior.profit)+' · En uzun bekleme '+Math.round((report.longestWait??0)-report.prior.wait)+' sn</div>':''}
         <div class="ops-summary">Maaş ${formatTL(report.payroll ?? 0)} · Stoksuz ${Math.round(report.shortageSec ?? 0)} sn · En uzun bekleme ${Math.round(report.longestWait ?? 0)} sn
           ${(report.routeOrders ?? 0) || (report.missedOrders ?? 0) || (report.routeRevenue ?? 0) ?
             `<p>Seferler · ${report.routeOrders ?? 0} satış · ${report.missedOrders ?? 0} kaçan sipariş · ${formatTL(report.routeRevenue ?? 0)} gelir</p>` : ''}
@@ -5946,6 +5952,7 @@ export class UIManager {
             <h3 class="setting-heading-icon">${iconSvg('lightbulb', 17)}<span>Gece Aydınlatma Tonu</span></h3>
             <p>Sokak lambaları ve gece pompa ışıklarının rengini seç</p>
           </div>
+          ${seg('night-brightness',st.nightBrightness??'normal',[{val:'dim',label:'Loş'},{val:'normal',label:'Dengeli'},{val:'bright',label:'Aydınlık'}])}
           ${seg('set-night-light-tone', st.nightLightTone ?? 'warm', [
             { val: 'warm', label: 'Sıcak Sarı' },
             { val: 'cool', label: 'Soğuk LED' },

@@ -1289,6 +1289,8 @@ export function finalizeDailyZReport(state: RuntimeGameState): DailyZReport {
     netProfit: revenueTotal - expenseTotal,
     newVehiclesUnlocked: t.newVehiclesUnlocked,
   };
+  const prior=state.lastDailyReport;
+  if(prior)report.prior={cars:prior.carsServed,profit:prior.netProfit,wait:prior.longestWait??0};
   state.lastDailyReport = report;
   state.dailyTracker = createInitialDailyTracker();
   return report;

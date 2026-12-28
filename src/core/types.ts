@@ -238,6 +238,7 @@ export interface VehicleCatalogEntry {
 }
 
 export interface DailyZReport {
+  prior?:{cars:number;profit:number;wait:number};
   routeOrders?: number;
   routeRevenue?: number;
   missedOrders?: number;
@@ -550,6 +551,7 @@ export interface GameSettings extends GameSettingsV2 {
   autoQuality: boolean;
   ftueCompleted: boolean;
   ftueStep: number; // 0..3
+  nightBrightness?: 'normal'|'bright'|'dim';
   nightLightTone: NightLightTone;
   godMode: boolean;
   giftOnlyOnUnlock: boolean;

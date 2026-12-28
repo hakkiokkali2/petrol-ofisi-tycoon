@@ -28,7 +28,7 @@ const controlGroups: Record<string, string> = {
   'select-brand-color': 'custom',
   'set-flag-style': 'custom',
   'set-festival-theme': 'custom',
-  'set-night-light-tone': 'custom',
+  'night-brightness':'custom', 'set-night-light-tone': 'custom',
   'save-station-name': 'custom',
   'manual-save': 'save',
   'export-save-code': 'save',

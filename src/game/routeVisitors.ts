@@ -211,6 +211,8 @@ export class RouteVisitors {
     }
   }
 
+  visibleGuests(){return this.party.filter(p=>p.body.visible).map(p=>({sprite:p.body}));}
+
   destroy() {
     this.zone?.destroy(); this.zone=undefined;
     for(const sprite of this.images) sprite.destroy();

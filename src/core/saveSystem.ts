@@ -461,6 +461,11 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
   const expenseTotal = Math.round(clampFinite(r.expenseTotal, 0, 0, 1e12));
   return {
     dayNumber,
+    prior:r.prior&&typeof r.prior==='object'?{
+      cars:clampInt((r.prior as DailyZReport['prior'])?.cars,0,0,1e9),
+      profit:clampFinite((r.prior as DailyZReport['prior'])?.profit,0,-1e12,1e12),
+      wait:clampFinite((r.prior as DailyZReport['prior'])?.wait,0,0,1e9)
+    }:undefined,
     routeOrders:clampInt(r.routeOrders,0,0,1e9),
     routeRevenue:clampFinite(r.routeRevenue,0,0,1e12),
     missedOrders:clampInt(r.missedOrders,0,0,1e9),
@@ -690,6 +695,7 @@ export function migrateV2ToV3(d: Record<string, unknown>): Record<string, unknow
       autoQuality: true,
       ftueCompleted: hasPlayed,
       ftueStep: hasPlayed ? 3 : 0,
+      nightBrightness: settings.nightBrightness==='dim'||settings.nightBrightness==='bright'?settings.nightBrightness:'normal',
       nightLightTone: normalizeNightLightTone(settings.nightLightTone),
     },
   };
@@ -804,6 +810,7 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
     },
     settings: {
       ...settings,
+      nightBrightness: settings.nightBrightness==='dim'||settings.nightBrightness==='bright'?settings.nightBrightness:'normal',
       nightLightTone: normalizeNightLightTone(settings.nightLightTone),
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
@@ -988,6 +995,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       autoQuality: Boolean(state.settings.autoQuality),
       ftueCompleted: Boolean(state.settings.ftueCompleted),
       ftueStep: clampInt(state.settings.ftueStep, 0, 0, 3),
+      nightBrightness: state.settings.nightBrightness==='dim'||state.settings.nightBrightness==='bright'?state.settings.nightBrightness:'normal',
       nightLightTone: normalizeNightLightTone(state.settings.nightLightTone),
       godMode: Boolean(state.settings.godMode),
       giftOnlyOnUnlock: Boolean(state.settings.giftOnlyOnUnlock),
@@ -1223,6 +1231,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       autoQuality: settings.autoQuality !== false,
       ftueCompleted: Boolean(settings.ftueCompleted),
       ftueStep: clampInt(settings.ftueStep, 0, 0, 3),
+      nightBrightness: settings.nightBrightness==='dim'||settings.nightBrightness==='bright'?settings.nightBrightness:'normal',
       nightLightTone: normalizeNightLightTone(settings.nightLightTone),
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),

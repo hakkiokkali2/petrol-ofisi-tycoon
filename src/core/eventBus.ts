@@ -38,6 +38,7 @@ export interface GameEvents {
   'camera:resetView': void;
   'camera:terminal': void;
   'camera:film': void;
+  'camera:tools':void;
   'camera:zoomChanged': { zoomed: boolean; zoomFactor: number };
   'policy:changed': PricingPolicy;
   'upgrade:bought': {

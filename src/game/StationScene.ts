@@ -1,3 +1,4 @@
+import { chooseSubject, nightShade, type Subject } from './filmDirector';
 import {flow,vehicleLength} from '../core/living';
 import { RouteVisitors } from './routeVisitors';
 import { cameraPanLimit, crossedDragThreshold, terminalPan, zoomAnchorOffset } from './camera';
@@ -910,12 +911,60 @@ export class StationScene extends Phaser.Scene {
   // Camera zoom / pan state (default 1.0 = fits whole world)
   private baseCameraZoom = 1;
   private userZoomFactor = 1;
-  private film?:{time:number;shot:number;overlay:HTMLButtonElement;follow?:CustomerVehicle};
+  private film?:{time:number;shot:number;overlay:HTMLButtonElement;target?:Subject;recent:unknown[];exit:number;seed:number;manual:boolean;visit?:unknown;};
   private filmKey=(ev:KeyboardEvent)=>{
     if(ev.key==='Escape' && this.film){ev.preventDefault(); ev.stopImmediatePropagation(); this.endFilm();}
   };
-  private startFilm(){
+  private masked=new Map<Phaser.GameObjects.GameObject,number>();
+  private maskLabels(){
+    const hide=(o?:Phaser.GameObjects.GameObject)=>{
+      if(!o||this.masked.has(o))return;
+      this.masked.set(o,o.cameraFilter);this.cameras.main.ignore(o);
+    };
+    for(const v of [...this.facilities.values(),...this.rearFacilityVisuals.values(),...this.hospitalityVisuals.values()]){
+      hide(v.levelText);hide(v.levelBadgeBg);
+    }
+    [this.officeBadgeBg,this.officeBadgeText,this.staffLoungeBadgeText,this.staffLoungeBadgeBg,
+      this.rearSolarBadgeBg,this.rearSolarBadgeText,this.parkingHeaderBg,this.parkingHeaderText].forEach(hide);
+  }
+  private selecting=false;
+  private heat?:Phaser.GameObjects.Graphics;
+  private cameraTools(){
+    const d=document.createElement('dialog');
+    d.className='camera-tools';
+    const title=document.createElement('strong');title.textContent='Kamera';d.append(title);
+    const button=(label:string,run:()=>void)=>{
+      const b=document.createElement('button');b.textContent=label;
+      b.onclick=()=>{d.close();run();};d.append(b);
+    };
+    button(this.selecting?'Takibi iptal et':'Araç veya insan seç',()=>{
+      this.selecting=!this.selecting;
+      if(this.selecting)this.bus.emit('toast',{text:'Takip için araç ya da insana dokun',tone:'info'});
+    });
+    button(this.heat?'Yoğunluğu gizle':'Canlı beklemeyi göster',()=>{
+      if(this.heat){this.heat.destroy();this.heat=undefined;}
+      else {this.heat=this.add.graphics().setDepth(29);this.bus.emit('toast',{text:'Yeşil: akış · Sarı: bekleme · Kırmızı: 5 sn üzeri',tone:'info'});}
+    });
+    for(let n=1;n<=3;n++){
+      const key='pot.camera.'+n;
+      let saved:number[]=[];
+      try{saved=JSON.parse(localStorage.getItem(key)??'[]')}catch{}
+      button(n+'. açıyı kaydet',()=>{
+        try{localStorage.setItem(key,JSON.stringify([this.camOffsetX,this.camOffsetY,this.userZoomFactor]));}
+        catch{this.bus.emit('toast',{text:'Bu cihazda kayıt açılamadı',tone:'info'});}
+      });
+      if(Array.isArray(saved)&&saved.length===3&&saved.every(Number.isFinite)&&saved[2]>=1&&saved[2]<=2.4)button(n+'. açıya git',()=>{
+        this.watchingTerminal=false;
+        [this.camOffsetX,this.camOffsetY,this.userZoomFactor]=saved;
+        this.applyCameraFit(this.scale.width,this.scale.height);
+      });
+    }
+    button('Kapat',()=>{});
+    document.body.append(d);d.onclose=()=>d.remove();d.showModal();
+  }
+  private startFilm(target?:Subject){
     if(this.film || !this.state.started) return;
+    this.selecting=false;
     this.cancelGesture?.();
     const overlay=document.createElement('button');
     overlay.className='film-frame';
@@ -925,16 +974,39 @@ export class StationScene extends Phaser.Scene {
     document.body.append(overlay);
     document.body.classList.add('cinema');
     window.addEventListener('keydown',this.filmKey,true);
-    this.film={time:0,shot:-1,overlay};
+    this.film={time:0,shot:target?0:-1,overlay,target,recent:[],exit:0,seed:Date.now()>>>0,manual:!!target,visit:target?.kind==="car"?target.id:undefined};
     overlay.focus({preventScroll:true});
   }
   private endFilm(){
     if(!this.film)return;
+    for(const [o,filter] of this.masked)o.cameraFilter=filter;
+    this.masked.clear();
     this.film.overlay.remove();
     this.film=undefined;
     document.body.classList.remove('cinema');
     window.removeEventListener('keydown',this.filmKey,true);
     this.applyCameraFit(this.scale.width,this.scale.height);
+  }
+  private subjects():Subject[]{
+    const a:Subject[]=[];
+    const cars=[...this.vehicles,...this.parkingVehicles,...this.facilityVehicles,...this.rearFacilityVehicles,...this.motelVehicles,...this.dinerVehicles];
+    for(const v of cars){
+      if(!v.sprite.visible||v.sprite.alpha<.35||v.x<0||v.x>this.layout.worldW)continue;
+      a.push({id:v,x:v.x,y:v.y,kind:'car',leaving:String(v.stage)==='exiting',entering:String(v.stage)==='entering'});
+    }
+    for(const p of [...this.pedestrians,...this.attendants,...this.visitors?.visibleGuests()??[]]){
+      if(p.sprite.visible&&p.sprite.alpha>.4)a.push({id:p.sprite,x:p.sprite.x,y:p.sprite.y,kind:'person',owner:'sourceVehicleId' in p?Number(p.sourceVehicleId):undefined});
+    }
+    for(const v of [...this.facilities.values(),...this.rearFacilityVisuals.values(),...this.hospitalityVisuals.values()]){
+      if(v.unlocked&&v.sprite.visible)a.push({id:v.sprite,x:v.sprite.x,y:v.sprite.y+v.sprite.displayHeight*.31,kind:'shop'});
+    }
+    const h=this.helicopter;
+    if(h&&h.x>0&&h.x<this.layout.worldW)a.push({id:h,x:h.x,y:h.y,kind:'event'});
+    for(const v of [this.supplyTruck,this.tanker]){
+      if(v?.sprite.visible&&v.sprite.x>0&&v.sprite.x<this.layout.worldW && String(v.stage)!=='idle')
+        a.push({id:v.sprite,x:v.sprite.x,y:v.sprite.y,kind:'event'});
+    }
+    return a;
   }
   private directFilm(dt:number){
     const f=this.film;
@@ -943,41 +1015,58 @@ export class StationScene extends Phaser.Scene {
       this.endFilm();return;
     }
     const L=this.layout,c=this.cameras.main;
+    this.maskLabels();
     f.time+=dt;
-    const shot=Math.floor(f.time/10), phase=f.time/10-shot;
     const reduced=this.isReduceMotion();
-    const ease=reduced?.5:(1-Math.cos(phase*Math.PI))/2;
-    const cut=f.shot!==shot;
-    if(cut){
-      f.shot=shot;
-      f.follow=this.vehicles.find(v=>v.stage==='entering')??this.vehicles.find(v=>v.stage==='fueling');
+    const pool=this.subjects(), prev=f.target;
+    const roll=()=>((f.seed=(Math.imul(f.seed,1664525)+1013904223)>>>0)/4294967296);
+    let target=pool.find(a=>a.id===prev?.id);
+    if(f.manual && f.visit){
+      const car=pool.find(a=>a.id===f.visit);
+      const pedestrian=this.pedestrians.find(p=>p.stage!=='fading'&&(
+        this.vehicles.find(v=>v.id===p.sourceVehicleId)===f.visit ||
+        this.parkingVehicles.find(v=>v.id===p.sourceParkingVehicleId)===f.visit));
+      const walker=pedestrian&&pool.find(a=>a.id===pedestrian.sprite);
+      const door=pedestrian&&pool.find(a=>a.id===this.facilities.get(pedestrian.destination)?.sprite);
+      const focus=(pedestrian?.stage==='shopping'?door:walker)??car;
+      if(focus&&focus.id!==target?.id){target=focus;f.time=0;f.shot++;}
+      if(!focus)f.visit=undefined;
     }
-    const track=f.follow;
-    const views=[
-      [L.worldW*.5,L.canopyRect.y+55,880-175*ease],
-      [L.officePlot.x+90*ease,L.officePlot.y,440],
-      [L.canopyRect.x+L.canopyRect.w*(.27+.46*ease),L.canopyRect.y+38,355+50*ease],
-    ];
-    if(this.terminalWidth)views.push([L.worldW+108,345,390-72*ease]);
-    if(this.state.rearLandUnlocked)views.push([L.worldW*(.68-.36*ease),L.loungeRect.y+40,565]);
-    if(this.state.eastWingUnlocked)views.push([L.worldW*(.32+.36*ease),L.plazaRoadY-88,530]);
-    views.push([L.worldW*(.67-.34*ease),L.highwayEastY-42,550]);
-    const follow=shot%(views.length+1)===views.length;
-    let [x,y,span]=views[shot%(views.length+1)]??views[2];
-    if(follow && track && !reduced){
-      x=Phaser.Math.Clamp(track.x,120,L.worldW-120);y=track.y;span=385;
+    if(target?.leaving)f.exit+=dt;
+    const limit=f.manual?90:prev?.kind==='car'?25:prev?.kind==='person'?9:prev?.kind==='shop'?6:7;
+    let cut=false;
+    if(!target || f.time>limit || f.exit>1.2){
+      const pick=(kind:Subject['kind'])=>chooseSubject(pool.filter(a=>a.kind===kind),f.recent,roll());
+      const car=()=>chooseSubject(pool.filter(a=>a.kind==='car'&&!a.leaving&&a.entering),f.recent,roll())??chooseSubject(pool.filter(a=>a.kind==='car'&&!a.leaving),f.recent,roll())??pick('car');
+      const linked=prev?.kind==='car'?pool.find(a=>a.kind==='person'&&a.owner!=null&&a.owner>=0&&a.owner===(prev.id as CustomerVehicle).id):undefined;
+      const event=prev?.kind==='shop'&&roll()<.4?pick('event'):undefined;
+      target=prev?.kind==='car'?linked??pick('person')??pick('shop')??car():
+        prev?.kind==='person'?pick('shop')??car()??pick('person'):event??car()??pick('person')??pick('shop');
+      if(!target)target={id:'overview',kind:'shop',x:L.canopyRect.x+L.canopyRect.w/2,y:L.canopyRect.y+45};
+      if(target.id!==prev?.id){
+        cut=!prev||Math.hypot(target.x-prev.x,target.y-prev.y)>270;
+        f.shot++;f.recent=[target.id,...f.recent].slice(0,2);
+      }
+      f.manual=false;f.visit=undefined;f.time=f.exit=0;
     }
+    f.target=target;
+    const phase=Math.min(1,f.time/6);
+    const span=target.kind==='person'?185:target.kind==='car'?255:target.kind==='event'?340:365;
+    const lead=prev&&prev.id===target.id&&!reduced?Phaser.Math.Clamp((target.x-prev.x)/Math.max(.01,dt)*.18,-35,35):0;
+    let x=target.x+(target.kind==='shop'&&!reduced?-40*Math.cos(phase*Math.PI):lead);
+    let y=target.y-(target.kind==='person'?10:0);
     const zoom=Math.max(c.width/(L.worldW+this.terminalWidth),Math.min(c.width/(c.width<c.height?span*.54:span),c.height/(span*.54)));
     const {minY,maxY}=this.getCameraVerticalBounds();
     const hw=Math.min((L.worldW+this.terminalWidth)/2,c.width/zoom/2);
     const hh=Math.min((maxY-minY)/2,c.height/zoom*.4);
     x=Phaser.Math.Clamp(x,hw,L.worldW+this.terminalWidth-hw);
     y=Phaser.Math.Clamp(y,minY+hh,maxY-hh);
-    const k=cut||reduced?1:1-Math.exp(-dt*3);
+    const k=cut?1:1-Math.exp(-dt*(reduced?3:6));
     c.setZoom(c.zoom+(zoom-c.zoom)*k);
     c.centerOn(Phaser.Math.Linear(c.scrollX+c.width/2,x,k),Phaser.Math.Linear(c.scrollY+c.height/2,y,k));
     this.fitVisibleWorld();
-    f.overlay.style.setProperty('--fade',String(reduced?0:Math.max(0,1-Math.min(phase,1-phase)*22)));
+    f.overlay.style.setProperty('--fade','0');
+    if(cut&&!reduced)f.overlay.animate([{backgroundColor:'#050610a0'},{backgroundColor:'transparent'}],{duration:280});
   }
   private watchingTerminal = false;
   private camOffsetX = 0;
@@ -999,6 +1088,7 @@ export class StationScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.heat=undefined;this.selecting=false;
     this.gardenLights=[];
     this.pumps = [];
     this.vehicles = [];
@@ -1121,6 +1211,7 @@ export class StationScene extends Phaser.Scene {
       this.bus.on('station:expanded', () => {
         this.handleStationExpanded();
       }),
+      this.bus.on('camera:tools',()=>this.cameraTools()),
       this.bus.on('camera:film',()=>this.startFilm()),
       this.bus.on('camera:terminal', () => {
         if (!this.layout || !this.routeWidth()) return;
@@ -1375,6 +1466,16 @@ export class StationScene extends Phaser.Scene {
       if (points.size) return;
       const tap = !dragging && !crossedDragThreshold(e.clientX - prev.clientX, e.clientY - prev.clientY);
       dragging = false;
+      if(tap && this.selecting && this.canInteractWithWorld()){
+        const r=canvas.getBoundingClientRect();
+        const c=this.cameras.main;
+        const pos=c.getWorldPoint((e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height);
+        const distance=(t:Subject)=>Math.hypot(t.x-pos.x,t.y-pos.y);
+        const person=this.subjects().filter(t=>t.kind==='person'||t.kind==='car').sort((a,b)=>distance(a)-distance(b))[0];
+        if(person&&distance(person)<Math.max(22,25/c.zoom))this.startFilm(person);
+        else this.bus.emit('toast',{text:'Daha yakından bir kişi veya araç seç',tone:'info'});
+        return;
+      }
       if (tap && target && this.canInteractWithWorld() && document.elementFromPoint(e.clientX, e.clientY) === canvas && hit(e) === target) {
         target.emit('station:tap', probe);
       }
@@ -7528,7 +7629,15 @@ export class StationScene extends Phaser.Scene {
     this.updateParticles(dt);
     this.updateConfetti(dt);
     this.updateAtmosphereAndRain(dt, nightFactor, isRain);
-    this.updateCameraShake(dt);
+    if(this.heat){
+      this.heat.clear();
+      if(!this.film)for(const v of this.collectRoadOccupants()){
+        if(!v.moving&&v.stage!=='queued')continue;
+        const color=v.waitTimer>5?0xe53234:v.waitTimer>1?0xffb229:0x29c585;
+        this.heat.fillStyle(color,.26).fillCircle(v.x,v.y,30).lineStyle(2,color,.96).strokeCircle(v.x,v.y,26);
+      }
+    }
+    if(!this.film)this.updateCameraShake(dt);
   }
 
   private collectRoadOccupants(): RoadOccupant[] {
@@ -10226,12 +10335,12 @@ export class StationScene extends Phaser.Scene {
     const facilityTone = isCool ? 0xe0f2fe : 0xfff0c8;
     const lampStrength = nightFactor > 0.05 ? nightFactor : isRain ? 0.12 : 0;
     for (const p of this.pumps) {
-      p.downlight.setTint(forecourtTone).setAlpha(p.unlocked ? lampStrength * 0.16 : 0);
+      p.downlight.setTint(forecourtTone).setAlpha(p.unlocked ? lampStrength * 0.30 : 0);
       p.nightOverlay.setAlpha(p.unlocked ? lampStrength * 0.85 : 0);
     }
     const tirUnlocked = isHeavyTruckBayUnlocked(this.state);
     this.tirBayNightOverlay?.setAlpha(tirUnlocked ? lampStrength * 0.85 : 0);
-    this.tirBayDownlight?.setTint(forecourtTone).setAlpha(tirUnlocked ? lampStrength * 0.16 : 0);
+    this.tirBayDownlight?.setTint(forecourtTone).setAlpha(tirUnlocked ? lampStrength * 0.30 : 0);
     this.tankPadNightOverlay?.setAlpha(lampStrength * 0.82);
     this.totemNightOverlay?.setAlpha(lampStrength * 0.85);
     this.comfortSignNightOverlay?.setAlpha(lampStrength * 0.82);
@@ -10272,7 +10381,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     for (const glow of this.streetLampGlows) {
-      glow.setTint(streetTone).setAlpha(lampStrength * 0.16);
+      glow.setTint(streetTone).setAlpha(lampStrength * 0.23);
     }
     for (const bulb of this.streetLampBulbs) {
       bulb.setFillStyle(streetTone, lampStrength * 0.78);
@@ -10320,7 +10429,7 @@ export class StationScene extends Phaser.Scene {
       // Natural warm golden-hour sunset transitioning into twilight
       const t = (h - 17.5) / 2.1;
       const sunsetAlpha = Math.sin(t * Math.PI) * 0.22;
-      const duskAlpha = Math.max(0, (t - 0.55) / 0.45) * 0.42;
+      const duskAlpha = nightShade(nightFactor,this.state.settings.nightBrightness);
       if (duskAlpha > sunsetAlpha) {
         this.ambientOverlay.setVisible(true).setFillStyle(biome.nightTintHex, duskAlpha);
       } else if (sunsetAlpha > 0.005) {
@@ -10331,7 +10440,7 @@ export class StationScene extends Phaser.Scene {
     } else if (h >= 5.2 && h < 7.8) {
       // Natural dawn transitioning from deep night through warm sunrise to bright day
       const t = (h - 5.2) / 2.6;
-      const nightAlpha = Math.max(0, 1 - t * 1.45) * 0.64;
+      const nightAlpha = nightShade(nightFactor,this.state.settings.nightBrightness);
       const sunriseAlpha = Math.sin(t * Math.PI) * 0.18;
       if (nightAlpha > sunriseAlpha) {
         this.ambientOverlay.setVisible(true).setFillStyle(biome.nightTintHex, nightAlpha);
@@ -10342,7 +10451,7 @@ export class StationScene extends Phaser.Scene {
       }
     } else if (nightFactor > 0.01) {
       // Real deep nighttime darkness (practical warm lights & headlights shine cleanly at depth 28.45-29)
-      this.ambientOverlay.setVisible(true).setFillStyle(biome.nightTintHex, nightFactor * 0.64);
+      this.ambientOverlay.setVisible(true).setFillStyle(biome.nightTintHex, nightShade(nightFactor,this.state.settings.nightBrightness));
     } else if (isRain) {
       // Overcast daytime rain cloud cover
       this.ambientOverlay.setVisible(true).setFillStyle(0x334155, 0.18);
@@ -10352,7 +10461,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     const snow=getCurrentSeason(this.state).snow && this.state.settings.weatherMode==='auto';
-    this.wetness+=((isRain?1:0)-this.wetness)*Math.min(1,dt*.9);
+    this.wetness+=((isRain?1:0)-this.wetness)*Math.min(1,dt*(isRain?.9:.14));
     const gust=.19+.13*Math.sin(this.time.now*.00036);
     const rg = this.rainGfx;
     rg.clear();
@@ -10376,7 +10485,7 @@ export class StationScene extends Phaser.Scene {
         }
       }
     }
-    if (!snow && this.wetness>.01 && !this.isReduceMotion()) {
+    if (isRain && !snow && this.wetness>.01 && !this.isReduceMotion()) {
       const activeCount =
         this.state.settings.quality === 'high'
           ? this.rainDrops.length
@@ -10398,10 +10507,42 @@ export class StationScene extends Phaser.Scene {
       rg.strokePath();
     }
 
+    if(!this.isReduceMotion() && this.state.settings.quality!=='battery'){
+      if(getCurrentSeason(this.state).id==='autumn'){
+        for(let i=0;i<18;i++){
+          const x=left+(this.clockSec*34+i*127)%width;
+          const y=top+(this.clockSec*23+i*71+Math.sin(this.clockSec+i)*6)%height;
+          rg.fillStyle(i%2?0xe19737:0xb86428,.78).fillEllipse(x,y,5,2);
+        }
+      }
+      if(!snow&&this.wetness>.22){
+        rg.lineStyle(1,0xe0f5ff,.55*this.wetness);
+        for(const car of this.vehicles)if(car.stage==='entering'||car.stage==='exiting'){
+          const y=car.y+car.sprite.displayHeight*.34;
+          for(const side of [-1,1])rg.lineBetween(car.x+side*12,y,car.x+side*18,y-3-Math.sin(this.clockSec*18));
+        }
+      }
+    }
+    if(this.state.settings.quality!=='battery'){
+      const morning=Math.max(0,1-Math.abs(h-6.3)/1.3);
+      if(morning>0&&this.state.settings.weatherMode==='auto'){
+        for(let i=0;i<6;i++){
+          const drift=this.isReduceMotion()?0:Math.sin(this.clockSec*.09+i)*width*.15;
+          rg.fillStyle(0xe1e8ed,morning*.065).fillEllipse(left+width*(i%3+.5)/3+drift,top+height*(.32+.35*Math.floor(i/3)),width*.74,height*.24);
+        }
+      }
+      if(snow&&this.wetness>.1){
+        for(const b of this.layout.facilityPlots){
+          if(!this.facilities.get(b.id)?.unlocked||b.id==='evCharger')continue;
+          const roof=this.facilities.get(b.id)!.sprite;
+          rg.fillStyle(0xf1f6ff,this.wetness*.73).fillRoundedRect(roof.x-roof.displayWidth*.29,roof.y-roof.displayHeight*.32,roof.displayWidth*.58,3,1.5);
+        }
+      }
+    }
     const sg = this.snowGfx;
     if (sg) {
       sg.clear();
-      if (snow && this.wetness>.01 && !this.isReduceMotion() && this.state.settings.quality !== 'battery') {
+      if (snow && isRain && this.wetness>.01 && !this.isReduceMotion() && this.state.settings.quality !== 'battery') {
         const snowCount = this.state.settings.quality === 'high' ? this.snowFlakes.length : 42;
         sg.fillStyle(0xf1f5f9, this.wetness*.78);
         for (let i = 0; i < snowCount; i++) {
@@ -10484,6 +10625,7 @@ export class StationScene extends Phaser.Scene {
     color: string,
     options?: { originX?: number; pill?: boolean; pillColor?: number; fontSize?: string }
   ): void {
+    if(this.film)return;
     const originX = options?.originX ?? 0.5;
     const isPill = Boolean(options?.pill);
     const txt = this.add
@@ -11074,7 +11216,8 @@ export class StationScene extends Phaser.Scene {
       blockedBy: findRoadBlocker(this.layout, v, occupants)?.uid ?? null,
     }));
     return {
-      filmShot:this.film?.shot,zoom:this.cameras.main.zoom,
+      framed:this.film?.target?this.cameras.main.worldView.contains(this.film.target.x,this.film.target.y):null,
+      subject:this.film?.target?.kind,filmShot:this.film?.shot,zoom:this.cameras.main.zoom,
       workers:this.attendants.map(a=>[a.x,a.y,a.assignedBay,a.cycle]),
       blockedVehicles,
       waitingCars: this.state.waitingCars ?? 0,
