@@ -519,6 +519,7 @@ export class UIManager {
     this.stageOverlayEl.innerHTML = `
       <div class="stage-top-row">
         <div class="env-pill">
+          <button type="button" class="film-start" data-action="film" title="Sinematik izle" aria-label="Sinematik izle">▶ Film</button>
           <span class="env-item"><span data-bind="weather-icon"></span> <span data-bind="clock-weather"></span></span>
           <span class="env-sep"></span>
           <span class="env-item env-market-group" data-bind="market-wrap">
@@ -1117,6 +1118,8 @@ export class UIManager {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
         this.advanceFtue(true);
+      } else if (action === 'film') {
+        this.bus.emit('camera:film');
       } else if (action === 'reset-camera') {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(8);
@@ -2370,7 +2373,7 @@ export class UIManager {
     const isNight = this.state.dayTimeHours >= 19.5 || this.state.dayTimeHours < 6.0;
     const isRain = this.state.activeWeather === 'rain';
     const weatherIcon = isRain ? 'rain' : isNight ? 'moon' : 'sun';
-    const weatherLabel = isRain ? 'Yağmurlu' : isNight ? 'Gece' : 'Gündüz';
+    const weatherLabel = isRain ? (getCurrentSeason(this.state).snow && this.state.settings.weatherMode==='auto'?'Karlı':'Yağmurlu') : isNight ? 'Gece' : 'Gündüz';
 
     const q = <T extends HTMLElement>(bind: string) => this.stageOverlayEl.querySelector<T>(`[data-bind="${bind}"]`);
 

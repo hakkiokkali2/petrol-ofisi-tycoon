@@ -58,6 +58,13 @@ export function routeAction(s:State, action:string, id:string):string {
   const [key,val]=id.split(':');
   const chapter=Number(key);
   switch(action){
+    case 'auto':
+      if(id==='off'){ r.autoEnabled=false; return 'Tarife durduruldu.'; }
+      if(r.terminal<2 || !r.wins[chapter] || !Number.isInteger(chapter)) return 'Önce hattı başarıyla tamamla.';
+      r.autoEnabled=true;
+      r.autoChapter=chapter;
+      r.remainingSec=0;
+      return 'Otomatik tarife açık.';
     case 'start': {
       if(t) return 'Önce mevcut seferi kapat.';
       if(!Number.isInteger(chapter)||!ROUTES[chapter]||!['small','full'].includes(val)) return 'Teklif geçersiz.';
@@ -95,6 +102,7 @@ export function routeAction(s:State, action:string, id:string):string {
     case 'finish':
       if(t?.phase!=='result') return 'Sefer sürüyor.';
       r.active=null;
+      if(r.autoEnabled) r.remainingSec=r.terminal===3?60:90;
       return 'Rapor kaydedildi.';
     case 'priority':
       if(id!=='group' && id!=='normal' && id!=='balanced') return 'Geçersiz görev.';
@@ -205,9 +213,43 @@ function finish(s:State,t:Trip){
   t.duration=1;
 }
 
+export function nextService(s:State){
+  const r=s.routes;
+  const first=r.terminal===3 && r.booked>=0?r.booked:r.autoChapter;
+  let reason='Önce bir hat tamamla.';
+  for(let offset=0;offset<(r.terminal===3 && r.booked<0?ROUTES.length:1);offset++){
+    const i=(Math.max(first,0)+offset)%ROUTES.length;
+    if(!r.wins[i] && i!==r.booked) continue;
+    for(const size of ['full','small']){
+      const q=routeQuote(s,i,size==='small');
+      reason=q.lock || (q.missing?'Ürün bekleniyor':!isGodMode(s) && s.fuels[q.fuel]<q.liters?'Yakıt bekleniyor':
+        !isGodMode(s) && q.rooms>getMotelCapacity(s)-s.motelGuestsCheckedIn?'Oda bekleniyor':'');
+      if(!reason) return {i,size,reason};
+    }
+  }
+  return {i:first,size:'',reason};
+}
+
 // Called once by the economy clock. Phaser only draws this state, never pays rewards.
 export function advanceRoute(s:State,dt:number):string {
   const t=s.routes.active;
+  const r=s.routes;
+  if(s.started && dt>0 && r.autoEnabled && r.terminal>=2){
+    if(t?.phase==='result'){
+      t.elapsed+=dt;
+      if(t.elapsed>=5) routeAction(s,'finish','');
+      return '';
+    }
+    if(!t){
+      r.remainingSec=Math.max(0,r.remainingSec-dt);
+      if(r.remainingSec>0) return '';
+      const {i,size,reason}=nextService(s);
+      if(reason){ r.remainingSec=15; return ''; }
+      const message=routeAction(s,'start',i+':'+size);
+      if(r.terminal===3) r.autoChapter=(i+1)%ROUTES.length;
+      return message;
+    }
+  }
   if(!s.started || !t || t.phase==='result'||dt<=0) return '';
   t.elapsed+=dt;
   if(t.phase==='service' && t.served<t.guests){
@@ -240,7 +282,7 @@ export function advanceRoute(s:State,dt:number):string {
 
 export function routeSignature(s:State){
   const r=s.routes, t=r.active;
-  return [r.terminal,r.booked,r.serial,r.wins.join(),r.priority,r.shipping,r.products.join(),Object.values(r.specialties).join(),
+  return [r.autoEnabled,r.autoChapter,Math.ceil(r.remainingSec),r.terminal,r.booked,r.serial,r.wins.join(),r.priority,r.shipping,r.products.join(),Object.values(r.specialties).join(),
     r.declined,t?.phase,t?.served,t?.reserved,t?.problem,Math.floor(t?.elapsed??0),
     s.cash>=(TERMINAL_COSTS[r.terminal]??Infinity)].join('|');
 }

@@ -22,7 +22,7 @@
   flex-wrap: wrap;
 }
 #tab-content .section-nav button {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   white-space: normal;
   min-height: 44px;
   padding-inline: 6px;
@@ -43,3 +43,7 @@
 .rear-services { margin-block: 10px; }
 .rear-services .investment-card { grid-column: 1 / -1; }
 #tab-content #staff-lounge button:disabled { opacity: .65; cursor: default; }
+
+@media(pointer:fine){
+  #tab-content .section-nav button, #panel-back{ min-height:34px; padding:5px 10px }
+}

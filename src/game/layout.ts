@@ -561,36 +561,27 @@ function buildStationLayout(spec: TierGeometrySpec): StationLayout {
   // Expanded Rear Land geometry above the front row (y < plotTopY - 22, 380px tall)
   const rearLandRect: RectBox = {
     x: spec.forecourtBounds.x,
-    y: spec.plotTopY - 402,
+    y: spec.plotTopY - 458,
     w: spec.forecourtBounds.w,
-    h: 380,
+    h: 436,
   };
   const rearRoadY = spec.plotTopY - 38;
-  const rearMidStripY = spec.plotTopY - 170;
-  const rearUpperRoadY = spec.plotTopY - 208;
+  const rearMidStripY = spec.plotTopY - 226;
+  const rearUpperRoadY = spec.plotTopY - 264;
   const rearEntryX = spec.forecourtBounds.x + 18;
   const rearExitX = spec.forecourtBounds.x + spec.forecourtBounds.w - 18;
-  const rearEvRect: RectBox = {
-    x: spec.forecourtBounds.x + 48,
-    y: spec.plotTopY - 146,
-    w: Math.round((spec.forecourtBounds.w - 128) * 0.4),
-    h: 92,
+  // Fit each facade independently. Only the gardens grow beyond its natural size.
+  const rearLeft = spec.forecourtBounds.x + 48;
+  const available = spec.forecourtBounds.w - 128;
+  const fit = (start:number, fraction:number, ratio:number):RectBox => {
+    const space=available*fraction;
+    const w=Math.min(space,144*ratio);
+    return {x:rearLeft+start+(space-w)/2,y:spec.plotTopY-126-w/ratio/2,w,h:w/ratio};
   };
-  const loungeRect = {
-    x: rearEvRect.x + rearEvRect.w + 16,
-    y: rearEvRect.y,
-    w: Math.round((spec.forecourtBounds.w - 128) * 0.32),
-    h: rearEvRect.h,
-  };
-  const rearSolarX = loungeRect.x + loungeRect.w + 16;
-  const rearSolarRect: RectBox = {
-    x: rearSolarX,
-    y: spec.plotTopY - 140,
-    w: spec.forecourtBounds.x + spec.forecourtBounds.w - 48 - rearSolarX,
-    h: 82,
-  };
-
-  const rearTopY = spec.plotTopY - 368;
+  const rearEvRect=fit(0,.40,3);
+  const loungeRect=fit(available*.40+16,.287,300/140);
+  const rearSolarRect=fit(available*.687+32,.313,2.5);
+  const rearTopY = spec.plotTopY - 424;
   const rearPlotH = 112;
   const rearInnerPad = 48;
   const rearInnerW = spec.forecourtBounds.w - rearInnerPad * 2;

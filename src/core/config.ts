@@ -1018,6 +1018,18 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'v27.0',
+    date: '28 Aralık 2026',
+    title: 'Yaşayan İstasyon',
+    items: [
+      'Film düğmesiyle istasyonu ve araçları sinematik kameradan izle. Ekrana dokunarak veya Esc ile geri dön.',
+      'Terminal Sv.2’de tamamladığın hattı tekrarla. Sv.3’te rezervasyonlar ve farklı hatlar sırayla işlesin.',
+      'Yolcular bekleme alanına dağılıyor. Pompacılar boş zamanlarında sahayla ilgilenip araç yaklaşınca hizmete dönüyor.',
+      'Mevsim ve saate göre yağış değişiyor. Gece TIR ve otobüs oranı artarken otomobiller de gelmeye devam ediyor.',
+      'Arka arazi, yürüyüş yolları, bina ve araç oranları yenilendi. Operasyon panelleri ana temayla uyumlu hale geldi.'
+    ],
+  },
+  {
     version: 'v26.0',
     date: '28 Aralık 2026',
     title: 'Yol Hikâyeleri ve Yolcu Terminali',

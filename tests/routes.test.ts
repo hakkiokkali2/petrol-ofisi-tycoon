@@ -128,7 +128,7 @@ test('V26 legacy station retains its levels and archive',()=>{
   assert.equal(s.routes.wins.length,15);
   assert.equal(s.routes.active,null);
   assert.ok(routeQuote(s,0).lock);
-  assert.equal(PATCH_NOTES[0].version,'v26.0');
+  assert.equal(PATCH_NOTES[0].version,'v27.0');
 });
 
 test('all 15 chapters are reachable, each transaction and completion only settles once',()=>{
@@ -265,4 +265,68 @@ test('36 distinct customer sprites, stable lead and no duplicate models for 12 s
       assert.equal(party[0],TRAVELER_KEYS[passengerModel(regular,1,0)]);
     }
   }
+});
+
+test('timetable respects locks, shortages, resume and ten autonomous cycles',()=>{
+  let s=ready();
+  s.routes.terminal=1;
+  routeAction(s,'auto','0');
+  assert.ok(!s.routes.autoEnabled);
+  s.routes.terminal=2;
+  s.routes.wins[0]=1;
+  routeAction(s,'auto','0');
+  s.fuels.benzin=0;
+  run(s,100);
+  assert.equal(s.routes.serial,0);
+  for(let i=1;i<=10;i++){
+    s.fuels.benzin=300;
+    s.supplies.marketStock=100;
+    for(let j=0;j<250 && s.routes.active?.phase!=='result';j++) run(s,1);
+    assert.equal(s.routes.active?.phase,'result');
+    const cash=s.cash;
+    s=resume(s);
+    run(s,7);
+    assert.equal(s.routes.active,null);
+    assert.equal(s.cash,cash);
+    assert.equal(s.routes.reports.length,i);
+    assert.equal(s.routes.serial,i);
+  }
+  routeAction(s,'auto','off');
+  run(s,240);
+  assert.equal(s.routes.serial,10);
+});
+
+import { pickFuelVehicleAndType } from '../src/core/economy';
+import { vehicleLength,precipitation } from '../src/core/living';
+
+test('night traffic has more buses and trucks and never loses cars',()=>{
+  const s=ready();
+  function mix(hour:number){
+    s.dayTimeHours=hour;
+    const pool=Array.from({length:1000},(_,i)=>pickFuelVehicleAndType(s,()=>i/1000).kind);
+    assert.ok(pool.filter(k=>k==='sedan').length>=159);
+    return pool.filter(k=>k==='truck'||k==='bus').length;
+  }
+  assert.ok(mix(23)>mix(12));
+  for(let hour=0;hour<24;hour++) mix(hour);
+  assert.ok(vehicleLength('moto_ev')<vehicleLength('car_sedan_0'));
+  assert.ok(vehicleLength('heavy_dump_truck')>vehicleLength('car_suv_1'));
+  assert.ok(precipitation('summer',12,false)<precipitation('autumn',12,false));
+});
+
+test('reserved line first, auto waits during pause and respects active trips',()=>{
+  const s=ready();
+  s.routes.wins[0]=1;
+  s.routes.booked=3;
+  s.supplies.marketStock=100;
+  s.fuels.dizel=300;
+  routeAction(s,'auto','0');
+  advanceRoute(s,0);
+  assert.equal(s.routes.serial,0);
+  advanceRoute(s,.1);
+  assert.equal(s.routes.active?.chapter,3);
+  assert.equal(s.routes.booked,-1);
+  routeAction(s,'auto','off');
+  run(s,1);
+  assert.equal(s.routes.serial,1);
 });

@@ -99,7 +99,8 @@ export function normalizeRoutes(raw?:unknown): RouteState {
   }
   const chapterIndex = (n:unknown) => typeof n==='number' && Number.isInteger(n) && ROUTES[n] ? n : -1;
   const active = cleanTrip(v.active);
-  return {unitCosts,booked:chapterIndex(v.booked),
+  return {unitCosts,autoEnabled:int(v.terminal,3)>=2 && v.autoEnabled===true,
+    autoChapter:chapterIndex(v.autoChapter),remainingSec:Math.max(0,Math.min(90,Number(v.remainingSec)||0)),booked:chapterIndex(v.booked),
     terminal:int(v.terminal,3),serial:Math.max(int(v.serial),active?.serial??0),declined:chapterIndex(v.declined),
     wins:ROUTES.map((_,i)=>int(v.wins?.[i])),visits:REGULARS.map((_,i)=>int(v.visits?.[i])),
     reports:Array.isArray(v.reports)?v.reports.filter(x=>x&&typeof x==='object').slice(0,20).map(cleanReport):[],

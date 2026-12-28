@@ -173,7 +173,7 @@ export class RouteVisitors {
     const firstWave=delay?Math.ceil(count/2):count;
     const secondWaveClock=t.served<split ? 0 : delay-t.delay;
     // Keep the back benches open for served guests, including smaller groups.
-    const seat=(n:number)=>QUEUE[(n+QUEUE.length)%QUEUE.length];
+    const seat=(n:number,person:number)=>n>=0?QUEUE[n]:REST[(person+t.serial*5)%REST.length];
     for(let i=0;i<count;i++) {
       // A rotation through the cast is a permutation, even after reloading a save.
       const index=passengerModel(t.regular,t.serial,i);
@@ -188,12 +188,14 @@ export class RouteVisitors {
       const alpha=clamp(outbound*5)*clamp((1-returning)*6);
       if(!alpha) { p.body.setVisible(false); p.bag.setVisible(false); continue; }
       const paid=i<served;
-      const [cx,cy]=seat(i-served), [px,py]=seat(i-served+1);
-      const x=mix(door,mix(cx,px,this.queueShift),outbound-returning);
-      const y=mix(310,mix(cy,py,this.queueShift),outbound-returning);
+      const [cx,cy]=seat(i-served,i), [px,py]=seat(i-served+1,i);
+      const edge=outbound-returning;
+      const turn=4*edge*(1-edge);
+      const x=mix(door,mix(cx,px,this.queueShift),edge)+turn*((i%3)-1)*9;
+      const y=mix(310,mix(cy,py,this.queueShift),edge)+turn*8;
       const moving=outbound<1||returning>0||this.queueShift>0;
       const gait=Math.sin(t.elapsed*13+i);
-      const seated=!moving&&cy>398;
+      const seated=!moving&&cy>398 && cx>=108 && cx<=185;
       const frame=seated?travelerStep(this.scene,index,0):moving&&!battery?travelerStep(this.scene,index,gait<0?-1:1):key;
       const bob=moving?Math.abs(gait)*1.5:Math.sin(i+t.elapsed*2)*.35;
       const depth=13+y*.01;
@@ -219,8 +221,11 @@ export class RouteVisitors {
   }
 }
 
+// Seats and standing places are assigned in service order, never by random frame.
+const REST=[[108,407],[194,375],[132,408],[91,336],[162,408],[177,390],
+  [185,407],[112,337],[93,391],[137,337],[156,391],[161,336]] as const;
 const QUEUE=[
-  [165,354],[142,350],[119,355],[95,351],
+  [165,354],[146,353],[126,355],[107,360],
   [86,375],[109,378],[131,374],[155,377],
   [108,407],[132,408],[162,408],[185,407],
 ] as const;

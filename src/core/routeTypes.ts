@@ -44,6 +44,7 @@ export interface RouteState {
   booked: number;
   declined: number;
   terminal: number;
+  autoEnabled:boolean; autoChapter:number; remainingSec:number;
   wins: number[];
   serial: number;
   active: Trip | null;

@@ -74,6 +74,20 @@ function forecourt(c:Context,level:number) {
     box(x,399,38,4,'#ecab5f',2);
     for (const f of [x+4,x+31]) box(f,406,3,4,ink);
   }
+  if(level>=2){
+    // Backlit departures board beside the pick-up counter.
+    box(80,365,22,4,'#39405444',2);
+    box(83,345,2,21,ink);box(96,345,2,21,ink);
+    box(77,341,26,17,ink,2,'#f1ead4');
+    for(let j=0;j<3;j++){
+      box(80,344+j*4,3,2,j===0?'#66dc86':sun);
+      box(85,344+j*4,12-j*2,1.4,'#ffdc87');
+    }
+    box(187,389,11,8,'#b84a30',2,ink);
+    box(190,387,5,2,ink);
+    box(201,380,6,13,'#426479',2,ink);
+    box(201,382,6,2,cream);
+  }
   if (level) {
     for(const y of [278,319]) box(79,y,98,2,sun);
     for(const x of [78,176]) for(const y of [278,309]) box(x,y,2,12,sun);

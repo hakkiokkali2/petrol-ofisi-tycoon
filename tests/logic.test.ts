@@ -469,12 +469,12 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     const plotTopY = layout.officePlot.bounds.y;
     assert.equal(layout.rearLandRect.x, layout.forecourtBounds.x);
     assert.equal(layout.rearLandRect.w, layout.forecourtBounds.w);
-    assert.equal(layout.rearLandRect.y, plotTopY - 402);
-    assert.equal(layout.rearLandRect.h, 380);
+    assert.equal(layout.rearLandRect.y, plotTopY - 458);
+    assert.equal(layout.rearLandRect.h, 436);
     assert.equal(layout.rearLandRect.y + layout.rearLandRect.h, plotTopY - 22);
     assert.equal(layout.rearRoadY, plotTopY - 38);
-    assert.equal(layout.rearMidStripY, plotTopY - 170);
-    assert.equal(layout.rearUpperRoadY, plotTopY - 208);
+    assert.equal(layout.rearMidStripY, plotTopY - 226);
+    assert.equal(layout.rearUpperRoadY, plotTopY - 264);
     assert.equal(layout.rearEntryX, layout.forecourtBounds.x + 18);
     assert.equal(layout.rearExitX, layout.forecourtBounds.x + layout.forecourtBounds.w - 18);
     assert.ok(
@@ -506,7 +506,7 @@ test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility 
     );
     for (let i = 0; i < layout.rearFacilityPlots.length; i++) {
       const rp = layout.rearFacilityPlots[i];
-      assert.equal(rp.bounds.y, plotTopY - 368);
+      assert.equal(rp.bounds.y, plotTopY - 424);
       assert.equal(rp.bounds.h, 112);
       assert.ok(rp.bounds.w >= 154 && rp.bounds.w <= 220, `Tier ${tier} rear plot width ${rp.bounds.w} out of 154..220`);
       assert.ok(rp.bounds.x >= layout.rearLandRect.x + 20);
@@ -5849,4 +5849,14 @@ test('v25 lounge card checks land, funds, office requirements and max level', ()
   }
   assert.match(card(), /Maksimum seviye/);
   assert.doesNotMatch(card(), /lounge-upgrade/);
+});
+
+test('rear facades preserve proportions at all expansions',()=>{
+  for(let tier=1;tier<=4;tier++){
+    const a=getStationLayout(tier);
+    for(const [box,ratio] of [[a.rearEvRect,3],[a.loungeRect,300/140],[a.rearSolarRect,2.5]] as const){
+      assert.ok(Math.abs(box.w/box.h-ratio)<.001);
+      assert.ok(box.y>a.rearMidStripY && box.y+box.h<a.rearRoadY);
+    }
+  }
 });

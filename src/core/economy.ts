@@ -2103,6 +2103,8 @@ const COMPATIBLE_FUELS: Record<Exclude<VehicleKind, 'ev'>, FuelType[]> = {
   police: ['benzin', 'dizel'],
 };
 
+import { flow, precipitation } from './living';
+
 export function pickFuelVehicleAndType(
   state: RuntimeGameState,
   rng = Math.random
@@ -2124,14 +2126,17 @@ export function pickFuelVehicleAndType(
   const ambulanceChance = Math.min(0.06, (heavyUnlocked ? 0.03 : 0.02) * securityVipMult);
   const policeChance = Math.min(0.06, 0.03 * securityVipMult);
   const influencerChance = Math.min(0.12, 0.022 * starVipMult * vipLoungeMult);
-  const taxiChance = 0.065;
-  const courierChance = 0.055;
-  const truckChance = heavyUnlocked ? 0.085 : 0.03;
-  const busChance = heavyUnlocked ? 0.085 : 0.03;
-  const minibusChance = 0.11;
-  const suvChance = 0.19;
-
-  const r = rng();
+  const f=flow(state.dayTimeHours);
+  const taxiChance = 0.065*f.taxi;
+  const courierChance = 0.055*f.courier;
+  const truckChance = (heavyUnlocked ? 0.085 : 0.03)*f.heavy;
+  const busChance = truckChance;
+  const minibusChance = 0.11*f.shuttle;
+  const suvChance = 0.19*f.family;
+  // Reserve the tail for sedans even with every VIP multiplier active.
+  const total=vipChance+ambulanceChance+policeChance+influencerChance+taxiChance+
+    courierChance+truckChance+busChance+minibusChance+suvChance;
+  const r = rng()*Math.max(1,total/.84);
   let acc = 0;
   let kind: Exclude<VehicleKind, 'ev'> = 'sedan';
   if (r < (acc += vipChance)) kind = 'vip';
@@ -3534,8 +3539,9 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   } else {
     state.weatherTimerSec -= simDt;
     if (state.weatherTimerSec <= 0) {
-      const nextWeather = state.activeWeather === 'sunny' ? (rng() < 0.4 ? 'rain' : 'sunny') : 'sunny';
-      state.weatherTimerSec = nextWeather === 'rain' ? 35 + rng() * 25 : 65 + rng() * 45;
+      const season=getCurrentSeason(state).id;
+      const nextWeather = rng()<precipitation(season,state.dayTimeHours,state.activeWeather==='rain')?'rain':'sunny';
+      state.weatherTimerSec = nextWeather==='rain' ? (season==='summer'?18:32)+rng()*24 : (season==='summer'?70:38)+rng()*42;
       if (nextWeather !== state.activeWeather) {
         state.activeWeather = nextWeather;
         out.weatherChanged = true;

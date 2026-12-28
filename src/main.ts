@@ -13,6 +13,7 @@ import {
 import {
   addCash,
   computeOfflineEarnings,
+  getCurrentSeason,
   getSupplyOrderQuote,
   getTankerRefillQuote,
   isGodMode,
@@ -345,7 +346,7 @@ function bootstrap(): void {
       bus.emit('state:changed');
     }
     const nightFactor = computeNightFactor(state.dayTimeHours);
-    soundEngine.updateAmbience(nightFactor, state.activeWeather === 'rain', state.started);
+    soundEngine.updateAmbience(nightFactor, state.activeWeather === 'rain' && !(getCurrentSeason(state).snow && state.settings.weatherMode==='auto'), state.started);
 
     if (events.marketChanged.length > 0) {
       const cheapFuels = events.marketChanged.filter((ft) => state.marketTiers[ft] === 'cheap');

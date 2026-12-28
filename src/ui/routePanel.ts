@@ -3,7 +3,7 @@ import { iconSvg } from '../assets/svgIcons';
 import { FUEL_TYPES, SUPPLY_DEFS } from '../core/config';
 import { activeSupplies, getMotelCapacity, getSupplyOrderQuote, isGodMode } from '../core/economy';
 import { escapeHtml, formatTL } from '../core/format';
-import { PRODUCTS, REGULARS, ROUTES, SHIPPING, TERMINAL_COSTS, regularFor, routeAction, routeQuote } from '../core/routes';
+import { PRODUCTS, REGULARS, ROUTES, SHIPPING, TERMINAL_COSTS, regularFor, nextService, routeAction, routeQuote } from '../core/routes';
 import type { Shipping, Trip, TripReport } from '../core/routeTypes';
 import type { FuelType, RuntimeGameState as State, SupplyId } from '../core/types';
 
@@ -86,6 +86,17 @@ function nextChapter(s: State) {
   if (first >= 0) return first;
   const remaining = ROUTES.findIndex((_, i) => !s.routes.wins[i] && i !== s.routes.declined && i % perCity === 0);
   return remaining < 0 ? 0 : remaining;
+}
+
+function timetable(s:State, selected=-1){
+  const r=s.routes;
+  if(r.terminal<2) return '<p>Sv.2 ile otomatik seferler açılır.</p>';
+  const i=r.wins[selected]?selected:r.wins.findIndex(Boolean);
+  if(i<0 && !r.autoEnabled) return '<p>Tarife için bir seferi başarıyla tamamla.</p>';
+  const next=nextService(s);
+  const label=r.autoEnabled?'Tarifeyi durdur':(r.terminal===3?'Dönüşümlü tarife aç':'Tekrarla · '+ROUTES[i].title);
+  const info=r.autoEnabled?(r.active?'Tarife açık':(next.reason||ROUTES[next.i]?.title)+' · '+Math.ceil(r.remainingSec)+' sn'):(r.terminal===3?'Önce rezervasyon, sonra tamamlanan hatlar · 60 sn':'Seçili başarılı hat · 90 sn');
+  return '<div class="route-actions">'+button('auto',label,r.autoEnabled?'off':String(i),r.autoEnabled)+'<small>'+escapeHtml(info)+'</small></div>';
 }
 
 function booking(s: State, current: number) {
@@ -189,6 +200,7 @@ export class RoutePanel {
   render(s: State) {
     const t = s.routes.active;
     return `<section id="route-desk" class="ops-panel route-panel">
+      ${timetable(s,this.chapter)}
       ${t ? this.live(s, t) : this.offers(s)}
     </section>`;
   }
@@ -275,7 +287,7 @@ export class RoutePanel {
 export function routeTerminal(s: State) {
   const level = s.routes.terminal;
   const stages = ['Çizgili durak', 'Tenteli bekleme alanı', 'Aydınlatmalı terminal'];
-  const benefits = ['İzmir tur otobüsleri', 'Antalya kafileleri', 'Avrupa filoları'];
+  const benefits = ['İzmir tur otobüsleri', 'Antalya kafileleri ve otomatik tekrar', 'Avrupa filoları ve dönüşümlü tarife'];
   const cost = TERMINAL_COSTS[level];
   const locked = !isGodMode(s) && s.officeLevel < level + 2;
   const poor = !isGodMode(s) && s.cash < cost;
@@ -285,6 +297,7 @@ export function routeTerminal(s: State) {
     ${cost ? `<p>${stages[level]} · ${benefits[level]}</p>
       ${button('terminal', (level ? 'Geliştir' : 'İnşa et') + ' · ' + formatTL(cost), String(level), undefined, locked || poor)}
       ${locked ? `<p>Ofis Sv.${level + 2} gerekli</p>` : poor ? '<p>Bakiye yetersiz</p>' : ''}` : ''}
+    ${timetable(s)}
     ${button('desk-link', 'Sefer masası ›')}
   </section>`;
 }

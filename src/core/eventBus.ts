@@ -37,6 +37,7 @@ export interface GameEvents {
   'loan:changed': void;
   'camera:resetView': void;
   'camera:terminal': void;
+  'camera:film': void;
   'camera:zoomChanged': { zoomed: boolean; zoomFactor: number };
   'policy:changed': PricingPolicy;
   'upgrade:bought': {
