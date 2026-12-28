@@ -1,3 +1,5 @@
+import { normalizeRoutes } from './routeData';
+import { normalizeDeliveries } from './delivery';
 import {
   AD_BUDGET_TIERS,
   BRAND_COLOR_IDS,
@@ -435,6 +437,21 @@ function normalizeVehicleCatalog(raw: unknown): Record<VehicleCatalogId, Vehicle
   return out;
 }
 
+function normalizeTracker(raw:unknown) {
+  const r=asRecord(raw);
+  const metric=(key:string)=>clampFinite(r[key],0,0,1e12);
+  const facilityRevenue=Object.fromEntries(Object.entries(asRecord(r.facilityRevenue)).slice(0,30)
+    .filter(([key])=>key.length<=64&&!/[<>&]/.test(key))
+    .map(([key,v])=>[key,clampFinite(v,0,0,1e12)]));
+  return {
+    carsServed:metric('carsServed'),evCharged:metric('evCharged'),litersSold:metric('litersSold'),
+    motelCheckouts:metric('motelCheckouts'),highestTip:metric('highestTip'),revenueTotal:metric('revenueTotal'),
+    expenseTotal:metric('expenseTotal'),newVehiclesUnlocked:metric('newVehiclesUnlocked'),facilityRevenue,
+    routeOrders:metric('routeOrders'),routeRevenue:metric('routeRevenue'),missedOrders:metric('missedOrders'),
+    payroll:metric('payroll'),shortageSec:metric('shortageSec'),longestWait:metric('longestWait'),
+  };
+}
+
 function normalizeDailyZReport(raw: unknown): DailyZReport | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -444,6 +461,12 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
   const expenseTotal = Math.round(clampFinite(r.expenseTotal, 0, 0, 1e12));
   return {
     dayNumber,
+    routeOrders:clampInt(r.routeOrders,0,0,1e9),
+    routeRevenue:clampFinite(r.routeRevenue,0,0,1e12),
+    missedOrders:clampInt(r.missedOrders,0,0,1e9),
+    payroll:clampFinite(r.payroll,0,0,1e12),
+    shortageSec:clampFinite(r.shortageSec,0,0,1e9),
+    longestWait:clampFinite(r.longestWait,0,0,1e9),
     carsServed: clampInt(r.carsServed, 0, 0, 1e9),
     evCharged: clampInt(r.evCharged, 0, 0, 1e9),
     litersSold: Math.round(clampFinite(r.litersSold, 0, 0, 1e9)),
@@ -895,6 +918,8 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     facilityStats: normalizeFacilityStats(state.facilityStats),
     eastWingUnlocked: Boolean(state.eastWingUnlocked) || anyHospitalityBuilt,
     hospitality,
+    routes: normalizeRoutes(state.routes),
+    deliveries: normalizeDeliveries(state.deliveries),
     supplies: normalizeSupplies(state.supplies),
     loungeLevel: clampInt(state.loungeLevel, 0, 0, 10),
     breakPolicy: state.breakPolicy === 'peak' || state.breakPolicy === 'early' ? state.breakPolicy : 'balanced',
@@ -903,6 +928,8 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),
     lastDailyReport: normalizeDailyZReport(state.lastDailyReport),
+    dailyTracker: normalizeTracker(state.dailyTracker),
+    motelGuestsCheckedIn:clampInt(state.motelGuestsCheckedIn,0,0,12),
     decorations: normalizeDecorations(state.decorations),
     ownedDecorations: normalizeOwnedDecorations(
       state.ownedDecorations,
@@ -1129,6 +1156,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     facilityStats: normalizeFacilityStats(record.facilityStats),
     eastWingUnlocked,
     hospitality,
+    routes: normalizeRoutes(record.routes),
+    deliveries: normalizeDeliveries(record.deliveries),
     supplies: normalizeSupplies(record.supplies),
     loungeLevel: clampInt(record.loungeLevel, 0, 0, 10),
     breakPolicy: record.breakPolicy === 'peak' || record.breakPolicy === 'early' ? record.breakPolicy : 'balanced',
@@ -1137,6 +1166,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     staffRoster: normalizeStaffRoster(record.staffRoster, normalizedStaff, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(record.vehicleCatalog),
     lastDailyReport: normalizeDailyZReport(record.lastDailyReport),
+    dailyTracker: normalizeTracker(record.dailyTracker),
+    motelGuestsCheckedIn:clampInt(record.motelGuestsCheckedIn,0,0,12),
     decorations: normalizeDecorations(record.decorations),
     ownedDecorations: normalizeOwnedDecorations(
       record.ownedDecorations,

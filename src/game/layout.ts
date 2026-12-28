@@ -1063,6 +1063,125 @@ export function samplePathAtDistance(path: SampledPath, dist: number): { x: numb
   };
 }
 
+export interface RoadOccupant {
+  uid: string;
+  path: SampledPath;
+  dist: number;
+  x: number;
+  y: number;
+  angle: number;
+  length: number;
+  moving: boolean;
+  stage: string;
+  waitTimer: number;
+  stuckSec: number;
+}
+
+// The right lane is shared by departing vehicles and cars crossing into parking.
+// Decide right of way before the bend. Once a vehicle commits it must clear first.
+function exitMovement(L: StationLayout, v: RoadOccupant) {
+  if (v.y < L.upperExitY - 22) return;
+  const x = v.x - L.exitX;
+  if (v.uid.startsWith('p_') && v.stage === 'entering' &&
+      v.y > L.highwayEastY - 22 && x < -22) return 'approach';
+  if (v.y > L.highwayEastY - 22) return;
+  if (v.stage === 'exiting') {
+    if (Math.abs(x) <= 22) return 'through';
+    if (Math.abs(x) < v.length / 2 + 52 && Math.cos(v.angle) * x < -12) return 'merge';
+  }
+  if (v.stage === 'entering' && v.uid.startsWith('p_')) {
+    const slot = v.path.points[v.path.points.length - 1];
+    if (x < L.parkingApproachX - L.exitX - 12) return;
+    if (Math.abs(slot.y - v.y) > 22) return 'approach';
+    if (x < -22) return 'merge';
+    if (x < v.length / 2 + 14) return 'crossing';
+  }
+}
+
+export function parkingExitBlocker(L: StationLayout, self: RoadOccupant, occupants: RoadOccupant[]) {
+  return occupants.find(other => other !== self && other.moving &&
+    Math.abs(self.y - other.y) < (self.length + other.length) / 2 + 22 &&
+    (exitMovement(L, other) !== undefined ||
+      (other.stage === 'exiting' && Math.abs(other.x - L.exitX) < 32)));
+}
+
+export function findRoadBlocker(L: StationLayout, self: RoadOccupant, occupants: RoadOccupant[]): RoadOccupant | undefined {
+  if (self.stage === 'parked') return parkingExitBlocker(L, self, occupants);
+  const selfUid = self.uid;
+  const movement = exitMovement(L, self);
+  const { x, y, angle, length: selfLen } = self;
+  const fx = Math.cos(angle);
+  const fy = Math.sin(angle);
+  const next = samplePathAtDistance(self.path, Math.min(self.path.totalLength, self.dist + 22));
+  const priority = (v: RoadOccupant) => {
+    const waiting = Math.floor(v.waitTimer / 2);
+    const delivery = v.uid === 'tanker' ? 4 : v.uid === 'supply_truck' ? 2 : 0;
+    return waiting + (v.stage === 'exiting' ? 4 : 0) + delivery
+      + (Math.abs(v.x - L.exitX) < 16 ? 1 : 0);
+  };
+  for (const other of occupants) {
+    if (other === self) continue;
+    const dx = other.x - x;
+    const dy = other.y - y;
+    const gap = (selfLen + other.length) / 2 + 13;
+    if (movement && other.moving && Math.abs(dy) < gap + 10) {
+      const opposing = exitMovement(L, other);
+      if (opposing) {
+        // Parallel approach and exit lanes are separated even for long trucks.
+        if ((movement === 'through' && opposing === 'approach') ||
+            (movement === 'approach' && opposing === 'through')) continue;
+        if (movement === 'approach' && opposing === 'merge' && other.x > L.exitX) continue;
+        if (movement === 'merge' && opposing === 'approach' && x > L.exitX) continue;
+        if (movement === 'approach' && opposing === 'merge' && !other.uid.startsWith('p_')) {
+          if (other.x > L.parkingApproachX - 24 && dy < 0) return other;
+          continue;
+        }
+        if (movement === 'merge' && opposing === 'approach' && !selfUid.startsWith('p_')) {
+          if (x <= L.parkingApproachX - 24 && dy >= -22) return other;
+          continue;
+        }
+        if (movement === 'approach' && opposing === 'merge' && other.uid.startsWith('p_') && dy < 0) return other;
+        if (movement === 'merge' && opposing === 'approach' && selfUid.startsWith('p_') && dy > 0) continue;
+        // Yield to the occupied lane and leave space downstream of the junction.
+        if (movement === 'merge' && (opposing === 'through' || opposing === 'crossing')) return other;
+        if ((movement === 'through' || movement === 'crossing') && opposing === 'merge') continue;
+        if (movement === 'through' && opposing === 'crossing' && dy > 0) return other;
+        if (movement === 'crossing' && opposing === 'through') continue;
+        // Two distinct feed lanes cannot take the same opening.
+        if (movement === 'merge' && opposing === 'merge') {
+          // Use one order for all contenders. A delivery behind a car must not
+          // reserve the merge ahead of that car and create a three-way cycle.
+          const rank = Math.abs(other.x - L.exitX) - Math.abs(x - L.exitX)
+            || priority(self) - priority(other);
+          if (rank < 0 || (rank === 0 && selfUid > other.uid)) return other;
+          continue;
+        }
+      }
+    }
+    if (dx * dx + dy * dy > (gap + 32) ** 2) continue;
+    const forward = dx * fx + dy * fy;
+    const lateral = Math.abs(dx * fy - dy * fx);
+    const dot = Math.cos(angle - other.angle);
+    // Look along the actual curve. A car beside the bend isn't in the lane ahead.
+    const ahead = (next.x - x) * dx + (next.y - y) * dy > 0;
+    if (!ahead) continue;
+    if (dot > 0.75 && lateral < 23 && forward > 0 && forward < gap) {
+      if (other.moving || other.stage === 'queued') return other;
+    }
+    if (!other.moving) continue;
+    if (lateral > other.length / 2 + 14 || forward > gap) continue;
+    if (dot > 0.75 && lateral >= 23) continue;
+    const approaching = dx * Math.cos(other.angle) + dy * Math.sin(other.angle) < 0;
+    if (!approaching && lateral > 20) continue;
+    // A vehicle already crossing the lane clears it before the next one enters.
+    if (!approaching && lateral < 20 && forward > 0 && other.waitTimer < 0.8) return other;
+    // A single ordering for both participants prevents mutual yielding at intersections.
+    const rank = priority(self) - priority(other);
+    if (rank < 0 || (rank === 0 && selfUid > other.uid)) return other;
+  }
+  return undefined;
+}
+
 function clampIndex(idx: number, length: number): number {
   if (length <= 0) return 0;
   const safe = Number.isFinite(idx) ? Math.floor(idx) : 0;
@@ -1374,12 +1493,16 @@ export function getDinerExitPathForLayout(layout: StationLayout): SampledPath {
 }
 
 export function getSupplyTruckEntryPathForLayout(layout: StationLayout): SampledPath {
+  // Split off before the right exit. The last stretch of upperExitY carries
+  // westbound traffic from the rear facilities, opposite to incoming stock.
+  const turnX = layout.exitX - 100;
   return buildSmoothPath(
     [
       { x: -110, y: layout.highwayEastY },
       { x: layout.entryX, y: layout.highwayEastY },
       { x: layout.entryX, y: layout.upperExitY },
-      { x: layout.supplyTruckStopPos.x, y: layout.upperExitY },
+      { x: turnX, y: layout.upperExitY },
+      { x: turnX + 38, y: layout.supplyTruckStopPos.y },
       { x: layout.supplyTruckStopPos.x, y: layout.supplyTruckStopPos.y },
     ],
     16

@@ -1,7 +1,7 @@
 import type { GameEvents } from '../core/eventBus';
 import { FUEL_TYPE_LIST, FUEL_TYPES, SUPPLY_DEFS } from '../core/config';
-import { activeSupplies, getFinanceSummary, getMaxFuelCapacity, getFuelUnitWholesaleCost, getSupplyOrderQuote, getStaffPromoteCost,
-  isGodMode, loungeBonus, loungeCost, loungeSeats, payroll, supplyThreshold } from '../core/economy';
+import { activeSupplies, getFinanceSummary, getMaxFuelCapacity, getSupplyOrderQuote, getStaffPromoteCost,
+  isGodMode, loungeBonus, loungeCost, loungeSeats, payroll, shouldAutoOrderSupply } from '../core/economy';
 import { formatTL } from '../core/format';
 import type { RuntimeGameState, StaffId, DailyZReport } from '../core/types';
 
@@ -21,8 +21,14 @@ export function supplyStatus(s: RuntimeGameState): string {
   if (s.settings.godMode) return 'Sınırsız stok';
   if (s.supplyTruckActive) return s.supplyEta ? 'Kamyon yolda · yaklaşık ' + s.supplyEta + ' sn' : 'Sevkiyat sürüyor';
   if (!s.staff.warehouseClerk) return 'Otomatik sipariş için depo görevlisi gerekli';
-  const low = activeSupplies(s).filter(id => s.supplies[id] < supplyThreshold(s, id));
-  if (low.length && low.every(id => getSupplyOrderQuote(s, id).cost > s.cash)) return 'Sipariş için bakiye yetersiz';
+  const target = shouldAutoOrderSupply(s);
+  if (target) {
+    const cost = getSupplyOrderQuote(s, target).cost;
+    if (cost > s.cash) return 'Sipariş için bakiye yetersiz';
+    if (s.cash - cost < (s.cashReserve ?? 0)) {
+      return `Otomatik ikmal bekliyor. ${formatTL(cost)} tutarındaki sipariş, kasayı ${formatTL(s.cashReserve ?? 0)} eşiğinin altına düşürür.`;
+    }
+  }
   return 'Otomatik ikmal açık';
 }
 
@@ -31,8 +37,8 @@ export function operations(s: RuntimeGameState): string {
   const budget = getFinanceSummary(s);
   const resting = s.staffRoster.filter(m => m.status === 'resting').length;
   const fuel = FUEL_TYPE_LIST.map(id => FUEL_TYPES[id].label + ' %' + Math.round(100 * s.fuels[id] / getMaxFuelCapacity(s)));
-  const fuelSpend = FUEL_TYPE_LIST.reduce((sum, id) => sum + (s.fuelRates?.[id] ?? 0) * getFuelUnitWholesaleCost(s, id) * 180, 0);
-  const supplySpend = activeSupplies(s).reduce((sum,id) => sum + (s.supplyRates?.[id] ?? 0) * SUPPLY_DEFS[id].wholesaleCostPer100 * 1.8, 0);
+  const fuelSpend=budget.fuelCostPerMin*3;
+  const supplySpend=budget.productCostPerMin*3;
   const stocks = activeSupplies(s).map(id => SUPPLY_DEFS[id].facilityLabel + ' %' + Math.floor(s.supplies[id]));
   return `<section class="ops-panel" id="operations">
     <h3>Operasyon Merkezi</h3>
@@ -53,7 +59,7 @@ export function operations(s: RuntimeGameState): string {
     ${level >= 4 ? `<details id="butce"><summary>Günlük bütçe tahmini</summary>
     <p>Gelir ${formatTL(budget.grossIncomePerMin * 3)} · Bordro ${formatTL(payroll(s))}</p>
     <p>Son tüketime göre yakıt ${formatTL(fuelSpend)} · Ürün ${formatTL(supplySpend)}</p>
-    <p>Tahmini net ${formatTL(budget.netProfitPerMin * 3 - fuelSpend - supplySpend)}</p>
+    <p>Tahmini net ${formatTL(budget.netProfitPerMin * 3)}</p>
     <p>Bugün gerçekleşen gider ${formatTL(s.dailyTracker.expenseTotal)}</p>
     <h4>Nakit uyarı eşiği</h4>${options('cash-reserve', String(s.cashReserve ?? 0), {'0':'Kapalı','5000':'5.000 TL','25000':'25.000 TL','100000':'100.000 TL'})}
     ${s.cash < (s.cashReserve ?? 0) ? '<strong>Kasa uyarı eşiğinin altında.</strong>' : ''}</details>` : ''}

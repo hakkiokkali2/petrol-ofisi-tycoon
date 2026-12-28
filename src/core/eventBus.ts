@@ -26,6 +26,7 @@ import type {
 
 export interface GameEvents {
   'state:changed': void;
+  'game:checkpoint': void;
   'hud:tick': void;
   'station:nameChanged': string;
   'station:expanded': StationExpansionTier;
@@ -35,6 +36,7 @@ export interface GameEvents {
   'rearFacility:bought': { id: RearFacilityId; level: number };
   'loan:changed': void;
   'camera:resetView': void;
+  'camera:terminal': void;
   'camera:zoomChanged': { zoomed: boolean; zoomFactor: number };
   'policy:changed': PricingPolicy;
   'upgrade:bought': {
@@ -98,6 +100,7 @@ export interface GameEvents {
   'eastWing:unlocked': void;
   'hospitality:bought': { id: HospitalityFacilityId; level: number };
   'supply:dispatch': {
+    speedFactor?: number;
     target: SupplyId | 'all';
     deliveries: Partial<Record<SupplyId, number>>;
     cost: number;

@@ -1,14 +1,14 @@
 {
   "name": "petrol-ofisi-tycoon",
   "private": true,
-  "version": "25.0.0",
+  "version": "26.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "start": "node server.mjs",
-    "test": "node --import ./tests/ts-loader.mjs --test tests/logic.test.ts"
+    "test": "node --import ./tests/ts-loader.mjs --test tests/logic.test.ts tests/delivery.test.ts tests/routes.test.ts"
   },
   "dependencies": {
     "phaser": "^4.3.0"

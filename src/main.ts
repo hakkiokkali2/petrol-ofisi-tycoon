@@ -1,3 +1,5 @@
+import { queueSupply, queueTanker } from './core/delivery';
+import { advanceRoute, SHIPPING } from './core/routes';
 import './style.css';
 import { soundEngine } from './core/audio';
 import {
@@ -69,8 +71,29 @@ function bootstrap(): void {
   };
   document.body.classList.toggle('lock-portrait', state.settings.orientationMode === 'portrait');
 
-  const performSave = () => {
-    saveGameAtomic(extractSaveData(state));
+  let lastWarning = -Infinity;
+  const performSave = (): boolean => {
+    const ok = saveGameAtomic(extractSaveData(state));
+    if (!ok && performance.now() - lastWarning > 4000) {
+      lastWarning = performance.now();
+      bus.emit('toast', {text:'Kayıt yapılamadı. Depolama alanını kontrol et ve kayıt kodunu yedekle.', tone:'warn'});
+    }
+    return ok;
+  };
+  bus.on('game:checkpoint', () => { if (state.started) performSave(); });
+
+  // Debit and cargo must survive as one checkpoint, even before the first scene frame.
+  const purchase = (cost:number, enqueue:()=>boolean) => {
+    const before = { cash:state.cash, expenses:state.dailyTracker.expenseTotal,
+      deliveries:{...state.deliveries}, tankerActive:state.tankerActive, tankerStage:state.tankerStage,
+      tankerFuelTarget:state.tankerFuelTarget, supplyTruckActive:state.supplyTruckActive };
+    if (!enqueue()) return false;
+    spendCash(state,cost);
+    if (performSave()) return true;
+    const {expenses,...snapshot}=before;
+    Object.assign(state,snapshot);
+    state.dailyTracker.expenseTotal=expenses;
+    return false;
   };
 
   const dispatchTanker = (target: FuelType | 'all', auto: boolean) => {
@@ -94,8 +117,7 @@ function bootstrap(): void {
       return;
     }
 
-    spendCash(state, quote.actualCost);
-    state.tankerFuelTarget = target;
+    if (!purchase(quote.actualCost, () => queueTanker(state,target,quote.deliveries,quote.actualCost))) return;
     bus.emit('tanker:dispatch', {
       target,
       deliveries: quote.deliveries,
@@ -152,9 +174,11 @@ function bootstrap(): void {
       return;
     }
 
-    spendCash(state, quote.cost);
-    state.supplyTruckActive = true;
+    if (auto && !isGodMode(state) && state.cash-quote.cost < (state.cashReserve ?? 0)) return;
+    const speedFactor=SHIPPING[state.routes.shipping].speed;
+    if (!purchase(quote.cost, () => queueSupply(state,target,quote.deliveries,quote.cost,speedFactor))) return;
     bus.emit('supply:dispatch', {
+      speedFactor,
       target,
       deliveries: quote.deliveries,
       cost: quote.cost,
@@ -189,7 +213,10 @@ function bootstrap(): void {
       performSave();
     },
     onImportSave: (data, migratedFromV1) => {
-      saveGameAtomic(data);
+      if (!saveGameAtomic(data)) {
+        bus.emit('toast', {text:'Kayıt yüklenemedi. Mevcut oyunun korundu.',tone:'warn'});
+        return;
+      }
       Object.assign(state, createRuntimeState(data, true));
       state.started = true;
       syncOrientation(true);
@@ -309,7 +336,14 @@ function bootstrap(): void {
 
     if (document.hidden) return;
 
+    if (!state.started) return;
     const events = stepEconomy(state, dt);
+    const routeMessage = advanceRoute(state, Math.min(0.25,dt)*state.settings.gameSpeed);
+    if (routeMessage) {
+      performSave();
+      bus.emit('toast', {text:routeMessage,tone:'info'});
+      bus.emit('state:changed');
+    }
     const nightFactor = computeNightFactor(state.dayTimeHours);
     soundEngine.updateAmbience(nightFactor, state.activeWeather === 'rain', state.started);
 

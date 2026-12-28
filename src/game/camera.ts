@@ -11,3 +11,13 @@ export function zoomAnchorOffset(distanceFromCenter: number, oldZoom: number, ne
 export function cameraPanLimit(worldSize: number, visibleSize: number): number {
   return Math.max(0, (worldSize - visibleSize) / 2);
 }
+
+/** Recalculate from the terminal position, not the last viewport's clamped offset. */
+export function terminalPan(stationWidth: number, terminalWidth: number, centerY: number,
+  limitX: number, limitY: number) {
+  const x = stationWidth + 115 - (stationWidth + terminalWidth) / 2;
+  return {
+    x: Math.max(-limitX, Math.min(limitX, x)),
+    y: Math.max(-limitY, Math.min(limitY, 331 - centerY)),
+  };
+}

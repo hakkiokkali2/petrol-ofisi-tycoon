@@ -1,6 +1,10 @@
 import { SettingsPages } from './settingsPages';
 import './settingsPages.css';
 import './navigation.css';
+import './routePanel.css';
+import { RoutePanel, routeTerminal, routeProducts, routeStaff, routeShipping, routeReports, routeRegulars } from './routePanel';
+import { routeSignature } from '../core/routes';
+import { busyRoute } from '../core/routeData';
 import { advice, duties, facilitySection, lounge, loungeAffordable, operations, promotionPanel, supplyStatus } from './operations';
 import { dailyWage, payroll, upgradeLounge } from '../core/economy';
 import { iconSvg } from '../assets/svgIcons';
@@ -189,7 +193,7 @@ import type {
 import { renderFuelMarketChartSvg, renderIncomeChartSvg } from './incomeChart';
 
 export interface UiCallbacks {
-  onManualSave: () => void;
+  onManualSave: () => boolean;
   onHardReset: () => void;
   onImportSave: (data: SaveData, migratedFromV1: boolean) => void;
   onDispatchTanker: (target: FuelType | 'all', auto: boolean) => void;
@@ -215,6 +219,7 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
 
 export class UIManager {
   private catalogFilter = 'all';
+  private readonly routePanel = new RoutePanel();
 
   private confirmPromotion(role: string): void {
     const staff = this.state.staffRoster.filter(m => m.level < 5 && (role === 'all' || m.role === role));
@@ -823,7 +828,11 @@ export class UIManager {
       }
 
       if (targetTab === 'station') {
-        if (openOffice || targetSelector.includes('office-hq') || targetSelector.includes('office-section')) {
+        this.routePanel.open = targetSelector === '#route-desk';
+        if (this.routePanel.open) {
+          this.routePanel.selectNext(this.state);
+          this.stationSubTab = 'ops';
+        } else if (openOffice || targetSelector.includes('office-hq') || targetSelector.includes('office-section')) {
           this.stationSubTab = 'growth';
         } else if (
           targetSelector.includes('policy-section') ||
@@ -1210,6 +1219,32 @@ export class UIManager {
       const action = btn.dataset.action;
 
       const tab = this.state.activeTab;
+      if (action === 'route') {
+        const command = btn.dataset.command ?? '';
+        const id = btn.dataset.id ?? '';
+        if (command === 'watch') {
+          this.closeModal();
+          this.bus.emit('camera:terminal');
+          return;
+        }
+        if (command === 'terminal-link') {
+          this.bus.emit('scene:focusUpgrade', {tab: 'facilities', selector: '#route-terminal'});
+          return;
+        }
+        if (command === 'desk-link') {
+          this.bus.emit('scene:focusUpgrade', {tab: 'station', selector: '#route-desk'});
+          return;
+        }
+        const message = this.routePanel.handle(this.state, command, id);
+        soundEngine.playUiClick();
+        if (message !== null) {
+          this.bus.emit('state:changed');
+          if (message) this.showToast(message);
+          this.bus.emit('game:checkpoint');
+        }
+        this.renderActiveTab(true);
+        return;
+      }
       if (action === 'settings-page' && tab === 'settings' && this.settingsPages.open(btn.dataset.page)) {
         this.renderActiveTab(true);
         return;
@@ -1228,6 +1263,10 @@ export class UIManager {
         return;
       }
       if (action === 'ops-fuel') {
+        if (this.routePanel.open) {
+          this.bus.emit('scene:focusUpgrade', {tab: 'station', selector: '#fuel-market-section'});
+          return;
+        }
         this.tabContentEl.querySelector('#fuel-market-section')?.scrollIntoView({block:'start'});
         return;
       }
@@ -1265,6 +1304,7 @@ export class UIManager {
 
       if (action === 'set-station-subtab') {
         const sub = btn.dataset.subtab;
+        this.routePanel.open = false;
         if ((sub === 'ops' || sub === 'growth' || sub === 'market') && sub !== this.stationSubTab) {
           this.stationSubTab = sub;
           soundEngine.playUiClick();
@@ -2014,8 +2054,7 @@ export class UIManager {
       } else if (action === 'manual-save') {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
-        this.callbacks.onManualSave();
-        this.showToast('Oyun ilerlemesi güvenle kaydedildi.', 'success');
+        if (this.callbacks.onManualSave()) this.showToast('Oyun ilerlemesi güvenle kaydedildi.', 'success');
       } else if (action === 'reset-save') {
         soundEngine.triggerHaptic(10);
         this.openConfirmDialog(
@@ -2731,6 +2770,8 @@ export class UIManager {
         </div>
 
         <div class="ops-summary">Maaş ${formatTL(report.payroll ?? 0)} · Stoksuz ${Math.round(report.shortageSec ?? 0)} sn · En uzun bekleme ${Math.round(report.longestWait ?? 0)} sn
+          ${(report.routeOrders ?? 0) || (report.missedOrders ?? 0) || (report.routeRevenue ?? 0) ?
+            `<p>Seferler · ${report.routeOrders ?? 0} satış · ${report.missedOrders ?? 0} kaçan sipariş · ${formatTL(report.routeRevenue ?? 0)} gelir</p>` : ''}
           ${this.state.officeLevel >= 5 ? '<p>' + advice(report) + '</p>' : ''}
         </div>
         <button type="button" class="btn btn-primary z-report-dismiss-btn" data-action="dismiss-z-report">
@@ -2768,6 +2809,7 @@ export class UIManager {
   private modalOpenedAtMs = 0;
 
   private openModal(tab: TabId): void {
+    if (tab !== 'station') this.routePanel.open = false;
     if (tab !== 'facilities') {
       this.selectedShopId = null;
     }
@@ -2791,6 +2833,7 @@ export class UIManager {
   }
 
   private closeModal(): void {
+    this.routePanel.open = false;
     this.selectedShopId = null;
     if (!this.modalOpen && this.mgmtModalEl.hidden) return;
     this.pageScroll.set(this.renderedPage, this.tabContentEl.scrollTop);
@@ -2831,7 +2874,7 @@ export class UIManager {
   private computeTabSignature(): string {
     const s = this.state;
     const god = isGodMode(s);
-    const godSig = god ? 'G1' : 'G0';
+    const godSig = (god ? 'G1' : 'G0') + (s.activeTab === 'settings' ? '' : '|' + routeSignature(s));
     const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(s.officeLevel ?? 1)));
     if (s.activeTab === 'station') {
       const officeCheck = canBuyOfficeUpgrade(s);
@@ -3070,16 +3113,18 @@ export class UIManager {
     }
     const tab = this.state.activeTab;
     const settings = this.settingsPages;
-    const page = tab === 'settings' ? settings.page : tab === 'station' ? this.stationSubTab
+    const routes = tab === 'station' && this.routePanel.open;
+    const page = routes ? this.routePanel.page(this.state) : tab === 'settings' ? settings.page : tab === 'station' ? this.stationSubTab
       : tab === 'facilities' && this.selectedShopId ? this.selectedShopId : this.groups[tab];
     const key = tab + '/' + page;
     const samePage = this.renderedPage === key;
     const content = this.tabContentEl;
     if (this.renderedPage) this.pageScroll.set(this.renderedPage, content.scrollTop);
     if (tab === 'settings') this.mgmtModalTitleEl.textContent = settings.title;
-    this.backButton.hidden = tab !== 'settings' || !settings.backLabel;
-    this.backButton.textContent = '‹ ' + settings.backLabel;
-    const html = tab === 'station' ? this.buildStationTab()
+    if (tab === 'station') this.mgmtModalTitleEl.textContent = routes ? 'Sefer masası' : 'İstasyon';
+    this.backButton.hidden = !routes && (tab !== 'settings' || !settings.backLabel);
+    this.backButton.textContent = routes ? '‹ Operasyon' : '‹ ' + settings.backLabel;
+    const html = routes ? this.routePanel.render(this.state) : tab === 'station' ? this.buildStationTab()
       : tab === 'staff' ? this.buildStaffTab()
       : tab === 'facilities' ? this.buildFacilitiesTab()
       : tab === 'stats' ? this.buildStatsTab()
@@ -3099,14 +3144,19 @@ export class UIManager {
     if (focus) {
       Array.from(content.querySelectorAll<HTMLElement>('button, input, summary'))
         .find(el => focusKey(el) === focus)?.focus({ preventScroll: true });
-    } else if (tab === 'settings' && settings.backLabel && !samePage) {
+    } else if ((routes || (tab === 'settings' && settings.backLabel)) && !samePage) {
       this.backButton.focus({ preventScroll: true });
     }
     if (tab === 'settings') settings.restoreFocus(content);
   }
 
   private goBack(): void {
-    if (this.state.activeTab === 'settings' && this.settingsPages.back()) {
+    if (this.routePanel.open) {
+      this.routePanel.open = false;
+      this.stationSubTab = 'ops';
+      this.renderActiveTab(true);
+      this.tabContentEl.querySelector<HTMLElement>('[data-command="open"]')?.focus({ preventScroll: true });
+    } else if (this.state.activeTab === 'settings' && this.settingsPages.back()) {
       this.renderActiveTab(true);
     } else if (this.selectedShopId) {
       this.selectedShopId = null;
@@ -3168,7 +3218,7 @@ export class UIManager {
     `;
 
     if (this.stationSubTab === 'ops') {
-      return `${subTabBarHtml}${operations(this.state)}${this.buildStationOpsSubTab()}`;
+      return `${subTabBarHtml}${this.routePanel.card(this.state)}${operations(this.state)}${this.buildStationOpsSubTab()}`;
     }
     if (this.stationSubTab === 'growth') {
       return `${subTabBarHtml}${this.buildStationGrowthSubTab()}`;
@@ -3314,6 +3364,7 @@ export class UIManager {
                 <span class="contract-timer-tag" data-bind="active-contract-timer">${Math.ceil(activeContract.remainingSec)}sn</span>
               </div>
               <div class="contract-active-meta">
+                ${busyRoute(this.state) ? '<span>Sefer bitene kadar süre ve ilerleme duraklatıldı.</span>' : ''}
                 <span>Hedef: ${goalText(activeContract.metric, activeContract.target)}</span>
                 <span class="contract-reward-group">
                   <strong class="contract-reward-cash">+${formatTL(activeContract.rewardCash)}</strong>
@@ -4192,6 +4243,7 @@ export class UIManager {
           <span class="section-hint">${roster.length} İsimli Personel • Sv.1–5 Terfi</span>
         </div>
         ${promotionPanel(this.state, staffRoleLabelMap)}
+        ${routeStaff(this.state)}
         ${rosterHtml}
       </div>
     `;
@@ -4725,6 +4777,7 @@ export class UIManager {
               : ''
           }
           <p class="ops-summary" data-bind="supply-status">${supplyStatus(this.state)}</p>
+          ${routeShipping(this.state)}
           <div class="supply-rows-list">${supplyRowsHtml}</div>
           <button
             type="button"
@@ -4883,6 +4936,7 @@ export class UIManager {
           <span class="section-hint">Açılan her tesis sahnede anında inşa edilir</span>
         </div>
         <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
+        ${routeTerminal(this.state)}
       </div>
 
     `;
@@ -4909,6 +4963,7 @@ export class UIManager {
         </div>
         ${eastWingBannerHtml}
         ${hospitalityCardsHtml}
+        ${this.state.hospitality?.diner ? routeProducts(this.state, 'dinerStock') : ''}
       </div>
     `;
   }
@@ -5234,6 +5289,8 @@ export class UIManager {
           }
         </div>
 
+        ${facilityId === 'market' ? routeProducts(this.state, 'marketStock') :
+          facilityId === 'highwayCafe' ? routeProducts(this.state, 'cafeStock') : ''}
         <section class="shop-detail-card" data-card-id="facility-${facilityId}">
           <div class="shop-card-head">
             <h3 class="shop-card-title">${iconSvg('building', 15)} Bina Seviyesi &amp; Görünüm</h3>
@@ -5523,6 +5580,8 @@ export class UIManager {
                 <span>Giderler</span>
                 <strong>${formatTL(finance.totalExpensePerMin)}/dk</strong>
               </div>
+              <div class="finance-row"><span>Yakıt maliyeti</span><strong>${formatTL(finance.fuelCostPerMin)}</strong></div>
+              <div class="finance-row"><span>Ürün maliyeti</span><strong>${formatTL(finance.productCostPerMin)}</strong></div>
               <div class="finance-row"><span>Personel Maaşı</span><strong>${formatTL(finance.staffWagePerMin)}</strong></div>
               <div class="finance-row"><span>Reklam</span><strong>${formatTL(finance.adSpendPerMin)}</strong></div>
               <div class="finance-row"><span>Kredi Taksiti</span><strong>${formatTL(finance.loanPaymentPerMin)}</strong></div>
@@ -5540,6 +5599,7 @@ export class UIManager {
       </div>
     `;
     if (page === 'reports') return nav + `
+      ${routeReports(this.state)}
       <div class="panel-section">
         <h2 class="section-title">Genel İstatistikler</h2>
         <div class="stats-grid">
@@ -5598,6 +5658,7 @@ export class UIManager {
       </div>
     `;
     if (page === 'reviews') return nav + `
+      ${routeRegulars(this.state)}
       <div class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('star', 15)} Canlı Müşteri Yorumları</h2>

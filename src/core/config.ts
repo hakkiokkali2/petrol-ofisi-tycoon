@@ -1,3 +1,4 @@
+import { normalizeRoutes } from './routeData';
 import type {
   AchievementDef,
   AdBudgetTierDef,
@@ -1016,6 +1017,20 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 ];
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'v26.0',
+    date: '28 Aralık 2026',
+    title: 'Yol Hikâyeleri ve Yolcu Terminali',
+    items: [
+      'İstasyon > Operasyon içindeki Sefer Masası ile beş rotada 15 bölümü oyna. Kafileyi seç, stok ayır, ardından Sahada izle ile aracı takip et.',
+      'Tesisler > Ön Alan bölümünde üç aşamalı Yolcu Terminali kur. Son seviyede bir sonraki kafileye yer ayır.',
+      '24 yeni müşteri modeli, yürüyen ve oturan yolcular, beş sefer aracı ve hat ödülleri eklendi. Müdavimlerinin önceki ziyaretlerini incele.',
+      'Market, kafe ve lokanta vitrinlerinde altı ürün var. Kıdemli ekibini hız veya tasarruf konusunda uzmanlaştır, sefer önceliğini seç.',
+      'Standart, ekspres ve toplu ikmal arasından seçim yap. Yoldaki siparişler ve kısmen boşaltılmış yükler artık kayda dahil.',
+      'Sağ çıkış ve otoparkta araçların geçiş sırası düzenlendi. Sefer raporlarına satış, maliyet, prim ve kaçan siparişler eklendi.',
+      'Finans tahminleri yakıt ve ürün tüketim maliyetini de içeriyor. Kayıt başarısız olursa uyarı gösteriliyor.',
+    ],
+  },
   {
     version: 'v25.0',
     date: '28 Aralık 2026',
@@ -3315,6 +3330,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     facilityStats: createInitialFacilityStats(),
     eastWingUnlocked: false,
     hospitality: createInitialHospitalityState(),
+    routes: normalizeRoutes(),
     supplies: createInitialSupplyState(),
     staffRoster: [],
     vehicleCatalog: createInitialVehicleCatalog(),
@@ -3560,6 +3576,9 @@ export function createRuntimeState(
   const lastDailyReport: DailyZReport | null =
     maybeV5.lastDailyReport && typeof maybeV5.lastDailyReport === 'object'
       ? {
+          routeOrders:maybeV5.lastDailyReport.routeOrders, routeRevenue:maybeV5.lastDailyReport.routeRevenue,
+          missedOrders:maybeV5.lastDailyReport.missedOrders, payroll:maybeV5.lastDailyReport.payroll,
+          shortageSec:maybeV5.lastDailyReport.shortageSec, longestWait:maybeV5.lastDailyReport.longestWait,
           dayNumber: Number.isFinite(maybeV5.lastDailyReport.dayNumber)
             ? Math.max(1, Math.floor(maybeV5.lastDailyReport.dayNumber))
             : 1,
@@ -3652,9 +3671,11 @@ export function createRuntimeState(
     lastDailyReport,
     decorations,
     ownedDecorations,
-    dailyTracker: createInitialDailyTracker(),
-    motelGuestsCheckedIn: 0,
-    supplyTruckActive: false,
+    dailyTracker: maybeV5.dailyTracker ? { ...maybeV5.dailyTracker, facilityRevenue:{...maybeV5.dailyTracker.facilityRevenue} } : createInitialDailyTracker(),
+    motelGuestsCheckedIn: maybeV5.motelGuestsCheckedIn ?? 0,
+    routes: normalizeRoutes(maybeV5.routes),
+    deliveries: maybeV5.deliveries ?? {},
+    supplyTruckActive: !!maybeV5.deliveries?.supply,
     lastDawnCheckoutDay: -1,
     lastShiftPeriod: dayTime >= 7 && dayTime < 19 ? 'day' : 'night',
     stats: {
@@ -3682,9 +3703,9 @@ export function createRuntimeState(
     overdriveTimerSec: 0,
     pendingDecision: null,
     nextDecisionCooldownSec: 55,
-    tankerActive: false,
-    tankerStage: 'idle',
-    tankerFuelTarget: 'all',
+    tankerActive: !!maybeV5.deliveries?.tanker,
+    tankerStage: maybeV5.deliveries?.tanker?.stage ?? 'idle',
+    tankerFuelTarget: maybeV5.deliveries?.tanker?.target ?? 'all',
     currentIncomePerSec: 0,
     recentRevenueBucket: 0,
     offlineEarnedPending: 0,

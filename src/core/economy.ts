@@ -1,3 +1,4 @@
+import { busyRoute, reservedStock, SHIPPING, normalizeRoutes } from './routeData';
 import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
@@ -892,6 +893,7 @@ export function consumeSupply(state: RuntimeGameState, id: SupplyId, amount: num
     return false;
   }
   const safeAmt = Number.isFinite(amount) && amount > 0 ? amount : 0;
+  if (reservedStock(state,id)>0 && current-safeAmt<reservedStock(state,id)) return false;
   state.supplies[id] = Math.max(0, Math.round((current - safeAmt) * 100) / 100);
   return true;
 }
@@ -899,7 +901,8 @@ export function consumeSupply(state: RuntimeGameState, id: SupplyId, amount: num
 export function isSupplyEmpty(state: RuntimeGameState, id: SupplyId): boolean {
   if (isGodMode(state)) return false;
   const current = state.supplies?.[id] ?? 100;
-  return current <= 0.01;
+  const held=reservedStock(state,id);
+  return current <= 0.01 || (held>0 && current-held < (id==='marketStock'?1.8:id==='cafeStock'?2:2.5));
 }
 
 export function getSupplyOrderQuote(
@@ -937,7 +940,7 @@ export function getSupplyOrderQuote(
   }
 
   return {
-    cost: isGodMode(state) ? 0 : Math.round(rawCost),
+    cost: isGodMode(state) ? 0 : Math.round(rawCost*SHIPPING[state.routes.shipping].price),
     missing: Math.round(totalMissing * 100) / 100,
     discountPct,
     deliveries,
@@ -966,7 +969,7 @@ export function stockBuffer(state: RuntimeGameState): number {
 
 export function supplyThreshold(state: RuntimeGameState, id: SupplyId): number {
   const rate = state.supplyRates?.[id] ?? 0;
-  return Math.min(85, Math.max(25, Math.ceil(rate * 22 * stockBuffer(state))));
+  return Math.min(100, reservedStock(state,id) + Math.min(85, Math.max(25, Math.ceil(rate * 22 * stockBuffer(state)/SHIPPING[state.routes.shipping].speed))));
 }
 
 export function activeSupplies(state: RuntimeGameState): SupplyId[] {
@@ -1005,10 +1008,12 @@ export function shouldAutoOrderSupply(state: RuntimeGameState): SupplyId | 'all'
   const low = activeSupplies(state).filter(id => state.supplies[id] < supplyThreshold(state, id));
   if (!low.length) return null;
   if (low.length === 1) return low[0];
-  if (getSupplyOrderQuote(state, 'all').cost <= state.cash) return 'all';
-  const remaining = (id: SupplyId) => state.supplies[id] / Math.max(0.01, state.supplyRates?.[id] ?? 0);
+  const available = Math.max(0, state.cash - (state.cashReserve ?? 0));
+  if (getSupplyOrderQuote(state, 'all').cost <= available) return 'all';
+  const remaining = (id: SupplyId) => Math.max(0, state.supplies[id] - reservedStock(state,id)) /
+    Math.max(0.01, state.supplyRates?.[id] ?? 0);
   return low.sort((a, b) => remaining(a) - remaining(b))
-    .find(id => getSupplyOrderQuote(state, id).cost <= state.cash) ?? 'all';
+    .find(id => getSupplyOrderQuote(state, id).cost <= available) ?? 'all';
 }
 
 // ============================================================
@@ -1270,6 +1275,7 @@ export function finalizeDailyZReport(state: RuntimeGameState): DailyZReport {
   const expenseTotal = Math.round(t.expenseTotal);
   const report: DailyZReport = {
     payroll: t.payroll, shortageSec: t.shortageSec, longestWait: t.longestWait,
+    routeOrders:t.routeOrders, routeRevenue:t.routeRevenue, missedOrders:t.missedOrders,
     dayNumber: Math.max(1, Math.floor(state.dayCount ?? 1)),
     carsServed: t.carsServed,
     evCharged: t.evCharged,
@@ -1797,7 +1803,7 @@ export function tryResolveCrossSellCombo(
 
   if (sourceFacility === 'carWash') {
     if ((state.facilities.highwayCafe ?? 0) < 1) return null;
-    if (roll >= 0.25) {
+    if (roll >= 0.25 || isSupplyEmpty(state,'cafeStock') || !consumeSupply(state,'cafeStock',2)) {
       return { triggered: false, targetFacility: 'highwayCafe', amount: 0 };
     }
     const amount = Math.max(10, Math.round(getPedestrianShopPayout(state, 'highwayCafe') * 1.15));
@@ -1813,7 +1819,8 @@ export function tryResolveCrossSellCombo(
   const targetFacility: 'highwayCafe' | 'market' =
     hasMarket && hasCafe ? (roll < 0.175 ? 'market' : 'highwayCafe') : hasMarket ? 'market' : 'highwayCafe';
 
-  if (roll >= 0.35) {
+  const stock = targetFacility === 'market' ? 'marketStock' : 'cafeStock';
+  if (roll >= 0.35 || isSupplyEmpty(state,stock) || !consumeSupply(state,stock,stock==='marketStock'?1.8:2)) {
     return { triggered: false, targetFacility, amount: 0 };
   }
   const amount = Math.max(10, Math.round(getPedestrianShopPayout(state, targetFacility) * 1.15));
@@ -2034,7 +2041,9 @@ export function getBaseFillRatePerSec(state: RuntimeGameState, hasAttendant: boo
   const attendantMult = hasAttendant ? 1.55 * getRosterRoleSpeedMultiplier(state, 'attendant') : 1.0;
   const overdriveMult = state.overdriveTimerSec > 0 ? 2.0 : 1.0;
   const staffEff = getStaffEfficiencyMultiplier(state);
-  return 0.19 * turboMult * automationMult * attendantMult * overdriveMult * staffEff;
+  const service = state.routes?.active?.phase==='service';
+  const assignment=service ? (state.routes.priority==='group'?0.88:state.routes.priority==='normal'?1.12:1) : 1;
+  return 0.19 * assignment * turboMult * automationMult * attendantMult * overdriveMult * staffEff;
 }
 
 export function getTapFillBoost(state: RuntimeGameState): number {
@@ -2415,6 +2424,8 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   const nextIndex = state.branchIndex + 1;
   const startingBonus = Math.round(450 * BRANCHES[nextIndex].multiplier);
 
+  state.routes=normalizeRoutes();
+  state.deliveries={};
   state.branchIndex = nextIndex;
   state.cash = startingBonus;
   state.fuels = { ...fresh.fuels };
@@ -2780,7 +2791,7 @@ export function recordContractProgress(
   delta: number
 ): { completed: boolean; reward: number; title: string } {
   const c = state.activeContract;
-  if (!c || c.metric !== metric || !Number.isFinite(delta) || delta <= 0) {
+  if (!c || busyRoute(state) || c.metric !== metric || !Number.isFinite(delta) || delta <= 0) {
     return { completed: false, reward: 0, title: '' };
   }
   const nextProgress = Math.round((c.progress + delta) * 100) / 100;
@@ -3141,6 +3152,12 @@ export function repayLoanEarly(state: RuntimeGameState): {
   return { ok: true, paid };
 }
 
+// Value inventory at its average acquisition cost. V25 stocks have no invoice.
+export function inventoryCost(s:RuntimeGameState,id:SupplyId|FuelType){
+  return s.routes.unitCosts[id] ?? (id==='benzin'||id==='lpg'||id==='dizel'
+    ? getFuelUnitWholesaleCost(s,id) : SUPPLY_DEFS[id].wholesaleCostPer100/100);
+}
+
 export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
   const lanes = getTotalActiveFuelingLanes(state);
   const spawnInterval = Math.max(0.55, getSpawnIntervalSec(state));
@@ -3222,7 +3239,9 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
   const loanPaymentPerMin =
     state.loan?.active && state.loan.remaining > 0.5 ? Math.max(0, Math.round(state.loan.paymentPerMin)) : 0;
 
-  const totalExpensePerMin = staffWagePerMin + adSpendPerMin + loanPaymentPerMin;
+  const fuelCostPerMin=Math.round(FUEL_TYPE_LIST.reduce((sum,id)=>sum+(state.fuelRates?.[id]??0)*60*inventoryCost(state,id),0));
+  const productCostPerMin=Math.round(activeSupplies(state).reduce((sum,id)=>sum+(state.supplyRates?.[id]??0)*60*inventoryCost(state,id),0));
+  const totalExpensePerMin = staffWagePerMin + adSpendPerMin + loanPaymentPerMin + fuelCostPerMin + productCostPerMin;
   const netProfitPerMin = grossIncomePerMin - totalExpensePerMin;
   const marginPct =
     grossIncomePerMin > 0 ? Math.round((netProfitPerMin / grossIncomePerMin) * 1000) / 10 : 0;
@@ -3234,6 +3253,8 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
     rearIncomePerMin,
     hospitalityIncomePerMin,
     grossIncomePerMin,
+    fuelCostPerMin,
+    productCostPerMin,
     staffWagePerMin,
     adSpendPerMin,
     loanPaymentPerMin,
@@ -3622,8 +3643,8 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
       state.nextEventCooldownSec = 48 + rng() * 32;
     }
   } else {
-    state.nextEventCooldownSec -= simDt;
-    if (state.nextEventCooldownSec <= 0) {
+    if (!busyRoute(state)) state.nextEventCooldownSec -= simDt;
+    if (state.nextEventCooldownSec <= 0 && !busyRoute(state)) {
       const evId = pickRandomDynamicEvent(rng);
       const def = DYNAMIC_EVENTS[evId];
       state.activeEvent = {
@@ -3643,7 +3664,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
       state.nextDecisionCooldownSec = 52 + rng() * 25;
       out.decisionExpired = true;
     }
-  } else if (state.stats.carsServed >= 2) {
+  } else if (state.stats.carsServed >= 2 && !busyRoute(state)) {
     state.nextDecisionCooldownSec -= simDt;
     if (state.nextDecisionCooldownSec <= 0) {
       const spawned = maybeSpawnDecision(state, rng);
@@ -3653,8 +3674,8 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     }
   }
 
-  // Fleet contract timer
-  if (state.activeContract) {
+  // Suspend both the timer and progress while the route has control of staffing.
+  if (state.activeContract && !busyRoute(state)) {
     state.activeContract.remainingSec -= simDt;
     if (state.activeContract.remainingSec <= 0) {
       state.activeContract = null;
@@ -3856,7 +3877,7 @@ export function computeOfflineEarnings(state: RuntimeGameState, awaySec: number)
   const wholesale = getFuelUnitWholesaleCost(state, 'benzin');
   const sale = Math.max(1, getFuelRetailPrice(state, 'benzin'));
   const fuelCost = finance.fuelIncomePerMin * Math.min(1, wholesale / sale);
-  const netRate = Math.max(0, (finance.netProfitPerMin - fuelCost) / 60);
+  const netRate = Math.max(0, (finance.netProfitPerMin - Math.max(0,fuelCost-finance.fuelCostPerMin)) / 60);
   const stationRate = getPassiveIncomePerSec(state) + state.upgrades.pumps * 4 * getBranchMultiplier(state);
   const efficiency = Math.min(0.3, 0.18 + state.staff.manager * getRosterRoleSpeedMultiplier(state, 'manager') * 0.03);
   return Math.round(Math.min(netRate, stationRate) * seconds * efficiency);

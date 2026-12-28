@@ -87,7 +87,7 @@ export function getStaffTextureKey(
 
 /**
  * Selects a contextually matched pedestrian texture key based on the visiting vehicle's
- * texture key or semantic kind, falling back to a balanced selection across all 12 NPCs.
+ * texture key or semantic kind. Ordinary cars and walk-ins share the full cast.
  */
 export function pickPedestrianKeyForVehicle(
   texKey?: string,
@@ -158,8 +158,7 @@ export function pickPedestrianKeyForVehicle(
     return 'pedestrian_11';
   }
 
-  const idx = Math.min(PEDESTRIAN_KEYS.length - 1, Math.floor(r * PEDESTRIAN_KEYS.length));
-  return PEDESTRIAN_KEYS[idx];
+  return CUSTOMER_KEYS[Math.floor(r * CUSTOMER_KEYS.length)];
 }
 
 // ============================================================================
@@ -723,6 +722,7 @@ function drawFrontHair(
 }
 
 interface LowerBodyOptions {
+  stride?: number;
   legTopY: number;
   footY: number;
   trouserColor: string;
@@ -783,8 +783,9 @@ function drawLowerBody(
     ctx.restore();
   };
 
-  drawShoe(cx - 3.6, footY, -0.09);
-  drawShoe(cx + 3.6, footY + 0.45, 0.09);
+  const stride = opts.stride ?? 0;
+  drawShoe(cx - 3.6 - stride * .4, footY - Math.max(0, stride), -0.09);
+  drawShoe(cx + 3.6 - stride * .4, footY + 0.45 + Math.min(0, stride), 0.09);
 
   if (opts.skirt) {
     // Calves below skirt hem
@@ -2951,11 +2952,156 @@ const PEDESTRIAN_DRAWERS: readonly ((ctx: CanvasRenderingContext2D, w: number, h
   drawPedestrian11,
 ];
 
-/**
- * Generates (or cleanly upgrades) all v23.0 realistic 2.5D human pedestrian textures
- * and uniformed staff role/variant/senior textures using HiDPI supersampled canvases.
- */
+type Outfit = 'stripe' | 'scarf' | 'dress' | 'jacket' | 'tie' | 'sport';
+type Item = 'case' | 'camera' | 'satchel' | 'phones' | 'knit' | 'cap' | 'shades' | 'beret';
+type Traveler = [HairStyle, keyof typeof SKIN, string, string, string, Outfit, Item, FacialHairStyle?];
+
+// Hair, complexion, hair colour, clothes, accent, tailoring, personal item, facial hair.
+const TRAVELERS: Traveler[] = [
+  ['ponytailRight','olive','#412827','#c3384d','#ffcb52','stripe','camera'],
+  ['curlyFull','deepWarm','#20191c','#03978b','#83fee9','jacket','phones'],
+  ['saltPepper','fair','#51474b','#385681','#ffbc51','tie','case','silverMustache'],
+  ['longWavy','tan','#2b1715','#ce5430','#ffba60','dress','shades'],
+  ['shortSidePart','warmPeach','#a04c28','#573798','#d8a1ff','scarf','knit','shortBeard'],
+  ['highBun','caramel','#261a22','#127ab2','#82e8ff','sport','satchel'],
+  ['shortNeat','olive','#2d1e21','#bf3f79','#ffb9dc','jacket','beret','mustache'],
+  ['silverWavy','fair','#c8b7a7','#5e8b23','#dfef96','dress','case'],
+  ['capTuckedMale','tan','#352025','#ce660a','#ffd559','sport','cap','neatBeard'],
+  ['longWavy','warmPeach','#bd562d','#4364b0','#a0deff','stripe','satchel'],
+  ['athleticShort','deepWarm','#302528','#ab2f27','#fe9368','scarf','shades'],
+  ['curlyFull','olive','#48271a','#14746a','#94ebbe','dress','beret'],
+  ['shortSidePart','fair','#c38e4f','#285985','#f9f9f7','stripe','phones'],
+  ['capPonytailFemale','caramel','#311820','#9c326b','#ff9280','sport','cap'],
+  ['saltPepper','tan','#514839','#67583c','#fff3ba','jacket','camera','neatBeard'],
+  ['longWavy','deepWarm','#20181a','#bb6b0f','#ffdc61','scarf','case'],
+  ['curlyFull','warmPeach','#9d4c27','#304e85','#77cdf6','tie','shades','mustache'],
+  ['highBun','olive','#63391c','#95432c','#fff1b8','dress','camera'],
+  ['athleticShort','caramel','#302123','#6a3db2','#f3bdff','stripe','knit'],
+  ['silverWavy','tan','#d0cbc1','#a22045','#ff9e99','scarf','satchel'],
+  ['shortNeat','warmPeach','#543422','#168897','#ffcf45','sport','case','shortBeard'],
+  ['ponytailRight','fair','#d59f46','#5242ae','#ffbecb','dress','phones'],
+  ['shortSidePart','deepWarm','#25151c','#415225','#c2d466','jacket','satchel','mustache'],
+  ['capBunFemale','olive','#4e2323','#1981b6','#ffcd43','jacket','cap'],
+];
+export const TRAVELER_KEYS = TRAVELERS.map((_, i) => 'traveler_' + i);
+const CUSTOMER_KEYS = [...PEDESTRIAN_KEYS, ...TRAVELER_KEYS];
+
+// Recurring customers keep their face between visits. The other passengers
+// rotate through the remaining designs without replacement.
+const regularModels = [18, 4, 13, 0, 14, 2];
+export function passengerModel(regular:number, serial:number, seat:number) {
+  const lead = regularModels[regular] ?? 0;
+  if (!seat) return lead;
+  const index = (serial*7 + seat*5) % (TRAVELER_KEYS.length - 1);
+  return index >= lead ? index+1 : index;
+}
+
+const portraits = new Map<number,string>();
+export function regularPortrait(regular:number) {
+  const existing=portraits.get(regular);
+  if (existing) return existing;
+  if(typeof document==='undefined') return '';
+  const canvas=document.createElement('canvas');
+  canvas.width=114;
+  canvas.height=144;
+  const ctx=canvas.getContext('2d');
+  if(!ctx) return '';
+  ctx.scale(3,3);
+  drawTraveler(ctx,passengerModel(regular,0,0),0);
+  const src=canvas.toDataURL();
+  portraits.set(regular,src);
+  return src;
+}
+
+function drawTraveler(c: CanvasRenderingContext2D, i: number, stride: number, seated=false) {
+  const [hair, complexion, ink, coat, trim, outfit, item, beard] = TRAVELERS[i];
+  const skin = SKIN[complexion];
+  const width = 12 + (i * 7 % 5) * .7;
+  const light = '#fff4d5';
+  const dark = '#232638';
+  const pants = ['#393852','#4b5c75','#623f3b','#355066'][i % 4];
+  function block(x: number, y: number, w: number, h: number, color: string, border = false) {
+    rrect(c,x,y,w,h,Math.min(1.3,w/2,h/2));
+    c.fillStyle = color;
+    c.fill();
+    if (border) { c.strokeStyle = INK_WARM; c.lineWidth = .9; c.stroke(); }
+  }
+  c.save();
+  drawContactShadow(c,19,43,10,3);
+  c.translate(19,41);
+  c.scale(1, .91 + (i * 5 % 7) * .018);
+  c.translate(0,-41);
+  drawBackHair(c,0,12.6,5.3,5.8,hair,ink,'#ffffff40');
+  if(seated) {
+    c.translate(0,4);
+    // Foreshortened thighs, knees forward and feet tucked under the bench.
+    for(const leg of [-1,1]) {
+      const x=leg*4;
+      block(x-2,32,4,5,outfit==='dress'?skin.base:pants,true);
+      block(x-3,35.8,6,3,'#483629',true);
+      block(x-3,29,6,5,outfit==='dress'?coat:pants,true);
+      block(x-2,31,4,1,'#ffffff40');
+    }
+  } else drawLowerBody(c,0,{
+    stride, legTopY:30,footY:41,trouserColor:pants,trouserHighlight:'#808da5',
+    shoeColor:outfit === 'sport' ? trim : '#4c3029',shoeStyle:outfit === 'sport' ? 'sneaker' : 'boot',
+    skirt:outfit === 'dress' ? { color:coat,highlight:trim,calfSkin:skin,hemY:36 } : undefined,
+    stripeColor:outfit === 'sport' ? light : undefined,
+  });
+  for (const side of [-1,1]) {
+    const bent=seated||(!stride&&side===(i%3)-1);
+    drawArm(c,side*(width/2-.5),21,bent?side*4:side*9+stride*.75,bent?28:29+side*stride*.45,3.5,coat,trim,skin,trim);
+  }
+  drawBaseTorso(c,0,19,width,13,coat,trim);
+  switch (outfit) {
+    case 'dress': block(-6,27,12,2,trim); block(-1,27,2,2,light); break;
+    case 'sport': block(-.5,20,1,11,light); block(2,23,2,2,trim); break;
+    case 'stripe': for (const y of [22,25,28]) block(-5.8,y,11.6,1.5,light); break;
+    case 'scarf': block(-4,20,3,9,trim,true); block(-6,18,12,4,trim,true); break;
+    case 'tie': block(-2,19,4,11,light); block(-1,20,2,9,trim,true); break;
+    case 'jacket': block(-2,20,4,11,light); block(3,24,2,1,trim); break;
+  }
+  drawHumanHead(c,0,12.6,5.3,5.8,{skin,browColor:ink,facialHair:beard,facialHairColor:ink,sunglasses:item === 'shades'});
+  drawFrontHair(c,0,12.6,5.3,5.8,hair,ink,'#ffffff47');
+  switch (item) {
+    case 'cap': drawBaseballCap(c,0,12.6,5.3,5.8,coat,trim,dark,light); break;
+    case 'beret':
+    case 'knit':
+      c.translate(0,8);
+      c.rotate(item === 'beret' ? -.3 : 0);
+      block(-1.5,-6,3,3,light,true);
+      block(-6.5,-4,13,5,trim,true);
+      block(-6,0,12,2,coat,true);
+      break;
+    case 'phones':
+      c.strokeStyle = dark; c.lineWidth = 1.8; c.beginPath(); c.arc(0,12,7,Math.PI,2*Math.PI); c.stroke();
+      for (const x of [-8,5]) block(x,10,3,6,trim,true);
+      break;
+    case 'camera':
+    case 'satchel': {
+      const x = item === 'camera' ? 0 : 7;
+      c.strokeStyle = dark; c.lineWidth = 1.3; c.beginPath(); c.moveTo(-4,20); c.lineTo(x,28); c.lineTo(4,20); c.stroke();
+      block(x-4,26,8,x?8:5,x?'#ad5927':dark,true);
+      if (x) block(x-3,29,6,1,light);
+      else { block(-2,26.5,4,4,'#8ad8fa'); block(-1,27.5,2,2,dark); }
+      break;
+    }
+    case 'case':
+      block(-12,29,3,6,light,true); block(-14,33,8,9,trim,true); block(-12,34,1,6,light);
+      for (const x of [-13,-9]) block(x,42,2,1.7,dark);
+  }
+  c.restore();
+}
+
+// Generate only the walk frames used by this trip.
+export function travelerStep(scene: Phaser.Scene, index: number, leg: number) {
+  const key = TRAVELER_KEYS[index] + (leg === 0 ? '_seat' : leg < 0 ? '_l' : '_r');
+  createHiDpiCanvasTexture(scene,key,38,48,c => drawTraveler(c,index,leg * 1.6,leg===0));
+  return key;
+}
+
 export function generateV23CharacterTextures(scene: Phaser.Scene): void {
+  TRAVELER_KEYS.forEach((key, i) => makeCharTex(scene,key,38,48,c => drawTraveler(c,i,0)));
   // Part A: 12 distinct realistic 2.5D human pedestrians (38x48)
   for (let i = 0; i < PEDESTRIAN_DRAWERS.length; i++) {
     makeCharTex(scene, PEDESTRIAN_KEYS[i], PEDESTRIAN_W, PEDESTRIAN_H, PEDESTRIAN_DRAWERS[i]);

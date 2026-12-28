@@ -1,7 +1,9 @@
-import { cameraPanLimit, crossedDragThreshold, zoomAnchorOffset } from './camera';
+import { RouteVisitors } from './routeVisitors';
+import { cameraPanLimit, crossedDragThreshold, terminalPan, zoomAnchorOffset } from './camera';
 import { registerCatalogModel } from '../assets/v19ExpansionTextures';
 import { getRosterRoleSpeedMultiplier, loungeSeats } from '../core/economy';
 import Phaser from 'phaser';
+import { refillTanker, unloadSupply, type TankerOrder, type SupplyOrder } from '../core/delivery';
 import { createHiDpiCanvasTexture, getRenderDpr } from '../assets/hiDpiTexture';
 import {
   FACILITY_TEX_H,
@@ -93,7 +95,6 @@ import {
 import {
   addCash,
   adjustStarRating,
-  applySupplyDelivery,
   awardFuelTheftCaught,
   consumeSupply,
   getActiveFestivalTheme,
@@ -111,7 +112,6 @@ import {
   getFuelRevenueForVehicle,
   getHeavyTruckRevenue,
   getHelipadVipPayout,
-  getMaxFuelCapacity,
   getMotelCapacity,
   getParkingCapacity,
   getParkingFee,
@@ -182,6 +182,9 @@ import {
   getRearFacilityEntryPathForLayout,
   getRearFacilityExitPathForLayout,
   getStationLayout,
+  findRoadBlocker,
+  parkingExitBlocker,
+  type RoadOccupant,
   getSupplyTruckEntryPathForLayout,
   getSupplyTruckExitPathForLayout,
   getTankerEntryPathForLayout,
@@ -233,20 +236,6 @@ function getVehicleHeadlightOffset(kind: VehicleKind): number {
 
 function getVehiclePhysicalLength(kind: VehicleKind): number {
   return VEHICLE_SPECS[kind]?.length ?? 56;
-}
-
-interface RoadOccupant {
-  uid: string;
-  path: SampledPath;
-  dist: number;
-  x: number;
-  y: number;
-  angle: number;
-  length: number;
-  moving: boolean;
-  stage: string;
-  waitTimer: number;
-  stuckSec: number;
 }
 
 interface PumpEntity {
@@ -435,7 +424,6 @@ interface TankerEntity {
   stage: 'idle' | 'arriving' | 'refilling' | 'leaving';
   target: FuelType | 'all';
   deliveries: Partial<Record<FuelType, number>>;
-  deliveredByFuel: Record<FuelType, number>;
   path: SampledPath;
   dist: number;
   waitTimer: number;
@@ -683,7 +671,6 @@ interface HelicopterEntity {
 interface SupplyTruckEntity {
   stage: 'arriving' | 'unloading' | 'leaving';
   target: SupplyId | 'all';
-  deliveries: Partial<Record<SupplyId, number>>;
   path: SampledPath;
   dist: number;
   speed: number;
@@ -883,10 +870,6 @@ export class StationScene extends Phaser.Scene {
   private supplyRampSprite?: Phaser.GameObjects.Image;
   private supplyRampNightOverlay?: Phaser.GameObjects.Image;
   private supplyTruck: SupplyTruckEntity | null = null;
-  private pendingSupplyDispatch: {
-    target: SupplyId | 'all';
-    deliveries: Partial<Record<SupplyId, number>>;
-  } | null = null;
   private stockWarningPills: StockWarningPill[] = [];
   private loungeZone?: Phaser.GameObjects.Zone;
   private drawnLounge = -1;
@@ -922,6 +905,7 @@ export class StationScene extends Phaser.Scene {
   // Camera zoom / pan state (default 1.0 = fits whole world)
   private baseCameraZoom = 1;
   private userZoomFactor = 1;
+  private watchingTerminal = false;
   private camOffsetX = 0;
   private camOffsetY = 0;
   private cancelGesture?: () => void;
@@ -959,7 +943,6 @@ export class StationScene extends Phaser.Scene {
     this.dinerVehicles = [];
     this.helicopter = null;
     this.supplyTruck = null;
-    this.pendingSupplyDispatch = null;
     this.stockWarningPills = [];
     this.decorSlotVisuals.clear();
     this.renderedDecorKey = '';
@@ -1063,6 +1046,15 @@ export class StationScene extends Phaser.Scene {
       this.bus.on('station:expanded', () => {
         this.handleStationExpanded();
       }),
+      this.bus.on('camera:terminal', () => {
+        if (!this.layout || !this.routeWidth()) return;
+        this.cancelGesture?.();
+        this.terminalWidth = this.routeWidth();
+        this.watchingTerminal = true;
+        this.userZoomFactor = 2.4;
+        this.applyCameraFit(this.scale.width, this.scale.height);
+        this.emitZoomChanged();
+      }),
       this.bus.on('camera:resetView', () => {
         this.resetCameraView();
       }),
@@ -1111,12 +1103,6 @@ export class StationScene extends Phaser.Scene {
       }),
       this.bus.on('motel:dawnCheckout', ({ guests, revenue }) => {
         this.handleMotelDawnCheckout(guests, revenue);
-      }),
-      this.bus.on('supply:dispatch', ({ target, deliveries }) => {
-        this.enqueueSupplyTruck(target, deliveries);
-      }),
-      this.bus.on('tanker:dispatch', ({ target, deliveries, liters }) => {
-        this.startTankerDelivery(target, deliveries, liters);
       }),
       this.bus.on('decision:spawnBuses', (count) => {
         this.spawnBonusBuses(count);
@@ -1181,6 +1167,8 @@ export class StationScene extends Phaser.Scene {
     );
 
     this.events.once('shutdown', () => {
+      this.visitors?.destroy();
+      this.visitors=undefined;
       this.scale.off('resize', this.handleResize, this);
       this.hiddenForReveal.clear();
       this.hiddenRevealPrevLevel.clear();
@@ -1267,6 +1255,7 @@ export class StationScene extends Phaser.Scene {
       const oldZoom = this.baseCameraZoom * this.userZoomFactor;
       const next = Phaser.Math.Clamp(factor, 1, 2.4);
       const newZoom = this.baseCameraZoom * next;
+      this.watchingTerminal = false;
       this.camOffsetX += zoomAnchorOffset((x - r.left - r.width / 2) * sx, oldZoom, newZoom) - dx * sx / oldZoom;
       this.camOffsetY += zoomAnchorOffset((y - r.top - r.height / 2) * sy, oldZoom, newZoom) - dy * sy / oldZoom;
       this.userZoomFactor = next;
@@ -1347,6 +1336,7 @@ export class StationScene extends Phaser.Scene {
   }
 
   public resetCameraView(): void {
+    this.watchingTerminal = false;
     this.userZoomFactor = 1.0;
     this.camOffsetX = 0;
     this.camOffsetY = 0;
@@ -1398,7 +1388,16 @@ export class StationScene extends Phaser.Scene {
     ];
   }
 
+  private visitors?: RouteVisitors;
+  private terminalWidth = 0;
+  private routeWidth(): number {
+    const r=this.state.routes;
+    return r.terminal || r.active || r.wins.some(Boolean) ? 250 : 0;
+  }
+
   private destroyLayoutWorldObjects(): void {
+    this.visitors?.destroy();
+    this.visitors=undefined;
     this.edgeTiles.forEach(tile => tile.destroy());
     this.edgeTiles = [];
     this.edgeTileKey = '';
@@ -1506,10 +1505,6 @@ export class StationScene extends Phaser.Scene {
     this.dinerVehicles = [];
     this.destroyHelicopter();
     this.destroySupplyTruck();
-    this.pendingSupplyDispatch = null;
-    if (this.state) {
-      this.state.supplyTruckActive = false;
-    }
 
     this.carWashBrushGfx?.destroy();
     this.serviceEffectGfx?.destroy();
@@ -1640,6 +1635,10 @@ export class StationScene extends Phaser.Scene {
     this.recomputePathsForLayout();
 
     this.drawWorldBase();
+    this.terminalWidth=this.routeWidth();
+    this.visitors=new RouteVisitors(this,this.layout,()=>{
+      if (this.canInteractWithWorld()) this.bus.emit('scene:focusUpgrade',{tab:'station',selector:'#route-desk'});
+    });
     this.createOfficeAndRearLand();
     this.createPlazaAndV19Props();
     this.createFacilities();
@@ -1737,7 +1736,7 @@ export class StationScene extends Phaser.Scene {
       const cam = this.cameras?.main;
       if (cam && cam.width > 0 && cam.height > 0 && this.layout) {
         const { centerY } = this.getCameraVerticalBounds();
-        cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, centerY + this.camOffsetY);
+        cam.centerOn((this.layout.worldW + this.terminalWidth) / 2 + this.camOffsetX, centerY + this.camOffsetY);
       }
     }
   }
@@ -1782,18 +1781,24 @@ export class StationScene extends Phaser.Scene {
       return;
     }
     const { totalH, centerY } = this.getCameraVerticalBounds();
-    const baseZoom = Math.min((viewW * 0.99) / this.layout.worldW, (viewH * 0.98) / totalH);
+    const baseZoom = Math.min((viewW * 0.99) / (this.layout.worldW + this.terminalWidth), (viewH * 0.98) / totalH);
     if (!Number.isFinite(baseZoom) || baseZoom <= 0) return;
     this.baseCameraZoom = baseZoom;
 
     cam.setViewport(0, 0, viewW, viewH);
     cam.setZoom(this.baseCameraZoom * this.userZoomFactor);
     // Keep room for the HUD without allowing a wide viewport to drift into empty land.
-    const limitX = cameraPanLimit(this.layout.worldW, viewW / cam.zoom) + Math.min(112, this.layout.worldW * 0.1);
+    const limitX = cameraPanLimit(this.layout.worldW + this.terminalWidth, viewW / cam.zoom) + Math.min(112, this.layout.worldW * 0.1);
     const limitY = cameraPanLimit(totalH, viewH / cam.zoom) + Math.min(120, viewH * 0.14 / cam.zoom);
-    this.camOffsetX = Phaser.Math.Clamp(this.camOffsetX, -limitX, limitX);
-    this.camOffsetY = Phaser.Math.Clamp(this.camOffsetY, -limitY, limitY);
-    cam.centerOn(this.layout.worldW / 2 + this.camOffsetX, centerY + this.camOffsetY);
+    if (this.watchingTerminal && this.terminalWidth) {
+      const target = terminalPan(this.layout.worldW, this.terminalWidth, centerY, limitX, limitY);
+      this.camOffsetX = target.x;
+      this.camOffsetY = target.y;
+    } else {
+      this.camOffsetX = Phaser.Math.Clamp(this.camOffsetX, -limitX, limitX);
+      this.camOffsetY = Phaser.Math.Clamp(this.camOffsetY, -limitY, limitY);
+    }
+    cam.centerOn((this.layout.worldW + this.terminalWidth) / 2 + this.camOffsetX, centerY + this.camOffsetY);
     this.fitVisibleWorld();
     this.updateBadgeScalesForZoom();
   }
@@ -5248,7 +5253,6 @@ export class StationScene extends Phaser.Scene {
       stage: 'idle',
       target: 'all',
       deliveries: {},
-      deliveredByFuel: { benzin: 0, dizel: 0, lpg: 0 },
       path: { points: [], cumDist: [], totalLength: 0 },
       dist: 0,
       waitTimer: 0,
@@ -6060,13 +6064,10 @@ export class StationScene extends Phaser.Scene {
       this.tanker.stage = 'idle';
       this.tanker.target = 'all';
       this.tanker.deliveries = {};
-      this.tanker.deliveredByFuel = { benzin: 0, dizel: 0, lpg: 0 };
       this.tanker.waitTimer = 0;
       this.tanker.sprite.setVisible(false);
       this.tanker.headlight.setVisible(false);
     }
-    this.state.tankerActive = false;
-    this.state.tankerStage = 'idle';
     this.spawnTimer = 1.1;
     this.tirSpawnTimer = 6.5;
     this.parkingSpawnTimer = 3.2;
@@ -6110,10 +6111,6 @@ export class StationScene extends Phaser.Scene {
     this.dinerVehicles = [];
     this.destroyHelicopter();
     this.destroySupplyTruck();
-    this.pendingSupplyDispatch = null;
-    if (this.state) {
-      this.state.supplyTruckActive = false;
-    }
     this.motelSpawnTimer = 3.2;
     this.dinerSpawnTimer = 2.4;
     this.helicopterTimer = 8.5;
@@ -6149,43 +6146,17 @@ export class StationScene extends Phaser.Scene {
     this.applyCameraFit(this.scale.width, this.scale.height);
   }
 
-  private startTankerDelivery(
-    target: FuelType | 'all',
-    deliveries: Partial<Record<FuelType, number>>,
-    liters: number
-  ): void {
-    if (this.tanker.stage !== 'idle') return;
-
-    const normalized: Partial<Record<FuelType, number>> = {};
-    let sum = 0;
-    for (const ft of FUEL_TYPE_LIST) {
-      const qty = deliveries[ft] ?? 0;
-      if (qty > 0) {
-        normalized[ft] = qty;
-        sum += qty;
-      }
-    }
-    if (sum <= 0 && liters > 0) {
-      if (target === 'all') {
-        const share = liters / FUEL_TYPE_LIST.length;
-        for (const ft of FUEL_TYPE_LIST) normalized[ft] = share;
-      } else {
-        normalized[target] = liters;
-      }
-      sum = liters;
-    }
-
-    this.tanker.stage = 'arriving';
-    this.tanker.target = target;
-    this.tanker.deliveries = normalized;
-    this.tanker.deliveredByFuel = { benzin: 0, dizel: 0, lpg: 0 };
-    this.tanker.path = this.tankerEntryPath;
-    this.tanker.dist = 0;
+  private startTankerDelivery(order: TankerOrder): void {
+    this.tanker.stage = order.stage;
+    this.tanker.target = order.target;
+    this.tanker.deliveries = order.cargo;
+    this.tanker.path = order.stage === 'leaving' ? this.tankerExitPath : this.tankerEntryPath;
+    this.tanker.dist = this.tanker.path.totalLength * order.pathProgress;
     this.tanker.waitTimer = 0;
-    this.tanker.litersToDeliver = sum;
-    this.tanker.refillElapsed = 0;
+    this.tanker.litersToDeliver = FUEL_TYPE_LIST.reduce((n, ft) => n + (order.cargo[ft] ?? 0), 0);
     this.tanker.refillDuration = Math.max(1.6, 2.7 - this.state.upgrades.autoTanker * 0.25);
-    const startPose = samplePathAtDistance(this.tankerEntryPath, 0);
+    this.tanker.refillElapsed = order.unloadProgress * this.tanker.refillDuration;
+    const startPose = samplePathAtDistance(this.tanker.path, this.tanker.dist);
     this.tanker.x = startPose.x;
     this.tanker.y = startPose.y;
     this.tanker.angle = startPose.angle;
@@ -6196,8 +6167,8 @@ export class StationScene extends Phaser.Scene {
     this.tanker.headlight.setVisible(true);
     this.applyVehicle25DPose(this.tanker.sprite, startPose.angle, undefined, undefined, this.tanker.headlight, 86);
     this.state.tankerActive = true;
-    this.state.tankerStage = 'arriving';
-    soundEngine.playTankerHorn();
+    this.state.tankerStage = order.stage;
+    if (order.stage === 'arriving' && order.pathProgress === 0) soundEngine.playTankerHorn();
   }
 
   private handleBayTap(pump: PumpEntity, pointer?: Phaser.Input.Pointer): void {
@@ -6377,7 +6348,11 @@ export class StationScene extends Phaser.Scene {
   }
 
   private isEntranceClear(incomingLength = 62, delivery = false): boolean {
-    if (!delivery && (this.pendingSupplyDispatch || (this.state.waitingCars ?? 0) >= 5)) return false;
+    if (!delivery && (
+      (this.state.deliveries?.supply && !this.supplyTruck) ||
+      (this.state.deliveries?.tanker && this.tanker.stage === 'idle') ||
+      (this.state.waitingCars ?? 0) >= 5
+    )) return false;
     const L = this.layout;
     const spawnX = incomingLength >= 86 ? -120 : -70;
     const spawnY = L.highwayEastY;
@@ -7375,6 +7350,12 @@ export class StationScene extends Phaser.Scene {
     }
 
     const nightFactor = this.getNightFactor();
+    if (this.terminalWidth!==this.routeWidth()) {
+      this.terminalWidth=this.routeWidth();
+      if (!this.terminalWidth && this.watchingTerminal) this.resetCameraView();
+      else this.applyCameraFit(this.scale.width,this.scale.height);
+    }
+    this.visitors?.update(this.state,simDt,nightFactor);
     const isRain = this.state.activeWeather === 'rain';
     const lightsOn = nightFactor > 0.25 || isRain;
 
@@ -7535,56 +7516,15 @@ export class StationScene extends Phaser.Scene {
 
   private isPathBlockedAhead(selfUid: string, occupants: RoadOccupant[]): boolean {
     const self = occupants.find(v => v.uid === selfUid);
-    if (!self) return false;
-    const { x, y, angle, length: selfLen } = self;
-    const fx = Math.cos(angle);
-    const fy = Math.sin(angle);
-    const next = samplePathAtDistance(self.path, Math.min(self.path.totalLength, self.dist + 22));
-    const priority = (v: RoadOccupant) => {
-      const waiting = Math.min(6, Math.floor(v.waitTimer / 3));
-      const delivery = v.uid === 'tanker' || v.uid === 'supply_truck';
-      return waiting + (v.stage === 'exiting' ? 4 : 0) + (delivery ? 2 : 0)
-        + (Math.abs(v.x - this.layout.exitX) < 16 ? 1 : 0);
-    };
-    for (const other of occupants) {
-      if (other === self) continue;
-      const dx = other.x - x;
-      const dy = other.y - y;
-      const gap = (selfLen + other.length) / 2 + 13;
-      if (dx * dx + dy * dy > (gap + 32) ** 2) continue;
-      // Hold at the parking crossing until the outgoing stream has a body-length gap.
-      if (selfUid.startsWith('p_') && self.stage === 'entering' && other.stage === 'exiting'
-        && Math.abs(other.x - this.layout.exitX) < 18 && other.y < y + 24
-        && other.y > y - gap && x < this.layout.exitX - 22 && fx > 0.3) return true;
-      const forward = dx * fx + dy * fy;
-      const lateral = Math.abs(dx * fy - dy * fx);
-      const dot = Math.cos(angle - other.angle);
-      // Look along the actual curve. A car beside the bend isn't in the lane ahead.
-      const ahead = (next.x - x) * dx + (next.y - y) * dy > 0;
-      if (!ahead) continue;
-      if (dot > 0.75 && lateral < 23 && forward > 0 && forward < gap) {
-        if (other.moving || other.stage === 'queued') return true;
-      }
-      if (!other.moving) continue;
-      if (lateral > other.length / 2 + 14 || forward > gap) continue;
-      if (dot > 0.75 && lateral >= 23) continue;
-      const approaching = dx * Math.cos(other.angle) + dy * Math.sin(other.angle) < 0;
-      if (!approaching && lateral > 20) continue;
-      // A vehicle already crossing the lane clears it before the next one enters.
-      if (!approaching && lateral < 20 && forward > 0 && other.waitTimer < 0.8) return true;
-      // A single ordering for both participants prevents mutual yielding at intersections.
-      const rank = priority(self) - priority(other);
-      if (rank < 0 || (rank === 0 && selfUid > other.uid)) return true;
-    }
-    return false;
+    return Boolean(self && findRoadBlocker(this.layout, self, occupants));
   }
 
   private measureVehicleSeparation(): void {
     const occ = this.collectRoadOccupants();
     let waiting = 0;
     for (const car of occ) {
-      if (car.stage === 'queued' || (car.moving && car.waitTimer > 0.5)) waiting++;
-      if (car.moving) {
+      if (car.stage === 'queued' || car.waitTimer > 0.5) waiting++;
+      if (car.moving || car.stage === 'parked') {
         const daily = this.state.dailyTracker;
         daily.longestWait = Math.max(daily.longestWait ?? 0, car.waitTimer);
       }
@@ -8729,16 +8669,9 @@ export class StationScene extends Phaser.Scene {
   }
 
   private isExitClearForParking(pv: ParkingVehicle): boolean {
-    const L = this.layout;
     const occupants = this.collectRoadOccupants();
-    for (const occ of occupants) {
-      if (occ.uid === `p_${pv.id}`) continue;
-      // Only check vehicles on exitX (not the parallel parkingApproachX lane 38-40px to the left)
-      if (occ.x >= L.exitX - 24 && occ.x <= L.exitX + 52 && Math.abs(occ.y - pv.y) < 76) {
-        return false;
-      }
-    }
-    return true;
+    const self = occupants.find(v => v.uid === `p_${pv.id}`);
+    return Boolean(self && !parkingExitBlocker(this.layout, self, occupants));
   }
 
   private updateParkingSpawning(simDt: number): void {
@@ -8811,7 +8744,10 @@ export class StationScene extends Phaser.Scene {
         pv.barFill.width = Math.round(32 * progress);
 
         const shopperCleared = !pv.shoppingPedestrianId || pv.parkTimer >= pv.parkDuration + 18;
-        if (pv.parkTimer >= pv.parkDuration && shopperCleared && this.isExitClearForParking(pv)) {
+        const ready = pv.parkTimer >= pv.parkDuration && shopperCleared;
+        const canLeave = ready && this.isExitClearForParking(pv);
+        if (ready && !canLeave) pv.waitTimer += simDt;
+        if (canLeave) {
           pv.shoppingPedestrianId = undefined;
           const fee = getParkingFee(this.state);
           if (this.state.started && fee > 0) {
@@ -9039,7 +8975,12 @@ export class StationScene extends Phaser.Scene {
 
   private updateTanker(simDt: number, lightsOn: boolean): void {
     const t = this.tanker;
-    if (t.stage === 'idle') return;
+    const order = this.state.deliveries?.tanker;
+    if (!this.state.started || !order) return;
+    if (t.stage === 'idle') {
+      if (order.stage === 'arriving' && !order.pathProgress && !this.isEntranceClear(102, true)) return;
+      this.startTankerDelivery(order);
+    }
     const L = this.layout;
 
     if (t.stage === 'arriving') {
@@ -9060,35 +9001,26 @@ export class StationScene extends Phaser.Scene {
         t.stage = 'refilling';
         t.waitTimer = 0;
         t.angle = -Math.PI / 2;
-        this.state.tankerStage = 'refilling';
+        order.stage = this.state.tankerStage = 'refilling';
+        order.pathProgress = 1;
         this.bus.emit('hud:tick');
       }
     } else if (t.stage === 'refilling') {
       t.refillElapsed += simDt;
       const progress = Math.min(1, t.refillElapsed / t.refillDuration);
-      const maxCap = getMaxFuelCapacity(this.state);
-
       for (const ft of FUEL_TYPE_LIST) {
-        const planned = t.deliveries[ft] ?? 0;
-        if (planned <= 0) continue;
-        const desired = planned * progress;
-        const chunk = Math.max(0, desired - t.deliveredByFuel[ft]);
-        if (chunk > 0) {
-          t.deliveredByFuel[ft] += chunk;
-          this.state.fuels[ft] = Math.min(maxCap, this.state.fuels[ft] + chunk);
-        }
+        if (!order.remaining[ft]) continue;
         if (Math.random() < 0.14) {
           this.burstParticles(this.tankHatchWorldX, this.tankHatchWorldYs[ft], 'p_spark', 1);
         }
       }
 
-      if (t.refillElapsed >= t.refillDuration) {
+      if (refillTanker(this.state, progress)) {
         t.stage = 'leaving';
         t.path = this.tankerExitPath;
         t.dist = 0;
         t.waitTimer = 0;
-        this.state.tankerStage = 'leaving';
-        this.state.stats.tankersCalled += 1;
+        this.bus.emit('game:checkpoint');
         this.spawnFloatingText(
           L.tankerLaneX - 24,
           L.tankerStopY - 46,
@@ -9117,6 +9049,7 @@ export class StationScene extends Phaser.Scene {
         t.waitTimer = 0;
         t.sprite.setVisible(false);
         t.headlight.setVisible(false);
+        delete this.state.deliveries!.tanker;
         this.state.tankerActive = false;
         this.state.tankerStage = 'idle';
         this.bus.emit('state:changed');
@@ -9124,6 +9057,7 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
+    order.pathProgress = Math.min(1, t.dist / t.path.totalLength);
     t.sprite.setPosition(t.x, t.y).setDepth(this.getYSortDepth(t.y));
     const tankerPoseAngle = t.stage === 'refilling' ? -Math.PI / 2 : t.angle;
     this.applyVehicle25DPose(t.sprite, tankerPoseAngle, undefined, undefined, t.headlight, 86);
@@ -10401,7 +10335,7 @@ export class StationScene extends Phaser.Scene {
     const cam = this.cameras?.main;
     if (!cam || !this.layout || cam.width <= 0 || cam.height <= 0) return;
     const { centerY } = this.getCameraVerticalBounds();
-    const baseCx = this.layout.worldW / 2 + this.camOffsetX;
+    const baseCx = (this.layout.worldW + this.terminalWidth) / 2 + this.camOffsetX;
     const baseCy = centerY + this.camOffsetY;
     if (this.isReduceMotion() || this.trauma <= 0.001) {
       this.trauma = 0;
@@ -10913,7 +10847,16 @@ export class StationScene extends Phaser.Scene {
    * Read-only diagnostic summary for automated playtesting verification.
    */
   public getDebugSnapshot() {
+    const occupants = this.collectRoadOccupants();
+    const blockedVehicles = occupants.filter(v => v.waitTimer >= 2).map(v => ({
+      id: v.uid, x: Math.round(v.x), y: Math.round(v.y), stage: v.stage,
+      waitSeconds: Number(v.waitTimer.toFixed(1)),
+      blockedBy: findRoadBlocker(this.layout, v, occupants)?.uid ?? null,
+    }));
     return {
+      blockedVehicles,
+      waitingCars: this.state.waitingCars ?? 0,
+      longestWait: this.state.dailyTracker.longestWait ?? 0,
       stationExpansion: this.state.stationExpansion,
       worldW: this.layout?.worldW ?? 880,
       worldH: this.layout?.worldH ?? 680,
@@ -12324,7 +12267,8 @@ export class StationScene extends Phaser.Scene {
     ) {
       this.motelSpawnTimer -= simDt;
       if (this.motelSpawnTimer <= 0) {
-        const cap = getMotelCapacity(this.state);
+        const trip=this.state.routes.active;
+        const cap = getMotelCapacity(this.state) - (trip && trip.phase!=='departure' && trip.phase!=='result' ? trip.rooms : 0);
         const occupiedSlots = new Set(
           this.motelVehicles.filter((m) => m.stage !== 'exiting').map((m) => m.slotIndex)
         );
@@ -12378,7 +12322,8 @@ export class StationScene extends Phaser.Scene {
           mv.waitTimer = 0;
           mv.stuckSec = 0;
           mv.angle = -Math.PI / 2;
-          const cap = getMotelCapacity(this.state);
+          const trip=this.state.routes.active;
+          const cap = getMotelCapacity(this.state) - (trip && trip.phase!=='departure' && trip.phase!=='result' ? trip.rooms : 0);
           if (cap > 0 && this.state.motelGuestsCheckedIn < cap) {
             const perCar = Math.max(1, Math.ceil(cap / 3));
             this.state.motelGuestsCheckedIn = Math.min(cap, this.state.motelGuestsCheckedIn + perCar);
@@ -12776,49 +12721,13 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
-  private enqueueSupplyTruck(
-    target: SupplyId | 'all',
-    deliveries: Partial<Record<SupplyId, number>>
-  ): void {
-    const normalized: Partial<Record<SupplyId, number>> = {};
-    for (const key of ['marketStock', 'cafeStock', 'dinerStock'] as const) {
-      const v = deliveries[key];
-      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-        normalized[key] = v;
-      }
-    }
-    this.state.supplyTruckActive = true;
-
-    if (this.supplyTruck) {
-      // Merge into active truck if still arriving or unloading
-      if (this.supplyTruck.stage !== 'leaving') {
-        for (const key of ['marketStock', 'cafeStock', 'dinerStock'] as const) {
-          const add = normalized[key] ?? 0;
-          if (add > 0) {
-            this.supplyTruck.deliveries[key] = (this.supplyTruck.deliveries[key] ?? 0) + add;
-          }
-        }
-        return;
-      }
-      this.pendingSupplyDispatch = { target, deliveries: normalized };
-      return;
-    }
-
-    if (this.layout && this.isEntranceClear(64, true)) {
-      this.spawnSupplyTruck(target, normalized);
-    } else {
-      this.pendingSupplyDispatch = { target, deliveries: normalized };
-    }
-  }
-
-  private spawnSupplyTruck(
-    target: SupplyId | 'all',
-    deliveries: Partial<Record<SupplyId, number>>
-  ): void {
-    if (!this.layout) return;
+  private spawnSupplyTruck(order: SupplyOrder): void {
     const L = this.layout;
-    const path = getSupplyTruckEntryPathForLayout(L);
-    const startPose = samplePathAtDistance(path, 0);
+    const path = order.stage === 'leaving'
+      ? getSupplyTruckExitPathForLayout(L) : getSupplyTruckEntryPathForLayout(L);
+    const dist = order.pathProgress * path.totalLength;
+    const startPose = samplePathAtDistance(path, dist);
+    const duration = 2.6 / getRosterRoleSpeedMultiplier(this.state, 'warehouseClerk');
 
     const headlight = this.add
       .image(startPose.x, startPose.y, 'headlight_cone')
@@ -12853,17 +12762,17 @@ export class StationScene extends Phaser.Scene {
       .setDepth(26.4)
       .setVisible(false);
 
+    pillContainer.setVisible(order.stage === 'unloading');
     this.supplyTruck = {
-      stage: 'arriving',
-      target,
-      deliveries,
+      stage: order.stage,
+      target: order.target,
       path,
-      dist: 0,
-      speed: 145,
+      dist,
+      speed: 145 * order.speedFactor,
       waitTimer: 0,
       stuckSec: 0,
-      unloadElapsed: 0,
-      unloadDuration: 2.6 / getRosterRoleSpeedMultiplier(this.state, 'warehouseClerk'),
+      unloadElapsed: duration * order.unloadProgress,
+      unloadDuration: duration,
       sprite,
       headlight,
       pillContainer,
@@ -12879,13 +12788,11 @@ export class StationScene extends Phaser.Scene {
     if (!this.layout) return;
     const L = this.layout;
 
-    if (!this.supplyTruck && this.pendingSupplyDispatch) {
-      if (this.isEntranceClear(64, true)) {
-        const next = this.pendingSupplyDispatch;
-        this.pendingSupplyDispatch = null;
-        this.spawnSupplyTruck(next.target, next.deliveries);
-      }
-      return;
+    const order = this.state.deliveries?.supply;
+    if (!this.state.started || !order) return;
+    if (!this.supplyTruck) {
+      if (order.stage === 'arriving' && !order.pathProgress && !this.isEntranceClear(64, true)) return;
+      this.spawnSupplyTruck(order);
     }
 
     const truck = this.supplyTruck;
@@ -12911,7 +12818,7 @@ export class StationScene extends Phaser.Scene {
       truck.angle = pose.angle;
 
       if (truck.dist >= truck.path.totalLength) {
-        truck.stage = 'unloading';
+        order.stage = truck.stage = 'unloading';
         truck.waitTimer = 0;
         truck.stuckSec = 0;
         truck.angle = -Math.PI / 2;
@@ -12923,8 +12830,8 @@ export class StationScene extends Phaser.Scene {
       truck.barFill.width = Math.round(86 * progress);
       truck.pillContainer.setPosition(truck.x, truck.y - 30);
 
-      if (truck.unloadElapsed >= truck.unloadDuration) {
-        applySupplyDelivery(this.state, truck.deliveries);
+      if (unloadSupply(this.state, progress)) {
+        this.bus.emit('game:checkpoint');
         if (this.state.started) {
           soundEngine.playTruckUnload();
         }
@@ -12964,14 +12871,14 @@ export class StationScene extends Phaser.Scene {
 
       if (truck.dist >= truck.path.totalLength) {
         this.destroySupplyTruck();
-        if (!this.pendingSupplyDispatch) {
-          this.state.supplyTruckActive = false;
-        }
+        delete this.state.deliveries!.supply;
+        this.state.supplyTruckActive = false;
         this.bus.emit('state:changed');
         return;
       }
     }
 
+    order.pathProgress = Math.min(1, truck.dist / truck.path.totalLength);
     truck.sprite.setPosition(truck.x, truck.y).setDepth(this.getYSortDepth(truck.y));
     const truckPoseAngle = truck.stage === 'unloading' ? -Math.PI / 2 : truck.angle;
     this.applyVehicle25DPose(truck.sprite, truckPoseAngle, undefined, undefined, truck.headlight, 56);

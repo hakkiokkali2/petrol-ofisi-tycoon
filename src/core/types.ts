@@ -238,6 +238,9 @@ export interface VehicleCatalogEntry {
 }
 
 export interface DailyZReport {
+  routeOrders?: number;
+  routeRevenue?: number;
+  missedOrders?: number;
   payroll?: number;
   shortageSec?: number;
   longestWait?: number;
@@ -256,6 +259,9 @@ export interface DailyZReport {
 }
 
 export interface DailyTrackerState {
+  routeOrders?: number;
+  routeRevenue?: number;
+  missedOrders?: number;
   payroll?: number;
   shortageSec?: number;
   longestWait?: number;
@@ -308,6 +314,8 @@ export interface FinanceSummary {
   rearIncomePerMin: number;
   hospitalityIncomePerMin: number;
   grossIncomePerMin: number;
+  fuelCostPerMin: number;
+  productCostPerMin: number;
   staffWagePerMin: number;
   adSpendPerMin: number;
   loanPaymentPerMin: number;
@@ -683,6 +691,8 @@ export interface SaveDataV6
   facilitySubUpgrades: Record<FacilitySubUpgradeId, number>;
   facilityPricing: Record<FacilityId, FacilityPriceTier>;
   facilityStats: Record<FacilityId, FacilityStatRecord>;
+  routes?: import('./routeTypes').RouteState;
+  deliveries?: import('./delivery').DeliveryState;
   loungeLevel?: number;
   breakPolicy?: 'balanced' | 'peak' | 'early';
   supplyPolicy?: 'balanced' | 'economy' | 'safe';
@@ -694,6 +704,8 @@ export interface SaveDataV6
   staffRoster?: StaffMember[];
   vehicleCatalog?: Record<VehicleCatalogId, VehicleCatalogEntry>;
   lastDailyReport?: DailyZReport | null;
+  dailyTracker?: DailyTrackerState;
+  motelGuestsCheckedIn?: number;
   decorations?: Partial<Record<DecorSlotId, DecorationId>>;
   ownedDecorations?: DecorationId[];
 }
@@ -701,6 +713,7 @@ export interface SaveDataV6
 export type SaveData = SaveDataV6;
 
 export interface RuntimeGameState extends SaveDataV6 {
+  routes: import('./routeTypes').RouteState;
   waitingCars?: number;
   supplyRates?: Partial<Record<SupplyId, number>>;
   fuelRates?: Partial<Record<FuelType, number>>;
