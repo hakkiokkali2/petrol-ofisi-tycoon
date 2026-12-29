@@ -1,3 +1,4 @@
+import { marketMeta } from "./market.js";
 import { normalizeArchitecture, styles, prototypeIds } from "../../core/architecture";
 import { extractSaveData, saveGameAtomic } from "../../core/saveSystem";
 import { mix } from "../../core/forecourtAudio";
@@ -196,7 +197,7 @@ export function director({
     target = { kind: "site", id };
     angle = resolve(state.layout3d?.current.moves ?? {}, id).angle + (id === "board" ? 0 : -0.32);
     tilt = id === "board" ? 0.24 : 0.39;
-    width = id === "pump0" ? 5.8 : id === "market" ? 18 : 10;
+    width = id === "pump0" ? 5.8 : id === "market" ? 10 + marketMeta(state.facilities.market).roofY : 9;
   }
   sites.onchange = chooseSite;
   function showStyle() {
@@ -570,10 +571,17 @@ export function director({
     }
     if (target) focus.set(p?.x ?? 0, 1.3, p?.z ?? 0);
     const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
-    if (draft) focus.y = target.id === "board" ? 3.6 : target.id === "market" ? 2.4 : 1.3;
-    const half = draft
-      ? width * Math.max(1, aspect * (target.id === "market" ? 0.64 : 1.14)) / 2
-      : (width * Math.min(1, aspect * 1.3)) / 2;
+    let half = (width * Math.min(1, aspect * 1.3)) / 2;
+    if (draft) {
+      // Fit the full silhouette between both toolbars, including landscape phones.
+      const roof = marketMeta(state.facilities.market).roofY;
+      const board = target.id === "board", shop = target.id === "market";
+      focus.y = board ? 3.6 : shop ? roof / 2 + 0.35 : 1.3;
+      const inset = 16 + Math.max(appearance.offsetHeight, strip.offsetHeight);
+      const usable = Math.max(0.25, 1 - 2 * inset / canvas.clientHeight);
+      const ratio = board ? 7.5 / 9 : shop ? (roof + 5) / (roof + 10) : 4 / 5.8;
+      half = width * Math.max(1, aspect * ratio / usable) / 2;
+    }
     const blend = reduced ? 1 : 1 - Math.exp(-dt * 5);
     // Interpolate the ground target, not the distant camera eye.
     cam.getWorldDirection(point);

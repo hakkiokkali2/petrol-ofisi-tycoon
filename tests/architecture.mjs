@@ -14,9 +14,11 @@ const browser = await chromium.launch({
 try {
   for (const viewport of [
     { width: 390, height: 844 },
+    { width: 844, height: 390 },
+    { width: 768, height: 1024 },
     { width: 1366, height: 768 },
   ]) {
-    const touch = viewport.width < 500;
+    const touch = viewport.width < 1000;
     const page = await browser.newPage({ viewport, hasTouch: touch });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -29,7 +31,7 @@ try {
         return [
           s.architecture.style,
           s.stats.playTimeSec,
-          s.money,
+          s.cash,
           s.layout3d,
           s.facilities,
         ];
@@ -42,13 +44,52 @@ try {
     await page.goto(server.resolvedUrls.local[0] + "?view=3d");
     await click(".btn-start");
     await open();
+    await page.evaluate(() => {
+      window.__POT_DEBUG__.getState().settings.reduceMotion = true;
+    });
     const before = await read();
     assert.equal(before[0], "classic");
     assert.equal(await page.locator(".appearance option").count(), 3);
     for (const id of ["pump0", "market", "board"]) {
       await page.selectOption(".appearance select", id);
       await click("[data-style=classic]");
+      const snapshot = () =>
+        page.evaluate(() => {
+          const { groundProjection, triangles } =
+            window.__POT_DEBUG__.getSceneSnapshot();
+          return { groundProjection, triangles };
+        });
+      await page.waitForTimeout(175);
+      const classic = await snapshot();
       await click("[data-style=aegean]");
+      await page.waitForTimeout(175);
+      const ege = await snapshot();
+      assert.deepEqual(ege.groundProjection, classic.groundProjection);
+      assert.ok(ege.triangles > classic.triangles, id + " geometry");
+      const bounds = await page.evaluate(() => {
+        const rect = (q) => document.querySelector(q).getBoundingClientRect();
+        const canvas = rect("#game-container canvas");
+        return [
+          canvas.width / canvas.height,
+          (rect(".appearance").bottom - canvas.top) / canvas.height,
+          (rect(".dir-strip").top - canvas.top) / canvas.height,
+        ];
+      });
+      // Orthographic axes are perpendicular. Recover vertical scale from the ground projection.
+      const [aspect, top, bottom] = bounds;
+      const [[x, y], [xx, xy], [zx, zy]] = ege.groundProjection;
+      const scale = aspect * Math.hypot(xx - x, zx - x);
+      const up = Math.sqrt(scale ** 2 - (xy - y) ** 2 - (zy - y) ** 2);
+      const [a, b, h] = {
+        pump0: [10, 1, 2.6],
+        market: [30, -12, 3.7],
+        board: [6, -12, 7.2],
+      }[id];
+      const base = y + a * (xy - y) + b * (zy - y);
+      assert.ok(
+        base < bottom && base - h * up > top,
+        JSON.stringify({ id, base, up, bounds }),
+      );
       await click("[data-do=light]");
       assert.equal(
         await page.getAttribute("[data-style=aegean]", "aria-pressed"),

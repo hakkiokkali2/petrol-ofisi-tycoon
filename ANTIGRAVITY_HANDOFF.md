@@ -233,3 +233,10 @@ StaffPresence görsel geçişleri takip eder. Gerçek görev her zaman öncelikl
 - Pompacı yürüyüşünde adım boyu, bacak açısı, taban ve kol hareketleri eşlendi. Hizmet ücretleri ve sipariş süreleri değişmedi.
 - 3D sahne sesleri mevcut Web Audio ortam kanalına bağlıdır. Kamera panelindeki üç seviye tarayıcıda saklanır. Hava ve araç detayları mevcut çizim katmanlarını kullanır. POT6, bağımlılıklar ve kit limitleri değişmedi.
 - node tests/atmosphere.mjs dört boyutta ikonların tıklanabilirliğini ve en düşük açıdaki zemin izdüşümünü denetler. Fiziksel cihaz ve hoparlör testi yapılmadı.
+
+## Paket 9I.1 — Mimari karşılaştırma
+
+- 3D kalem → Görünüm. İlk pompa, market ve fiyat totemi birlikte Klasik veya Ege olur. Stil geçişi kamerayı oynatmaz. Odak listesi etkin yapıları kullanır. Işık yalnız önizlemedir. Uygula başarılı POT6 yazımından sonra durumu değiştirir. Vazgeç ve Escape değişiklik varsa onay ister.
+- src/core/architecture.ts seçimleri doğrular. Şube geçişinde yerel istisnalar silinir. Simge ve üç tasarım kaydı veri düzeyinde hazır. Oyuncu arayüzleri sonraki aşamalarda. Yerleşim, marka ve ekonomi ayrıdır.
+- models/shared.js stil değiştiğinde yalnız o yapının seviye grubunu yeniler. Market 8, standart pompa 4 seviye. Fiyat tuvalleri grubun dışında kalır. Katalog market ve pompa için kayıtlı stili kullanır.
+- Testler ve devam noktası docs/superpowers/plans/9i-devam.md içinde. 9I.2 başlamadı.

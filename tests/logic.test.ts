@@ -5808,8 +5808,15 @@ test('Paket 9E.7-A expandToNextBranch cleans all transient branch state while pr
     shareGainPerMin: 5,
   };
 
+  s.architecture = normalizeArchitecture({
+    version: 1, style: "aegean", overrides: { board: "classic" },
+    presets: [{ name: "Ada", style: "classic" }],
+  });
   const totalEarnedBefore = s.stats.totalEarned;
   const res = expandToNextBranch(s);
+  assert.equal(s.architecture.style, "aegean");
+  assert.deepEqual(s.architecture.overrides, {});
+  assert.equal(s.architecture.presets[0].name, "Ada");
   assert.equal(res.ok, true);
   assert.equal(res.newBranchIndex, 1);
 
