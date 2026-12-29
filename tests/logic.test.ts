@@ -6204,3 +6204,22 @@ test('9F reserve protects automatic orders and fallback priority respects afford
   policies.delete(s);
   assert.equal(selectAutoSupplyOrder(s),'all');
 });
+
+import { normalizeArchitecture, styleFor } from "../src/core/architecture.ts";
+test("9I.1 architecture is optional, bounded, isolated and POT6 safe",()=>{
+  const base=createInitialSaveData("Ege");
+  const s=createRuntimeState(base,true);
+  assert.equal(styleFor(s.architecture,"market"),"classic");
+  s.architecture=normalizeArchitecture({version:1,style:"aegean",overrides:{board:"classic",market:"broken",other:"aegean"},presets:Array(9).fill({name:" Sahil ",style:"aegean"})});
+  const save=extractSaveData(s);
+  const result=importSaveCode(exportSaveCode(save));
+  assert.ok(result.ok);
+  const loaded=createRuntimeState(result.data,true);
+  assert.equal(styleFor(loaded.architecture,"pump0"),"aegean");
+  assert.equal(styleFor(loaded.architecture,"board"),"classic");
+  assert.deepEqual(loaded.architecture?.overrides,{board:"classic"});
+  assert.equal(loaded.architecture?.presets.length,3);
+  loaded.architecture!.presets[0].name="Değişti";
+  assert.equal(save.architecture?.presets[0].name,"Sahil");
+  assert.equal(normalizeArchitecture({version:999,style:"aegean"}).style,"classic");
+});

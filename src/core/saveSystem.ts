@@ -1,3 +1,4 @@
+import { normalizeArchitecture } from "./architecture";
 import {normalizeLayout} from '../game/three/layout';
 import {
   AD_BUDGET_TIERS,
@@ -1002,6 +1003,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     },
   };
   // Ownership-aware layout normalization runs ONLY after every ownership field is fully hydrated.
+  saveData.architecture = normalizeArchitecture(state.architecture);
   saveData.layout3d = normalizeLayout(state.layout3d, saveData);
   return saveData;
 }
@@ -1237,6 +1239,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
   // HYDRATION ORDER: run ownership-aware layout normalization ONLY AFTER every ownership
   // field (upgrades, facilities, hospitality, rearFacilities, investments, decorations,
   // stationExpansion, rearLandUnlocked, eastWingUnlocked) is fully populated.
+  normalized.architecture = normalizeArchitecture(record.architecture);
   normalized.layout3d = normalizeLayout(record.layout3d, normalized);
 
   return { data: normalized, newerVersion: false, migratedFromV1, migratedFromLegacy };

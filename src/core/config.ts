@@ -1,3 +1,4 @@
+import { normalizeArchitecture } from "./architecture";
 import type {
   AchievementDef,
   AdBudgetTierDef,
@@ -3475,6 +3476,7 @@ export function createRuntimeState(
 
   return {
     ...save,
+    architecture: normalizeArchitecture("architecture" in save ? save.architecture : undefined),
     layout3d:'layout3d' in save?save.layout3d:undefined,editing3d:false,
     version: SAVE_VERSION,
     stationExpansion,

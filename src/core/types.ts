@@ -666,6 +666,7 @@ export interface SaveDataV6
   eastWingUnlocked?: boolean;
   hospitality?: Record<HospitalityFacilityId, number>;
   supplies?: SupplyState;
+  architecture?: import('./architecture').Architecture;
   layout3d?: import('../game/three/layout').Layout;
   editing3d?: boolean;
   motelGuestsCheckedIn?: number;
