@@ -51,6 +51,7 @@ export interface BuildingController {
   getQuality(): QualityTier;
   getMeta(): BuildingMeta;
   setLevel(level: number): boolean;
+  refresh(level?: number): boolean;
   setQuality(quality: string): boolean;
   setBrand(
     theme: { primaryHex?: string; primaryNum?: number },

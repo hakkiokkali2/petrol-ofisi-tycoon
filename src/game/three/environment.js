@@ -1,5 +1,6 @@
 import { transform, resolve } from "./layout";
 import { marketMeta } from "./market.js";
+import { officeMeta } from "./models/office.js";
 import { getActiveFestivalTheme, getCurrentSeason } from "../../core/economy";
 import { getBrandColorTheme } from "../../core/config";
 import { places, level, sites } from "./operations";
@@ -345,13 +346,16 @@ export function landscape(k, s, labels, selected, tint) {
       b(4.64 + i * 0.34, 3, -11.75, 0.22, 0.26, 0.09, gold);
   }
   anchor("office");
+  const om = officeMeta(s.officeLevel);
   for (let i = 0; i < s.officeLevel; i++)
-    b(-31 + i * 0.55, 6.96, 4.92, 0.39, 0.26, 0.18, gold);
+    b(-30 + (i - (s.officeLevel - 1) * 0.5) * 0.52, om.starY, 2 + om.starZ, 0.32, 0.22, 0.14, gold);
+  const solarStep = Math.min(1.4, om.solarW / Math.max(1, Math.max(u.solarRoof, 5)));
+  const solarStart = -30 - (solarStep * (Math.max(u.solarRoof, 1) - 1)) / 2;
   for (let i = 0; i < u.solarRoof; i++)
-    b(-33 + i * 1.5, 7.57, 3, 1.39, 0.12, 2, glass, 0.14);
+    b(solarStart + i * solarStep, om.solarY, 2.7, 1.12, 0.1, 1.55, glass, 0.14);
   if (v.solarFarm)
     for (let i = 0; i < 5; i++)
-      b(-33 + i * 1.5, 7.57, 0.72, 1.39, 0.13, 2, glass, 0.14);
+      b(-30 + (i - 2) * 1.25, om.solarY, 0.9, 1.08, 0.11, 1.55, glass, 0.14);
   anchor("market");
   for (const a of [-1, 1]) {
     const x = 30 + a * mk.flagX,

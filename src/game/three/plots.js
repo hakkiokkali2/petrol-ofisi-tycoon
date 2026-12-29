@@ -1,5 +1,6 @@
 import { buildDepot } from "./depot";
 import { createMarket } from "./market.js";
+import { createPump } from "./models/pump.js";
 import * as T from "three";
 import { PUMP_SITES, SHOPS } from "./sites";
 
@@ -31,19 +32,21 @@ export function buildPlots({
     scene.add(result);
     return result;
   }
-  const pads = PUMP_SITES.map(({ x, z }, j) =>
-    group(() => {
-      pump(x, z);
-      sign(x, 2.05, z + 0.43, String(j + 1), 1);
-    }),
-  );
-  const freight = group(() => {
-    for (let offset of [-2, 2])
-      box(-9.5 + offset, 0.06, 19, 0.12, 0.02, 12, cream);
-    pump(-12, 19);
-    box(-12, 2.56, 19, 2, 0.66, 0.38, ink);
-    sign(-12, 2.56, 19.21, "TIR", 1.92);
+  const pumps = PUMP_SITES.map(({ x, z, direction }, j) => {
+    const p = createPump(x, z, {
+      label: String(j + 1),
+      primarySide: -direction,
+    });
+    scene.add(p.group);
+    return p;
   });
+  const pads = pumps.map((p) => p.group);
+  const freightPump = createPump(-12, 19, {
+    variant: "heavy",
+    label: "TIR",
+  });
+  scene.add(freightPump.group);
+  const freight = freightPump.group;
   const plots = {},
     guests = {},
     markers = {};
@@ -128,5 +131,15 @@ export function buildPlots({
     guests[id].visible = false;
   }
   const trucks = buildDepot({ scene, group, box, mesh });
-  return { freight, pads, plots, guests, markers, trucks, market };
+  return {
+    freight,
+    freightPump,
+    pads,
+    pumps,
+    plots,
+    guests,
+    markers,
+    trucks,
+    market,
+  };
 }

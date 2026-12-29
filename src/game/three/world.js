@@ -6,6 +6,8 @@ import { FUEL_TYPES, FUEL_TYPE_LIST } from "../../core/config";
 import { getBrandColorTheme } from "../../core/config";
 import { buildPlots } from "./plots";
 import { PUMP_SITES } from "./sites";
+import { createLightingHub } from "./models/shared.js";
+import { createOffice } from "./models/office.js";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 export function buildWorld(r) {
@@ -141,13 +143,6 @@ export function buildWorld(r) {
   mesh(new T.PlaneGeometry(3.32, 1.92), white, 6, 4.58, -11.75).material.map =
     prices;
   const boardParts = scene.children.slice(boardStart);
-  const officeStart = scene.children.length;
-  shop(-30, 2, 8, 2, "OFİS");
-  for (const side of [-1, 1]) {
-    box(-30 + side * 0.58, 1.36, 4.74, 1.1, 2.63, 0.18, glass);
-    box(-30 + side * 0.16, 1.3, 4.86, 0.06, 0.65, 0.09, yellow);
-  }
-  const officeParts = scene.children.slice(officeStart);
   let policy;
   function priceBoard(state) {
     if (policy === state.pricingPolicy) return false;
@@ -259,11 +254,8 @@ export function buildWorld(r) {
     }
   }
 
-  const officeGroup = new T.Group(),
-    boardGroup = new T.Group();
-  officeGroup.add(...officeParts);
+  const boardGroup = new T.Group();
   boardGroup.add(...boardParts);
-  batch(officeGroup);
   batch(boardGroup);
   batch(scene);
   // Bake lamp colours into one vertex buffer instead of submitting each bulb separately.
@@ -276,6 +268,9 @@ export function buildWorld(r) {
   const daylight = bulbs.children[0].material;
   const evening = new T.MeshBasicMaterial({ vertexColors: true });
 
+  const office = createOffice(-30, 2);
+  scene.add(office.group);
+
   const plots = buildPlots({
     scene,
     box,
@@ -287,8 +282,16 @@ export function buildWorld(r) {
 
     batch,
   });
+
+  // Centralized night-lighting, quality & brand hub for modular buildings.
+  const lightingHub = createLightingHub();
+  lightingHub.register(office);
+  lightingHub.register(plots.market);
+  for (const p of plots.pumps) lightingHub.register(p);
+  lightingHub.register(plots.freightPump);
+
   const move = attach(scene, {
-    office: [officeGroup],
+    office: [office.group],
     board: [boardGroup],
     depot: [plots.trucks.apron],
     freight: [plots.freight],
@@ -317,7 +320,7 @@ export function buildWorld(r) {
       light.color.setHex(
         tone === "cool" ? 0xe0edff : light.position.y > 5 ? 0xffdea0 : 0xfff9ee,
       );
-    plots.market.setBrand(theme, tone);
+    lightingHub.setBrand(theme, tone);
   }
   r.shadowMap.autoUpdate = false;
   r.shadowMap.needsUpdate = true;
@@ -328,7 +331,7 @@ export function buildWorld(r) {
   const powers = lamps.map(([o]) => o.intensity);
   const signMaterials = [];
   scene.traverse((o) => {
-    if (!o.material?.map) return;
+    if (!o.material?.map || o.material.userData?.managedSign) return;
     o.material.emissiveMap = o.material.map;
     o.material.emissive.setHex(0xffffff);
     signMaterials.push(o.material);
@@ -348,7 +351,7 @@ export function buildWorld(r) {
       o.intensity = powers[i] * dusk;
     });
     for (const m of signMaterials) m.emissiveIntensity = 0.86 * dusk;
-    plots.market.setLighting(dusk, quality);
+    lightingHub.updateNightLight(dusk, quality);
   }
   return {
     scene,
@@ -358,6 +361,8 @@ export function buildWorld(r) {
     lighting,
     identity,
     priceBoard,
+    office,
+    lightingHub,
     ...plots,
   };
 }

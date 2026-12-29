@@ -296,6 +296,7 @@ export function createSignBoard(spec, brandHex = "#c83c35") {
     emissiveIntensity: 0,
     roughness: 0.48,
   });
+  mat.userData.managedSign = true;
 
   const mesh = new T.Mesh(new T.PlaneGeometry(spec.w, spec.h), mat);
   mesh.position.set(spec.x, spec.y, spec.z);
@@ -726,11 +727,11 @@ export function createBuilding(config) {
     activeSigns = [];
   }
 
-  function rebuild(level, quality) {
+  function rebuild(level, quality, force = false) {
     if (disposed) return false;
     const clamped = Math.max(1, Math.min(maxLevel, Math.floor(Number(level) || 1)));
     const nextQ = normalizeQuality(quality);
-    if (clamped === activeLevel && nextQ === activeQuality && activeGroup) {
+    if (!force && clamped === activeLevel && nextQ === activeQuality && activeGroup) {
       return false;
     }
 
@@ -795,6 +796,9 @@ export function createBuilding(config) {
     getMeta: () => activeMeta,
     setLevel(level) {
       return rebuild(level, activeQuality);
+    },
+    refresh(level = activeLevel) {
+      return rebuild(level, activeQuality, true);
     },
     setQuality(quality) {
       return rebuild(activeLevel, quality);

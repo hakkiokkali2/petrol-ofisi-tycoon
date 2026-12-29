@@ -44,12 +44,15 @@ export function createView(
     identity,
     priceBoard,
     freight,
+    freightPump,
     pads,
+    pumps,
     plots,
     markers,
     guests,
     trucks,
     market,
+    office,
   } = buildWorld(r);
   const fixed = kit(scene, true),
     live = kit(scene),
@@ -238,7 +241,7 @@ export function createView(
           }
         }
       }
-      if (plotHit("office", 7.4)) {
+      if (plotHit("office", Math.max(4, office.getMeta().height))) {
         panel({ openOffice: true });
         return;
       }
@@ -395,6 +398,24 @@ export function createView(
       size();
     }
     if (market.setLevel(state.facilities.market)) {
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    }
+    if (office.setLevel(state.officeLevel)) {
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    }
+    const pumpUpgrades = {
+      dualSideFueling: state.investments.dualSideFueling,
+      turboNozzle: state.upgrades.turboNozzle,
+      fuelQuality: state.upgrades.fuelQuality,
+      smartAutomation: state.investments.smartAutomation,
+      prestigeCanopy: state.investments.prestigeCanopy,
+    };
+    let pumpChanged = false;
+    for (const p of pumps) if (p.setUpgrades(pumpUpgrades)) pumpChanged = true;
+    if (freightPump.setUpgrades(pumpUpgrades)) pumpChanged = true;
+    if (pumpChanged) {
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }

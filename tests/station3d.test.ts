@@ -1328,3 +1328,135 @@ test("shared 3D modeling infrastructure caches assets, disposes old levels, hand
     globalThis.document = oldDoc;
   }
 });
+
+import { Box3 } from "three";
+import { createOffice, officeMeta } from "../src/game/three/models/office.js";
+import { createPump, computePumpTier } from "../src/game/three/models/pump.js";
+
+test("Paket 2: Market (1-8), Office (1-5), and Fuel Pumps fit parcels, have zero PointLights, and obey createLightingHub", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const hub = createLightingHub();
+    const market = createMarket(30, -12);
+    const office = createOffice(-30, 2);
+    const pump = createPump(10, 1, { label: "1", primarySide: -1 });
+    const freight = createPump(-12, 19, { variant: "heavy", label: "TIR" });
+
+    for (const b of [market, office, pump, freight]) hub.register(b);
+    assert.equal(hub.count(), 4);
+
+    // Market: all 8 tiers stay inside 14x10 parcel, grow sensibly, zero PointLights.
+    let prevMarketH = 0;
+    for (let lv = 1; lv <= 8; lv++) {
+      market.setLevel(lv);
+      const box = new Box3().setFromObject(market.group as any);
+      assert.ok(box.min.x >= 30 - 7 && box.max.x <= 30 + 7, "market X L" + lv);
+      assert.ok(box.min.z >= -12 - 5 && box.max.z <= -12 + 5, "market Z L" + lv);
+      assert.ok(box.min.y >= 0.039, "market Y L" + lv);
+      assert.ok(box.max.y >= prevMarketH, "market grows L" + lv);
+      prevMarketH = box.max.y;
+      let lights = 0;
+      (market.group as any).traverse((o: any) => {
+        if (o.isPointLight) lights++;
+      });
+      assert.equal(lights, 0);
+    }
+
+    // Office: all 5 levels stay inside 10x10 parcel, grow in floors, zero PointLights.
+    let prevOfficeH = 0;
+    for (let lv = 1; lv <= 5; lv++) {
+      office.setLevel(lv);
+      const box = new Box3().setFromObject(office.group as any);
+      assert.ok(box.min.x >= -30 - 5 && box.max.x <= -30 + 5, "office X L" + lv);
+      assert.ok(box.min.z >= 2 - 5 && box.max.z <= 2 + 5, "office Z L" + lv);
+      assert.ok(box.min.y >= 0.039, "office Y L" + lv);
+      assert.ok(box.max.y > prevOfficeH, "office grows L" + lv);
+      prevOfficeH = box.max.y;
+      assert.ok(officeMeta(lv).roofY > 2.5);
+      let lights = 0;
+      (office.group as any).traverse((o: any) => {
+        if (o.isPointLight) lights++;
+      });
+      assert.equal(lights, 0);
+    }
+
+    // Pumps: tech tiers & upgrades (dualSide, turbo, smart, prestige) visibly rebuild & fit parcel.
+    assert.equal(computePumpTier({}), 1);
+    assert.equal(computePumpTier({ turboNozzle: 3 }), 2);
+    assert.equal(computePumpTier({ fuelQuality: 6 }), 3);
+    assert.equal(computePumpTier({ smartAutomation: 1 }), 4);
+
+    assert.equal(pump.setUpgrades({ dualSideFueling: 1, turboNozzle: 3 }), true);
+    assert.equal(pump.setUpgrades({ dualSideFueling: 1, turboNozzle: 3 }), false);
+    assert.equal(
+      pump.setUpgrades({
+        dualSideFueling: 1,
+        turboNozzle: 9,
+        smartAutomation: 1,
+        prestigeCanopy: 1,
+      }),
+      true,
+    );
+    const pBox = new Box3().setFromObject(pump.group as any);
+    assert.ok(pBox.min.x >= 10 - 3 && pBox.max.x <= 10 + 3);
+    assert.ok(pBox.min.z >= 1 - 5 && pBox.max.z <= 1 + 5);
+    assert.ok(pBox.min.y >= 0.039);
+
+    const fBox = new Box3().setFromObject(freight.group as any);
+    assert.ok(fBox.min.x >= -12 - 4 && fBox.max.x <= -12 + 4);
+    assert.ok(fBox.min.z >= 19 - 6 && fBox.max.z <= 19 + 6);
+    assert.ok(fBox.min.y >= 0.039);
+
+    // Central lighting hub controls day (off) and night (controlled emissive) across all 4 buildings.
+    hub.setBrand({ primaryHex: "#2e6de4", primaryNum: 0x2e6de4 }, "warm");
+    hub.updateNightLight(0, "high", "warm");
+    for (const b of [market, office, pump, freight]) {
+      (b.group as any).traverse((o: any) => {
+        if (o.isMesh && o.material?.emissiveIntensity !== undefined) {
+          assert.equal(o.material.emissiveIntensity, 0);
+        }
+      });
+    }
+    hub.updateNightLight(0.9, "high", "warm");
+    for (const b of [market, office, pump, freight]) {
+      let lit = 0;
+      (b.group as any).traverse((o: any) => {
+        if (o.isMesh && (o.material?.emissiveIntensity ?? 0) > 0) lit++;
+      });
+      assert.ok(lit > 0, b.id + " should glow at night");
+    }
+
+    // Standalone preview & edit-mode attach + tintGroup restore cleanly for Office & Pump.
+    const move = attach(new Scene(), {
+      office: [office.group],
+      pump0: [pump.group],
+    });
+    for (const key of ["office", "pump0"] as const) {
+      const root = move.roots[key];
+      const originals = new Map();
+      root.traverseVisible((o: any) => {
+        if (o.isMesh) originals.set(o, o.material);
+      });
+      assert.ok(originals.size > 0);
+      const restore = tintGroup(root, 0x18ce81);
+      for (const [o, m] of originals) assert.notEqual(o.material, m);
+      restore();
+      for (const [o, m] of originals) assert.equal(o.material, m);
+    }
+
+    const standaloneOffice = createOffice(-30, 2, { standalone: true, level: 3 });
+    assert.deepEqual((standaloneOffice.group as any).position.toArray(), [0, 0, 0]);
+    const standalonePump = createPump(10, 1, { standalone: true, dualSideFueling: 1 });
+    assert.deepEqual((standalonePump.group as any).position.toArray(), [0, 0, 0]);
+
+    for (const b of [market, office, pump, freight, standaloneOffice, standalonePump]) {
+      b.dispose();
+    }
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});
