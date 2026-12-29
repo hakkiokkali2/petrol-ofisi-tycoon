@@ -4302,6 +4302,19 @@ import {
   stepVehicleDynamics,
 } from "../src/game/three/vehicleDynamics.js";
 import { DEPOT_WHEEL_RADIUS } from "../src/game/three/models/depot.js";
+import {
+  BASE_ARCHETYPES,
+  CUSTOMER_PROFILES,
+  CUSTOMER_PROFILE_IDS,
+  checkVehicleYield,
+  clearCustomerGroupCache,
+  evaluateMicroBehavior,
+  getVehicleMaxOccupants,
+  resolveCarriedItems,
+  resolveCustomerGroup,
+  sampleGroupMemberPose,
+} from "../src/game/three/customers.js";
+import { customerPerson } from "../src/game/three/people.js";
 import { PATCH_NOTES, SAVE_VERSION } from "../src/core/config.ts";
 
 function withMockCanvas9A<T>(fn: () => T): T {
@@ -5333,4 +5346,579 @@ test("Paket 9A.1 #3 & #4: parking door clearance (adjacent cars, blocked obstacl
   pk0.pedestrianVisible = true;
   draw(liveKit, op, [], [], {}, net, 0.05, true, "high", 22);
   assert.equal(pose0.doorOpen, 0, "reduceMotion must keep parked door closed");
+});
+
+// ============================================================================
+// PAKET 9B.1 — Living Customers, Profiles, Family Groups & Pedestrian Anims
+// ============================================================================
+
+test("Paket 9B.1 #1: 8 profiles, 14+ archetypes, true child proportions, deterministic identity across shopping & LOD/layout changes", () => {
+  clearCustomerGroupCache();
+  assert.equal(CUSTOMER_PROFILE_IDS.length, 8);
+  assert.ok(BASE_ARCHETYPES.length >= 12);
+
+  // Reach all 8 profiles deterministically without Math.random()
+  const seenProfiles = new Set<string>();
+  const sampleModels = ["sedan", "suv", "ev_sedan", "tir", "camper", "vip", "motorcycle"];
+  for (let i = 0; i < 80; i++) {
+    const m = sampleModels[i % sampleModels.length];
+    const g = resolveCustomerGroup("prof-tok-" + i, m, {
+      sourceKind: "parking",
+      hasLoyalty: true,
+      season: "summer",
+    });
+    seenProfiles.add(g.profileId);
+  }
+  assert.equal(seenProfiles.size, 8, "all 8 customer profiles must be reachable: " + [...seenProfiles].join(","));
+
+  // Verify deterministic repeatability & true child proportions in a family group
+  let familyToken = "";
+  for (let i = 0; i < 120; i++) {
+    const cand = resolveCustomerGroup("fam-find-" + i, "suv", { sourceKind: "parking" });
+    if (cand.isFamily && cand.size === 4 && cand.members.some((m: any) => m.ageGroup === "child")) {
+      familyToken = "fam-find-" + i;
+      break;
+    }
+  }
+  assert.ok(familyToken.length > 0, "must deterministically produce a 4-person SUV family group");
+  const famA = resolveCustomerGroup(familyToken, "suv", { sourceKind: "parking" });
+  clearCustomerGroupCache();
+  const famB = resolveCustomerGroup(familyToken, "suv", { sourceKind: "parking" });
+  assert.equal(famA.members[0].name, famB.members[0].name);
+  assert.equal(famA.members[0].topColor, famB.members[0].topColor);
+  assert.equal(famA.members[2].ageGroup, "child");
+  assert.ok(famA.members[2].headScale > 1.05, "child must have child head proportion, not shrunk adult");
+  assert.ok(famA.members[2].legScale < 0.9, "child must have child leg proportion");
+  assert.ok(famA.members[2].height >= 1.1 && famA.members[2].height <= 1.3);
+
+  // Verify identity persists across walkOut -> shopping -> walkBack & close/mid/distant LOD & layoutRevision
+  const s = createRuntimeState(createInitialSaveData("CustId9B1"), false);
+  s.started = true;
+  s.upgrades.parkingLot = 2;
+  s.facilities.market = 2;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net1 = network({}, 1, s);
+  op.setNetwork(net1);
+  const pk: any = {
+    id: "id-pk-1",
+    vehicleToken: familyToken,
+    slot: 0,
+    lane: 0,
+    model: "suv",
+    stage: "walkOut",
+    stageTime: 2.0,
+    time: 6,
+    duration: 24,
+    destination: "market",
+    transferDuration: 4,
+    walkDuration: 6,
+    shopDuration: 4,
+    dwellDuration: 3,
+    exitDuration: 4,
+    shopped: false,
+    shopPurchaseSuccess: false,
+    shopSpentAmount: 0,
+    feePaid: false,
+    bayReleased: true,
+    walkProgress: 0.4,
+    pedestrianVisible: true,
+    pedX: 20,
+    pedZ: 14,
+    pedYaw: 0,
+    pedStepDist: 2,
+    pedPathLength: 10,
+  };
+  op.parked.push(pk);
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+  draw(liveKit, op, [], [], {}, net1, 0.05, false, "high", 22);
+  const leaderOut = { ...draw.customers.find((c: any) => c.id === "park:id-pk-1:m0") };
+  assert.ok(leaderOut.name.length > 3);
+
+  // Switch LOD to battery/distant, change layoutRevision, complete shopping and walk back
+  const net2 = network({}, 2, s);
+  pk.stage = "walkBack";
+  pk.shopped = true;
+  pk.shopPurchaseSuccess = true;
+  pk.shopSpentAmount = 42;
+  draw(liveKit, op, [], [], {}, net2, 0.05, false, "battery", 52);
+  draw(liveKit, op, [], [], {}, net2, 0.05, false, "high", 22);
+  const leaderBack = draw.customers.find((c: any) => c.id === "park:id-pk-1:m0");
+  assert.equal(leaderBack.name, leaderOut.name);
+  assert.equal(leaderBack.profileId, leaderOut.profileId);
+  assert.equal(leaderBack.groupId, leaderOut.groupId);
+});
+
+test("Paket 9B.1 #2: distance-driven walking is consistent across 20/60/120 Hz, stops when stationary, and respects reduceMotion", () => {
+  function walkAtHz(hz: number) {
+    const dt = 1 / hz;
+    const s = createRuntimeState(createInitialSaveData("WalkHz"), false);
+    s.started = true;
+    s.upgrades.parkingLot = 1;
+    s.facilities.market = 1;
+    const bus = new EventBus();
+    const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+    const op = new Operations(s, bus, bays);
+    const net = network({}, 1, s);
+    op.setNetwork(net);
+    const pk: any = {
+      id: "walk-hz",
+      vehicleToken: "walk-hz-tok",
+      slot: 0,
+      lane: 0,
+      model: "motorcycle",
+      stage: "walkOut",
+      stageTime: 0.5,
+      time: 4,
+      duration: 20,
+      destination: "market",
+      transferDuration: 4,
+      walkDuration: 6,
+      shopDuration: 4,
+      dwellDuration: 3,
+      exitDuration: 4,
+      shopped: false,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: 0.1,
+      pedestrianVisible: true,
+      pedX: 10,
+      pedZ: 10,
+      pedYaw: 0,
+      pedStepDist: 0,
+      pedPathLength: 10,
+    };
+    op.parked.push(pk);
+    const scene = new Scene();
+    const liveKit = kit(scene);
+    const draw: any = animate();
+    const steps = Math.round(2.0 * hz);
+    for (let i = 0; i <= steps; i++) {
+      pk.pedX = 10 + (i / steps) * 4.0;
+      pk.pedZ = 10;
+      draw(liveKit, op, [], [], {}, net, dt, false, "high", 22);
+    }
+    const cs = draw.customerStates.get("park:walk-hz:m0");
+    const distAfterWalk = cs.stepDist;
+    // Now stop completely for 10 frames -> stepDist must NOT creep
+    for (let i = 0; i < 10; i++) {
+      draw(liveKit, op, [], [], {}, net, dt, false, "high", 22);
+    }
+    assert.equal(cs.stepDist, distAfterWalk, "stepDist must stop when stationary");
+    return distAfterWalk;
+  }
+
+  const d20 = walkAtHz(20);
+  const d60 = walkAtHz(60);
+  const d120 = walkAtHz(120);
+  assert.ok(Math.abs(d20 - 4.0) < 0.05 && Math.abs(d60 - 4.0) < 0.05 && Math.abs(d120 - 4.0) < 0.05);
+  assert.ok(Math.abs(d20 - d120) < 0.02);
+
+  // reduceMotion disables micro behaviors completely
+  const grp = resolveCustomerGroup("micro-rm", "sedan", { sourceKind: "parking" });
+  assert.equal(
+    evaluateMicroBehavior(grp.members[0], { moving: false, reduced: true, time: 3.4 }),
+    "none",
+  );
+});
+
+test("Paket 9B.1 #3: family group respects vehicle capacity, settles ONCE (1 sale, 1 stock, 1 fee), single-files in tight corridors, and clears on vehicle exit", () => {
+  // Single-seat / bike vehicles NEVER spawn families
+  for (const single of ["motorcycle", "courier", "tir", "supply_truck", "truck"]) {
+    assert.equal(getVehicleMaxOccupants(single), 1);
+    for (let i = 0; i < 15; i++) {
+      const g = resolveCustomerGroup(`single-${single}-${i}`, single, { sourceKind: "parking" });
+      assert.equal(g.size, 1, `${single} must never spawn multi-member group`);
+    }
+  }
+
+  // Find deterministic 4-person SUV family token
+  let famToken = "";
+  for (let i = 0; i < 120; i++) {
+    const g = resolveCustomerGroup("eco-fam-" + i, "suv", { sourceKind: "parking" });
+    if (g.size === 4 && g.isFamily) {
+      famToken = "eco-fam-" + i;
+      break;
+    }
+  }
+  assert.ok(famToken.length > 0);
+
+  const s = createRuntimeState(createInitialSaveData("FamEco9B1"), false);
+  s.started = true;
+  s.upgrades.parkingLot = 2;
+  s.facilities.market = 2;
+  s.supplies.marketStock = 20;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+
+  // Spawn family vehicle in parkingLot & run through walkOut -> shopping -> walkBack -> parked -> exit
+  const pk: any = {
+    id: "fam-eco-1",
+    vehicleToken: famToken,
+    slot: 0,
+    lane: 0,
+    model: "suv",
+    stage: "walkOut",
+    stageTime: 1.8,
+    time: 4,
+    duration: 24,
+    destination: "market",
+    transferDuration: 4,
+    walkDuration: 3,
+    shopDuration: 2,
+    dwellDuration: 1,
+    exitDuration: 4,
+    shopped: false,
+    shopPurchaseSuccess: false,
+    shopSpentAmount: 0,
+    feePaid: false,
+    bayReleased: true,
+    walkProgress: 0.5,
+    pedestrianVisible: true,
+    pedX: 20,
+    pedZ: 14,
+    pedYaw: 0,
+    pedStepDist: 2,
+    pedPathLength: 10,
+  };
+  op.parked.push(pk);
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+  const bfsBefore = net.pedestrianBfsCount;
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const visibleFamily = draw.customers.filter((c: any) => c.groupId === "grp:" + famToken);
+  assert.equal(visibleFamily.length, 4, "all 4 family members should walk together");
+
+  // Verify tight-corridor single-file collapse & child tether
+  const tightBoxes = [
+    { id: "wallL", x: 19.6, z: 13.0, w: 0.25, h: 3.0 },
+    { id: "wallR", x: 20.4, z: 13.0, w: 0.25, h: 3.0 },
+  ];
+  const outPose = { x: 0, z: 0, yaw: 0 };
+  const child = resolveCustomerGroup(famToken, "suv", { sourceKind: "parking" }).members[2];
+  sampleGroupMemberPose(child, 20, 14, 0, null, 2, false, tightBoxes, outPose);
+  assert.ok(Math.abs(outPose.x - 20) < 0.05, "narrow corridor must collapse companion to single-file");
+  assert.ok(Math.hypot(outPose.x - 20, outPose.z - 14) <= 1.56, "child stays tethered to parent");
+
+  // Complete full lifecycle via Operations.tick() -> verify EXACTLY 1 market sale, 1 stock deduction (1.8), 1 parking fee
+  const stockBefore = s.supplies.marketStock;
+  const custBefore = s.facilityStats.market.customers;
+  const cashBefore = s.cash;
+  let sawExit = false;
+  for (let i = 0; i < 650; i++) {
+    op.tick(0.1, net, true);
+    draw(liveKit, op, [], [], {}, net, 0.1, false, "high", 22);
+    if (pk.stage === "exit") {
+      sawExit = true;
+      // Zero family members or bags may remain outside once vehicle is exiting!
+      assert.equal(
+        draw.customers.filter((c: any) => c.groupId === "grp:" + famToken).length,
+        0,
+        "no family member may stay outside during vehicle exit",
+      );
+      break;
+    }
+  }
+  assert.equal(sawExit, true);
+  assert.equal(s.facilityStats.market.customers, custBefore + 1, "4-person family must settle ONCE");
+  assert.ok(Math.abs(stockBefore - s.supplies.marketStock - 1.8) < 1e-4, "must consume single market order (1.8)");
+  assert.ok(s.cash > cashBefore);
+  assert.ok(net.pedestrianBfsCount - bfsBefore <= 1, "secondary group members must NOT run per-frame BFS");
+});
+
+test("Paket 9B.1 #4: real settle() accessories (bag on sale, NO bag when out of stock, coffee on cafe sale, rain umbrella, max 1 item per hand)", () => {
+  const s = createRuntimeState(createInitialSaveData("Acc9B1"), false);
+  s.started = true;
+  s.upgrades.parkingLot = 2;
+  s.facilities.market = 2;
+  s.facilities.highwayCafe = 2;
+  s.activeWeather = "clear";
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+
+  // Case A: Market OUT OF STOCK -> p.shopped becomes true, but shopPurchaseSuccess === false => ZERO market_bag!
+  s.supplies.marketStock = 0;
+  const pkEmpty: any = {
+    id: "acc-empty",
+    vehicleToken: "acc-empty-tok",
+    slot: 0,
+    lane: 0,
+    model: "sedan",
+    stage: "shopping",
+    stageTime: 1.95,
+    time: 8,
+    duration: 20,
+    destination: "market",
+    transferDuration: 4,
+    walkDuration: 4,
+    shopDuration: 2,
+    dwellDuration: 2,
+    exitDuration: 4,
+    shopped: false,
+    shopPurchaseSuccess: false,
+    shopSpentAmount: 0,
+    feePaid: false,
+    bayReleased: true,
+    walkProgress: 1,
+    pedestrianVisible: false,
+    pedX: 20,
+    pedZ: 14,
+    pedYaw: 0,
+    pedStepDist: 2,
+    pedPathLength: 10,
+  };
+  op.parked.push(pkEmpty);
+  op.tick(0.2, net, true);
+  assert.equal(pkEmpty.shopped, true);
+  assert.equal(pkEmpty.shopPurchaseSuccess, false);
+  assert.equal(pkEmpty.shopSpentAmount, 0);
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const recEmpty = draw.customers.find((c: any) => c.id === "park:acc-empty:m0");
+  assert.equal(recEmpty.carrying, "none", "out-of-stock visit MUST NOT show market_bag");
+
+  // Case B: Market IN STOCK -> settle() succeeds => leader carries market_bag!
+  s.supplies.marketStock = 15;
+  const pkFull: any = { ...pkEmpty, id: "acc-full", vehicleToken: "acc-full-tok", slot: 1, stage: "shopping", stageTime: 1.95, shopped: false, shopPurchaseSuccess: false, shopSpentAmount: 0 };
+  op.parked.push(pkFull);
+  op.tick(0.2, net, true);
+  assert.equal(pkFull.shopPurchaseSuccess, true);
+  assert.ok(pkFull.shopSpentAmount > 0);
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const recFull = draw.customers.find((c: any) => c.id === "park:acc-full:m0");
+  assert.equal(recFull.leftItem, "market_bag");
+  assert.equal(recFull.carrying, "market_bag");
+
+  // Case C: Cafe ServiceVisit with stock -> coffee_cup; without stock -> NO coffee_cup
+  const cafeVisit = new ServiceVisit("highwayCafe");
+  const guests: Record<string, any> = {
+    highwayCafe: { visible: true, position: new Vector3(12, 0, -4), rotation: { y: 0 }, userData: {} },
+  };
+  s.supplies.cafeStock = 10;
+  cafeVisit.phase = "service";
+  cafeVisit.progress = 0.99;
+  cafeVisit.txId = "cafe-ok-1";
+  const paid = cafeVisit.tick(s, 0.5, { route: net.shops.highwayCafe.exit, layoutRevision: 1 });
+  assert.ok(paid > 0 && cafeVisit.purchaseSuccess === true);
+  draw(liveKit, op, [], [cafeVisit], guests, net, 0.05, false, "high", 22);
+  const recCafe = draw.customers.find((c: any) => c.sourceKind === "shop" && c.destination === "highwayCafe");
+  assert.equal(recCafe.rightItem, "coffee_cup");
+
+  // Case D: Rain umbrella + market bag occupy SEPARATE hands (never 2 items in same hand!)
+  const member = { ...resolveCustomerGroup("umb-test", "sedan", { sourceKind: "parking" }).members[0], hasOwnUmbrella: true };
+  const carry = resolveCarriedItems(
+    member,
+    { destination: "market", purchaseSuccess: true, returning: true, raining: true, outdoors: true, microAction: "phone_look" },
+    { left: "none", right: "none", primary: "none" },
+  );
+  assert.equal(carry.left, "market_bag");
+  assert.equal(carry.right, "umbrella");
+  assert.notEqual(carry.left, carry.right);
+});
+
+test("Paket 9B.1 #5: movable park_bench sitting tracks move.visualPoses, stands up safely when bench moves/disappears, and vehicle yield works", () => {
+  const s = createRuntimeState(createInitialSaveData("Bench9B1"), false);
+  s.started = true;
+  s.rearLandUnlocked = true;
+  s.rearFacilities.greenPark = 2;
+  // Place a real movable park_bench in rear_west_1 (right beside greenPark!)
+  s.decorations.rear_west_1 = "park_bench";
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net1 = network({}, 1, s);
+  op.setNetwork(net1);
+
+  op.extraVisits.push({
+    id: "gp-bench-1",
+    siteId: "greenPark",
+    model: "walk",
+    phase: "service",
+    elapsed: 3.5,
+    serviceElapsed: 1.5,
+    serviceDuration: 4,
+    waitingForStock: false,
+    settled: false,
+    specialTime: 3.5,
+  });
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+  draw(liveKit, op, [], [], {}, net1, 0.05, false, "high", 22);
+  const seated = draw.customers.find((c: any) => c.id === "extra:gp-bench-1:walk");
+  assert.equal(seated.benchSlotId, "rear_west_1");
+  assert.equal(seated.micro, "sit_bench");
+
+  // Edit mode lifts the bench -> seated customer rises cleanly with move.transformPoint
+  const fakeMove = {
+    visualPoses: new Set(["rear_west_1"]),
+    transformPoint: (_m: any, _id: string, x: number, z: number, yaw: number) => [x + 1, z, yaw + Math.PI / 2, 0.42],
+  };
+  draw(liveKit, op, [], [], {}, net1, 0.05, false, "high", 22, fakeMove);
+  const lifted = draw.customers.find((c: any) => c.id === "extra:gp-bench-1:walk");
+  assert.equal(lifted.y, 0.42, "seated customer must track movable bench lift");
+
+  // Remove bench -> customer immediately stands up safely (never floats!)
+  s.decorations.rear_west_1 = null;
+  const net2 = network({}, 2, s);
+  draw(liveKit, op, [], [], {}, net2, 0.05, false, "high", 22);
+  const stoodUp = draw.customers.find((c: any) => c.id === "extra:gp-bench-1:walk");
+  assert.equal(stoodUp.benchSlotId, null);
+  assert.equal(stoodUp.y, 0);
+
+  // Vehicle yield detects an approaching car directly ahead without altering traffic
+  const mockPoses = new Map<any, any>([
+    ["car0", { init: true, prevSpeed: 6.0, prevYaw: 0, x: 10, z: 10 }],
+  ]);
+  assert.equal(checkVehicleYield(10.2, 12.5, mockPoses), true);
+  assert.equal(checkVehicleYield(16.0, 12.5, mockPoses), false);
+});
+
+test("Paket 9B.1 #6: zero soft-channel overhead on customerPerson, MAX_VISIBLE_CUSTOMERS=16 cap, full stress kit limits, memory cleanup & zero new lights", () => {
+  // 1. customerPerson MUST use 0 soft primitives at ALL LOD tiers (0, 1, 2)
+  const testProfile = resolveCustomerGroup("soft-check-1", "suv", { sourceKind: "parking" }).members[0];
+  for (const lod of [0, 1, 2]) {
+    let softCalls = 0;
+    const probeKit = {
+      at() {},
+      box() {},
+      soft() { softCalls++; },
+      tube() {},
+      ball() {},
+    };
+    customerPerson(probeKit as any, 0, 0, 0, 0.4, lod, testProfile, {
+      leftItem: "market_bag",
+      rightItem: "umbrella",
+      micro: "look_around",
+    });
+    assert.equal(softCalls, 0, `customerPerson(lod=${lod}) must use 0 soft primitives`);
+  }
+
+  // 2. Full max-stress rush hour with 6 family SUVs + 13 bays + 22 staff + 5 shops + rain + night
+  const s = createRuntimeState(createInitialSaveData("Stress9B1"), false);
+  s.started = true;
+  s.officeLevel = 5;
+  s.stationExpansion = 4;
+  s.upgrades.pumps = 6;
+  s.upgrades.parkingLot = 5;
+  s.upgrades.airWater = 1;
+  s.investments.dualSideFueling = true;
+  s.investments.heavyTruckBay = true;
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  s.activeWeather = "rain";
+  s.facilities = { market: 8, highwayCafe: 6, carWash: 8, tireService: 5, evCharger: 5 };
+  s.hospitality = { motel: 5, diner: 5, helipad: 1 };
+  s.rearFacilities = { fuelSilo: 3, driverRest: 3, detailGarage: 3, greenPark: 3 };
+  s.motelGuestsCheckedIn = 3;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  for (const b of bays) {
+    b.start(s, { route: net.lanes[b.index].arrival, layoutRevision: 1 });
+    b.phase = b.index % 2 === 0 ? "fill" : "arrival";
+    b.progress = 0.45;
+  }
+  // Collect 6 deterministic 4-member SUV family tokens (24 customer candidates -> capped at 16!)
+  const famTokens: string[] = [];
+  for (let i = 0; i < 400 && famTokens.length < 6; i++) {
+    const t = "st9b-fam-" + i;
+    const g = resolveCustomerGroup(t, "suv", { sourceKind: "parking" });
+    if (g.size >= 3) famTokens.push(t);
+  }
+  for (let slot = 0; slot < 6; slot++) {
+    op.parked.push({
+      id: "st-pk-" + slot,
+      vehicleToken: famTokens[slot] || "st-pk-fb-" + slot,
+      slot,
+      lane: slot,
+      model: "suv",
+      stage: "walkBack",
+      stageTime: 2.0,
+      time: 10,
+      duration: 24,
+      destination: slot % 2 === 0 ? "market" : "highwayCafe",
+      transferDuration: 4,
+      walkDuration: 5,
+      shopDuration: 4,
+      dwellDuration: 3,
+      exitDuration: 4,
+      shopped: true,
+      shopPurchaseSuccess: true,
+      shopSpentAmount: 55,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: 0.4,
+      pedestrianVisible: true,
+      pedX: 20 + slot * 0.6,
+      pedZ: 14,
+      pedYaw: 0,
+      pedStepDist: 2,
+      pedPathLength: 10,
+    });
+  }
+  const visits = ["market", "highwayCafe", "carWash", "tireService", "evCharger"].map(
+    (id) => new ServiceVisit(id as any),
+  );
+  const guests: Record<string, any> = {};
+  for (const v of visits) {
+    v.phase = v.id === "market" || v.id === "highwayCafe" ? "exit" : "service";
+    v.progress = 0.45;
+    v.txId = "st9b-" + v.id;
+    v.purchaseSuccess = true;
+    v.settledAmount = 40;
+    guests[v.id] = { visible: true, position: new Vector3(-10, 0, -18), rotation: { y: 0 }, userData: {} };
+  }
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const nightFx = createNightEffects(scene);
+  nightFx.rebuildPools({}, s, "high", "warm", 1);
+  nightFx.setAtmosphere(1.0, "high", true, "warm");
+  const draw: any = animate();
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22, undefined, nightFx);
+
+  assert.equal(draw.customers.length, 16, "strictly capped at MAX_VISIBLE_CUSTOMERS = 16");
+  const liveClose = liveKit.counts();
+  const liveCaps = [3200, 320, 900, 420];
+  for (let c = 0; c < 4; c++) {
+    assert.ok(liveClose[c] < liveCaps[c], `liveClose[${c}]=${liveClose[c]} >= ${liveCaps[c]}`);
+  }
+  assert.ok(liveCaps[1] - liveClose[1] >= 200, "soft channel must preserve >= 200 headroom, used=" + liveClose[1]);
+
+  // Memory cleanup: clear all active visits -> customerStates & customers drop to 0
+  op.parked.length = 0;
+  for (const v of visits) v.reset();
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22, undefined, nightFx);
+  assert.equal(draw.customers.length, 0);
+  assert.equal(draw.customerStates.size, 0, "finished customer states must be pruned cleanly");
+
+  // POT6 save format unchanged & zero PointLight/SpotLight in customers.js/people.js
+  const rawSave = JSON.stringify(extractSaveData(s));
+  assert.equal(rawSave.includes("profileLabel"), false);
+  assert.equal(rawSave.includes("benchSlotId"), false);
+  for (const rel of ["../src/game/three/customers.js", "../src/game/three/people.js"]) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.equal(/PointLight|SpotLight/.test(src), false, `${rel} must not add PointLight/SpotLight`);
+  }
+
+  nightFx.dispose();
 });

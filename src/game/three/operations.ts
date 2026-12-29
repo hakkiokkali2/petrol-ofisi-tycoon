@@ -80,6 +80,7 @@ export interface ExtraFacilityVisit {
   serviceDuration: number;
   waitingForStock: boolean;
   settled: boolean;
+  settledAmount?: number;
   journey?: VehicleJourney;
   specialTime: number;
   customer?: AirWaterCustomerState;
@@ -124,6 +125,8 @@ export interface ParkedVehicle {
   dwellDuration: number;
   exitDuration: number;
   shopped: boolean;
+  shopPurchaseSuccess?: boolean;
+  shopSpentAmount?: number;
   feePaid: boolean;
   bayReleased: boolean;
   journey?: VehicleJourney;
@@ -285,6 +288,10 @@ export class Operations {
     bus.on("game:reset", reset);
     bus.on("game:branchExpanded", reset);
     bus.on("supply:delivered", () => creditModel(s, bus, "supply_truck"));
+  }
+  getParkingPedPath(p: Pick<ParkedVehicle, "slot" | "destination">) {
+    const moves = this.state.layout3d?.current.moves ?? {};
+    return this.parkingPedPath(p, moves);
   }
   private parkingPedPath(
     p: Pick<ParkedVehicle, "slot" | "destination">,
@@ -486,6 +493,8 @@ export class Operations {
           dwellDuration,
           exitDuration,
           shopped: false,
+          shopPurchaseSuccess: false,
+          shopSpentAmount: 0,
           feePaid: false,
           bayReleased: false,
           journey: transferJourney,
@@ -697,6 +706,8 @@ export class Operations {
           if (!p.shopped && s.facilities[p.destination]) {
             p.shopped = true;
             const amount = settle(s, p.destination, this.parked.length);
+            p.shopPurchaseSuccess = amount > 0;
+            p.shopSpentAmount = amount;
             if (amount) {
               this.bus.emit("facility:serviceComplete", {
                 facility: p.destination,

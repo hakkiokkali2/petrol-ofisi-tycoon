@@ -72,6 +72,8 @@ export class ServiceVisit {
   journey?: VehicleJourney;
   layoutRevision = 0;
   txId = "";
+  purchaseSuccess = false;
+  settledAmount = 0;
   private settledTxId = "";
   private delay = 0;
   constructor(id: FacilityId) {
@@ -83,6 +85,8 @@ export class ServiceVisit {
     this.progress = 0;
     this.journey = undefined;
     this.txId = "";
+    this.purchaseSuccess = false;
+    this.settledAmount = 0;
     this.settledTxId = "";
     this.delay = {
       market: 1,
@@ -181,6 +185,8 @@ export class ServiceVisit {
       this.phase = "arrival";
       this.progress = 0;
       this.txId = nextJourneyId("svc-" + id);
+      this.purchaseSuccess = false;
+      this.settledAmount = 0;
       this.settledTxId = "";
       this.delay = this.interval(s);
       const route = opts.route ?? null;
@@ -209,7 +215,10 @@ export class ServiceVisit {
       this.phase = "exit";
       if (this.txId && this.settledTxId === this.txId) return 0;
       this.settledTxId = this.txId || "settled";
-      return settle(s, id);
+      const amount = settle(s, id);
+      this.settledAmount = amount;
+      this.purchaseSuccess = amount > 0;
+      return amount;
     }
 
     const fallbackSec = Math.max(

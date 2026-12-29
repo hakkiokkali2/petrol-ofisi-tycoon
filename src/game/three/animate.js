@@ -1,10 +1,11 @@
-import { transform, laneId } from "./layout";
+import { transform, laneId, slots } from "./layout";
 import * as T from "three";
-import { crew, person } from "./people.js";
+import { crew, customerPerson } from "./people.js";
 import { models, vehicle } from "./vehicles.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
 import { moveAlong } from "./routes.js";
+import { dampAngle } from "./motion.js";
 import {
   computeSafeDoorAngle,
   computeWashCleanFactor,
@@ -13,6 +14,14 @@ import {
   normalizeVisualToken,
   stepVehicleDynamics,
 } from "./vehicleDynamics.js";
+import {
+  checkVehicleYield,
+  evaluateMicroBehavior,
+  findPlacedBenches,
+  resolveCarriedItems,
+  resolveCustomerGroup,
+  sampleGroupMemberPose,
+} from "./customers.js";
 const clamp = (x) => Math.min(1, Math.max(0, x));
 const lotX = (p) => 23.4 + p.slot * 2.64;
 
@@ -83,11 +92,106 @@ const _lightsOut = {
   reversing: false,
 };
 
+const BRAND_BAG_COLORS = Object.freeze({
+  red: 0xc23c35,
+  blue: 0x2f659c,
+  green: 0x2f7556,
+  amber: 0xc9832b,
+  purple: 0x6b4782,
+  teal: 0x2e7b7d,
+  gold: 0xb88b2e,
+  obsidian: 0x343a44,
+});
+
+// Preallocated scratch structures for zero-alloc customer group & rendering queue.
+const MAX_CUSTOMER_CANDIDATES = 40;
+const MAX_VISIBLE_CUSTOMERS = 16;
+const _memberPoseScratch = { x: 0, z: 0, yaw: 0 };
+const _carryScratch = { left: "none", right: "none", primary: "none" };
+const _custDrawState = {
+  y: 0,
+  crouch: 0,
+  work: 0,
+  workWave: 0,
+  micro: "none",
+  microPhase: 0,
+  reduced: false,
+  leftItem: "none",
+  rightItem: "none",
+  brandHex: 0xc23c35,
+};
+const _custQueue = Array.from({ length: MAX_CUSTOMER_CANDIDATES }, () => ({
+  id: "",
+  token: "",
+  priority: 3,
+  order: 0,
+  member: null,
+  group: null,
+  sourceKind: "parking",
+  linkedVehicleKey: null,
+  destination: null,
+  activity: "",
+  spentAmount: 0,
+  purchaseSuccess: false,
+  returning: false,
+  outdoors: true,
+  isBiker: false,
+  evWaiting: false,
+  x: 0,
+  y: 0,
+  z: 0,
+  yaw: 0,
+  moving: false,
+  crouch: 0,
+  work: 0,
+  workWave: 0,
+  nearCompanion: false,
+  benchSlotId: null,
+}));
+const _custSorted = new Array(MAX_CUSTOMER_CANDIDATES);
+
+function makeCustomerRecord() {
+  return {
+    id: "",
+    token: "",
+    name: "",
+    profileId: "",
+    profileLabel: "",
+    ageGroup: "adult",
+    isLeader: true,
+    groupId: "",
+    groupSize: 1,
+    memberIndex: 0,
+    sourceKind: "parking",
+    linkedVehicleKey: null,
+    destination: null,
+    activity: "",
+    spentAmount: 0,
+    purchaseSuccess: false,
+    carrying: "none",
+    leftItem: "none",
+    rightItem: "none",
+    micro: "none",
+    benchSlotId: null,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    height: 1.72,
+  };
+}
+
 export function animate() {
   const staff = crew(),
-    poses = new Map();
+    poses = new Map(),
+    customerAnim = new Map(),
+    recordPool = Array.from({ length: MAX_VISIBLE_CUSTOMERS }, makeCustomerRecord),
+    activeCustomerRecords = [];
   let paths = new WeakMap(),
-    lastNet = null;
+    lastNet = null,
+    lastBenchKey = "",
+    cachedBenches = [],
+    selectedCustomerId = null;
   const bayPrevPhase = new Array(LANES.length).fill("idle");
   const bayCompleteFlash = new Float32Array(LANES.length);
 
@@ -129,9 +233,93 @@ export function animate() {
         : [...transform(m, id, x, z, yaw), 0];
     const hasVisualOverride = (id) => Boolean(move?.visualPoses?.has(id));
     const activeKeys = new Set();
-    let visibleCustomers = 0;
-    const MAX_VISIBLE_CUSTOMERS = 16;
+    const activeCustomerIds = new Set();
+    const occupiedBenchSlots = new Set();
     const stepDt = Math.max(0, Math.min(0.2, dt || 0));
+    const brandHex = BRAND_BAG_COLORS[s.brandColor] ?? 0xc23c35;
+    const hasLoyalty =
+      (s.loyalty?.level ?? 0) > 0 || (s.stats?.carsServed ?? 0) >= 8;
+    const season = s.season || "spring";
+    const weather = s.activeWeather || "clear";
+
+    // Cache placed movable `park_bench` decorations only on layoutRevision / decoration change
+    const benchKey =
+      layoutRevision +
+      ":" +
+      (s.decorations
+        ? Object.entries(s.decorations)
+            .filter(([, v]) => v === "park_bench")
+            .map(([k]) => k)
+            .join(",")
+        : "");
+    if (benchKey !== lastBenchKey) {
+      lastBenchKey = benchKey;
+      cachedBenches = findPlacedBenches(s, m);
+    }
+
+    let custCount = 0;
+    function queueCustomer(
+      id,
+      token,
+      priority,
+      member,
+      group,
+      sourceKind,
+      linkedVehicleKey,
+      destination,
+      activity,
+      spentAmount,
+      purchaseSuccess,
+      returning,
+      outdoors,
+      isBiker,
+      evWaiting,
+      x,
+      y,
+      z,
+      yaw,
+      moving,
+      crouch,
+      work,
+      workWave,
+      nearCompanion,
+      benchSlotId = null,
+    ) {
+      if (custCount >= MAX_CUSTOMER_CANDIDATES) return;
+      activeCustomerIds.add(id);
+      const slot = _custQueue[custCount];
+      slot.id = id;
+      slot.token = token;
+      slot.priority =
+        selectedCustomerId &&
+        (selectedCustomerId === id || selectedCustomerId === group.groupId)
+          ? Math.min(priority, 2)
+          : priority;
+      slot.order = custCount;
+      slot.member = member;
+      slot.group = group;
+      slot.sourceKind = sourceKind;
+      slot.linkedVehicleKey = linkedVehicleKey;
+      slot.destination = destination;
+      slot.activity = activity;
+      slot.spentAmount = spentAmount;
+      slot.purchaseSuccess = Boolean(purchaseSuccess);
+      slot.returning = Boolean(returning);
+      slot.outdoors = Boolean(outdoors);
+      slot.isBiker = Boolean(isBiker);
+      slot.evWaiting = Boolean(evWaiting);
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      slot.yaw = yaw;
+      slot.moving = Boolean(moving);
+      slot.crouch = crouch;
+      slot.work = work;
+      slot.workWave = workWave;
+      slot.nearCompanion = Boolean(nearCompanion);
+      slot.benchSlotId = benchSlotId;
+      custCount++;
+    }
 
     k.begin();
     if (nightFx) nightFx.beginHeadlights();
@@ -536,24 +724,112 @@ export function animate() {
         p.lane,
         car.doorMaxAngle,
       );
-      if (
-        p.pedestrianVisible &&
-        s.facilities[p.destination] &&
-        visibleCustomers < MAX_VISIBLE_CUSTOMERS
-      ) {
-        visibleCustomers++;
-        const pedStride = reduced ? 0 : Math.sin((p.pedStepDist ?? 0) * 5.2);
-        person(
-          k,
-          null,
+      if (p.pedestrianVisible && s.facilities[p.destination]) {
+        const group = resolveCustomerGroup(parkToken, p.model, {
+          sourceKind: "parking",
+          season,
+          weather,
+          hasLoyalty,
+          fallbackKey: key,
+        });
+        const returning = p.stage === "walkBack";
+        const shopSuccess = Boolean(p.shopPurchaseSuccess);
+        const spent = p.shopSpentAmount || 0;
+        const destLabel = p.destination === "highwayCafe" ? "Kafeye" : "Markete";
+        const activity = returning
+          ? shopSuccess
+            ? "Alışveriş sonrası aracına dönüyor"
+            : "Aracına dönüyor"
+          : `${destLabel} yürüyor`;
+        const isBiker = p.model === "motorcycle";
+
+        // Leader (priority 1)
+        const leader = group.members[0];
+        queueCustomer(
+          key + ":m0",
+          parkToken,
+          1,
+          leader,
+          group,
+          "parking",
+          key,
+          p.destination,
+          activity,
+          spent,
+          shopSuccess,
+          returning,
+          true,
+          isBiker,
+          false,
           p.pedX,
+          0,
           p.pedZ,
           p.pedYaw,
-          pedStride,
+          true,
           0,
-          1,
-          detail,
+          0,
+          0,
+          group.size > 1,
+          null,
         );
+
+        // Secondary family / companion group members (priority 3) follow leader's SAME cached path
+        // (zero per-frame BFS!), staggered cleanly after door open, single-file in tight spaces.
+        if (group.size > 1 && (p.stage === "walkOut" || p.stage === "walkBack")) {
+          const pedPath = op.getParkingPedPath ? op.getParkingPedPath(p) : null;
+          const leaderDist =
+            p.stage === "walkOut"
+              ? (p.walkProgress ?? 0) * (p.pedPathLength || pedPath?.length || 1)
+              : (1 - (p.walkProgress ?? 0)) * (p.pedPathLength || pedPath?.length || 1);
+          for (let mi = 1; mi < group.size; mi++) {
+            const member = group.members[mi];
+            if (p.stage === "walkOut" && (p.stageTime ?? 0) < member.exitDelay) {
+              continue;
+            }
+            sampleGroupMemberPose(
+              member,
+              p.pedX,
+              p.pedZ,
+              p.pedYaw,
+              pedPath,
+              leaderDist,
+              returning,
+              net.boxes ?? null,
+              _memberPoseScratch,
+            );
+            queueCustomer(
+              key + ":m" + mi,
+              parkToken,
+              3,
+              member,
+              group,
+              "parking",
+              key,
+              p.destination,
+              member.ageGroup === "child"
+                ? returning
+                  ? "Ailesiyle araca dönüyor"
+                  : "Ailesiyle yürüyor"
+                : activity,
+              spent,
+              shopSuccess,
+              returning,
+              true,
+              false,
+              false,
+              _memberPoseScratch.x,
+              0,
+              _memberPoseScratch.z,
+              _memberPoseScratch.yaw,
+              true,
+              0,
+              0,
+              0,
+              true,
+              null,
+            );
+          }
+        }
       }
     }
 
@@ -573,29 +849,68 @@ export function animate() {
       const g = guests[v.id];
       if (
         !g.visible ||
+        v.phase === "idle" ||
         (v.phase === "arrival" && v.progress <= 0.001 && op.traffic.blocked(v))
       ) {
         continue;
       }
       const { x, y, z } = g.position;
       if (v.id === "market" || v.id === "highwayCafe") {
-        if (visibleCustomers < MAX_VISIBLE_CUSTOMERS) {
-          visibleCustomers++;
-          const distStride = v.journey
-            ? Math.sin(v.journey.distance * 5.2)
-            : Math.sin(time * 11);
-          person(
-            k,
-            null,
-            x,
-            z,
-            g.rotation.y,
-            reduced || v.phase === "service" ? 0 : distStride,
-            v.phase === "service" ? 1 : 0,
-            1,
-            detail,
-          );
-        }
+        const svcToken = v.txId || ("visit:" + v.id);
+        const group = resolveCustomerGroup(svcToken, "sedan", {
+          sourceKind: "shop",
+          allowGroup: false,
+          season,
+          weather,
+          hasLoyalty,
+          fallbackKey: "svc:" + v.id,
+        });
+        const member = group.members[0];
+        const returning = v.phase === "exit";
+        const shopSuccess = Boolean(v.purchaseSuccess);
+        const spent = v.settledAmount || 0;
+        const moving = v.phase !== "service";
+        const activity =
+          v.phase === "service"
+            ? v.id === "highwayCafe"
+              ? "Kafede sipariş veriyor"
+              : "Markette alışveriş yapıyor"
+            : returning
+              ? v.id === "highwayCafe" && shopSuccess
+                ? "Kahvesiyle ayrılıyor"
+                : shopSuccess
+                  ? "Alışveriş poşetiyle ayrılıyor"
+                  : "İstasyondan ayrılıyor"
+              : v.id === "highwayCafe"
+                ? "Kafeye yürüyor"
+                : "Markete yürüyor";
+        queueCustomer(
+          "svc:" + v.id + ":" + svcToken,
+          svcToken,
+          1,
+          member,
+          group,
+          "shop",
+          null,
+          v.id,
+          activity,
+          spent,
+          shopSuccess,
+          returning,
+          true,
+          false,
+          false,
+          x,
+          0,
+          z,
+          g.rotation.y,
+          moving,
+          0,
+          v.phase === "service" ? 0.55 : 0,
+          0,
+          false,
+          null,
+        );
       } else {
         let lift = 0;
         if (v.id === "tireService" && v.phase === "service") {
@@ -670,18 +985,132 @@ export function animate() {
           detail,
           0.31 + hy + travel * 13,
         );
-        if (v.phase === "service" || v.phase === "queued")
-          person(k, null, x - 2.2, z + 1, 0);
+        if (v.phase === "service" || v.phase === "queued") {
+          const heliGroup = resolveCustomerGroup(v.id, "vip", {
+            sourceKind: "helipad",
+            siteId: "helipad",
+            allowGroup: false,
+            season,
+            weather,
+            hasLoyalty,
+          });
+          queueCustomer(
+            "extra:" + v.id + ":vip",
+            v.id,
+            1,
+            heliGroup.members[0],
+            heliGroup,
+            "helipad",
+            null,
+            "helipad",
+            "VIP helikopter yolcusu",
+            0,
+            false,
+            false,
+            true,
+            false,
+            false,
+            x - 2.2,
+            hy,
+            z + 1,
+            0,
+            false,
+            0,
+            0,
+            0,
+            false,
+            null,
+          );
+        }
       } else if (id === "greenPark") {
         const [x, z] = pose(id, ...places[id].slice(0, 2));
         const t = v.specialTime;
-        person(
-          k,
+        const parkGroup = resolveCustomerGroup(v.id, "sedan", {
+          sourceKind: "greenPark",
+          siteId: "greenPark",
+          allowGroup: false,
+          season,
+          weather,
+          hasLoyalty,
+        });
+        const member = parkGroup.members[0];
+        const custId = "extra:" + v.id + ":walk";
+        let wx = x - 2 + t * 0.55;
+        let wy = 0;
+        let wz = z + 2;
+        let wyaw = pi / 2;
+        let moving = true;
+        let benchSlotId = null;
+        let activity = "Parkta yürüyüş yapıyor";
+
+        // Optional real bench sitting on placed movable `park_bench` decorations:
+        // tracks move.visualPoses & stands up cleanly if bench is moved/removed!
+        if (!reduced && cachedBenches.length > 0 && t >= 2.2 && t <= 5.8) {
+          const prevAnim = customerAnim.get(custId);
+          let chosenBench = null;
+          if (
+            prevAnim?.benchSlotId &&
+            prevAnim.benchRev === layoutRevision
+          ) {
+            chosenBench = cachedBenches.find(
+              (b) => b.slotId === prevAnim.benchSlotId,
+            );
+          } else if (!prevAnim?.benchSlotId) {
+            for (let bi = 0; bi < cachedBenches.length; bi++) {
+              const cand = cachedBenches[bi];
+              if (occupiedBenchSlots.has(cand.slotId)) continue;
+              if (Math.hypot(cand.x - x, cand.z - z) <= 18) {
+                chosenBench = cand;
+                break;
+              }
+            }
+          }
+          if (chosenBench && !occupiedBenchSlots.has(chosenBench.slotId)) {
+            occupiedBenchSlots.add(chosenBench.slotId);
+            const baseSlot = slots[chosenBench.slotId];
+            if (baseSlot) {
+              const [bx, bz, byaw, by] = pose(
+                chosenBench.slotId,
+                baseSlot[0],
+                baseSlot[1] + 0.14,
+                0,
+              );
+              wx = bx;
+              wy = by;
+              wz = bz;
+              wyaw = byaw;
+              moving = false;
+              benchSlotId = chosenBench.slotId;
+              activity = "Bankta dinleniyor";
+            }
+          }
+        }
+        queueCustomer(
+          custId,
+          v.id,
+          1,
+          member,
+          parkGroup,
+          "greenPark",
           null,
-          x - 2 + t * 0.55,
-          z + 2,
-          pi / 2,
-          reduced ? 0 : Math.sin(t * 9),
+          "greenPark",
+          activity,
+          0,
+          false,
+          false,
+          true,
+          false,
+          false,
+          wx,
+          wy,
+          wz,
+          wyaw,
+          moving,
+          0,
+          0,
+          0,
+          false,
+          benchSlotId,
         );
       } else {
         if (
@@ -739,13 +1168,7 @@ export function animate() {
           moving ? "driving" : id === "motel" || id === "driverRest" ? "parked" : "service",
         );
         // Real Air & Water customer exiting car, checking unit & tire, and returning to car.
-        if (
-          id === "airWater" &&
-          v.phase === "service" &&
-          v.customer?.visible &&
-          visibleCustomers < MAX_VISIBLE_CUSTOMERS
-        ) {
-          visibleCustomers++;
+        if (id === "airWater" && v.phase === "service" && v.customer?.visible) {
           const c = v.customer;
           const [ox, oz] = places.airWater;
           const [cx, cz, cyaw, cy] = pose(
@@ -754,21 +1177,44 @@ export function animate() {
             oz + c.localZ,
             c.localYaw,
           );
-          person(
-            k,
-            null,
+          const awGroup = resolveCustomerGroup(v.id, v.model, {
+            sourceKind: "airWater",
+            siteId: "airWater",
+            allowGroup: false,
+            season,
+            weather,
+            hasLoyalty,
+          });
+          queueCustomer(
+            "extra:" + v.id + ":aw",
+            v.id,
+            1,
+            awGroup.members[0],
+            awGroup,
+            "airWater",
+            "extra:" + v.id,
+            "airWater",
+            c.subPhase === "checkTire"
+              ? "Lastik basıncını kontrol ediyor"
+              : c.subPhase === "checkUnit"
+                ? "Hava-Su ünitesini kullanıyor"
+                : "Hava-Su istasyonunda",
+            0,
+            false,
+            c.subPhase === "returnCar",
+            true,
+            v.model === "motorcycle",
+            false,
             cx,
+            cy,
             cz,
             cyaw,
-            c.moving && !reduced ? Math.sin(c.stepDist * 5.2) : 0,
+            c.moving,
+            c.crouch,
             c.work,
-            1,
-            detail,
-            {
-              y: cy,
-              crouch: c.crouch,
-              workWave: c.work > 0.05 && !reduced ? Math.sin(time * 7.2) : 0,
-            },
+            c.work > 0.05 && !reduced ? Math.sin(time * 7.2) : 0,
+            false,
+            null,
           );
         }
       }
@@ -843,14 +1289,213 @@ export function animate() {
       }
     }
 
-    // Prune stale pose entries for vehicles that finished and left the scene.
+    // Render prioritized living customers up to strict MAX_VISIBLE_CUSTOMERS = 16 cap
+    // (deterministic order: priority 1 leaders -> priority 2 selected -> priority 3 companions).
+    activeCustomerRecords.length = 0;
+    if (custCount > 0) {
+      for (let i = 0; i < custCount; i++) _custSorted[i] = _custQueue[i];
+      for (let i = 1; i < custCount; i++) {
+        const cur = _custSorted[i];
+        let j = i - 1;
+        while (
+          j >= 0 &&
+          (_custSorted[j].priority > cur.priority ||
+            (_custSorted[j].priority === cur.priority &&
+              _custSorted[j].order > cur.order))
+        ) {
+          _custSorted[j + 1] = _custSorted[j];
+          j--;
+        }
+        _custSorted[j + 1] = cur;
+      }
+
+      const drawLimit = Math.min(custCount, MAX_VISIBLE_CUSTOMERS);
+      const staffWorkers = op.staffTasks?.workers;
+
+      for (let i = 0; i < drawLimit; i++) {
+        const item = _custSorted[i];
+        let cs = customerAnim.get(item.id);
+        if (!cs) {
+          cs = {
+            x: item.x,
+            z: item.z,
+            yaw: item.yaw,
+            stepDist: 0,
+            lastLayoutRev: layoutRevision,
+            benchSlotId: item.benchSlotId,
+            benchRev: item.benchSlotId ? layoutRevision : -1,
+            init: false,
+          };
+          customerAnim.set(item.id, cs);
+        }
+
+        const layoutJumped = cs.init && cs.lastLayoutRev !== layoutRevision;
+        cs.lastLayoutRev = layoutRevision;
+
+        if (item.benchSlotId) {
+          cs.benchSlotId = item.benchSlotId;
+          cs.benchRev = layoutRevision;
+        } else {
+          cs.benchSlotId = null;
+          cs.benchRev = -1;
+        }
+
+        const yielding =
+          item.moving &&
+          !item.benchSlotId &&
+          checkVehicleYield(item.x, item.z, poses);
+
+        const dx = item.x - cs.x;
+        const dz = item.z - cs.z;
+        const moveDist = Math.hypot(dx, dz);
+        const actuallyMoving =
+          item.moving &&
+          !yielding &&
+          !item.benchSlotId &&
+          !layoutJumped &&
+          stepDt > 0 &&
+          moveDist > 0.0005 &&
+          moveDist < 3.5;
+
+        if (actuallyMoving) {
+          cs.stepDist += moveDist;
+          const dirYaw = Math.atan2(dx, dz);
+          cs.yaw = dampAngle(cs.yaw, dirYaw, 10.5, stepDt);
+        } else if (!cs.init || layoutJumped || item.benchSlotId) {
+          cs.yaw = item.yaw;
+        } else if (stepDt > 0) {
+          cs.yaw = dampAngle(cs.yaw, item.yaw, 9.0, stepDt);
+        }
+        cs.x = item.x;
+        cs.z = item.z;
+        cs.init = true;
+
+        let nearStaff = false;
+        if (
+          !actuallyMoving &&
+          !item.benchSlotId &&
+          item.member.profileId === "regular" &&
+          staffWorkers &&
+          staffWorkers.size > 0
+        ) {
+          for (const w of staffWorkers.values()) {
+            const sdx = w.x - item.x;
+            const sdz = w.z - item.z;
+            if (sdx * sdx + sdz * sdz < 12.25) {
+              nearStaff = true;
+              break;
+            }
+          }
+        }
+
+        const hasCoffee =
+          item.returning &&
+          item.purchaseSuccess &&
+          item.destination === "highwayCafe" &&
+          item.member.isLeader &&
+          item.member.ageGroup !== "child";
+
+        const micro = evaluateMicroBehavior(item.member, {
+          moving: actuallyMoving,
+          reduced,
+          time,
+          hasCoffee,
+          nearCompanion: item.nearCompanion,
+          nearStaff,
+          seated: Boolean(item.benchSlotId),
+          evWaiting: item.evWaiting,
+        });
+
+        resolveCarriedItems(
+          item.member,
+          {
+            destination: item.destination,
+            purchaseSuccess: item.purchaseSuccess,
+            returning: item.returning,
+            raining,
+            outdoors: item.outdoors,
+            isBiker: item.isBiker,
+            microAction: micro,
+          },
+          _carryScratch,
+        );
+
+        const stride =
+          actuallyMoving && !reduced
+            ? Math.sin(cs.stepDist * item.member.strideFreq) *
+              item.member.strideAmp
+            : 0;
+
+        _custDrawState.y = item.y;
+        _custDrawState.crouch = item.crouch;
+        _custDrawState.work = item.work;
+        _custDrawState.workWave = item.workWave;
+        _custDrawState.micro = micro;
+        _custDrawState.microPhase = time + item.member.phaseSeed * 6.28;
+        _custDrawState.reduced = reduced;
+        _custDrawState.leftItem = _carryScratch.left;
+        _custDrawState.rightItem = _carryScratch.right;
+        _custDrawState.brandHex = brandHex;
+
+        customerPerson(
+          k,
+          item.x,
+          item.z,
+          cs.yaw,
+          stride,
+          lod,
+          item.member,
+          _custDrawState,
+        );
+
+        // Zero-alloc reusable runtime metadata record for Paket 9B.2 Inspection Card & hit-testing
+        const rec = recordPool[i];
+        rec.id = item.id;
+        rec.token = item.token;
+        rec.name = item.member.name;
+        rec.profileId = item.member.profileId;
+        rec.profileLabel = item.member.profileLabel;
+        rec.ageGroup = item.member.ageGroup;
+        rec.isLeader = item.member.isLeader;
+        rec.groupId = item.group.groupId;
+        rec.groupSize = item.group.size;
+        rec.memberIndex = item.member.memberIndex;
+        rec.sourceKind = item.sourceKind;
+        rec.linkedVehicleKey = item.linkedVehicleKey;
+        rec.destination = item.destination;
+        rec.activity = yielding ? "Araca yol veriyor" : item.activity;
+        rec.spentAmount = item.spentAmount;
+        rec.purchaseSuccess = item.purchaseSuccess;
+        rec.carrying = _carryScratch.primary;
+        rec.leftItem = _carryScratch.left;
+        rec.rightItem = _carryScratch.right;
+        rec.micro = micro;
+        rec.benchSlotId = item.benchSlotId;
+        rec.x = item.x;
+        rec.y = item.y;
+        rec.z = item.z;
+        rec.yaw = cs.yaw;
+        rec.height = item.member.height;
+        activeCustomerRecords.push(rec);
+      }
+    }
+
+    // Prune stale pose & customer runtime entries for actors that left the scene (zero leaks).
     for (const key of poses.keys()) {
       if (!activeKeys.has(key)) poses.delete(key);
+    }
+    for (const cid of customerAnim.keys()) {
+      if (!activeCustomerIds.has(cid)) customerAnim.delete(cid);
     }
 
     if (nightFx) nightFx.endHeadlights();
     k.end();
   };
   render.poses = poses;
+  render.customers = activeCustomerRecords;
+  render.customerStates = customerAnim;
+  render.setSelectedCustomerId = (id) => {
+    selectedCustomerId = id ?? null;
+  };
   return render;
 }

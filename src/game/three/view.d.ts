@@ -6,6 +6,36 @@ import type { ServiceVisit } from "./services";
 import type { Layout } from "./layout";
 import type { StationNetwork } from "./traffic";
 import type { RuntimeGameState, FacilityId } from "../../core/types";
+
+export interface CustomerRuntimeRecord {
+  id: string;
+  token: string;
+  name: string;
+  profileId: string;
+  profileLabel: string;
+  ageGroup: "adult" | "senior" | "child";
+  isLeader: boolean;
+  groupId: string;
+  groupSize: number;
+  memberIndex: number;
+  sourceKind: "parking" | "shop" | "airWater" | "greenPark" | "helipad" | "evCharger";
+  linkedVehicleKey: string | null;
+  destination: string | null;
+  activity: string;
+  spentAmount: number;
+  purchaseSuccess: boolean;
+  carrying: string;
+  leftItem: string;
+  rightItem: string;
+  micro: string;
+  benchSlotId: string | null;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  height: number;
+}
+
 export function createView(
   canvas: HTMLCanvasElement | undefined,
   host: HTMLElement,
@@ -34,6 +64,8 @@ export function createView(
   ): void;
   refreshLayout(): void;
   getNetwork(): StationNetwork;
+  getCustomers(): readonly CustomerRuntimeRecord[];
+  setSelectedCustomerId(id: string | null): void;
   resetSamples(): void;
   reset(all?: boolean, near?: boolean): void;
   magnify(f: number): void;

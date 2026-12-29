@@ -162,6 +162,256 @@ export function person(
   }
 }
 
+const CUST_PAIR = Object.freeze([-1, 1]);
+
+// Upgraded stylized low-poly customer renderer (Paket 9B.1):
+// - ZERO k.soft() calls (protects kit.js soft headroom completely).
+// - True adult/senior/child body proportions, natural daily wardrobe, 3-tier LOD,
+//   distance-driven walking, sparse micro-behaviors, bench sitting, and real settle() accessories.
+export function customerPerson(
+  k,
+  x,
+  z,
+  yaw,
+  stride = 0,
+  lod = 2,
+  profile,
+  state = null,
+) {
+  const { box: b, ball, tube: t } = k;
+  const hs = (profile?.height ?? 1.72) / 1.72;
+  const ws = profile?.width ?? 1.0;
+  const headSc = profile?.headScale ?? 1.0;
+  const legSc = profile?.legScale ?? 1.0;
+  const liftY = state?.y ?? 0;
+  const crouch = Math.max(0, Math.min(1, state?.crouch ?? 0));
+  const work = Math.max(0, Math.min(1, state?.work ?? 0));
+  const wave = state?.workWave ?? 0;
+  const micro = state?.micro ?? "none";
+  const seated = micro === "sit_bench";
+  const reduced = Boolean(state?.reduced);
+  const leftItem = state?.leftItem ?? "none";
+  const rightItem = state?.rightItem ?? "none";
+  const brandHex = state?.brandHex ?? 0xc83c35;
+
+  const skinCol = profile?.skin ?? skin;
+  const topCol = profile?.topColor ?? 0x4b6a78;
+  const botCol = profile?.bottomColor ?? ink;
+  const shoeCol = profile?.shoeColor ?? 0x262932;
+  const hairCol = profile?.hairColor ?? 0x2c241f;
+  const hairStyle = profile?.hairStyle ?? "short";
+  const outfit = profile?.outfit ?? "tshirt";
+
+  const effStride = seated || reduced ? 0 : stride;
+  const drop = seated ? 0.34 * hs : crouch * 0.24 * hs;
+  const torsoZ = crouch * 0.06 * hs;
+  const hipY = (0.76 * legSc) * hs - drop * 0.65;
+  const legLen = (0.74 * legSc) * hs - drop * 0.45;
+  const torsoH = 0.64 * hs;
+  const torsoY = hipY + torsoH * 0.52;
+  const shoulderY = hipY + torsoH * 0.92;
+  const headR = 0.22 * hs * headSc;
+  const headY = shoulderY + headR * 1.18 + 0.05 * hs;
+
+  // Micro-animation head turn & torso twist (0 when walking or reduced)
+  const microPhase = state?.microPhase ?? 0;
+  let headYaw = 0;
+  let torsoYaw = effStride * 0.07;
+  if (!reduced && !seated) {
+    if (micro === "look_around") headYaw = Math.sin(microPhase * 2.1) * 0.42;
+    else if (micro === "chat") headYaw = Math.sin(microPhase * 3.0) * 0.24;
+    else if (micro === "greet_staff") headYaw = 0.18;
+  } else if (seated && !reduced) {
+    headYaw = Math.sin(microPhase * 1.1) * 0.22;
+  }
+
+  k.at(x, z, yaw, 0.08 + liftY);
+  // Contact shadow strictly on world y = 0.095 layer (0.08 + 0.015)
+  t(0, 0.015, 0, 0.72 * ws * hs, 0.016, 0.5 * hs, 0x62665e);
+
+  // 1. Legs & shoes (ALWAYS animate with stride even in LOD 0 / battery)
+  for (let si = 0; si < 2; si++) {
+    const s = CUST_PAIR[si];
+    const legX = s * 0.118 * ws * hs;
+    if (seated) {
+      // Upper thigh forward on bench seat + lower shin vertical to ground
+      b(legX, hipY - 0.05 * hs, 0.2 * hs, 0.175 * ws * hs, 0.16 * hs, 0.42 * hs, botCol);
+      b(legX, 0.21 * hs, 0.36 * hs, 0.165 * ws * hs, 0.38 * hs, 0.18 * hs, botCol);
+      if (lod >= 1) {
+        b(legX, 0.06 * hs, 0.42 * hs, 0.18 * ws * hs, 0.11 * hs, 0.28 * hs, shoeCol);
+      }
+    } else {
+      const legPitch = -effStride * s * 0.47 + crouch * 0.4;
+      const legZ = -effStride * s * 0.16 * hs - crouch * 0.07 * hs;
+      b(legX, legLen * 0.52, legZ, 0.175 * ws * hs, legLen, 0.21 * hs, botCol, legPitch);
+      if (lod >= 1) {
+        b(
+          legX,
+          0.068 * hs,
+          0.04 * hs - effStride * s * 0.31 * hs,
+          0.185 * ws * hs,
+          0.125 * hs,
+          0.32 * hs,
+          shoeCol,
+        );
+      }
+    }
+  }
+
+  // 2. Torso & natural daily clothing silhouettes (0 soft primitives)
+  const torsoPitch = crouch * 0.22;
+  b(
+    0,
+    torsoY,
+    torsoZ,
+    0.47 * ws * hs,
+    torsoH,
+    0.3 * hs,
+    topCol,
+    torsoPitch,
+    torsoYaw,
+  );
+  if (lod >= 1) {
+    if (outfit === "dress") {
+      b(0, hipY - 0.06 * hs, torsoZ, 0.49 * ws * hs, 0.38 * hs, 0.32 * hs, topCol, torsoPitch * 0.5);
+    } else if (profile?.hasVest) {
+      b(0, torsoY + 0.02 * hs, torsoZ, 0.49 * ws * hs, torsoH * 0.78, 0.315 * hs, 0x3f4c3a, torsoPitch, torsoYaw);
+    } else if (outfit === "blazer" || outfit === "coat" || outfit === "jacket") {
+      b(0, torsoY + 0.04 * hs, torsoZ + 0.14 * hs, 0.16 * ws * hs, torsoH * 0.8, 0.04 * hs, cream, torsoPitch, torsoYaw);
+      if (lod === 2 && profile?.hasTie) {
+        b(0, torsoY + 0.02 * hs, torsoZ + 0.165 * hs, 0.065 * hs, torsoH * 0.55, 0.025 * hs, 0x8d2b2b, torsoPitch, torsoYaw);
+      }
+    } else if (lod === 2) {
+      // Subtle collar / hem trim for shirts & polos
+      b(0, hipY + 0.02 * hs, torsoZ, 0.48 * ws * hs, 0.08 * hs, 0.31 * hs, botCol, torsoPitch, torsoYaw);
+    }
+  }
+
+  // 3. Arms + synchronized hand accessories (strictly <= 1 item per hand)
+  const armLen = 0.54 * hs;
+  for (let si = 0; si < 2; si++) {
+    const s = CUST_PAIR[si]; // -1 = right hand (in +Z forward frame), +1 = left hand
+    const isLeft = s > 0;
+    const item = isLeft ? leftItem : rightItem;
+    let armPitch = -effStride * s * 0.42 - work * 1.02 + (work > 0.05 ? wave * (isLeft ? 0.32 : -0.22) : 0);
+    let armZ = torsoZ + s * effStride * 0.11 * hs + 0.2 * work * hs;
+    let armRoll = 0;
+
+    if (seated) {
+      armPitch = -0.58;
+      armZ = 0.16 * hs;
+    } else if (!reduced && work <= 0.05) {
+      if (!isLeft && micro === "watch") {
+        armPitch = -1.05;
+        armZ = 0.18 * hs;
+      } else if (!isLeft && micro === "phone_look") {
+        armPitch = -0.95;
+        armZ = 0.2 * hs;
+      } else if (!isLeft && micro === "phone_call") {
+        armPitch = -2.05;
+        armZ = 0.14 * hs;
+        armRoll = 0.25;
+      } else if (!isLeft && micro === "sip_coffee") {
+        const sip = Math.max(0, Math.sin(microPhase * 2.4));
+        armPitch = -0.8 - sip * 0.95;
+        armZ = 0.18 * hs;
+      } else if (!isLeft && micro === "greet_staff") {
+        armPitch = -1.65;
+        armRoll = -0.22 - Math.sin(microPhase * 6.5) * 0.16;
+      } else if (micro === "stretch") {
+        armPitch = -0.35;
+        armRoll = s * 0.26;
+      } else if (micro === "chat" && !isLeft) {
+        armPitch = -0.62 - Math.sin(microPhase * 4.5) * 0.22;
+        armZ = 0.15 * hs;
+      } else if (micro === "clasp_hands") {
+        armPitch = -0.45;
+        armRoll = -s * 0.18;
+      } else if (item === "umbrella") {
+        armPitch = -1.15;
+        armZ = 0.2 * hs;
+      } else if (item === "coffee_cup") {
+        armPitch = -0.78;
+        armZ = 0.18 * hs;
+      } else if (item === "market_bag" || item === "helmet" || item === "handbag") {
+        armPitch = -effStride * s * 0.18;
+      }
+    }
+
+    const armX = s * 0.305 * ws * hs;
+    const armY = shoulderY - armLen * 0.42;
+    const sleeveCol =
+      outfit === "tshirt" || outfit === "polo" || outfit === "dress"
+        ? topCol
+        : topCol;
+    b(armX, armY, armZ, 0.135 * ws * hs, armLen, 0.175 * hs, sleeveCol, armPitch, 0, armRoll);
+
+    const handY = shoulderY - armLen * Math.cos(armPitch) * 0.85;
+    const handZ = armZ - armLen * Math.sin(armPitch) * 0.72;
+    if (lod === 2) {
+      b(armX, handY, handZ, 0.115 * hs, 0.135 * hs, 0.115 * hs, skinCol);
+    }
+
+    // Hand accessories (lod >= 1 for clear silhouette; zero soft primitives)
+    if (lod >= 1 && item !== "none") {
+      if (item === "market_bag") {
+        const bagSwing = effStride * 0.14;
+        b(armX + s * 0.05 * hs, handY - 0.2 * hs, handZ, 0.16 * hs, 0.34 * hs, 0.28 * hs, brandHex, bagSwing);
+        if (lod === 2) {
+          b(armX + s * 0.05 * hs, handY - 0.04 * hs, handZ, 0.04 * hs, 0.09 * hs, 0.18 * hs, cream);
+        }
+      } else if (item === "coffee_cup") {
+        t(armX, handY + 0.07 * hs, handZ + 0.06 * hs, 0.11 * hs, 0.16 * hs, 0.11 * hs, 0xc99c6e);
+        if (lod === 2) {
+          t(armX, handY + 0.155 * hs, handZ + 0.06 * hs, 0.12 * hs, 0.03 * hs, 0.12 * hs, cream);
+        }
+      } else if (item === "phone" && lod === 2) {
+        b(armX - s * 0.03 * hs, handY + 0.05 * hs, handZ + 0.07 * hs, 0.07 * hs, 0.13 * hs, 0.025 * hs, 0x1d232b, -0.4);
+      } else if (item === "helmet") {
+        ball(armX + s * 0.08 * hs, handY - 0.05 * hs, handZ + 0.04 * hs, 0.3 * hs, 0.28 * hs, 0.32 * hs, 0x262c34);
+      } else if (item === "handbag" && lod === 2) {
+        b(armX + s * 0.05 * hs, handY - 0.14 * hs, handZ, 0.12 * hs, 0.22 * hs, 0.26 * hs, 0x5c3e2e);
+      } else if (item === "umbrella") {
+        const canopyY = headY + headR + 0.26 * hs;
+        t(armX * 0.45, (handY + canopyY) * 0.5, torsoZ + 0.05 * hs, 0.035 * hs, canopyY - handY, 0.035 * hs, 0x2d3238);
+        t(0, canopyY, torsoZ + 0.02 * hs, 1.06 * hs, 0.14 * hs, 1.06 * hs, profile?.umbrellaColor ?? 0x2c4a6b);
+      }
+    }
+  }
+
+  // 4. Backpack (tourists & select casual/children)
+  if (lod >= 1 && profile?.hasBackpack) {
+    b(0, torsoY + 0.04 * hs, torsoZ - 0.21 * hs, 0.34 * ws * hs, 0.44 * hs, 0.17 * hs, 0x5e4a38, torsoPitch);
+  }
+
+  // 5. Head, hair & optional sunglasses (proportionally accurate for adults & children)
+  ball(0, headY, torsoZ * 1.1, headR * 2, headR * 2.1, headR * 1.98, skinCol);
+  if (hairStyle === "cap") {
+    t(0, headY + headR * 0.72, torsoZ * 1.1, headR * 2.15, headR * 0.72, headR * 2.15, topCol);
+    if (lod >= 1) {
+      b(0, headY + headR * 0.52, torsoZ * 1.1 + headR * 0.9, headR * 1.75, 0.045 * hs, headR * 1.1, topCol, 0, headYaw);
+    }
+  } else if (hairStyle === "beanie") {
+    t(0, headY + headR * 0.76, torsoZ * 1.1, headR * 2.12, headR * 0.88, headR * 2.12, topCol);
+  } else if (hairStyle === "balding") {
+    t(0, headY + headR * 0.35, torsoZ * 1.1 - headR * 0.18, headR * 2.02, headR * 0.52, headR * 1.85, hairCol);
+  } else {
+    t(0, headY + headR * 0.72, torsoZ * 1.1 - headR * 0.06, headR * 2.08, headR * 0.68, headR * 2.08, hairCol);
+    if (lod === 2) {
+      if (hairStyle === "long") {
+        b(0, headY - headR * 0.35, torsoZ * 1.1 - headR * 0.78, headR * 1.85, headR * 2.1, headR * 0.62, hairCol, 0, headYaw);
+      } else if (hairStyle === "bob") {
+        b(0, headY - headR * 0.05, torsoZ * 1.1 - headR * 0.62, headR * 2.02, headR * 1.3, headR * 0.85, hairCol, 0, headYaw);
+      } else if (hairStyle === "ponytail") {
+        b(0, headY - headR * 0.15, torsoZ * 1.1 - headR * 1.05, headR * 0.72, headR * 1.35, headR * 0.58, hairCol, 0.25, headYaw);
+      }
+    }
+  }
+  if (lod === 2 && profile?.hasSunglasses) {
+    b(0, headY + headR * 0.08, torsoZ * 1.1 + headR * 0.94, headR * 1.4, headR * 0.38, 0.04 * hs, 0x1b2028, 0, headYaw);
+  }
+}
+
 export function crew() {
   const fallbackPeople = new Map();
   let lastTime = 0;

@@ -873,6 +873,8 @@ export function createView(
       dirty = true;
     },
     getNetwork() { return net; },
+    getCustomers() { return draw.customers; },
+    setSelectedCustomerId(id) { draw.setSelectedCustomerId?.(id); },
     reset(all = true, near = false) {
       check = 0;
       overview = all;
