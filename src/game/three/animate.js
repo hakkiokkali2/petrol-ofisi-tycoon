@@ -6,9 +6,11 @@ import { places, level } from "./operations";
 import { LANES } from "./sites";
 import { moveAlong } from "./routes.js";
 import {
+  computeSafeDoorAngle,
   computeWashCleanFactor,
   createVehicleAnimState,
   isEvModel,
+  normalizeVisualToken,
   stepVehicleDynamics,
 } from "./vehicleDynamics.js";
 const clamp = (x) => Math.min(1, Math.max(0, x));
@@ -44,7 +46,17 @@ const _fx = {
   evCharging: false,
   doorOpen: 0,
   doorSide: -1,
+  doorMaxAngle: 0.58,
 };
+
+// Preallocated neighbor buffer for parked door clearance (max 6 parking slots, zero per-frame alloc).
+const _doorNeighbors = Array.from({ length: 6 }, () => ({
+  x: 0,
+  z: 0,
+  yaw: 0,
+  halfW: 0.945,
+  halfL: 2.2,
+}));
 
 const _stepParams = {
   modelId: "sedan",
@@ -124,11 +136,30 @@ export function animate() {
     k.begin();
     if (nightFx) nightFx.beginHeadlights();
 
-    function getCar(key, token, modelId = "sedan", context = "default") {
+    function getCar(
+      key,
+      token,
+      modelId = "sedan",
+      context = "default",
+      handoffFromKey = undefined,
+    ) {
       activeKeys.add(key);
+      const safeToken =
+        token !== undefined ? normalizeVisualToken(token, key) : undefined;
       let car = poses.get(key);
-      if (!car || (token !== undefined && car.token !== token)) {
-        car = createVehicleAnimState(key, token, modelId, context);
+      if (!car || (safeToken !== undefined && car.token !== safeToken)) {
+        // Seamless pump -> parking visual handoff: move the live pump pose so dirt,
+        // wheel roll, and vehicle identity persist continuously with zero orphan Map keys.
+        if (handoffFromKey !== undefined && safeToken !== undefined) {
+          const prevCar = poses.get(handoffFromKey);
+          if (prevCar && prevCar.token === safeToken) {
+            poses.delete(handoffFromKey);
+            activeKeys.delete(handoffFromKey);
+            poses.set(key, prevCar);
+            return prevCar;
+          }
+        }
+        car = createVehicleAnimState(key, safeToken ?? key, modelId, context);
         car.mover = makeMover();
         poses.set(key, car);
       }
@@ -156,8 +187,10 @@ export function animate() {
       doorSide = -1,
       washProgress = -1,
       washComplete = false,
+      handoffFromKey = undefined,
+      doorMaxAngle = 0.58,
     ) {
-      const car = getCar(key, token, id, context);
+      const car = getCar(key, token, id, context, handoffFromKey);
       const specModel = models[id] ?? models.sedan;
 
       // Monotonic car wash dirt cleaning & post-wash persistence
@@ -218,6 +251,7 @@ export function animate() {
       _fx.evCharging = evCharging;
       _fx.doorOpen = car.doorOpen;
       _fx.doorSide = doorSide;
+      _fx.doorMaxAngle = doorMaxAngle;
 
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y, _fx);
 
@@ -263,7 +297,8 @@ export function animate() {
       }
       if (op.parkingExit(b)) continue;
       const modelId = b.heavy ? "tir" : b.model;
-      const token = b.txId || b.order;
+      const token =
+        b.txId || ("bay:" + b.index + ":" + (b.order?.kind || modelId));
       const evCar = isEvModel(modelId);
       if (b.phase === "fill") {
         const [fx, fz, fyaw, fy] = pose(
@@ -336,6 +371,14 @@ export function animate() {
     }
 
     // 2. Parking lot vehicles (render directly from Operations.parked; stationary cars follow parkingLot root)
+    // Bitmask of stationary parked slots so door clearance recomputes only on slot/layout change.
+    let parkedSlotMask = 0;
+    for (let i = 0; i < op.parked.length; i++) {
+      const pk = op.parked[i];
+      if (pk.stage !== "transfer" && pk.stage !== "exit") {
+        parkedSlotMask |= 1 << (pk.slot & 7);
+      }
+    }
     for (const p of op.parked) {
       const x = lotX(p);
       let route = paths.get(p);
@@ -344,7 +387,8 @@ export function animate() {
         paths.set(p, route);
       }
       const key = "park:" + (p.id || p.slot);
-      const car = getCar(key, p, p.model);
+      const parkToken = p.vehicleToken || p.id || ("slot:" + p.slot);
+      const car = getCar(key, parkToken, p.model, "default", p.lane);
       let py = 0.125;
       let pLift = 0;
       const isMoving = p.stage === "transfer" || p.stage === "exit";
@@ -379,21 +423,95 @@ export function animate() {
           smooth: false,
         });
       }
-      // Sync hinged driver door with Paket 6A pedestrian exit/boarding (never stays open while shopping/moving)
+      // Sync hinged driver door with Paket 6A pedestrian exit/boarding:
+      // 1) Lock door side on open start so it NEVER flips while closing or when pedestrian hides.
+      // 2) Compute safe environment/neighbor opening angle ONLY when opening or layout/neighbors change.
       const doorExiting =
         p.stage === "walkOut" && (p.stageTime ?? 0) < 1.05;
       const doorBoarding =
         (p.stage === "walkBack" && (p.walkProgress ?? 1) < 0.18) ||
         (p.stage === "parked" && p.shopped && (p.stageTime ?? 0) < 0.72);
-      const doorTarget = !isMoving && (doorExiting || doorBoarding) ? 1 : 0;
-      let doorSide = -1;
-      if (doorTarget > 0 && p.pedestrianVisible) {
-        const cy = car.mover.rotation.y;
-        const relX = (p.pedX ?? car.mover.position.x) - car.mover.position.x;
-        const relZ = (p.pedZ ?? car.mover.position.z) - car.mover.position.z;
-        const sideDot = relX * Math.cos(cy) - relZ * Math.sin(cy);
-        if (Math.abs(sideDot) > 0.05) doorSide = sideDot >= 0 ? 1 : -1;
+      const rawDoorTarget =
+        !isMoving && !reduced && (doorExiting || doorBoarding) ? 1 : 0;
+
+      if (isMoving || reduced) {
+        car.doorSideLocked = 0;
+        car.doorMaxAngle = 0;
+      } else {
+        if (rawDoorTarget > 0 && car.doorSideLocked === 0) {
+          const cy = car.mover.rotation.y;
+          let sideRefX;
+          let sideRefZ;
+          if (p.pedestrianVisible && Number.isFinite(p.pedX) && Number.isFinite(p.pedZ)) {
+            sideRefX = p.pedX;
+            sideRefZ = p.pedZ;
+          } else {
+            const [dxRef, dzRef] = pose("parkingLot", x - 1.12, 16, 0);
+            sideRefX = dxRef;
+            sideRefZ = dzRef;
+          }
+          const relX = sideRefX - car.mover.position.x;
+          const relZ = sideRefZ - car.mover.position.z;
+          const sideDot = relX * Math.cos(cy) - relZ * Math.sin(cy);
+          car.doorSideLocked = Math.abs(sideDot) > 0.05 ? (sideDot >= 0 ? 1 : -1) : -1;
+          car.doorCheckRev = -1; // Force initial clearance check on open
+        }
+        const doorActiveOrClosing = rawDoorTarget > 0 || car.doorOpen > 0.001;
+        if (
+          doorActiveOrClosing &&
+          car.doorSideLocked !== 0 &&
+          (car.doorCheckRev !== layoutRevision || car.doorCheckMask !== parkedSlotMask)
+        ) {
+          let nCount = 0;
+          for (let oi = 0; oi < op.parked.length && nCount < _doorNeighbors.length; oi++) {
+            const other = op.parked[oi];
+            if (other === p || other.stage === "transfer" || other.stage === "exit") {
+              continue;
+            }
+            const oKey = "park:" + (other.id || other.slot);
+            const oPose = poses.get(oKey);
+            let ox;
+            let oz;
+            let oyaw;
+            if (oPose && oPose.x !== undefined && oPose.z !== undefined) {
+              ox = oPose.x;
+              oz = oPose.z;
+              oyaw = oPose.mover?.rotation?.y ?? oPose.prevYaw ?? 0;
+            } else {
+              const [pxo, pzo, pyawo] = pose("parkingLot", lotX(other), 16, 0);
+              ox = pxo;
+              oz = pzo;
+              oyaw = pyawo;
+            }
+            const oSpec = models[other.model] ?? models.sedan;
+            const nb = _doorNeighbors[nCount++];
+            nb.x = ox;
+            nb.z = oz;
+            nb.yaw = oyaw;
+            nb.halfW = 0.945;
+            nb.halfL = oSpec[1] * 0.5;
+          }
+          car.doorMaxAngle = computeSafeDoorAngle(
+            car.mover.position.x,
+            car.mover.position.z,
+            car.mover.rotation.y,
+            car.doorSideLocked,
+            net.boxes ?? null,
+            _doorNeighbors,
+            nCount,
+          );
+          car.doorCheckRev = layoutRevision;
+          car.doorCheckMask = parkedSlotMask;
+        }
+        if (rawDoorTarget <= 0 && car.doorOpen <= 0.001) {
+          car.doorSideLocked = 0;
+        }
       }
+
+      const safeDoorTarget =
+        rawDoorTarget > 0 && car.doorMaxAngle >= 0.18 ? 1 : 0;
+      const lockedSide = car.doorSideLocked !== 0 ? car.doorSideLocked : -1;
+
       drive(
         key,
         p.model,
@@ -401,7 +519,7 @@ export function animate() {
         car.mover.position.z,
         car.mover.rotation.y,
         py,
-        p,
+        parkToken,
         isMoving ? p.journey : null,
         isMoving, // Headlights OFF during long-term parking, ON during transfer & exit
         pLift,
@@ -411,8 +529,12 @@ export function animate() {
         0,
         1,
         false,
-        doorTarget,
-        doorSide,
+        safeDoorTarget,
+        lockedSide,
+        -1,
+        false,
+        p.lane,
+        car.doorMaxAngle,
       );
       if (
         p.pedestrianVisible &&
@@ -497,6 +619,7 @@ export function animate() {
         const washProg = isCarWash && v.phase === "service" ? v.progress : -1;
         const washDone = isCarWash && v.phase === "exit";
         // Notice: shadow stays at 0.095 + editLift (NEVER lifts with hydraulic tire lift!)
+        const visitToken = v.txId || ("visit:" + v.id);
         drive(
           v.id,
           shopModel,
@@ -504,7 +627,7 @@ export function animate() {
           z,
           g.rotation.y,
           0.08 + lift + editLift,
-          v.txId,
+          visitToken,
           moving ? v.journey : null,
           moving, // Headlights ON while approaching/exiting, OFF during bay service
           editLift,

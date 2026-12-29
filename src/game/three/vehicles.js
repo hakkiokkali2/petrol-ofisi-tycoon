@@ -60,6 +60,18 @@ const ink = 0x202b34,
   dryDustHub = 0x7c7365,
   wetGrimeHub = 0x625e58;
 const clampTilt = (v, lim) => Math.max(-lim, Math.min(lim, v || 0));
+const PAIR_SIDES = Object.freeze([-1, 1]);
+const BIKE_WHEEL_SIDES = Object.freeze([0]);
+const LONG_TYPES = new Set(["wagon", "bus", "camper", "van", "medical", "cargo"]);
+const DEFAULT_AXLES = Object.freeze([4.24 * 0.32, -4.24 * 0.32]);
+const MODEL_AXLES = Object.create(null);
+for (const [mid, entry] of Object.entries(models)) {
+  const len = entry[1];
+  const sp = getVehicleClassSpec(mid);
+  MODEL_AXLES[mid] = sp.multiRearAxle
+    ? Object.freeze([len * 0.34, -len * 0.13, -len * 0.36])
+    : Object.freeze([len * 0.32, -len * 0.32]);
+}
 
 export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = null) {
   const [c, l, h, type] = models[id] ?? models.sedan;
@@ -71,7 +83,8 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     b(0, 1.36, -2.95, 0.41, 0.48, 4, c, 0.12);
     b(0, 1.89, -4.67, 0.18, 1.75, 0.65, c);
     t(0, 2.27, 0, 0.21, 0.77, 0.21, ink);
-    for (const s of [-1, 1]) {
+    for (let si = 0; si < 2; si++) {
+      const s = PAIR_SIDES[si];
       b(s * 0.87, 0.1, 0, 0.14, 0.13, 3.44, ink);
       b(s * 0.74, 0.39, 0, 0.14, 0.69, 0.15, metal, 0, 0, s * 0.34);
       b(0, 2.64, 0, 8.7, 0.07, 0.19, ink, 0, roll + s * 0.785);
@@ -81,7 +94,7 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
 
   const spec = getVehicleClassSpec(id);
   const bike = type === "bike",
-    long = ["wagon", "bus", "camper", "van", "medical", "cargo"].includes(type),
+    long = LONG_TYPES.has(type),
     a = l / 2;
   // 3-tier LOD: 2 = close, 1 = mid, 0 = distant / battery (backward-compatible with detail boolean)
   const lod = fx?.lod !== undefined ? fx.lod : detail ? 2 : 0;
@@ -132,10 +145,8 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
   const wheelD = wheelR * 2;
   const wheelW = spec.wheelWidth;
   const wheelInset = spec.wheelInset;
-  const wheelSides = bike ? [0] : [-1, 1];
-  const axles = spec.multiRearAxle
-    ? [l * 0.34, -l * 0.13, -l * 0.36]
-    : [l * 0.32, -l * 0.32];
+  const wheelSides = bike ? BIKE_WHEEL_SIDES : PAIR_SIDES;
+  const axles = MODEL_AXLES[id] ?? DEFAULT_AXLES;
   const showSpoke = lod >= 1 || bike;
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
@@ -221,8 +232,10 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     b(0, 1.3, -0.16, 0.55, 0.76, 0.37, ink, 0.25);
     ball(0, 1.85, 0.02, 0.56, 0.55, 0.56, roofColor);
     b(0, 1.84, 0.25, 0.46, 0.21, 0.16, glass);
-    for (const s of [-1, 1])
+    for (let si = 0; si < 2; si++) {
+      const s = PAIR_SIDES[si];
       b(s * 0.28, 1.28, 0.32, 0.15, 0.16, 0.93, ink, 0.45);
+    }
     if (braking) b(0, 0.86, -0.82, 0.24, 0.12, 0.07, tailBrake);
     if (signal !== 0 && lod >= 1)
       b(signal * 0.32, 0.9, 0.65, 0.12, 0.1, 0.1, signalAmber);
@@ -252,7 +265,8 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     if (type === "sport") b(0, 1.19, -a + 0.22, 1.72, 0.1, 0.29, ink);
     if (type === "taxi") b(0, h + 0.17, 0, 0.74, 0.27, 0.31, white);
     if (type === "police" || type === "medical") {
-      for (const s of [-1, 1])
+      for (let si = 0; si < 2; si++) {
+        const s = PAIR_SIDES[si];
         b(
           s * 0.34,
           h + 0.14,
@@ -262,6 +276,7 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
           0.28,
           s < 0 ? 0xd73e38 : 0x3876ca,
         );
+      }
       b(
         0,
         0.93,
@@ -282,7 +297,8 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     b(0, 0.61, a, 0.93, 0.23, 0.05, ink);
     const frontCol = night ? headlightGlow : white;
     const rearCol = braking ? tailBrake : tailIdle;
-    for (const s of [-1, 1]) {
+    for (let si = 0; si < 2; si++) {
+      const s = PAIR_SIDES[si];
       b(0.64 * s, 0.87, a, 0.41, 0.16, 0.06, frontCol);
       b(0.65 * s, 0.86, -a, 0.4, 0.18, 0.06, rearCol);
       if (lod === 2) {
@@ -334,9 +350,10 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     }
     // Conditional hinged driver door when parked pedestrian enters/exits (close camera only, +1 box)
     const doorOpen = !reduced && spec.hasDoor ? fx?.doorOpen || 0 : 0;
-    if (lod === 2 && doorOpen > 0.05) {
+    const doorMaxAngle = fx?.doorMaxAngle !== undefined ? fx.doorMaxAngle : 0.58;
+    const doorAngle = Math.min(1, doorOpen) * doorMaxAngle;
+    if (lod === 2 && doorOpen > 0.05 && doorAngle >= 0.04) {
       const doorSide = fx?.doorSide >= 0 ? 1 : -1;
-      const doorAngle = Math.min(1, doorOpen) * 0.58; // max ~33 deg: safely clears adjacent parked cars
       const doorLen = 0.8;
       const hx = doorSide * 0.94;
       const hz = 0.52;

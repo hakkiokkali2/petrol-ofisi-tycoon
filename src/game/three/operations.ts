@@ -109,6 +109,7 @@ export type ParkingStage =
 
 export interface ParkedVehicle {
   id: string;
+  vehicleToken?: string;
   slot: number;
   lane: number;
   model: string;
@@ -470,6 +471,7 @@ export class Operations {
 
         this.parked.push({
           id,
+          vehicleToken: b.txId || id,
           lane: b.index,
           slot,
           model: b.model,

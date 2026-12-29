@@ -4,6 +4,7 @@ import {
   normalizeAngle,
   sampleRouteAtDistance,
 } from "./motion.js";
+import { contact } from "./clearance.js";
 
 // ============================================================================
 // Paket 9A — Unified Vehicle Dynamics, Steering, Suspension, Smart Lights & Dirt
@@ -240,6 +241,7 @@ const MODEL_FAMILY_MAP = {
 };
 
 const EV_MODELS = new Set(["ev", "ev_sedan", "ev_suv"]);
+const HEAVY_FAMILIES = new Set(["cargo", "camper", "bus"]);
 const PREMIUM_CLEAN_MODELS = new Set([
   "vip",
   "supercar",
@@ -248,29 +250,53 @@ const PREMIUM_CLEAN_MODELS = new Set([
   "classic_club",
 ]);
 
+// Precomputed frozen spec table per model ID: zero object allocations in hot render/step loops.
+for (const familyKey of Object.keys(FAMILY_SPECS)) {
+  Object.freeze(FAMILY_SPECS[familyKey]);
+}
+const RESOLVED_SPECS = Object.create(null);
+for (const modelId of Object.keys(MODEL_FAMILY_MAP)) {
+  const family = MODEL_FAMILY_MAP[modelId];
+  const base = FAMILY_SPECS[family] ?? FAMILY_SPECS.saloon;
+  let resolved = base;
+  if (modelId === "supply_truck" || modelId === "truck") {
+    resolved = Object.freeze({ ...base, wheelRadius: 0.42, multiRearAxle: false });
+  } else if (modelId === "minibus") {
+    resolved = Object.freeze({ ...base, wheelRadius: 0.39, maxSteerRad: 0.42 });
+  } else if (modelId === "rally") {
+    resolved = Object.freeze({ ...base, dirtMin: 0.25, dirtMax: 0.72 });
+  } else if (PREMIUM_CLEAN_MODELS.has(modelId)) {
+    resolved = Object.freeze({ ...base, dirtMin: 0.0, dirtMax: 0.16 });
+  } else if (EV_MODELS.has(modelId)) {
+    resolved = Object.freeze({ ...base, hasFuelCap: false });
+  }
+  RESOLVED_SPECS[modelId] = resolved;
+}
+
 export function isEvModel(modelId) {
   return EV_MODELS.has(modelId);
 }
 
 export function getVehicleClassSpec(modelId) {
-  const family = MODEL_FAMILY_MAP[modelId] ?? "saloon";
-  const base = FAMILY_SPECS[family] ?? FAMILY_SPECS.saloon;
-  if (modelId === "supply_truck" || modelId === "truck") {
-    return { ...base, wheelRadius: 0.42, multiRearAxle: false };
+  return RESOLVED_SPECS[modelId] ?? FAMILY_SPECS.saloon;
+}
+
+// Guard against passing raw JS objects (which stringify to "[object Object]") as visual tokens.
+export function normalizeVisualToken(token, fallbackKey = "") {
+  if (typeof token === "string" && token.length > 0) return token;
+  if (typeof token === "number" && Number.isFinite(token)) return String(token);
+  if (token && typeof token === "object") {
+    if (typeof token.vehicleToken === "string" && token.vehicleToken.length > 0) {
+      return token.vehicleToken;
+    }
+    if (typeof token.txId === "string" && token.txId.length > 0) {
+      return token.txId;
+    }
+    if (typeof token.id === "string" && token.id.length > 0) {
+      return token.id;
+    }
   }
-  if (modelId === "minibus") {
-    return { ...base, wheelRadius: 0.39, maxSteerRad: 0.42 };
-  }
-  if (modelId === "rally") {
-    return { ...base, dirtMin: 0.25, dirtMax: 0.72 };
-  }
-  if (PREMIUM_CLEAN_MODELS.has(modelId)) {
-    return { ...base, dirtMin: 0.0, dirtMax: 0.16 };
-  }
-  if (EV_MODELS.has(modelId)) {
-    return { ...base, hasFuelCap: false };
-  }
-  return base;
+  return String(fallbackKey ?? "");
 }
 
 // Deterministic FNV-1a hash in [0, 1) — never touches Math.random().
@@ -286,7 +312,8 @@ export function deterministicUnit(seedKey) {
 
 // Deterministic initial visual dirt level in [0, 1] by vehicle token & class.
 export function computeInitialDirt(token, modelId, context = "default") {
-  const u = deterministicUnit(String(token ?? modelId) + ":dirt");
+  const safeToken = normalizeVisualToken(token, modelId);
+  const u = deterministicUnit(safeToken + ":dirt");
   if (context === "carWash") {
     // Car wash customers arrive noticeably dirty so cleaning progress is unmistakable.
     return clamp(0.54 + u * 0.34, 0.48, 0.9);
@@ -295,7 +322,7 @@ export function computeInitialDirt(token, modelId, context = "default") {
   // Keep ~35% of city cars genuinely clean (< 0.15) so not every vehicle looks dirty.
   if (
     u < 0.35 &&
-    !["cargo", "camper", "bus"].includes(MODEL_FAMILY_MAP[modelId] ?? "saloon")
+    !HEAVY_FAMILIES.has(MODEL_FAMILY_MAP[modelId] ?? "saloon")
   ) {
     return clamp(spec.dirtMin * 0.5 + u * 0.28, 0, 0.14);
   }
@@ -337,11 +364,92 @@ export function blendHex(baseHex, targetHex, amount) {
 // Reusable scratch object for look-ahead route curvature sampling (zero alloc).
 const _aheadPose = { x: 0, z: 0, yaw: 0, distance: 0 };
 
+// Precomputed candidate door opening angles (descending from ~33 deg down to ~11.5 deg).
+const DOOR_CANDIDATE_ANGLES = Object.freeze([0.58, 0.48, 0.38, 0.28, 0.2]);
+const DOOR_LEN = 0.8;
+const DOOR_HINGE_X = 0.94;
+const DOOR_HINGE_Z = 0.52;
+
+// Lightweight, zero-allocation clearance check for a hinged parked car door against
+// station obstacles (`net.boxes`) and neighboring parked vehicles.
+// Called ONLY when a door starts opening or layout/neighbor occupancy changes.
+export function computeSafeDoorAngle(
+  carX,
+  carZ,
+  carYaw,
+  side,
+  boxes = null,
+  neighbors = null,
+  neighborCount = 0,
+) {
+  const s = side >= 0 ? 1 : -1;
+  const cosY = Math.cos(carYaw);
+  const sinY = Math.sin(carYaw);
+  const hx = s * DOOR_HINGE_X;
+  const hz = DOOR_HINGE_Z;
+
+  for (let ai = 0; ai < DOOR_CANDIDATE_ANGLES.length; ai++) {
+    const angle = DOOR_CANDIDATE_ANGLES[ai];
+    const sinA = Math.sin(angle);
+    const cosA = Math.cos(angle);
+    // Door center & outer tip in car-local coordinates
+    const midLx = hx + s * (DOOR_LEN * 0.5) * sinA;
+    const midLz = hz - (DOOR_LEN * 0.5) * cosA;
+    const tipLx = hx + s * DOOR_LEN * sinA;
+    const tipLz = hz - DOOR_LEN * cosA;
+    // Transform into world XZ
+    const midWx = carX + midLx * cosY + midLz * sinY;
+    const midWz = carZ - midLx * sinY + midLz * cosY;
+    const tipWx = carX + tipLx * cosY + tipLz * sinY;
+    const tipWz = carZ - tipLx * sinY + tipLz * cosY;
+    const doorYaw = carYaw - s * angle;
+
+    let blocked = false;
+    if (boxes) {
+      if (
+        contact(boxes, midWx, midWz, doorYaw, 0.12, DOOR_LEN * 0.5 + 0.05) ||
+        contact(boxes, tipWx, tipWz, doorYaw, 0.08, 0.08)
+      ) {
+        blocked = true;
+      }
+    }
+    if (!blocked && neighbors && neighborCount > 0) {
+      for (let ni = 0; ni < neighborCount; ni++) {
+        const nb = neighbors[ni];
+        const nCos = Math.cos(nb.yaw);
+        const nSin = Math.sin(nb.yaw);
+        const halfW = nb.halfW + 0.09;
+        const halfL = nb.halfL + 0.06;
+        // Check mid-door & outer tip inside neighbor's oriented body rectangle
+        const dmx = midWx - nb.x;
+        const dmz = midWz - nb.z;
+        const nMidX = dmx * nCos - dmz * nSin;
+        const nMidZ = dmx * nSin + dmz * nCos;
+        if (Math.abs(nMidX) < halfW && Math.abs(nMidZ) < halfL) {
+          blocked = true;
+          break;
+        }
+        const dtx = tipWx - nb.x;
+        const dtz = tipWz - nb.z;
+        const nTipX = dtx * nCos - dtz * nSin;
+        const nTipZ = dtx * nSin + dtz * nCos;
+        if (Math.abs(nTipX) < halfW && Math.abs(nTipZ) < halfL) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (!blocked) return angle;
+  }
+  return 0;
+}
+
 // Creates an in-place dynamic state record stored inside animate.js poses Map.
 export function createVehicleAnimState(key, token, modelId, context = "default") {
-  const baseDirt = computeInitialDirt(token ?? key, modelId, context);
+  const safeToken = normalizeVisualToken(token, key);
+  const baseDirt = computeInitialDirt(safeToken, modelId, context);
   return {
-    token,
+    token: safeToken,
     x: undefined,
     z: undefined,
     roll: 0,
@@ -357,13 +465,17 @@ export function createVehicleAnimState(key, token, modelId, context = "default")
     reversing: false,
     fuelCapOpen: 0,
     doorOpen: 0,
+    doorSideLocked: 0,
+    doorMaxAngle: 0,
+    doorCheckRev: -1,
+    doorCheckMask: -1,
     braking: false,
     blinkOn: false,
     baseDirt,
     dirt: baseDirt,
     cleanShine: 0,
     wasWashed: false,
-    phaseSeed: deterministicUnit(key),
+    phaseSeed: deterministicUnit(safeToken || key),
     lastLayoutRev: -1,
     init: false,
   };
@@ -388,9 +500,11 @@ export function stepVehicleDynamics(car, params, out = null) {
     doorTarget = 0,
     skipRoll = false,
     wheelbase = 2.7,
+    wheelRadius = 0,
   } = params;
 
   const spec = getVehicleClassSpec(modelId);
+  const effWheelRadius = wheelRadius > 0 ? wheelRadius : spec.wheelRadius;
   const prof = getVehicleProfile(modelId);
   // Clamp dt safely so pause/resume or frame-drop spikes never launch suspension or wheels,
   // while preserving frame-rate independence across 15-120 Hz and variable gameSpeed.
@@ -427,7 +541,7 @@ export function stepVehicleDynamics(car, params, out = null) {
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
     signedDist = dx * fx + dz * fz;
-    car.roll += signedDist / spec.wheelRadius;
+    car.roll += signedDist / effWheelRadius;
   }
   car.x = x;
   car.z = z;

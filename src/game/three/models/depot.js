@@ -114,6 +114,9 @@ function buildDepotTier(b, ctx, upgRef) {
   };
 }
 
+// Shared single source of truth for depot delivery truck wheel geometry & roll math.
+export const DEPOT_WHEEL_RADIUS = 0.5;
+
 // Builds a clean low-poly Fuel Tanker or Supply Truck mesh group (reused on routes)
 // with dynamic rolling wheels (3 axles), steerable front axle, subtle body suspension,
 // and conditional brake/turn-signal lights (shared AssetPool geometries, zero per-frame alloc).
@@ -213,27 +216,28 @@ function createDeliveryVehicle(isTanker, pool) {
   }
   grp.add(bodyGroup);
 
-  // 3 axles grounded cleanly at y = 0.50 (radius 0.50 m): front steers & rolls, rear 2 roll
+  // 3 axles grounded cleanly at y = DEPOT_WHEEL_RADIUS (0.50 m): front steers & rolls, rear 2 roll
   const steerPivots = [];
   const spinWheels = [];
+  const wheelDiam = DEPOT_WHEEL_RADIUS * 2;
   for (const wz of [-2.52, -1.2, 2.45]) {
     const isFront = wz > 0;
     for (const s of [-1, 1]) {
       const pivot = new T.Group();
-      pivot.position.set(s * 1.08, 0.5, wz);
+      pivot.position.set(s * 1.08, DEPOT_WHEEL_RADIUS, wz);
       const wheelSpin = new T.Group();
       const tire = new T.Mesh(unitCyl, tireMat);
-      tire.scale.set(1.0, 0.36, 1.0);
+      tire.scale.set(wheelDiam, 0.36, wheelDiam);
       tire.rotation.z = Math.PI / 2;
       wheelSpin.add(tire);
       const hub = new T.Mesh(unitCyl, hubMat);
-      hub.scale.set(0.52, 0.04, 0.52);
+      hub.scale.set(wheelDiam * 0.52, 0.04, wheelDiam * 0.52);
       hub.rotation.z = Math.PI / 2;
       hub.position.x = s * 0.19;
       wheelSpin.add(hub);
       // Visible spoke bar so truck wheel rotation reads cleanly at close/mid camera
       const spoke = new T.Mesh(unitBox, tireMat);
-      spoke.scale.set(0.03, 0.44, 0.09);
+      spoke.scale.set(0.03, wheelDiam * 0.44, 0.09);
       spoke.position.x = s * 0.215;
       wheelSpin.add(spoke);
       pivot.add(wheelSpin);
@@ -245,7 +249,31 @@ function createDeliveryVehicle(isTanker, pool) {
 
   const modelId = isTanker ? "tanker" : "supply_truck";
   const animState = createVehicleAnimState(grp.name, grp.name, modelId);
+  // Per-truck persistent scratch objects (zero per-frame alloc, zero sharing across fuel/supply trucks).
+  const stepParams = {
+    modelId,
+    x: 0,
+    z: 0,
+    yaw: 0,
+    dt: 0,
+    time: 0,
+    reduced: false,
+    journey: null,
+    layoutRevision: 0,
+    movingPhase: false,
+    parkedState: "service",
+    skipRoll: false,
+    wheelbase: 4.3,
+    wheelRadius: DEPOT_WHEEL_RADIUS,
+  };
+  const lightOut = {
+    braking: false,
+    signal: 0,
+    blinkOn: false,
+    reversing: false,
+  };
 
+  grp.userData.wheelRadius = DEPOT_WHEEL_RADIUS;
   grp.userData.updateDynamics = (
     dt,
     time,
@@ -255,21 +283,19 @@ function createDeliveryVehicle(isTanker, pool) {
     journey,
     skipRoll = false,
   ) => {
-    const lights = stepVehicleDynamics(animState, {
-      modelId,
-      x: grp.position.x,
-      z: grp.position.z,
-      yaw: grp.rotation.y,
-      dt,
-      time,
-      reduced,
-      journey,
-      layoutRevision,
-      movingPhase,
-      parkedState: movingPhase ? "driving" : "service",
-      skipRoll,
-      wheelbase: 4.3,
-    });
+    stepParams.x = grp.position.x;
+    stepParams.z = grp.position.z;
+    stepParams.yaw = grp.rotation.y;
+    stepParams.dt = dt;
+    stepParams.time = time;
+    stepParams.reduced = reduced;
+    stepParams.journey = journey;
+    stepParams.layoutRevision = layoutRevision;
+    stepParams.movingPhase = movingPhase;
+    stepParams.parkedState = movingPhase ? "driving" : "service";
+    stepParams.skipRoll = skipRoll;
+
+    const lights = stepVehicleDynamics(animState, stepParams, lightOut);
     for (let i = 0; i < spinWheels.length; i++) {
       spinWheels[i].rotation.x = reduced ? 0 : animState.roll;
     }

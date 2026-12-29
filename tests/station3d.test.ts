@@ -4293,12 +4293,15 @@ test("Paket 8: realtor billboards track office/cash/GodMode status, obey day/nig
 // ============================================================================
 import {
   computeInitialDirt,
+  computeSafeDoorAngle,
   computeWashCleanFactor,
   createVehicleAnimState,
   getVehicleClassSpec,
   isEvModel,
+  normalizeVisualToken,
   stepVehicleDynamics,
 } from "../src/game/three/vehicleDynamics.js";
+import { DEPOT_WHEEL_RADIUS } from "../src/game/three/models/depot.js";
 import { PATCH_NOTES, SAVE_VERSION } from "../src/core/config.ts";
 
 function withMockCanvas9A<T>(fn: () => T): T {
@@ -5033,4 +5036,301 @@ test("Paket 9A #17, #18, #19 & #20: max-stress 4-channel kit limits, 3-tier LOD 
   assert.ok(PATCH_NOTES.some((p) => p.version.includes("Paket 9A")));
 
   nightFx.dispose();
+});
+
+// ============================================================================
+// PAKET 9A.1 — Parking Identity, Depot Wheel Radius, Door Safety & Micro-Opts
+// ============================================================================
+
+test("Paket 9A.1 #1: pump -> transfer -> park -> shop -> exit preserves exact vehicle dirt & wheel roll without [object Object] collapse or Map leaks", () => {
+  const s = createRuntimeState(createInitialSaveData("ParkId9A1"), false);
+  s.started = true;
+  s.upgrades.pumps = 4;
+  s.upgrades.parkingLot = 3;
+  s.facilities.market = 2;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+
+  // 1. Run Bay 0 sedan through arrival & fill
+  const b0 = bays[0];
+  b0.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b0.model = "sedan";
+  const bayTxId = b0.txId;
+  assert.ok(bayTxId.length > 0);
+  for (let i = 0; i < 12; i++) {
+    b0.tick(s, 0.2, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+    draw(liveKit, op, [], [], {}, net, 0.2, false, "high", 22);
+  }
+  const pumpPose = draw.poses.get(0);
+  assert.ok(pumpPose, "bay 0 pose should exist during arrival/fill");
+  const pumpDirt = pumpPose.dirt;
+  const pumpBaseDirt = pumpPose.baseDirt;
+  const pumpRoll = pumpPose.roll;
+  assert.ok(pumpRoll > 0, "car arriving at pump should accumulate wheel roll");
+
+  // 2. Finish fill and hand off to Operations.parked
+  b0.phase = "exit";
+  b0.progress = 0;
+  // Force departing() into parking regardless of random roll by temporarily setting parkingLot high & stubbing Math.random
+  const origRand = Math.random;
+  Math.random = () => 0.01;
+  try {
+    op.departing(b0);
+  } finally {
+    Math.random = origRand;
+  }
+  assert.equal(b0.parking, true);
+  assert.equal(op.parked.length, 1);
+  const pk = op.parked[0];
+  assert.equal(pk.vehicleToken, bayTxId, "parked vehicle must carry originating bay txId");
+
+  // 3. Draw first transfer frame: pose hands off cleanly from bay key 0 -> park:<id>
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const parkKey = "park:" + pk.id;
+  const parkPose = draw.poses.get(parkKey);
+  assert.ok(parkPose, "park pose should exist immediately on transfer");
+  assert.equal(draw.poses.has(0), false, "old bay pose key must be moved/deleted (no Map leak)");
+  assert.equal(parkPose.dirt, pumpDirt, "dirt must be preserved identically on pump->parking handoff");
+  assert.equal(parkPose.baseDirt, pumpBaseDirt);
+  assert.ok(parkPose.roll >= pumpRoll, "wheel roll continuity preserved on handoff");
+
+  // 4. Step through walkOut -> shopping -> walkBack -> parked -> exit: dirt stays identical
+  for (const stage of ["walkOut", "shopping", "walkBack", "parked", "exit"] as const) {
+    pk.stage = stage;
+    pk.stageTime = 0.3;
+    pk.walkProgress = stage === "walkBack" ? 0.1 : 0.05;
+    draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+    assert.equal(draw.poses.get(parkKey).dirt, pumpDirt, `dirt changed during stage ${stage}`);
+  }
+
+  // 5. Reusing Bay 0 for a brand-new customer creates a fresh visual state (zero bleed!)
+  b0.releaseFromParking();
+  b0.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b0.model = "sedan";
+  assert.notEqual(b0.txId, bayTxId);
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const nextBayPose = draw.poses.get(0);
+  assert.ok(nextBayPose);
+  assert.notEqual(nextBayPose, parkPose);
+  assert.equal(nextBayPose.token, b0.txId);
+
+  // 6. When parked car completes and leaves op.parked, poses Map prunes it cleanly
+  op.parked.length = 0;
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.equal(draw.poses.has(parkKey), false, "finished parked car must be pruned from poses Map");
+
+  // 7. Four different sedans in parking slots must NOT collapse to identical 0.19618 dirt
+  const multiDirts: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    op.parked.push({
+      id: "multi-pk-" + i,
+      vehicleToken: "tx-unique-sedan-" + i,
+      slot: i,
+      lane: i,
+      model: "sedan",
+      stage: "parked",
+      stageTime: 1,
+      time: 5,
+      duration: 20,
+      destination: "market",
+      transferDuration: 4,
+      walkDuration: 4,
+      shopDuration: 4,
+      dwellDuration: 4,
+      exitDuration: 4,
+      shopped: false,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: 0,
+      pedestrianVisible: false,
+      pedX: 0,
+      pedZ: 0,
+      pedYaw: 0,
+      pedStepDist: 0,
+      pedPathLength: 10,
+    });
+  }
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  for (let i = 0; i < 4; i++) {
+    multiDirts.push(draw.poses.get("park:multi-pk-" + i).dirt);
+  }
+  assert.equal(new Set(multiDirts).size, 4, "4 distinct sedans must keep 4 distinct dirt values: " + JSON.stringify(multiDirts));
+  // Defense-in-depth: raw object tokens extract id/txId instead of "[object Object]"
+  assert.notEqual(
+    normalizeVisualToken({ id: "a" }, "fb"),
+    normalizeVisualToken({ id: "b" }, "fb"),
+  );
+  assert.notEqual(
+    computeInitialDirt({ txId: "tx-1" } as any, "sedan"),
+    computeInitialDirt({ txId: "tx-2" } as any, "sedan"),
+  );
+});
+
+test("Paket 9A.1 #2: depot fuel & supply trucks match real 0.50m wheel geometry (PI m => 2*PI rad) with isolated per-truck state", () => {
+  assert.equal(DEPOT_WHEEL_RADIUS, 0.5);
+  // Existing non-depot supply_truck spec in vehicles.js stays intact at 0.42m
+  assert.equal(getVehicleClassSpec("supply_truck").wheelRadius, 0.42);
+
+  withMockCanvas9A(() => {
+    const dep = createDepot(17, -26, { standalone: true });
+    const fuel = dep.fuel;
+    const supply = dep.supply;
+    assert.equal(fuel.userData.wheelRadius, 0.5);
+    assert.equal(supply.userData.wheelRadius, 0.5);
+
+    // Inspect actual Three.js wheel pivots & tire cylinders on both trucks
+    for (const truck of [fuel, supply]) {
+      const wheelPivots = truck.children.filter(
+        (c: any) => c.isGroup && Math.abs(c.position.y - 0.5) < 1e-6,
+      );
+      assert.equal(wheelPivots.length, 6, "depot truck must have 6 wheel pivots at y=0.50");
+      const tireMesh = wheelPivots[0].children[0].children[0];
+      assert.equal(tireMesh.scale.x, 1.0, "tire cylinder diameter must equal 2 * 0.50 = 1.0m");
+    }
+
+    // Drive BOTH trucks simultaneously: fuel forward PI meters, supply forward 2*PI meters
+    // Verifies exact 2*PI rad roll per PI m AND zero mutable scratch sharing between trucks!
+    fuel.position.set(0, 0, 0);
+    fuel.rotation.y = 0;
+    supply.position.set(5, 0, 0);
+    supply.rotation.y = 0;
+    fuel.userData.updateDynamics(0.05, 0, false, 1, true, null, false);
+    supply.userData.updateDynamics(0.05, 0, false, 1, true, null, false);
+
+    for (let i = 1; i <= 10; i++) {
+      fuel.position.set(0, 0, (Math.PI * i) / 10);
+      supply.position.set(5, 0, (2 * Math.PI * i) / 10);
+      fuel.userData.updateDynamics(0.1, i * 0.1, false, 1, true, null, false);
+      supply.userData.updateDynamics(0.1, i * 0.1, false, 1, true, null, false);
+    }
+
+    const expectedFuel = Math.PI / 0.5; // 2*PI
+    const expectedSupply = (2 * Math.PI) / 0.5; // 4*PI
+    assert.ok(
+      Math.abs(fuel.userData.animState.roll - expectedFuel) < 1e-4,
+      `fuel truck roll=${fuel.userData.animState.roll}, expected ${expectedFuel}`,
+    );
+    assert.ok(
+      Math.abs(supply.userData.animState.roll - expectedSupply) < 1e-4,
+      `supply truck roll=${supply.userData.animState.roll}, expected ${expectedSupply}`,
+    );
+  });
+});
+
+test("Paket 9A.1 #3 & #4: parking door clearance (adjacent cars, blocked obstacle, locked side on close, rotated lot, reduceMotion) and frozen zero-alloc specs", () => {
+  // #4: Frozen referentially-stable specs (zero spread allocations per lookup)
+  for (const mid of ["sedan", "suv", "supply_truck", "truck", "minibus", "rally", "vip", "ev_sedan", "tir"]) {
+    const a = getVehicleClassSpec(mid);
+    const b = getVehicleClassSpec(mid);
+    assert.equal(a, b, `getVehicleClassSpec(${mid}) must return cached reference`);
+    assert.equal(Object.isFrozen(a), true, `getVehicleClassSpec(${mid}) must be frozen`);
+  }
+
+  // #3a: Two adjacent parked cars spaced 2.64m apart -> door clears neighbor cleanly
+  const adjNeighbor = [{ x: 23.4 + 2.64, z: 16, yaw: 0, halfW: 0.945, halfL: 2.24 }];
+  const adjClear = computeSafeDoorAngle(23.4, 16, 0, -1, null, adjNeighbor, 1);
+  assert.equal(adjClear, 0.58, "open side away from neighbor opens full 0.58 rad");
+  const adjTightSameSide = computeSafeDoorAngle(23.4, 16, 0, 1, null, adjNeighbor, 1);
+  assert.ok(adjTightSameSide >= 0.48 && adjTightSameSide <= 0.58, "standard 2.64m gap safely clears neighbor: " + adjTightSameSide);
+
+  // #3b: Tight obstacle reduces angle; directly adjacent obstacle skips door (angle === 0)
+  const tightBox = [{ id: "wall", x: 23.4 - 1.38, z: 16.1, w: 0.1, h: 1.5 }];
+  const reducedAngle = computeSafeDoorAngle(23.4, 16, 0, -1, tightBox, null, 0);
+  assert.ok(reducedAngle > 0 && reducedAngle < 0.58, "tight obstacle should reduce door angle: " + reducedAngle);
+  const blockedBox = [{ id: "wall", x: 23.4 - 1.05, z: 16.1, w: 0.15, h: 1.8 }];
+  const skippedAngle = computeSafeDoorAngle(23.4, 16, 0, -1, blockedBox, null, 0);
+  assert.equal(skippedAngle, 0, "fully obstructed door must skip animation (0 rad)");
+
+  // #3c: Locked door side NEVER flips while closing (even after pedestrian hides) + rotated parkingLot + reduceMotion
+  const s = createRuntimeState(createInitialSaveData("Door9A1"), false);
+  s.started = true;
+  s.upgrades.parkingLot = 2;
+  s.facilities.market = 1;
+  // Rotate parkingLot 180 deg (r = 2) so local -X flips to world +X!
+  s.layout3d = { current: { moves: { parkingLot: [30, 16, 2] }, paint: {} }, templates: [] } as any;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network(s.layout3d!.current.moves, 1, s);
+  op.setNetwork(net);
+
+  // Two adjacent parked cars in rotated lot (slot 0 & slot 1)
+  const pk0: any = {
+    id: "rot-0",
+    vehicleToken: "rot-tok-0",
+    slot: 0,
+    lane: 0,
+    model: "sedan",
+    stage: "walkOut",
+    stageTime: 0.25,
+    time: 4,
+    duration: 20,
+    destination: "market",
+    transferDuration: 4,
+    walkDuration: 5,
+    shopDuration: 5,
+    dwellDuration: 3,
+    exitDuration: 4,
+    shopped: false,
+    feePaid: false,
+    bayReleased: true,
+    walkProgress: 0.05,
+    pedestrianVisible: true,
+    pedX: 30 + (30 - (23.4 - 1.12)),
+    pedZ: 16,
+    pedYaw: 0,
+    pedStepDist: 0.2,
+    pedPathLength: 10,
+  };
+  const pk1: any = {
+    ...pk0,
+    id: "rot-1",
+    vehicleToken: "rot-tok-1",
+    slot: 1,
+    stage: "shopping",
+    pedestrianVisible: false,
+  };
+  op.parked.push(pk0, pk1);
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+
+  // Open door during walkOut
+  for (let i = 0; i < 6; i++) {
+    draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  }
+  const pose0 = draw.poses.get("park:rot-0");
+  assert.ok(pose0.doorOpen > 0.7, "rotated lot car door should open cleanly");
+  assert.ok(pose0.doorMaxAngle >= 0.2 && pose0.doorMaxAngle <= 0.58);
+  const lockedSideDuringOpen = pose0.doorSideLocked;
+  assert.ok(lockedSideDuringOpen === 1 || lockedSideDuringOpen === -1);
+
+  // Now pedestrian hides and door starts closing -> locked side MUST stay identical until fully closed!
+  pk0.stage = "shopping";
+  pk0.pedestrianVisible = false;
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.ok(pose0.doorOpen > 0.1, "door is mid-close");
+  assert.equal(pose0.doorSideLocked, lockedSideDuringOpen, "door side must NEVER flip while closing");
+
+  // Finish closing -> unlocks cleanly once closed
+  for (let i = 0; i < 10; i++) {
+    draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  }
+  assert.equal(pose0.doorOpen, 0);
+  assert.equal(pose0.doorSideLocked, 0);
+
+  // reduceMotion keeps door strictly closed
+  pk0.stage = "walkOut";
+  pk0.stageTime = 0.2;
+  pk0.pedestrianVisible = true;
+  draw(liveKit, op, [], [], {}, net, 0.05, true, "high", 22);
+  assert.equal(pose0.doorOpen, 0, "reduceMotion must keep parked door closed");
 });
