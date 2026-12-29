@@ -20,6 +20,7 @@ import { LANES, SHOPS } from "./sites";
 import { updateGuest } from "./routes";
 import { RenderBudget } from "./budget";
 import * as T from "three";
+import { getCurrentSeason } from "../../core/economy";
 import { buildWorld } from "./world.js";
 import { hitTestCustomers } from "./customerHitTest.js";
 export function createView(
@@ -69,6 +70,7 @@ export function createView(
     landParcels,
     nightFx,
     updateWind,
+    countryside,
   } = buildWorld(r);
   const fixed = kit(scene, true),
     live = kit(scene),
@@ -786,6 +788,7 @@ export function createView(
     )
       dirty = true;
     raining = state.activeWeather === "rain";
+    countryside.update(op.time, getCurrentSeason(state).id, dark, raining, activeQuality, reduced);
     night = dark >= 0.5;
     const lightKey =
       dark + ":" + raining + ":" + activeQuality + ":" + state.settings.nightLightTone;

@@ -79,7 +79,7 @@ export function createCountryside(scene, plan = planCountryside()) {
     const east = i < 9;
     const x = east ? 142 + 8*Math.cos(i) : -46 - (i-9)*18;
     const z = east ? -126 + i*30 : -141 + Math.sin(i)*8;
-    base.add(new T.DodecahedronGeometry(1,1),x,-6,z,30,17+(i%4)*4,34,
+    base.add(new T.DodecahedronGeometry(1,0),x,-6,z,30,17+(i%4)*4,34,
       [0x748b85,0x829591,0x667f80][i%3],i);
   }
   for (const {x,z,height:h} of plan.trees) {
@@ -114,7 +114,91 @@ export function createCountryside(scene, plan = planCountryside()) {
   }
   const terrain = base.finish(), woods = fine.finish(), windows = lights.finish();
   windows.mesh.material.color.setHex(0x354857);
+  const cloudGeo = new T.CircleGeometry(1,20).rotateX(-Math.PI/2);
+  const shade = new Float32Array(cloudGeo.attributes.position.count*4);
+  shade.fill(1);
+  for(let i=7;i<shade.length;i+=4) shade[i]=0;
+  cloudGeo.setAttribute("color",new T.BufferAttribute(shade,4));
+  cloudGeo.scale(11,1,17).translate(-84,-0.049,-31);
+  const cloud = new T.Mesh(cloudGeo,new T.MeshBasicMaterial({
+    color:0x253d56,transparent:true,vertexColors:true,opacity:0.23,depthWrite:false,
+  }));
+  cloud.name = "cloud-shade";
+  group.add(cloud);
+
+  const wet = layer(group,"wet-verge",true);
+  for(const side of [-1,1]) for(let i=0;i<5;i++){
+    const patch = new T.CircleGeometry(1,10).rotateX(-Math.PI/2);
+    wet.add(patch,side*(9+i%2),-0.06,side*(62+i*5),0.66,1,1.2+i%3*0.45,0x435766,0.13);
+  }
+  const water = wet.finish().mesh;
+  water.material.transparent = true;
+  water.material.depthWrite = false;
+  const wingGeo = new T.BufferGeometry();
+  const verts = [];
+  for(let i=-2;i<=2;i++){
+    const x=37+i*1.7, z=-81+Math.abs(i)*1.9, y=10+0.4*i;
+    for(const side of [-1,1]) verts.push(x,y,z,x+side*0.88,y,z+0.24,x,y,z+0.4);
+  }
+  const wings = new T.Float32BufferAttribute(verts,3);
+  wingGeo.setAttribute("position",wings);
+  const birds = new T.Mesh(wingGeo,new T.MeshBasicMaterial({color:0x3b4852,side:T.DoubleSide}));
+  birds.name="swallows";
+  group.add(birds);
+  const palettes = {
+    spring:[0xbacc79,0x997457,0x76ad51,0x74a94d],
+    summer:[grain,soil,leaf,0x648444],
+    autumn:[0xd5a45d,0x936748,0x9a904e,0xc38735],
+    winter:[0xaba686,0x816e60,0x829085,0x75806c],
+  };
+  const keys = [grain,soil,leaf,0x648444];
+  const color = new T.Color(), day = new T.Color(0x354857), night = new T.Color(0xffeed0);
+  let lastSeason, lastRain, lastTime, moisture = 0;
+  function update(time,season,dusk,raining,quality,reduced) {
+    if(lastTime !== undefined && time < lastTime) moisture = 0;
+    const dt = lastTime === undefined ? 0 : Math.max(0,time-lastTime);
+    lastTime = time;
+    moisture = raining ? 1 : Math.max(0,moisture-dt/36);
+    if(season!==lastSeason || raining!==lastRain){
+      const palette = palettes[season] ?? palettes.summer;
+      for(const layer of [terrain,woods]){
+        const colors = layer.mesh.geometry.attributes.color;
+        for(const {start,end,tint} of layer.ranges){
+          const idx = keys.indexOf(tint);
+          color.setHex(palette[idx] ?? tint);
+          if(layer===woods && idx>=0 && idx<3) color.multiplyScalar(0.76);
+          if(raining) color.multiplyScalar(0.77);
+          for(let i=start;i<end;i++) colors.setXYZ(i,color.r,color.g,color.b);
+        }
+        colors.needsUpdate=true;
+      }
+      lastSeason=season;
+      lastRain=raining;
+    }
+    const high = quality==="high";
+    woods.mesh.visible=quality!=="battery";
+    windows.mesh.material.color.copy(day).lerp(night,dusk*dusk);
+    water.visible=woods.mesh.visible && moisture>0;
+    water.material.opacity=0.53*moisture;
+    cloud.visible=high && !reduced && !raining && dusk<0.5;
+    if(cloud.visible) cloud.position.z=7*Math.sin(time*0.055);
+    const phase=time%58;
+    birds.visible=high && !reduced && !raining && dusk<0.45 && phase<17;
+    if(birds.visible){
+      birds.position.x=phase*2.4-18;
+      birds.position.z=2*Math.sin(phase*0.41);
+      for(let i=1;i<wings.count;i+=3){
+        const id=Math.floor(i/6);
+        const span=Math.min(1,phase,17-phase);
+        wings.setX(i,verts[(i-1)*3]+(i%6===1?-1:1)*0.88*span);
+        wings.setY(i,verts[i*3+1]+span*0.32*Math.sin(time*9+id*1.7));
+      }
+      wings.needsUpdate=true;
+    }
+  }
+  update(0,"summer",0,false,"high",false);
   return {
+    update,
     group,
     dispose() {
       group.removeFromParent();

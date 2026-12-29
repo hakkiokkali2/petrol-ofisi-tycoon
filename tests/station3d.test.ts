@@ -8413,3 +8413,22 @@ test("9C.2 independent traffic repeats deterministically without visible model s
     assert.deepEqual(out,prev);
   }
 });
+
+test("9C.3 seasons, dusk, rain and motion preferences update the same landscape",()=>{
+  const env = createCountryside(new Scene());
+  const get = (name:string) => env.group.getObjectByName(name) as any;
+  env.update(0,"spring",0,false,"high",false);
+  const field = get("fields-and-ridges").geometry.attributes.color;
+  const spring = field.getX(0);
+  env.update(1,"summer",1,true,"high",false);
+  assert.notEqual(field.getX(0),spring);
+  assert.ok(get("cottage-windows").material.color.r > 0.8);
+  assert.ok(get("wet-verge").visible);
+  env.update(2,"winter",0,false,"high",true);
+  assert.equal(get("swallows").visible,false);
+  assert.equal(get("cloud-shade").visible,false);
+  env.update(100,"winter",0,false,"battery",false);
+  assert.equal(get("wet-verge").visible,false);
+  assert.equal(get("village-and-woods").visible,false);
+  env.dispose();
+});
