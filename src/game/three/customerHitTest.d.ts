@@ -14,6 +14,7 @@ export function isOccludedByBuilding(
   state: RuntimeGameState | null | undefined,
   moves: Moves | undefined,
   officeHeight?: number,
+  opts?: { excludeIds?: Iterable<string> | null },
 ): boolean;
 
 export function hitTestCustomers(
@@ -23,4 +24,5 @@ export function hitTestCustomers(
   state: RuntimeGameState | null | undefined,
   moves: Moves | undefined,
   officeHeight?: number,
+  opts?: { excludeIds?: Iterable<string> | null },
 ): CustomerRuntimeRecord | null;

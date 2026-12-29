@@ -179,7 +179,7 @@ export function createStationGame(
   };
 
   const editButton = view.edit(
-    (plan: Layout, prebuiltNet?: StationNetwork) => {
+    (plan: Layout, prebuiltNet?: StationNetwork, excludeIds?: Set<string> | null) => {
       const tx = applyLayoutTransaction({
         state,
         bus,
@@ -190,11 +190,19 @@ export function createStationGame(
         plan,
         currentNet: view.getNetwork(),
         prebuiltNet,
+        ownership: excludeIds?.size ? { excludeIds } : undefined,
       });
-      if (!tx.ok) return;
+      if (!tx.ok) {
+        bus.emit("toast", {
+          text: tx.error || "Düzen uygulanamadı.",
+          tone: "warn",
+        });
+        return tx;
+      }
       view.commitLayout(plan, tx.net, tx.structuralChange);
       jobs = rosterJobs(state, bays);
       op.staffTasks.step(0, jobs, op, visits, fleet, tx.revision);
+      return tx;
     },
     (req, chosenMove, prebuiltNet, excludeIds) => {
       const res = commitBuyPlacementTransaction({

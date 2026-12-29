@@ -50,6 +50,7 @@ export function applyLayoutTransaction(params: {
   currentNet: StationNetwork;
   prebuiltNet?: StationNetwork;
   forceStructural?: boolean;
+  ownership?: OwnershipOptions;
   purchase?: {
     ownership: OwnershipOptions;
     // Run the economic action only after the final route and parking checks.
@@ -72,7 +73,7 @@ export function applyLayoutTransaction(params: {
   const prevMoves = state.layout3d?.current.moves ?? {};
   const nextMoves = plan.current.moves ?? {};
 
-  const opts = params.purchase?.ownership;
+  const opts = params.purchase?.ownership ?? params.ownership;
   const error = validatePlan(nextMoves, state, undefined, opts);
   if (error) {
     return {
@@ -86,7 +87,7 @@ export function applyLayoutTransaction(params: {
   }
 
   const changedIds = diffMovedIds(prevMoves, nextMoves);
-  const prevTrafficKey = trafficLayoutKey(prevMoves, state);
+  const prevTrafficKey = trafficLayoutKey(prevMoves, state, opts);
   const nextTrafficKey = trafficLayoutKey(nextMoves, state, opts);
   const structuralChange =
     Boolean(params.purchase || forceStructural) ||

@@ -73,6 +73,7 @@ export function isOccludedByBuilding(
   state,
   moves,
   officeHeight = 4,
+  opts = undefined,
 ) {
   const m = moves || {};
   const eps = 0.15;
@@ -80,7 +81,7 @@ export function isOccludedByBuilding(
   // 1. Core shop buildings (market, highwayCafe, carWash, tireService, evCharger)
   for (const [id, site] of Object.entries(SHOPS)) {
     const visible = state
-      ? isStructureActive(state, id)
+      ? isStructureActive(state, id, opts)
       : id === "market";
     if (!visible) continue;
     const pl = resolve(m, id);
@@ -117,7 +118,7 @@ export function isOccludedByBuilding(
   const solidSites = ["motel", "diner", "fuelSilo", "driverRest", "detailGarage"];
   for (let i = 0; i < solidSites.length; i++) {
     const id = solidSites[i];
-    if (!state || !isStructureActive(state, id)) continue;
+    if (!state || !isStructureActive(state, id, opts)) continue;
     const lv = level(state, id);
     const pl = resolve(m, id);
     const h = id === "motel" ? 4 + 3 * Math.ceil(Math.max(1, lv) / 2) : 4.2;
@@ -138,6 +139,7 @@ export function hitTestCustomers(
   state,
   moves,
   officeHeight = 4,
+  opts = undefined,
 ) {
   if (!customers || customers.length === 0) return null;
 
@@ -166,7 +168,7 @@ export function hitTestCustomers(
   }
 
   if (!bestRec || !Number.isFinite(bestDist)) return null;
-  if (isOccludedByBuilding(ray, camPos, bestDist, state, moves, officeHeight)) {
+  if (isOccludedByBuilding(ray, camPos, bestDist, state, moves, officeHeight, opts)) {
     return null;
   }
 

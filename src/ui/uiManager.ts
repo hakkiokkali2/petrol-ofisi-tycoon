@@ -130,6 +130,7 @@ import {
   isDualSideFuelingUnlocked,
   isGodMode,
   isHeavyTruckBayUnlocked,
+  isSupplyEmpty,
   launchCampaign,
   promoteStaffMember,
   removeDecoration,
@@ -865,6 +866,8 @@ export class UIManager {
     });
 
     this.bus.on('game:branchExpanded', () => {
+      this.dismissZReport(true);
+      this.closeModal();
       this.applyDisplayPreferences();
       this.renderAll(true);
     });
@@ -1038,6 +1041,7 @@ export class UIManager {
         if (this.state.activeTab === 'settings') this.renderActiveTab(true);
       } else if (action === 'open-menu') {
         // The start menu can navigate between renderers before the next autosave.
+        if (this.state.editing3d) this.bus.emit('editor:cancel');
         if (this.state.started) this.callbacks.onManualSave();
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
@@ -1145,6 +1149,19 @@ export class UIManager {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(8);
         this.dismissZReport(false);
+      }
+    });
+
+    // Keyboard Escape dismissal for Management Modal and Daily Z-Report dialog
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (this.confirmDialog.open || this.importDialog.open) return;
+      if (this.activeZReport) {
+        e.preventDefault();
+        this.dismissZReport(false);
+      } else if (this.modalOpen) {
+        e.preventDefault();
+        this.closeModal();
       }
     });
 
@@ -2665,6 +2682,9 @@ export class UIManager {
   private modalOpenedAtMs = 0;
 
   private openModal(tab: TabId): void {
+    if (this.state.editing3d) {
+      this.bus.emit('editor:cancel');
+    }
     if (tab !== 'facilities') {
       this.selectedShopId = null;
     }
@@ -2866,7 +2886,7 @@ export class UIManager {
           return `${subLvl}${aff}`;
         })
         .join('');
-      const perMinSig = FACILITY_ID_LIST.map((id) => Math.round(getFacilityIncomePerMinute(s, id))).join(',');
+      const perMinSig = FACILITY_ID_LIST.map((id) => Math.round(getFacilityIncomePerMinute(s, id) / 10)).join(',');
       const detailStatsSig = this.selectedShopId
         ? (() => {
             const rec = s.facilityStats?.[this.selectedShopId];
@@ -2958,7 +2978,7 @@ export class UIManager {
       if (s.brandColor === id) return 'A';
       const def = BRAND_COLOR_THEMES[id];
       if (unlockedBrands.includes(id) || def.cost <= 0) return 'U';
-      return s.cash >= def.cost ? '1' : '0';
+      return god || s.cash >= def.cost ? '1' : '0';
     }).join('');
     const seasonId = getCurrentSeason(s).id;
     return `set|${godSig}|sn:${seasonId}|fest:${s.settings.festivalTheme ?? 'auto'}|dr:${s.settings.showDailyReport !== false ? 1 : 0}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
@@ -2987,6 +3007,7 @@ export class UIManager {
     const revision = ++this.previewRevision;
     this.stopPreviews?.();
     this.stopPreviews = undefined;
+    const savedScroll = forceResetSig ? -1 : this.tabContentEl.scrollTop;
     if (forceResetSig) {
       this.lastTabSignature = this.computeTabSignature();
     }
@@ -3020,6 +3041,9 @@ export class UIManager {
         this.mountCatalog = mountPreviews;
         mount();
       }).catch(error => console.warn('Tesis önizlemeleri yüklenemedi', error));
+    }
+    if (savedScroll > 0) {
+      this.tabContentEl.scrollTop = savedScroll;
     }
   }
 
@@ -4716,10 +4740,13 @@ export class UIManager {
               ? 'İnşa Edilmedi • Gece konaklama & şafak ödemesi'
               : `Oda: ${getMotelCapacity(this.state)} • Gece Ücreti: ${formatTL(getMotelNightlyRate(this.state))}`;
         } else if (hid === 'diner') {
+          const dinerEmpty = isSupplyEmpty(this.state, 'dinerStock');
           liveSummary =
             lvl === 0
               ? 'İnşa Edilmedi • 7/24 Drive-Thru sipariş geliri'
-              : `Sipariş: ${formatTL(getDinerOrderPayout(this.state))} • +₺${lvl * 140}/sn`;
+              : dinerEmpty
+                ? `Sipariş: ${formatTL(getDinerOrderPayout(this.state))} • Stok Yok`
+                : `Sipariş: ${formatTL(getDinerOrderPayout(this.state))} • +₺${lvl * 185}/sn`;
         } else if (hid === 'helipad') {
           liveSummary =
             lvl === 0
@@ -5578,7 +5605,7 @@ export class UIManager {
       const theme = BRAND_COLOR_THEMES[colorId];
       const isActive = this.state.brandColor === colorId;
       const isUnlocked = unlockedBrands.includes(colorId) || theme.cost <= 0;
-      const canAfford = isUnlocked || this.state.cash >= theme.cost;
+      const canAfford = isUnlocked || god || this.state.cash >= theme.cost;
       const statusText = isActive
         ? 'Aktif'
         : isUnlocked

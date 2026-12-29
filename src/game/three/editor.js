@@ -59,6 +59,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     problem,
     buyReq = null,
     buyExcludeIds = null,
+    editExcludeIds = null,
     committing = false,
     frame = 0,
     checking = false,
@@ -71,14 +72,20 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
           candidateId: buyReq.structureId,
           excludeIds: buyExcludeIds,
         })
-      : isStructureActive(s, id);
+      : isStructureActive(
+          s,
+          id,
+          editExcludeIds?.size ? { excludeIds: editExcludeIds } : undefined,
+        );
   const buyOpts = () =>
     buyReq
       ? {
           candidateId: buyReq.structureId,
           excludeIds: buyExcludeIds,
         }
-      : undefined;
+      : editExcludeIds?.size
+        ? { excludeIds: editExcludeIds }
+        : undefined;
   function accessWarning(net) {
     const opts = buyOpts();
     if (buyReq && buyReq.structureId !== "parkingLot" && !buyReq.structureId.startsWith("pump")) return "";
@@ -321,6 +328,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     const closedBuy = buyReq;
     buyReq = null;
     buyExcludeIds = null;
+    editExcludeIds = null;
     committing = false;
     if (!s.editing3d && bar.hidden && placeBar.hidden) return;
     s.editing3d = false;
@@ -475,8 +483,10 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
           if (!confirmAccess()) return;
           const committedPlan = { current: draft, templates };
           const committedNet = validatedNet;
+          const excludeSnapshot = editExcludeIds;
+          const res = apply(committedPlan, committedNet, excludeSnapshot);
+          if (res && res.ok === false) return;
           close(true);
-          apply(committedPlan, committedNet);
         }
         return;
     }
@@ -487,6 +497,8 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     s.editing3d = true;
     draft = structuredClone(s.layout3d?.current ?? empty());
     templates = structuredClone(s.layout3d?.templates ?? []);
+    const conflicts = findUnplacedDefaultConflicts(s, draft.moves);
+    editExcludeIds = conflicts.length ? new Set(conflicts) : null;
     history = [];
     validatedRev = -1;
     validatedNet = null;
@@ -506,6 +518,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
   });
   bus.on("game:reset", () => close(false));
   bus.on("game:branchExpanded", () => close(false));
+  bus.on("editor:cancel", () => close(false));
   bus.on("scene:focusUpgrade", () => {
     if (buyReq) close(false);
   });

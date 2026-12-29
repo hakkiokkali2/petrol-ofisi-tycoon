@@ -698,9 +698,8 @@ textarea:focus-visible {
 }
 
 body:has(#management-modal:not([hidden])) #game-container,
-body:has(#menu-modal:not([hidden])) #game-container,
-body:has(#confirm-modal:not([hidden])) #game-container,
-body:has(#import-modal:not([hidden])) #game-container,
+body:has(#confirm-dialog[open]) #game-container,
+body:has(#import-dialog[open]) #game-container,
 body:has(#z-report-overlay:not([hidden])) #game-container,
 body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   pointer-events: none !important;
@@ -1477,10 +1476,23 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   }
 }
 
-@media (min-width: 641px) {
+@media (min-width: 1080px) {
   .left-dock {
     z-index: 55;
   }
+}
+
+body.lock-portrait {
+  display: flex;
+  justify-content: center;
+  background: var(--bg-canvas);
+}
+
+body.lock-portrait .app-shell {
+  width: min(100vw, 430px);
+  max-width: 430px;
+  margin-inline: auto;
+  box-shadow: 0 0 32px rgba(15, 23, 42, 0.22);
 }
 
 /* SLEEK 3-WAY STATION SUB-TAB BAR */

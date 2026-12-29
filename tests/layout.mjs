@@ -29,7 +29,7 @@ try {
   const original = await canvas.elementHandle();
   const before = await projection();
   await p.tap(".plan-open");
-  const bar = p.locator(".build-strip");
+  const bar = p.locator(".build-strip:not(.build-place-strip)");
   await bar.waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
   assert.ok(await canvas.evaluate((el,old) => el === old, original));

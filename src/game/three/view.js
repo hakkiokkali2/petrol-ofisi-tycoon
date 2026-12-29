@@ -137,7 +137,11 @@ export function createView(
       host.clientHeight,
       overview,
     );
-    shift.set(op.reveal.x - f.x, 0, op.reveal.z - f.z);
+    shift.set(
+      T.MathUtils.clamp(op.reveal.x - f.x, -62, 62),
+      0,
+      T.MathUtils.clamp(op.reveal.z - f.z, -60, 60),
+    );
     camera();
   });
   cv.addEventListener("webglcontextlost", (e) => {
@@ -240,6 +244,7 @@ export function createView(
       // strict triple-card mutual exclusion (customer / staff / delivery).
       if (s.started && (onCustomer || onDelivery)) {
         const officeH = office.getMeta().height;
+        const occOpts = hiddenSet.size ? { excludeIds: hiddenSet } : undefined;
         const custHit = onCustomer
           ? hitTestCustomers(
               ray.ray,
@@ -248,6 +253,7 @@ export function createView(
               s,
               m,
               officeH,
+              occOpts,
             )
           : null;
         const truckHit = onDelivery
@@ -259,6 +265,7 @@ export function createView(
               s,
               m,
               officeH,
+              occOpts,
             )
           : null;
 
@@ -329,7 +336,18 @@ export function createView(
           }
         }
       }
-      if (plotHit("office", Math.max(4, office.getMeta().height))) {
+      const officeHit = (() => {
+        const pl = resolve(m, "office");
+        const h = Math.max(4, office.getMeta().height);
+        const bounds = new T.Box3().setFromCenterAndSize(
+          new T.Vector3(pl.x, h / 2, pl.z),
+          new T.Vector3(2 * pl.w, h, 2 * pl.h),
+        );
+        return ray.ray.intersectBox(bounds, point)
+          ? point.distanceTo(cam.position)
+          : Infinity;
+      })();
+      if (officeHit < nearest) {
         panel({ openOffice: true });
         return;
       }
@@ -338,18 +356,11 @@ export function createView(
         return;
       }
       for (const id of sites) {
-        if (!isStructureActive(s, id)) continue;
-        const { x, z } = resolve(m, id);
-        if (
-          !hits(
-            x,
-            z,
-            9,
-            id === "motel" ? 4 + 3 * Math.ceil(Math.max(1, level(s, id)) / 2) : 4,
-            8,
-          )
-        )
+        if (!isStructureActive(s, id, hiddenSet.size ? { excludeIds: hiddenSet } : undefined))
           continue;
+        const h =
+          id === "motel" ? 4 + 3 * Math.ceil(Math.max(1, level(s, id)) / 2) : 4;
+        if (!plotHit(id, h)) continue;
         if (id === "airWater" || id === "parkingLot")
           panel({ selector: '[data-card-id="upgrade-' + id + '"]' });
         else

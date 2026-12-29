@@ -115,6 +115,7 @@ export function hitTestDeliveryTrucks(
   state: RuntimeGameState | null | undefined,
   moves: Moves | null | undefined,
   officeHeight = 4,
+  opts?: { excludeIds?: Iterable<string> | null },
 ): DeliveryHitResult | null {
   if (!trucks || !fleet) return null;
   if (state && (!state.started || state.editing3d)) return null;
@@ -154,6 +155,7 @@ export function hitTestDeliveryTrucks(
         state ?? undefined,
         moves ?? undefined,
         officeHeight,
+        opts,
       )
     ) {
       continue;

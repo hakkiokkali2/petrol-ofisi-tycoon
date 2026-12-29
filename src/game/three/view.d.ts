@@ -55,7 +55,11 @@ export function createView(
   onDelivery?: (hit: import("./deliveryCard").DeliveryHitResult | null) => void,
 ): {
   edit(
-    fn: (plan: Layout, prebuiltNet?: StationNetwork) => void,
+    fn: (
+      plan: Layout,
+      prebuiltNet?: StationNetwork,
+      excludeIds?: Set<string> | null,
+    ) => unknown,
     onConfirmBuy?: (
       req: import("./buyPlacement").PurchasePlacementRequest,
       move: [number, number, number],

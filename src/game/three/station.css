@@ -72,7 +72,7 @@
 .scene-alert:not([hidden]) {
   position: absolute;
   right: 12px;
-  top: 26%;
+  top: max(124px, calc(16% + 52px));
   z-index: 13;
   background: #ac422f;
   color: white;
