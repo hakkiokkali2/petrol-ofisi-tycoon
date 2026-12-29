@@ -1445,6 +1445,7 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
 }
 
 .tab-content {
+  overflow-anchor: none;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -7379,6 +7380,7 @@ html[data-theme="dark"] .decor-img-wrap,
     linear-gradient(155deg, #f1f6f4, #d6e5df);
   pointer-events: none;
 }
+span.model-thumbnail { display: grid; place-items: center; }
 .upgrade-card.has-model-thumbnail {
   grid-template-columns: auto minmax(0, 1fr) auto;
 }

@@ -178,6 +178,36 @@ try {
     () => window.__POT_DEBUG__.getState().stats.carsServed,
   );
   assert.ok(served > 0);
+  // Repricing must not briefly remove thumbnails or pull the list down.
+  await page.evaluate(() => document.querySelector("[data-tab=facilities]").click());
+  await page.waitForSelector("#tab-content img.model-thumbnail");
+  const drift = await page.evaluate(async () => {
+    const state = window.__POT_DEBUG__.getState();
+    const panel = document.querySelector("#tab-content");
+    const original = state.cash;
+    panel.scrollTop = 700;
+    const start = panel.scrollTop;
+    let max = 0, refreshes = 0, blank = false;
+    const observer = new MutationObserver(() => {
+      refreshes++;
+      if (!panel.querySelector(".model-thumbnail")) blank = true;
+    });
+    observer.observe(panel, { childList: true });
+    try {
+      for (const cash of [20, 500000, 20, 500000]) {
+        state.cash = cash;
+        await new Promise(resolve => setTimeout(resolve, 400));
+        max = Math.max(max, Math.abs(panel.scrollTop - start));
+      }
+      return { max, refreshes, blank, start };
+    } finally {
+      observer.disconnect();
+      state.cash = original;
+      document.querySelector("[data-action=close-modal]").click();
+    }
+  });
+  assert.ok(drift.start > 0 && drift.refreshes > 0, JSON.stringify(drift));
+  assert.ok(drift.max <= 1 && !drift.blank, JSON.stringify(drift));
   await page.evaluate(() => {
     window.__POT_DEBUG__.getState().stationName = "Yerel Deneme";
     document.querySelector("[data-action=open-menu]").click();

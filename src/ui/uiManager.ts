@@ -2686,6 +2686,9 @@ export class UIManager {
     if (!this.modalOpen && this.mgmtModalEl.hidden) return;
     this.modalOpen = false;
     this.mgmtModalEl.hidden = true;
+    ++this.previewRevision;
+    this.stopPreviews?.();
+    this.stopPreviews = undefined;
     this.renderTabBar();
     this.flushQueuedZReport();
   }
@@ -2977,6 +2980,7 @@ export class UIManager {
   }
 
   private previewRevision = 0;
+  private mountCatalog?: typeof import('../game/three/previews.js').mountPreviews;
   private stopPreviews?: () => void;
 
   private renderActiveTab(forceResetSig: boolean): void {
@@ -3004,11 +3008,17 @@ export class UIManager {
         break;
     }
     if (this.state.activeTab === 'facilities' || this.state.activeTab === 'station') {
-      void import('../game/three/previews.js').then(({ mountPreviews }) => {
+      // Reattach cached thumbnails before the browser paints the refreshed list.
+      const mount = () => {
         if (revision !== this.previewRevision) return;
-        this.stopPreviews = mountPreviews(
+        this.stopPreviews = this.mountCatalog!(
           this.tabContentEl, this.state, getBrandColorTheme(this.state.brandColor).primaryHex,
         );
+      };
+      if (this.mountCatalog) mount();
+      else void import('../game/three/previews.js').then(({ mountPreviews }) => {
+        this.mountCatalog = mountPreviews;
+        mount();
       }).catch(error => console.warn('Tesis önizlemeleri yüklenemedi', error));
     }
   }

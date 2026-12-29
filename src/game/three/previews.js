@@ -184,16 +184,24 @@ export function mountPreviews(root,state,brand) {
     if (!spec) continue;
     const target = card.querySelector(".card-icon, .decor-preview-img, .office-hq-title-wrap, .shop-card-head");
     if (!target) continue;
+    // Reserve final geometry even for cards outside the viewport.
+    const decor = target.matches("img");
+    const slot = decor ? target : document.createElement("span");
+    if (!decor) {
+      slot.className = "model-thumbnail";
+      if (target.matches(".card-icon")) {
+        target.parentElement.classList.add("has-model-thumbnail");
+        target.replaceWith(slot);
+        slot.append(target);
+      } else target.prepend(slot);
+    }
     function show(src) {
-      if (target.matches("img")) { target.src = src; return; }
+      if (decor) { target.src = src; return; }
       const img = new Image();
       img.alt = "";
       img.src = src;
       img.className = "model-thumbnail";
-      if (target.matches(".card-icon")) {
-        target.parentElement.classList.add("has-model-thumbnail");
-        target.replaceWith(img);
-      } else target.prepend(img);
+      slot.replaceWith(img);
     }
     const cached = cache.peek(spec.cacheKey);
     if (cached) show(cached);
