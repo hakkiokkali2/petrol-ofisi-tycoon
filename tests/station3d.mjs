@@ -174,6 +174,147 @@ try {
   await page.waitForFunction(
     () => window.__POT_DEBUG__.getSceneSnapshot().zoom === 1,
   );
+  // Paket 9E.7-B: Real browser tap on moving tanker + tanker -> staff -> customer -> tanker
+  // triple-card mutual exclusion verification (strictly 1 card open at every step).
+  await page.evaluate(() => {
+    const s = window.__POT_DEBUG__.getState();
+    s.fuels.benzin = 10;
+    s.cash = 500000;
+    s.upgrades.parkingLot = 2;
+    s.staff.warehouseClerk = 1;
+    s.staff.security = 1;
+    s.staff.manager = 1;
+    s.staffOps.restingSec = 0;
+    s.staffRoster = [
+      { id: "staff_warehouseClerk_1", role: "warehouseClerk", name: "Deniz", level: 2, xp: 15, energy: 92, status: "working", shift: "day" },
+      { id: "staff_security_1", role: "security", name: "Kaan", level: 2, xp: 20, energy: 95, status: "working", shift: "day" },
+      { id: "staff_manager_1", role: "manager", name: "Selin", level: 3, xp: 30, energy: 90, status: "working", shift: "day" },
+    ];
+  });
+  await page.tap("[data-action=call-tanker]");
+  await page.waitForFunction(() => {
+    const snap = window.__POT_DEBUG__.getSceneSnapshot();
+    return (
+      snap.trucks[0] &&
+      snap.logistics?.fuel?.phase === "arrival" &&
+      snap.screenPoints?.tanker &&
+      snap.screenPoints.tanker[0] > 0.08 &&
+      snap.screenPoints.tanker[0] < 0.92 &&
+      snap.screenPoints.tanker[1] > 0.08 &&
+      snap.screenPoints.tanker[1] < 0.85 &&
+      (snap.screenPoints.staff?.length ?? 0) > 0
+    );
+  });
+  const canvasBox = await page.locator("#game-container canvas").boundingBox();
+  assert.ok(canvasBox);
+  const tapPoint = async (normPt) => {
+    await page.touchscreen.tap(
+      canvasBox.x + normPt[0] * canvasBox.width,
+      canvasBox.y + normPt[1] * canvasBox.height,
+    );
+  };
+  const cardCounts = () =>
+    page.evaluate(() => ({
+      openCardCount: document.querySelectorAll(".customer-card:not([hidden])").length,
+      deliveryOpen: Boolean(document.querySelector(".delivery-card:not([hidden])")),
+      customerOpen: Boolean(document.querySelector(".customer-card:not(.delivery-card):not([hidden])")),
+      selectedDelivery: window.__POT_DEBUG__.getSceneSnapshot().selectedDelivery,
+      selectedCustomer: window.__POT_DEBUG__.getSceneSnapshot().selectedCustomer,
+    }));
+
+  // 1) Tap MOVING tanker -> delivery card opens, customer/staff card closed
+  const movingTankerPt = await page.evaluate(
+    () => window.__POT_DEBUG__.getSceneSnapshot().screenPoints.tanker,
+  );
+  await tapPoint(movingTankerPt);
+  await page.waitForFunction(() =>
+    Boolean(document.querySelector(".delivery-card:not([hidden])")),
+  );
+  let cc = await cardCounts();
+  assert.equal(cc.openCardCount, 1, "strictly one card must be open on moving tanker tap");
+  assert.equal(cc.deliveryOpen, true, "moving tanker tap must open delivery card");
+  assert.equal(cc.customerOpen, false, "customer/staff card must stay closed when tanker selected");
+  assert.equal(cc.selectedDelivery?.kind, "fuel");
+  assert.equal(cc.selectedCustomer, null);
+
+  // 2) Tap visible staff member -> staff card opens, delivery card closes
+  const staffPts = await page.evaluate(
+    () => window.__POT_DEBUG__.getSceneSnapshot().screenPoints.staff,
+  );
+  let pickedStaff = false;
+  for (const st of staffPts) {
+    if (st.screen[0] <= 0.08 || st.screen[0] >= 0.92 || st.screen[1] <= 0.1 || st.screen[1] >= 0.82) continue;
+    await tapPoint(st.screen);
+    await page.waitForTimeout(80);
+    cc = await cardCounts();
+    if (cc.customerOpen && cc.selectedCustomer?.profileId === "staff") {
+      pickedStaff = true;
+      break;
+    }
+  }
+  assert.equal(pickedStaff, true, "tapping visible staff member must open staff card");
+  assert.equal(cc.openCardCount, 1, "strictly one card must be open on staff tap");
+  assert.equal(cc.deliveryOpen, false, "delivery card must close when staff selected");
+  assert.equal(cc.selectedDelivery, null);
+
+  // 3) Tap visible customer -> customer card switches cleanly, delivery card stays closed
+  await page.waitForFunction(
+    () => (window.__POT_DEBUG__.getSceneSnapshot().screenPoints?.customers?.length ?? 0) > 0,
+    null,
+    { timeout: 25000 },
+  );
+  let pickedCustomer = false;
+  for (let attempt = 0; attempt < 6 && !pickedCustomer; attempt++) {
+    const custPts = await page.evaluate(
+      () => window.__POT_DEBUG__.getSceneSnapshot().screenPoints.customers,
+    );
+    for (const cu of custPts) {
+      if (cu.screen[0] <= 0.08 || cu.screen[0] >= 0.92 || cu.screen[1] <= 0.1 || cu.screen[1] >= 0.82) continue;
+      await tapPoint(cu.screen);
+      await page.waitForTimeout(80);
+      cc = await cardCounts();
+      if (cc.customerOpen && cc.selectedCustomer?.profileId !== "staff") {
+        pickedCustomer = true;
+        break;
+      }
+    }
+    if (!pickedCustomer) await page.waitForTimeout(400);
+  }
+  assert.equal(pickedCustomer, true, "tapping visible customer must open customer card");
+  assert.equal(cc.openCardCount, 1, "strictly one card must be open on customer tap");
+  assert.equal(cc.deliveryOpen, false, "delivery card must remain closed when customer selected");
+  assert.equal(cc.selectedDelivery, null);
+
+  // 4) Tap tanker again (ensure active if first finished) -> delivery card opens, customer card closes
+  const tankerStillVisible = await page.evaluate(
+    () => Boolean(window.__POT_DEBUG__.getSceneSnapshot().screenPoints?.tanker),
+  );
+  if (!tankerStillVisible) {
+    await page.evaluate(() => {
+      window.__POT_DEBUG__.getState().fuels.benzin = 10;
+    });
+    await page.tap("[data-action=call-tanker]");
+    await page.waitForFunction(
+      () => Boolean(window.__POT_DEBUG__.getSceneSnapshot().screenPoints?.tanker),
+    );
+  }
+  const tankerPt2 = await page.evaluate(
+    () => window.__POT_DEBUG__.getSceneSnapshot().screenPoints.tanker,
+  );
+  await tapPoint(tankerPt2);
+  await page.waitForFunction(() =>
+    Boolean(document.querySelector(".delivery-card:not([hidden])")),
+  );
+  cc = await cardCounts();
+  assert.equal(cc.openCardCount, 1, "strictly one card must be open on second tanker tap");
+  assert.equal(cc.deliveryOpen, true, "second tanker tap must reopen delivery card");
+  assert.equal(cc.customerOpen, false, "customer card must close when tanker re-selected");
+  assert.equal(cc.selectedCustomer, null);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () => !document.querySelector(".delivery-card:not([hidden])"),
+  );
+
   const served = await page.evaluate(
     () => window.__POT_DEBUG__.getState().stats.carsServed,
   );

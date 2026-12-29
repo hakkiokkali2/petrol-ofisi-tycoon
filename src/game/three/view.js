@@ -1060,35 +1060,66 @@ export function createView(
       budget.resetSamples();
     },
     magnify,
-    diagnostics: () => ({
-      groundProjection: [ [0,0], [1,0], [0,1] ].map(([x,z]) => {
-        const point = new T.Vector3(x, .04, z).project(cam);
-        return [(1+point.x)/2, (1-point.y)/2];
-      }),
-      timing: timings(),
-      contextLost,
-      parts: live.counts(),
-      fixedParts: fixed.counts(),
-      effects: {
-        ...nightFx.counts(),
-        pavement: pavement.stats(),
-        landParcels: landParcels.stats(),
-      },
-      sites: sites.filter((id) => level(fleet.state, id)),
-      quality: budget.preset,
-      pixelRatio: r.getPixelRatio(),
-      geometries: r.info.memory.geometries,
-      textures: r.info.memory.textures,
-      drawCalls: r.info.render.calls,
-      triangles: r.info.render.triangles,
-      trucks: [trucks.fuel.visible, trucks.supply.visible],
-      activeLanes: bays.filter((b) => b.enabled(fleet.state)).length,
-      freight: freight.visible,
-      visiblePumps: pads.filter((o) => o.visible).length,
-      visibleShops: Object.keys(plots).filter((id) => plots[id].visible),
-      zoom,
-      raining,
-      night,
-    }),
+    diagnostics: () => {
+      const projectScreen = (x, y, z) => {
+        const point = new T.Vector3(x, y, z).project(cam);
+        return [(1 + point.x) / 2, (1 - point.y) / 2];
+      };
+      return {
+        groundProjection: [
+          [0, 0],
+          [1, 0],
+          [0, 1],
+        ].map(([x, z]) => projectScreen(x, 0.04, z)),
+        screenPoints: {
+          tanker: trucks.fuel.visible
+            ? projectScreen(
+                trucks.fuel.position.x,
+                trucks.fuel.position.y + 1.65,
+                trucks.fuel.position.z,
+              )
+            : null,
+          supply: trucks.supply.visible
+            ? projectScreen(
+                trucks.supply.position.x,
+                trucks.supply.position.y + 1.65,
+                trucks.supply.position.z,
+              )
+            : null,
+          staff: draw.staff.map((r) => ({
+            id: r.id,
+            screen: projectScreen(r.x, (r.y || 0) + 0.9, r.z),
+          })),
+          customers: draw.customers.map((r) => ({
+            id: r.id,
+            screen: projectScreen(r.x, (r.y || 0) + 0.9, r.z),
+          })),
+        },
+        timing: timings(),
+        contextLost,
+        parts: live.counts(),
+        fixedParts: fixed.counts(),
+        effects: {
+          ...nightFx.counts(),
+          pavement: pavement.stats(),
+          landParcels: landParcels.stats(),
+        },
+        sites: sites.filter((id) => level(fleet.state, id)),
+        quality: budget.preset,
+        pixelRatio: r.getPixelRatio(),
+        geometries: r.info.memory.geometries,
+        textures: r.info.memory.textures,
+        drawCalls: r.info.render.calls,
+        triangles: r.info.render.triangles,
+        trucks: [trucks.fuel.visible, trucks.supply.visible],
+        activeLanes: bays.filter((b) => b.enabled(fleet.state)).length,
+        freight: freight.visible,
+        visiblePumps: pads.filter((o) => o.visible).length,
+        visibleShops: Object.keys(plots).filter((id) => plots[id].visible),
+        zoom,
+        raining,
+        night,
+      };
+    },
   };
 }
