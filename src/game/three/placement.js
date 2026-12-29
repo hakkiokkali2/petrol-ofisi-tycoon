@@ -53,6 +53,20 @@ export function ghostGroup(root,color,opacity=0.72){
  });
  return ()=>{for(const [o,m] of originals)o.material=m;for(const c of copies.values())c.dispose()};
 }
+// Keep the lot buildable for players planning a future expansion.
+export function parkingWarning(state, moves, opts, net) {
+  if (!isStructureActive(state, "parkingLot", opts)) return "";
+  const lot = resolve(moves, "parkingLot");
+  for (let lane = 0; lane < 6; lane++) {
+    const id = laneId(lane);
+    if (!isStructureActive(state, id, opts) || resolve(moves, id).x * lot.x < 0) continue;
+    if (!net) return "";
+    const pair = net.parking({ lane, slot: 0 });
+    if (!pair.arrival.routeMeta?.blocked && !pair.exit.routeMeta?.blocked) return "";
+  }
+  return "Bu tarafta otoparka ulaşabilen bir pompa yok. Buraya pompa kurana kadar otopark yakıt müşterisi alamayacak.";
+}
+
 export function checkDraft(s, m, opts) {
   const error = validatePlan(m, s, undefined, opts);
   if (error) return { error };
@@ -78,8 +92,7 @@ export function checkDraft(s, m, opts) {
   const parkingCandidate = hasOwnershipOverride("parkingLot", opts);
   if (parkingActive) {
     const lot = resolve(m, "parkingLot");
-    const pumpsCount = Math.max(1, s?.upgrades?.pumps ?? 1);
-    for (let lane = 0; lane < pumpsCount; lane++) {
+    for (let lane = 0; lane < 6; lane++) {
       if (!isStructureActive(s, laneId(lane), opts)) continue;
       if (resolve(m, laneId(lane)).x * lot.x < 0) continue;
       net.parking({ lane, slot: 0 });

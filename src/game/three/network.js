@@ -717,6 +717,7 @@ export function network(moves, revision = 0, state, opts) {
 
   return {
     topologyKey: trafficLayoutKey(moves, state, opts),
+    pendingPlacement: new Set(Array.from(opts?.excludeIds ?? []).filter(id => id !== opts?.candidateId)),
     boxes,
     clearLink,
     lanes,

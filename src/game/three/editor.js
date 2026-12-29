@@ -9,7 +9,7 @@ import {
   isStructureActive,
   findUnplacedDefaultConflicts,
 } from "./layout";
-import { checkDraft, placement } from "./placement.js";
+import { checkDraft, placement, parkingWarning } from "./placement.js";
 import { DECORATION_LABELS } from "./models/decorations.js";
 import {
   checkPurchaseEligibility,
@@ -79,6 +79,21 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
           excludeIds: buyExcludeIds,
         }
       : undefined;
+  function accessWarning(net) {
+    const opts = buyOpts();
+    if (buyReq && buyReq.structureId !== "parkingLot" && !buyReq.structureId.startsWith("pump")) return "";
+    const warning = parkingWarning(s, draft.moves, opts, net);
+    if (!warning || buyReq?.structureId === "parkingLot") return warning;
+    const old = s.layout3d?.current.moves ?? {};
+    const before = resolve(old, "parkingLot");
+    const after = resolve(draft.moves, "parkingLot");
+    return before.x !== after.x || before.z !== after.z || before.r !== after.r ||
+      !parkingWarning(s, old) ? warning : "";
+  }
+  function confirmAccess() {
+    const warning = accessWarning(validatedNet);
+    return !warning || window.confirm(warning + "\n\nYine de devam etmek istiyor musun?");
+  }
   function remember() {
     history.push(structuredClone(draft));
     if (history.length > 45) history.shift();
@@ -134,6 +149,10 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
             ? "Konum kontrolü…"
             : "✓ Yer uygun · " + p.w * 2 + "×" + p.h * 2 + " m";
       }
+      if (placeStatus && !problem && !checking && accessWarning(result.net)) {
+        placeStatus.dataset.mode = "wait";
+        placeStatus.textContent = "⚠ Otoparka ulaşan pompa yok";
+      }
       layer.show(
         draft,
         chosen,
@@ -171,6 +190,10 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
           : brush
             ? "Zemini boya"
             : "✓ Yer uygun");
+    if (!problem && !checking && accessWarning(result.net)) {
+      status.dataset.mode = "wait";
+      status.textContent = "⚠ Otoparka ulaşan pompa yok";
+    }
     for (const b of extras.querySelectorAll("[data-brush]"))
       b.classList.toggle("picked", b.dataset.brush === brush);
     layer.show(draft, chosen, result, active);
@@ -377,6 +400,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
           !validatedNet
         )
           return;
+        if (!confirmAccess()) return;
         const req = buyReq;
         const move = draft.moves[chosen];
         const net = validatedNet;
@@ -448,6 +472,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
           validatedRev === draftRev &&
           validatedNet
         ) {
+          if (!confirmAccess()) return;
           const committedPlan = { current: draft, templates };
           const committedNet = validatedNet;
           close(true);

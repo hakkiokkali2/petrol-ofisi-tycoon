@@ -47,7 +47,7 @@ import {
   type OwnershipOptions,
 } from "./layout";
 import { applyLayoutTransaction } from "./layoutTransition";
-import { network, trafficLayoutKey } from "./network.js";
+
 import type { Operations } from "./operations";
 import { checkDraft, placement } from "./placement.js";
 import type { ServiceVisit } from "./services";
@@ -606,8 +606,6 @@ export function commitBuyPlacementTransaction(params: {
     request,
     move,
     currentNet,
-    prebuiltNet,
-    excludeIds,
   } = params;
 
   if (activeCommits.has(state)) {
@@ -634,6 +632,13 @@ export function commitBuyPlacementTransaction(params: {
       };
     }
 
+    const liveRequest = request.freeRelocation
+      ? findPendingFreePlacements(state).find((p) => p.structureId === request.structureId)
+      : resolveBuyPlacementRequest(state, request.category, request.economyId);
+    if (!liveRequest || liveRequest.structureId !== request.structureId) {
+      return { ok: false, error: "Yerleştirme koşulları değişti.", cost: 0, level: 0, structureId: request.structureId };
+    }
+
     const baseMoves = state.layout3d?.current.moves ?? {};
     const nextMoves: Moves = {
       ...baseMoves,
@@ -648,7 +653,8 @@ export function commitBuyPlacementTransaction(params: {
 
     const candidateOpts: OwnershipOptions = {
       candidateId: request.structureId,
-      excludeIds: excludeIds ?? undefined,
+      excludeIds: findUnplacedDefaultConflicts(state, baseMoves)
+        .filter((id) => id !== request.structureId),
     };
 
     // 2. Re-validate placement & routing using Paket 9B.3-A `{ candidateId }` API
@@ -677,167 +683,47 @@ export function commitBuyPlacementTransaction(params: {
       };
     }
 
-    const nextRevision = (currentNet.revision ?? 0) + 1;
-    const expectedTopology = trafficLayoutKey(nextMoves, state, candidateOpts);
-    const preparedNet: StationNetwork =
-      prebuiltNet && !prebuiltNet.error && prebuiltNet.topologyKey === expectedTopology
-        ? Object.assign(prebuiltNet, { revision: nextRevision })
-        : draftCheck.net && !draftCheck.net.error && draftCheck.net.topologyKey === expectedTopology
-          ? Object.assign(draftCheck.net, { revision: nextRevision })
-          : (network(nextMoves, nextRevision, state, candidateOpts) as unknown as StationNetwork);
-
-    if (preparedNet.error) {
-      return {
-        ok: false,
-        error: formatPlacementError(preparedNet.error, move, state, request.structureId, eligibility),
-        cost: eligibility.cost,
-        level: 0,
-        structureId: request.structureId,
-      };
-    }
-
-    // Verify no active parked vehicle would be stranded
-    const parkingActiveAfter =
-      request.structureId === "parkingLot" || isStructureActive(state, "parkingLot", candidateOpts);
-    if (
-      parkingActiveAfter &&
-      op.parked.some((parked) => {
-        const pair = preparedNet.parking(parked);
-        return (
-          pair.exit.routeMeta?.blocked ||
-          (parked.stage === "transfer" && pair.arrival.routeMeta?.blocked)
-        );
-      })
-    ) {
-      return {
-        ok: false,
-        error: "Araç girişini kapatıyor.",
-        cost: eligibility.cost,
-        level: 0,
-        structureId: request.structureId,
-      };
-    }
-
-    // 3. Execute single authoritative economy purchase (skipped for 0-cost free relocation)
+    // Use the freshly checked network, including all pending 2D exclusions.
     let paidCost = 0;
     let newLevel = request.targetLevel;
-
-    if (!request.freeRelocation) {
-      if (request.category === "facility") {
-        const res = buyFacilityUpgrade(state, request.economyId as FacilityId);
-        if (!res.ok) {
-          return {
-            ok: false,
-            error: "Satın alma tamamlanamadı.",
-            cost: res.cost,
-            level: res.level,
-            structureId: request.structureId,
-          };
-        }
-        paidCost = res.cost;
-        newLevel = res.level;
-      } else if (request.category === "station") {
-        const res = buyStationUpgrade(state, request.economyId as StationUpgradeId);
-        if (!res.ok) {
-          return {
-            ok: false,
-            error: "Satın alma tamamlanamadı.",
-            cost: res.cost,
-            level: res.level,
-            structureId: request.structureId,
-          };
-        }
-        paidCost = res.cost;
-        newLevel = res.level;
-      } else if (request.category === "investment") {
-        const res = buyInvestmentUpgrade(state, request.economyId as InvestmentId);
-        if (!res.ok) {
-          return {
-            ok: false,
-            error: "Satın alma tamamlanamadı.",
-            cost: res.cost,
-            level: res.level,
-            structureId: request.structureId,
-          };
-        }
-        paidCost = res.cost;
-        newLevel = res.level;
-      } else if (request.category === "rearFacility") {
-        const res = buyRearFacilityUpgrade(state, request.economyId as RearFacilityId);
-        if (!res.ok) {
-          return {
-            ok: false,
-            error: res.reason ?? "Satın alma tamamlanamadı.",
-            cost: res.cost,
-            level: res.level,
-            structureId: request.structureId,
-          };
-        }
-        paidCost = res.cost;
-        newLevel = res.level;
-      } else if (request.category === "hospitality") {
-        const res = buyHospitalityUpgrade(state, request.economyId as HospitalityFacilityId);
-        if (!res.ok) {
-          return {
-            ok: false,
-            error: res.reason ?? "Satın alma tamamlanamadı.",
-            cost: res.cost,
-            level: res.level,
-            structureId: request.structureId,
-          };
-        }
-        paidCost = res.cost;
-        newLevel = res.level;
-      }
-    }
-
-    // 4. Commit layout atomically in the exact same synchronous tick (0-frame flicker protection)
-    const remainingConflicts = findUnplacedDefaultConflicts(state, nextMoves);
-    if (remainingConflicts.length > 0) {
-      // Other 2D-bought conflicts may still exist; commit moves directly while updating traffic safely.
-      const safeNet = network(nextMoves, nextRevision, state, {
-        excludeIds: remainingConflicts,
-      }) as unknown as StationNetwork;
-      state.layout3d = nextPlan;
-      op.setNetwork(safeNet, nextMoves);
-      fleet.setRouteDurations(safeNet.depot, nextRevision, safeNet);
-      for (const b of bays) b.transitionToNetwork(safeNet);
-      for (const v of visits) v.transitionToNetwork(safeNet);
-      bus.emit("state:changed");
-      return {
-        ok: true,
-        cost: paidCost,
-        level: newLevel,
-        structureId: request.structureId,
-        move: [move[0], move[1], move[2]],
-        net: safeNet,
-        structuralChange: true,
-        revision: nextRevision,
-      };
-    }
-
+    // Save the fields touched by the five economic actions (including silo
+    // fuel, helipad rating and daily expenses). Preserve object references.
+    const cash = state.cash;
+    const rating = state.starRating;
+    const expenses = state.dailyTracker?.expenseTotal;
+    const balances = [state.facilities, state.upgrades, state.investments,
+      state.rearFacilities, state.hospitality, state.fuels].map(record => ({
+        record, previous: { ...record },
+      }));
+    const rollback = () => {
+      state.cash = cash;
+      state.starRating = rating;
+      if (state.dailyTracker && expenses !== undefined) state.dailyTracker.expenseTotal = expenses;
+      for (const {record, previous} of balances) Object.assign(record, previous);
+    };
+    const authorize = () => {
+      if (request.freeRelocation) return;
+      const id = request.economyId;
+      const res = request.category === "facility"
+        ? buyFacilityUpgrade(state, id as FacilityId)
+        : request.category === "station"
+          ? buyStationUpgrade(state, id as StationUpgradeId)
+          : request.category === "investment"
+            ? buyInvestmentUpgrade(state, id as InvestmentId)
+            : request.category === "rearFacility"
+              ? buyRearFacilityUpgrade(state, id as RearFacilityId)
+              : buyHospitalityUpgrade(state, id as HospitalityFacilityId);
+      if (!res.ok) return ("reason" in res && typeof res.reason === "string" && res.reason) || "Satın alma tamamlanamadı.";
+      paidCost = res.cost;
+      newLevel = res.level;
+    };
     const tx = applyLayoutTransaction({
-      state,
-      bus,
-      bays,
-      visits,
-      fleet,
-      op,
-      plan: nextPlan,
-      currentNet,
-      prebuiltNet: preparedNet,
-      forceStructural: true,
+      state, bus, bays, visits, fleet, op, plan: nextPlan, currentNet,
+      prebuiltNet: draftCheck.net,
+      purchase: { ownership: candidateOpts, authorize, rollback },
     });
-
     if (!tx.ok) {
-      // Should be unreachable because we pre-validated with identical candidateOpts,
-      // but guard cleanly against any unexpected mismatch.
-      state.layout3d = nextPlan;
-      op.setNetwork(preparedNet, nextMoves);
-      fleet.setRouteDurations(preparedNet.depot, nextRevision, preparedNet);
-      for (const b of bays) b.transitionToNetwork(preparedNet);
-      for (const v of visits) v.transitionToNetwork(preparedNet);
-      bus.emit("state:changed");
+      return { ok: false, error: tx.error, cost: 0, level: 0, structureId: request.structureId };
     }
 
     // 5. Emit standard purchase events ONCE (skipped for 0-cost free relocation)
@@ -887,13 +773,11 @@ export function commitBuyPlacementTransaction(params: {
           level: newLevel,
         });
       }
-      bus.emit("state:changed");
     } else {
       bus.emit("toast", {
         text: `${request.title} ücretsiz olarak yeni konumuna yerleştirildi.`,
         tone: "success",
       });
-      bus.emit("state:changed");
     }
 
     return {
@@ -902,9 +786,9 @@ export function commitBuyPlacementTransaction(params: {
       level: newLevel,
       structureId: request.structureId,
       move: [move[0], move[1], move[2]],
-      net: tx.ok ? tx.net : preparedNet,
-      structuralChange: tx.ok ? tx.structuralChange : true,
-      revision: tx.ok ? tx.revision : nextRevision,
+      net: tx.net,
+      structuralChange: tx.structuralChange,
+      revision: tx.revision,
     };
   } finally {
     activeCommits.delete(state);

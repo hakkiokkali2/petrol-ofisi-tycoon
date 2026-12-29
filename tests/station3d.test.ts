@@ -8225,3 +8225,142 @@ test("Paket 9B.3-C TEST 34-35: max 4-channel fixed/live kit budgets, MAX_VISIBLE
     );
   }
 });
+
+import { parkingWarning } from "../src/game/three/placement.js";
+
+function placementFixture94() {
+  const state = createRuntimeState(createInitialSaveData("Placement94"), false);
+  state.started = true;
+  state.cash = 1_000_000;
+  state.officeLevel = 5;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(state, bus);
+  const op = new Operations(state, bus, bays);
+  const currentNet = network({}, 1, state);
+  op.setNetwork(currentNet);
+  return { state, bus, bays, visits, fleet, op, currentNet };
+}
+
+test("9B.4 parking access follows lot moves, last pump moves and candidate islands", () => {
+  const {state} = placementFixture94();
+  const west = {parkingLot: [-25,17,0] as [number,number,number]};
+  assert.equal(parkingWarning(state, west), "");
+  assert.match(parkingWarning(state, west, {candidateId:"parkingLot"}), /pompa/);
+  state.upgrades.parkingLot = 1;
+  assert.equal(parkingWarning(state, {}), "");
+  assert.ok(parkingWarning(state, {pump0:[-10,1,0]}));
+  assert.equal(parkingWarning(state, {...west, pump1:[-10,1,0]}, {candidateId:"pump1"}), "");
+  assert.ok(parkingWarning(state, west));
+  state.upgrades.pumps = 3;
+  assert.equal(parkingWarning(state, west), "");
+  assert.ok(parkingWarning(state, west, {excludeIds:["pump2"]}));
+});
+
+test("9B.4 parking dialog decline stays in preview, deliberate confirmation charges once", () => {
+  const f = placementFixture94();
+  const {state, bus} = f;
+  state.layout3d = {current:{moves:{pump0:[-10,1,0]}, paint:{}}, templates:[]};
+  const dom = makeEditorMiniDom9B3B();
+  try {
+    let calls = 0, paid = 0;
+    window.confirm = () => ++calls > 1;
+    const ui = editor(dom.host,state,bus,()=>{},{
+      project:()=>null, pick:()=>null, show(){}, hide(){}, commit(){},
+    },(request:any,move:any)=>{
+      const result = commitBuyPlacementTransaction({...f,request,move});
+      assert.ok(result.ok,result.error);
+      paid += result.cost;
+      return result;
+    });
+    assert.ok(ui.startBuyPlacement(resolveBuyPlacementRequest(state,"station","parkingLot")));
+    dom.clickPlaceAction("confirm");
+    assert.equal(calls,1);
+    assert.equal(state.cash,1_000_000);
+    assert.equal(state.upgrades.parkingLot,0);
+    assert.ok(ui.isBuyPlacementActive());
+    dom.clickPlaceAction("confirm");
+    dom.clickPlaceAction("confirm");
+    assert.equal(calls,2);
+    assert.ok(paid > 0);
+    assert.equal(state.cash,1_000_000-paid);
+    assert.equal(state.upgrades.parkingLot,1);
+  } finally { dom.cleanup(); }
+});
+
+test("9B.4 final parking failure cannot authorize payment or publish a layout", () => {
+  const f = placementFixture94();
+  f.state.upgrades.parkingLot = 1;
+  const plan = {current:{moves:{},paint:{}},templates:[]};
+  const net = network({},2,f.state);
+  net.parking = () => ({exit:{routeMeta:{blocked:true}}} as any);
+  f.op.parked.push({stage:"parked"} as any);
+  let changes=0, charges=0;
+  f.bus.on("state:changed",()=>changes++);
+  const prev = f.state.layout3d;
+  const result = applyLayoutTransaction({...f,plan,prebuiltNet:net,
+    purchase:{ownership:{},rollback:()=>{},authorize:()=>{charges++;return undefined;}}});
+  assert.equal(result.ok,false);
+  assert.equal(charges,0);
+  assert.equal(changes,0);
+  assert.equal(f.state.layout3d,prev);
+});
+
+test("9B.4 paid build with two pending 2D sites emits once, free relocation never charges again", () => {
+  const f = placementFixture94();
+  const {state,bus} = f;
+  state.facilities.highwayCafe = 1;
+  state.upgrades.parkingLot = 1;
+  state.upgrades.airWater = 1;
+  state.layout3d = {current:{moves:{highwayCafe:[31,16,0],market:[27,30,0]},paint:{}},templates:[]};
+  const pending = findPendingFreePlacements(state);
+  assert.equal(pending.length,2);
+  let bought=0, gifts=0;
+  bus.on("upgrade:bought",()=>bought++);
+  bus.on("scene:giftReveal",()=>gifts++);
+  const request = resolveBuyPlacementRequest(state,"facility","carWash")!;
+  const paid = commitBuyPlacementTransaction({...f,request,move:[-11,-18,0]});
+  assert.ok(paid.ok,paid.error);
+  assert.equal(state.cash,1_000_000-paid.cost);
+  assert.equal(paid.net?.pendingPlacement?.size,2);
+  assert.deepEqual([bought,gifts],[1,1]);
+  const free = pending.find(p=>p.structureId==="parkingLot")!;
+  const move = findInitialPlacement(state,state.layout3d.current.moves,free.structureId,
+    {excludeIds:pending.map(p=>p.structureId)}).move;
+  const relocated = commitBuyPlacementTransaction({...f,currentNet:paid.net!,request:free,move});
+  assert.ok(relocated.ok,relocated.error);
+  assert.equal(relocated.net?.pendingPlacement?.size,1);
+  assert.equal(state.cash,1_000_000-paid.cost);
+  assert.deepEqual([bought,gifts],[1,1]);
+  assert.equal(commitBuyPlacementTransaction({...f,request:free,move}).ok,false);
+});
+
+
+test("9B.4 route binding exception restores ownership, expenses and old network before publishing", () => {
+  const f = placementFixture94();
+  const {state, bus, op, currentNet} = f;
+  const before = extractSaveData(state);
+  let notifications = 0;
+  bus.on("upgrade:bought", () => notifications++);
+  bus.on("state:changed", () => notifications++);
+  bus.on("scene:giftReveal", () => notifications++);
+  const original = op.setNetwork.bind(op);
+  let restored = false;
+  op.setNetwork = (net, moves) => {
+    original(net, moves);
+    if (net !== currentNet) throw new Error("test route failure");
+    restored = true;
+  };
+  const log = console.error;
+  try {
+    console.error = () => {};
+    const request = resolveBuyPlacementRequest(state,"station","parkingLot")!;
+    const result = commitBuyPlacementTransaction({...f,request,move:[25,17,0]});
+    assert.equal(result.ok,false);
+    assert.equal(restored,true);
+    assert.deepEqual({...extractSaveData(state), savedAt: before.savedAt}, before);
+    assert.equal(state.dailyTracker?.expenseTotal, 0);
+    assert.equal(notifications,0);
+  } finally { console.error = log; }
+});

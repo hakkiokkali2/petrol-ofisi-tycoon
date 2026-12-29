@@ -26,6 +26,7 @@ export interface PedestrianPath {
 
 export interface StationNetwork extends SpliceNetworkLike {
   topologyKey?: string;
+  pendingPlacement?: ReadonlySet<string>;
   lanes: RoutePair[];
   shops: Record<string, RoutePair>;
   depot: {

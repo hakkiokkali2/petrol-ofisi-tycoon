@@ -20,6 +20,11 @@ export function ghostGroup(
   opacity?: number,
 ): () => void;
 
+export function parkingWarning(
+  state: StructureOwnershipState, moves: Moves,
+  opts?: OwnershipOptions | null, net?: StationNetwork,
+): string;
+
 export function checkDraft(
   state: StructureOwnershipState | null | undefined,
   moves: Moves,

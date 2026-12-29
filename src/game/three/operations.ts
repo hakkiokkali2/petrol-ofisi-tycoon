@@ -451,7 +451,8 @@ export class Operations {
         b.parking = true;
         b.journey = undefined;
         const destination: "market" | "highwayCafe" =
-          s.facilities.highwayCafe && (!s.facilities.market || slot % 2)
+          s.facilities.highwayCafe && !this.net?.pendingPlacement?.has("highwayCafe") &&
+          (!s.facilities.market || slot % 2)
             ? "highwayCafe"
             : "market";
         const id = nextJourneyId("park");
@@ -1007,7 +1008,7 @@ export class Operations {
         const c = this.cycles[(start + offset) % n];
         if (c.id === "parkingLot") continue;
         const lv = level(s, c.id);
-        if (!lv) continue;
+        if (!lv || this.net?.pendingPlacement?.has(c.id)) continue;
         c.time += dt;
         const seconds = this.siteInterval(c.id, lv);
         while (c.time >= 0) {

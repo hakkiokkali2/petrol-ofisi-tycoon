@@ -177,3 +177,9 @@ Tüm `createBuilding()` kontrolcüleri şu standart arayüzü sağlar:
   - Doğu Kanadı duvar/çit geometrisi (`landParcels.js`): `LAND_ZONES.eastWing` `minX = 39.2, maxX = 56, minZ = -52, maxZ = 52`; kilitli doğu duvarı `x = 39.25` (bordür `39.03..39.47`) ve çit `x = 39.65` ile varsayılan Kafe/Otopark (`x <= 39.0`) ile sıfır çakışma sağlarken yapı kilidi `EAST_WING_MIN_X = 38` korundu (`fixed` buffer limiti rahatça korunur).
   - `camera.ts`: `Tüm Alan` (`overview = true`) ana yol merkezinde (`X = 0`) tüm `±56 × ±52` dış sınırlarını mobil ve masaüstünde eşit ölçekle kadrajlar.
   - `animate.js` & `customers.js`: Yaya araç yol verme sırasında gerçek dünya `(cs.x, cs.z)` ve çizim koordinatları tam sabitlenir (kayma yok), aile üyeleri liderle uyumlu bekler, araç geçince ışınlanmadan yumuşakça devam eder ve `MAX_PEDESTRIAN_YIELD_SEC = 2.8` + `PEDESTRIAN_YIELD_COOLDOWN_SEC = 1.2` ile deadlock engellenir (`MAX_VISIBLE_CUSTOMERS = 16`, kare başına `0 BFS` korundu).
+
+## Paket 9B.4 — Otopark erişimi ve güvenli satın alma
+
+- `parkingWarning` otoparkla aynı tarafta erişilebilir normal pompa olup olmadığını kontrol eder. Düzenleme, şablon ve ilk inşaat için kullanıcı onayı gerekir. Yol kapatma hataları hâlâ kesin engeldir.
+- `commitBuyPlacementTransaction` bekleyen 2D konumlarını güncel sahiplikten hesaplar. Ücretli ve ücretsiz yerleştirmeler aynı son ağ doğrulamasını kullanır. `applyLayoutTransaction` kontrolleri tamamladıktan sonra satın alma fonksiyonunu çalıştırır. Ağ bağlanamazsa ekonomik alanlar ve eski düzen geri yüklenir. Yeni bir satın alma yan etkisi eklenirse geri alınan alanları da güncelleyin.
+- `view.js` bekleyen yapı kümesini harita imzası değiştiğinde, düzen uygulanırken ve yeniden yüklenirken günceller. Ağdaki `pendingPlacement` kümesi görünmeyen ek tesislerin talep almasını engeller.

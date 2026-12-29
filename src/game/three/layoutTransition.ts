@@ -1,6 +1,7 @@
 import {
   isStructureActive,
   validatePlan,
+  type OwnershipOptions,
   type Layout,
   type Moves,
 } from "./layout";
@@ -49,6 +50,12 @@ export function applyLayoutTransaction(params: {
   currentNet: StationNetwork;
   prebuiltNet?: StationNetwork;
   forceStructural?: boolean;
+  purchase?: {
+    ownership: OwnershipOptions;
+    // Run the economic action only after the final route and parking checks.
+    authorize: () => string | undefined;
+    rollback: () => void;
+  };
 }): LayoutTransactionResult {
   const {
     state,
@@ -65,7 +72,8 @@ export function applyLayoutTransaction(params: {
   const prevMoves = state.layout3d?.current.moves ?? {};
   const nextMoves = plan.current.moves ?? {};
 
-  const error = validatePlan(nextMoves, state);
+  const opts = params.purchase?.ownership;
+  const error = validatePlan(nextMoves, state, undefined, opts);
   if (error) {
     return {
       ok: false,
@@ -79,9 +87,9 @@ export function applyLayoutTransaction(params: {
 
   const changedIds = diffMovedIds(prevMoves, nextMoves);
   const prevTrafficKey = trafficLayoutKey(prevMoves, state);
-  const nextTrafficKey = trafficLayoutKey(nextMoves, state);
+  const nextTrafficKey = trafficLayoutKey(nextMoves, state, opts);
   const structuralChange =
-    Boolean(forceStructural) ||
+    Boolean(params.purchase || forceStructural) ||
     (changedIds.length > 0 && prevTrafficKey !== nextTrafficKey);
 
   if (!structuralChange) {
@@ -101,10 +109,10 @@ export function applyLayoutTransaction(params: {
   const nextNet: StationNetwork =
     prebuiltNet && !prebuiltNet.error && prebuiltNet.topologyKey === nextTrafficKey
       ? Object.assign(prebuiltNet, { revision: nextRevision })
-      : (network(nextMoves, nextRevision, state) as unknown as StationNetwork);
+      : (network(nextMoves, nextRevision, state, opts) as unknown as StationNetwork);
 
   const blockedParking =
-    isStructureActive(state, "parkingLot") &&
+    isStructureActive(state, "parkingLot", opts) &&
     op.parked.some((parked) => {
       const pair = nextNet.parking(parked);
       return (
@@ -123,17 +131,34 @@ export function applyLayoutTransaction(params: {
     };
   }
 
-  // Commit state before actor transitions so transform() / resolve() read the new moves atomically.
-  state.layout3d = plan;
+  const previous = state.layout3d;
+  const bind = (net: StationNetwork, moves: Moves) => {
+    op.setNetwork(net, moves);
+    fleet.setRouteDurations(net.depot, net.revision ?? 0, net);
+    for (const b of bays) b.transitionToNetwork(net);
+    for (const v of visits) v.transitionToNetwork(net);
+  };
+  const failed = (error: string): LayoutTransactionResult => ({
+    ok: false, error, structuralChange: false, net: currentNet,
+    revision: currentNet.revision ?? 0, changedIds: [],
+  });
 
-  // Transition every actor system atomically on the same layoutRevision boundary.
-  op.setNetwork(nextNet, nextMoves);
-  fleet.setRouteDurations(nextNet.depot, nextRevision, nextNet);
-  for (const b of bays) {
-    b.transitionToNetwork(nextNet);
-  }
-  for (const v of visits) {
-    v.transitionToNetwork(nextNet);
+  try {
+    const denied = params.purchase?.authorize();
+    if (denied) {
+      params.purchase?.rollback();
+      return failed(denied);
+    }
+    state.layout3d = plan;
+    bind(nextNet, nextMoves);
+  } catch (err) {
+    if (!params.purchase) throw err;
+    const needsRebind = state.layout3d === plan;
+    state.layout3d = previous;
+    params.purchase.rollback();
+    if (needsRebind) bind(currentNet, prevMoves);
+    console.error("İnşaat işlemi geri alındı", err);
+    return failed("İnşaat tamamlanamadı. Önceki düzen korundu.");
   }
 
   bus.emit("state:changed");

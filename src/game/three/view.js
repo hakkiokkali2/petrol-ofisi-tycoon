@@ -6,7 +6,6 @@ import {
   transform,
   laneId,
   isStructureActive,
-  ownershipSignature,
   findUnplacedDefaultConflicts,
 } from "./layout";
 import { network, trafficLayoutKey } from "./network";
@@ -397,16 +396,18 @@ export function createView(
     fleet.state.settings.nightLightTone,
     layoutRevision,
   );
-  let signature = "",
-    map = "",
-    check = 0;
-
+  let map = "", check = 0;
+  // Refresh only on mapKey changes, explicit layout commits and reloads.
+  const hiddenSet = new Set(initialConflicts);
+  function refreshConflicts(moves) {
+    hiddenSet.clear();
+    for (const id of findUnplacedDefaultConflicts(fleet.state, moves)) hiddenSet.add(id);
+    // Route closures retain their options, so do not share the mutable cache.
+    return hiddenSet.size ? { excludeIds: [...hiddenSet] } : undefined;
+  }
   function syncStructureVisibility(state) {
-    const m = state.layout3d?.current.moves ?? {};
-    const unplaced = findUnplacedDefaultConflicts(state, m);
-    const hiddenSet = unplaced.length ? new Set(unplaced) : null;
     const isVis = (id) =>
-      isStructureActive(state, id) && !(hiddenSet && hiddenSet.has(id));
+      isStructureActive(state, id) && !hiddenSet.has(id);
     let changed = false;
     const setVis = (obj, vis) => {
       if (obj && obj.visible !== vis) {
@@ -570,8 +571,7 @@ export function createView(
         map = token;
         const current = state.layout3d?.current;
         const m = current?.moves ?? {};
-        const unplaced = findUnplacedDefaultConflicts(fleet.state, m);
-        const netOpts = unplaced.length ? { excludeIds: unplaced } : undefined;
+        const netOpts = refreshConflicts(m);
         const nextTrafficKey = trafficLayoutKey(m, fleet.state, netOpts);
         if (!move.visualPoses?.size) move(m);
         paint(current?.paint ?? {}, state);
@@ -696,16 +696,6 @@ export function createView(
     for (const p of pumps) if (p.setUpgrades(pumpUpgrades)) pumpChanged = true;
     if (freightPump.setUpgrades(pumpUpgrades)) pumpChanged = true;
     if (pumpChanged) {
-      r.shadowMap.needsUpdate = true;
-      dirty = true;
-    }
-    const mVis = state.layout3d?.current.moves ?? {};
-    const unplacedKey = findUnplacedDefaultConflicts(state, mVis).join(",");
-    const key = ownershipSignature(state) + "|" + unplacedKey;
-    if (signature !== key) {
-      signature = key;
-      camera();
-      syncStructureVisibility(state);
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
@@ -871,8 +861,7 @@ export function createView(
     update,
     commitLayout(plan, committedNet, structuralChange = true) {
       const m = plan.current.moves ?? {};
-      const unplaced = findUnplacedDefaultConflicts(fleet.state, m);
-      const netOpts = unplaced.length ? { excludeIds: unplaced } : undefined;
+      const netOpts = refreshConflicts(m);
       if (structuralChange && committedNet) {
         layoutRevision = committedNet.revision ?? layoutRevision + 1;
         net = committedNet;
@@ -884,7 +873,6 @@ export function createView(
       // so a new building is NEVER rendered for even 1 frame at its default coordinates.
       if (!move.visualPoses?.size) move(m);
       syncStructureVisibility(fleet.state);
-      signature = ownershipSignature(fleet.state) + "|" + unplaced.join(",");
       paint(plan.current.paint ?? {}, fleet.state);
       landParcels.sync(fleet.state);
       pavement.rebuild(net, m, plan.current.paint ?? {}, fleet.state);
@@ -905,11 +893,12 @@ export function createView(
     refreshLayout() {
       const current = fleet.state.layout3d?.current;
       const m = current?.moves ?? {};
-      const nextKey = trafficLayoutKey(m, fleet.state);
+      const netOpts = refreshConflicts(m);
+      const nextKey = trafficLayoutKey(m, fleet.state, netOpts);
       if (nextKey !== lastTrafficKey) {
         lastTrafficKey = nextKey;
         layoutRevision++;
-        net = network(m, layoutRevision, fleet.state);
+        net = network(m, layoutRevision, fleet.state, netOpts);
         customerRoutes = net.shops;
         depot = net.depot;
         fleet.setRouteDurations(depot, layoutRevision, net);

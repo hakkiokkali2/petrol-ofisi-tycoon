@@ -954,6 +954,15 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9B.4',
+    date: '29 Aralık 2026',
+    title: 'Otopark erişimi ve güvenli inşaat',
+    items: [
+      'Otoparka ulaşabilen pompa yoksa inşa etmeden veya düzeni uygulamadan önce uyarı alırsın. İstersen yine de devam edebilirsin.',
+      'İnşaat bedeli son yol kontrolünden sonra kesilir. 2D’de aldığın tesislerin ücretsiz yerleşimi diğer satın alımları etkilemez.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9B.3',
     date: '29 Aralık 2026',
     title: 'Merkezi Sahiplik, Satın Alırken Konum Seçme, Simetrik İstasyon Haritası & Yaya Yol Verme',
