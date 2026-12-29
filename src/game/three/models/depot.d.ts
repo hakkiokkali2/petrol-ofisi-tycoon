@@ -1,5 +1,8 @@
 import type { BuildingController } from "./shared.js";
-import type { TankerUnloadVisualState } from "../delivery";
+import type {
+  SupplyUnloadVisualState,
+  TankerUnloadVisualState,
+} from "../delivery";
 
 export const DEPOT_WHEEL_RADIUS: number;
 
@@ -38,6 +41,7 @@ export interface DepotController extends BuildingController {
     quality?: string,
     time?: number,
   ): boolean;
+  updateSupplyOperation(supplyVisual: SupplyUnloadVisualState | null): boolean;
   setUpgrades(next?: {
     tankCapacity?: number;
     autoTanker?: number;

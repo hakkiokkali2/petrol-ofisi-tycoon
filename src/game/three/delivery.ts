@@ -49,6 +49,33 @@ export interface TankerUnloadVisualState {
   liters: number;
 }
 
+export type SupplyUnloadSubPhase =
+  | "none"
+  | "stop"
+  | "open_doors"
+  | "unload_crates"
+  | "final_crate"
+  | "close_doors";
+
+export interface SupplyUnloadVisualState {
+  active: boolean;
+  phase: TruckPhase;
+  subPhase: SupplyUnloadSubPhase;
+  progress: number;
+  doorOpen: number;
+  totalCrates: number;
+  remainingCrates: number;
+  deliveredCrates: number;
+  crateTypes: SupplyId[];
+  txId: string;
+  target: SupplyId | "all" | null;
+}
+
+export interface LogisticsSnapshot {
+  fuel: TankerUnloadVisualState;
+  supply: SupplyUnloadVisualState;
+}
+
 function smooth01(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return c * c * (3 - 2 * c);
@@ -114,6 +141,131 @@ export function computeTankerUnloadVisualState(
     txId: fleet.fuelTxId || "",
     target: order.target,
     liters: order.liters,
+  };
+}
+
+const SUPPLY_ORDER_KEYS: readonly SupplyId[] = [
+  "marketStock",
+  "cafeStock",
+  "dinerStock",
+];
+
+function buildCrateTypes(
+  deliveries: Partial<Record<SupplyId, number>> | undefined,
+  target: SupplyId | "all" | null,
+): SupplyId[] {
+  const weighted: Array<{ id: SupplyId; amount: number }> = [];
+  let totalAmount = 0;
+  for (const id of SUPPLY_ORDER_KEYS) {
+    const amt = Number(deliveries?.[id] ?? 0);
+    if (amt > 0.01) {
+      weighted.push({ id, amount: amt });
+      totalAmount += amt;
+    }
+  }
+  if (weighted.length === 0) {
+    const fallback: SupplyId =
+      target && target !== "all" ? target : "marketStock";
+    return [fallback, fallback, fallback, fallback];
+  }
+  // 4 to 6 representative crates proportional to real order size (never 1 mesh per unit).
+  const totalCrates = Math.max(
+    4,
+    Math.min(6, Math.round(3 + totalAmount / 55)),
+  );
+  const out: SupplyId[] = [];
+  // Guarantee at least 1 crate per actually ordered product type
+  for (const item of weighted) {
+    if (out.length < totalCrates) out.push(item.id);
+  }
+  let idx = 0;
+  while (out.length < totalCrates) {
+    out.push(weighted[idx % weighted.length].id);
+    idx++;
+  }
+  return out;
+}
+
+// Pure visual sub-phase mapping over existing DeliveryFleet.unloadDuration (zero economy mutation).
+// 0-15% full stop | 15-25% open doors | 25-80% unload crates | 80-90% final crate | 90-100% close doors.
+export function computeSupplyUnloadVisualState(
+  fleet: Pick<
+    DeliveryFleet,
+    "supply" | "supplyPhase" | "supplyTime" | "supplyArrival" | "unloadDuration" | "supplyTxId"
+  >,
+): SupplyUnloadVisualState {
+  const phase = fleet.supplyPhase;
+  const order = fleet.supply;
+  const crateTypes = order
+    ? buildCrateTypes(order.deliveries, order.target)
+    : [];
+  const totalCrates = crateTypes.length;
+
+  if (!order || phase !== "unload") {
+    const remaining = phase === "exit" || phase === "idle" ? 0 : totalCrates;
+    return {
+      active: false,
+      phase,
+      subPhase: "none",
+      progress: 0,
+      doorOpen: 0,
+      totalCrates,
+      remainingCrates: remaining,
+      deliveredCrates: Math.max(0, totalCrates - remaining),
+      crateTypes,
+      txId: fleet.supplyTxId || "",
+      target: order?.target ?? null,
+    };
+  }
+
+  const dur = Math.max(0.01, fleet.unloadDuration);
+  const progress = Math.max(
+    0,
+    Math.min(1, (fleet.supplyTime - fleet.supplyArrival) / dur),
+  );
+  let subPhase: SupplyUnloadSubPhase = "stop";
+  let doorOpen = 0;
+  let deliveredCrates = 0;
+
+  if (progress < 0.15) {
+    subPhase = "stop";
+    doorOpen = 0;
+    deliveredCrates = 0;
+  } else if (progress < 0.25) {
+    subPhase = "open_doors";
+    doorOpen = smooth01((progress - 0.15) / 0.1);
+    deliveredCrates = 0;
+  } else if (progress < 0.8) {
+    subPhase = "unload_crates";
+    doorOpen = 1;
+    const frac = (progress - 0.25) / 0.55;
+    deliveredCrates = Math.min(
+      Math.max(0, totalCrates - 1),
+      Math.floor(frac * Math.max(1, totalCrates)),
+    );
+  } else if (progress < 0.9) {
+    subPhase = "final_crate";
+    doorOpen = 1;
+    deliveredCrates = totalCrates;
+  } else {
+    subPhase = "close_doors";
+    doorOpen = smooth01(1 - (progress - 0.9) / 0.1);
+    deliveredCrates = totalCrates;
+  }
+
+  const remainingCrates = Math.max(0, totalCrates - deliveredCrates);
+  return {
+    active: true,
+    phase,
+    subPhase,
+    progress,
+    doorOpen,
+    totalCrates,
+    remainingCrates,
+    deliveredCrates,
+    crateTypes,
+    txId: fleet.supplyTxId || "",
+    target: order.target,
   };
 }
 
@@ -282,6 +434,15 @@ export class DeliveryFleet {
   }
   getFuelUnloadVisualState(): TankerUnloadVisualState {
     return computeTankerUnloadVisualState(this);
+  }
+  getSupplyUnloadVisualState(): SupplyUnloadVisualState {
+    return computeSupplyUnloadVisualState(this);
+  }
+  getLogisticsSnapshot(): LogisticsSnapshot {
+    return {
+      fuel: this.getFuelUnloadVisualState(),
+      supply: this.getSupplyUnloadVisualState(),
+    };
   }
   // Safe early auto-reorder thresholds compensate for true uncompressed truck travel times
   // without breaking 2D game economy constants.

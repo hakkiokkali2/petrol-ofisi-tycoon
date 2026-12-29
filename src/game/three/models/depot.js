@@ -205,10 +205,37 @@ function createDeliveryVehicle(isTanker, pool) {
     }
     b.box(0, 0.98, -3.58, 1.98, 0.08, 0.04, SAFETY_AMBER);
   } else {
-    // Clean logistics box truck cargo body
-    b.soft(0, 1.98, -1.12, 2.3, 2.24, 4.62, PALETTE.plasterLight);
+    // Open-back logistics box truck cargo body (hollow interior floor/walls/roof in 1 merged solid mesh!)
+    // Rear opening sits at local z = -3.43; two hinged rear doors close flush across it.
+    const boxZ = -1.12;
+    const boxLen = 4.62;
+    const frontZ = boxZ + boxLen * 0.5; // +1.19
+    const rearZ = boxZ - boxLen * 0.5; // -3.43
+    // Cargo deck floor & sub-frame
+    b.box(0, 0.94, boxZ, 2.28, 0.14, boxLen, PALETTE.woodDark);
+    // Roof panel
+    b.box(0, 3.04, boxZ, 2.3, 0.12, boxLen, PALETTE.plasterLight);
+    // Front bulkhead
+    b.box(0, 1.98, frontZ - 0.06, 2.3, 2.18, 0.12, PALETTE.plasterLight);
+    // Left & right side walls + teal brand stripe + subtle reflective strips + fenders
     for (const s of [-1, 1]) {
-      b.box(s * 1.16, 1.98, -1.12, 0.05, 0.52, 4.3, SUPPLY_TEAL);
+      b.box(s * 1.1, 1.98, boxZ, 0.1, 2.18, boxLen, PALETTE.plasterLight);
+      b.box(s * 1.16, 1.98, boxZ, 0.04, 0.52, 4.3, SUPPLY_TEAL);
+      b.box(s * 1.16, 1.0, boxZ, 0.04, 0.08, 4.35, SAFETY_AMBER);
+      // Rear corner frame posts & door hinges
+      b.box(s * 1.11, 1.98, rearZ + 0.03, 0.12, 2.18, 0.08, PALETTE.steel);
+      for (const hy of [1.34, 2.62]) {
+        b.box(s * 1.14, hy, rearZ - 0.02, 0.07, 0.14, 0.07, PALETTE.anthracite);
+      }
+      for (const fz of [-2.52, -1.2, 2.45]) {
+        b.box(s * 1.09, 1.06, fz, 0.4, 0.08, 1.08, PALETTE.anthracite);
+      }
+    }
+    // Rear top header bar, loading step & rubber dock bumpers
+    b.box(0, 3.04, rearZ + 0.03, 2.3, 0.14, 0.09, PALETTE.steel);
+    b.box(0, 0.62, rearZ - 0.18, 2.08, 0.08, 0.28, PALETTE.steel);
+    for (const s of [-1, 1]) {
+      b.box(s * 0.96, 0.78, rearZ - 0.1, 0.16, 0.22, 0.14, PALETTE.anthracite);
     }
   }
 
@@ -277,6 +304,147 @@ function createDeliveryVehicle(isTanker, pool) {
     bodyGroup.add(sg);
   }
   grp.add(bodyGroup);
+
+  // Supply truck hinged double rear doors + interior instanced cargo crates (0 draw calls when closed/hidden)
+  let supplyCargoCtrl = null;
+  if (!isTanker) {
+    const buildDoorLeaf = (side) => {
+      // side = +1 (left pivot at x=+1.06) or -1 (right pivot at x=-1.06); leaf spans inward toward x=0
+      const db = createPartBuilder("high");
+      const midX = -side * 0.525;
+      db.box(midX, 0, 0, 1.04, 2.04, 0.06, PALETTE.plaster);
+      db.box(midX, 0, -0.035, 1.02, 0.46, 0.02, SUPPLY_TEAL);
+      // Vertical locking rod & latch handle near meeting seam
+      const lockX = -side * 0.88;
+      db.cyl(lockX, 0, -0.045, 0.022, 0.022, 1.88, PALETTE.steel, 6);
+      db.box(lockX, -0.28, -0.065, 0.12, 0.06, 0.04, PALETTE.anthracite);
+      const dbBucket = db.buckets.solid;
+      const dGeo = new T.BufferGeometry();
+      dGeo.setAttribute("position", new T.Float32BufferAttribute(dbBucket.position, 3));
+      dGeo.setAttribute("normal", new T.Float32BufferAttribute(dbBucket.normal, 3));
+      dGeo.setAttribute("color", new T.Float32BufferAttribute(dbBucket.color, 3));
+      dGeo.setIndex(dbBucket.index);
+      const dMesh = new T.Mesh(dGeo, pool.sharedSolidMaterial());
+      dMesh.receiveShadow = true;
+      const pivot = new T.Group();
+      pivot.name = side > 0 ? "supply_door_left" : "supply_door_right";
+      pivot.position.set(side * 1.06, 1.98, -3.44);
+      pivot.add(dMesh);
+      bodyGroup.add(pivot);
+      return pivot;
+    };
+
+    const leftDoor = buildDoorLeaf(1);
+    const rightDoor = buildDoorLeaf(-1);
+
+    // Interior cargo pallets + up to 6 representative crates in 1 shared InstancedMesh
+    const MAX_CARGO_INSTANCES = 8; // 2 pallets + 6 crates
+    const cargoMat = pool.material(
+      "depotTruck:cargo",
+      () => new T.MeshStandardMaterial({ roughness: 0.84, metalness: 0.03 }),
+    );
+    const cargoMesh = new T.InstancedMesh(unitBox, cargoMat, MAX_CARGO_INSTANCES);
+    cargoMesh.name = "supply_truck_cargo";
+    cargoMesh.count = 0;
+    cargoMesh.visible = false;
+    cargoMesh.frustumCulled = false;
+    bodyGroup.add(cargoMesh);
+
+    const _cm = new T.Matrix4();
+    const _cp = new T.Vector3();
+    const _cq = new T.Quaternion();
+    const _cs = new T.Vector3();
+    const _cc = new T.Color();
+    const CRATE_SLOTS = [
+      [-0.46, 1.38, -2.55],
+      [0.46, 1.38, -2.55],
+      [-0.46, 1.38, -1.55],
+      [0.46, 1.38, -1.55],
+      [-0.46, 1.96, -2.25],
+      [0.46, 1.96, -2.25],
+    ];
+    const CRATE_COLORS = {
+      marketStock: 0xc99f6d, // kraft cardboard
+      cafeStock: 0xa67c52, // warm coffee carton
+      dinerStock: 0xb87654, // warm kitchen crate
+    };
+    const PALLET_COLOR = 0x936b43;
+
+    let lastDoor = -1;
+    let lastRemain = -1;
+    let lastTypesSig = "";
+
+    supplyCargoCtrl = {
+      leftDoor,
+      rightDoor,
+      cargoMesh,
+      getDoorAngle: () => Math.abs(leftDoor.rotation.y),
+      getVisibleCrateCount: () =>
+        cargoMesh.visible ? Math.max(0, cargoMesh.count - (cargoMesh.count >= 2 ? 2 : 0)) : 0,
+      update(supplyVisual) {
+        const active = Boolean(supplyVisual && supplyVisual.active);
+        const doorOpen = active
+          ? Math.max(0, Math.min(1, supplyVisual.doorOpen || 0))
+          : 0;
+        const remain = active
+          ? Math.max(0, Math.min(6, supplyVisual.remainingCrates || 0))
+          : 0;
+        const types = supplyVisual?.crateTypes || [];
+        const sig = types.join(",");
+
+        if (
+          Math.abs(doorOpen - lastDoor) < 0.004 &&
+          remain === lastRemain &&
+          sig === lastTypesSig
+        ) {
+          return false;
+        }
+        lastDoor = doorOpen;
+        lastRemain = remain;
+        lastTypesSig = sig;
+
+        // Doors swing cleanly outward around rear corner hinges (strictly 0 when moving!)
+        const angle = doorOpen * 2.15;
+        leftDoor.rotation.y = angle;
+        rightDoor.rotation.y = -angle;
+
+        // Only draw interior crates while doors are open enough to see inside (0 draw calls in transit)
+        if (doorOpen < 0.02 || remain <= 0) {
+          cargoMesh.count = 0;
+          cargoMesh.visible = false;
+          return true;
+        }
+
+        let n = 0;
+        // Two wooden pallets resting cleanly on cargo deck floor (y = 1.01 + 0.06)
+        for (const pz of [-2.55, -1.55]) {
+          _cp.set(0, 1.06, pz);
+          _cs.set(1.78, 0.1, 0.88);
+          _cm.compose(_cp, _cq, _cs);
+          cargoMesh.setMatrixAt(n, _cm);
+          cargoMesh.setColorAt(n, _cc.setHex(PALLET_COLOR));
+          n++;
+        }
+        // Remaining representative crates decrease progressively during unload
+        for (let i = 0; i < remain && i < CRATE_SLOTS.length; i++) {
+          const [cx, cy, cz] = CRATE_SLOTS[i];
+          const typeKey = types[i] || "marketStock";
+          _cp.set(cx, cy, cz);
+          _cs.set(0.68, 0.52, 0.68);
+          _cm.compose(_cp, _cq, _cs);
+          cargoMesh.setMatrixAt(n, _cm);
+          cargoMesh.setColorAt(n, _cc.setHex(CRATE_COLORS[typeKey] ?? 0xc99f6d));
+          n++;
+        }
+        cargoMesh.count = n;
+        cargoMesh.visible = n > 0;
+        cargoMesh.instanceMatrix.needsUpdate = true;
+        if (cargoMesh.instanceColor) cargoMesh.instanceColor.needsUpdate = true;
+        return true;
+      },
+    };
+    grp.userData.supplyCargo = supplyCargoCtrl;
+  }
 
   // 3 axles grounded cleanly at y = DEPOT_WHEEL_RADIUS (0.50 m): front steers & rolls, rear 2 roll
   const steerPivots = [];
@@ -547,6 +715,9 @@ export function createDepot(originX = 17, originZ = -26, options = {}) {
     },
     updateFuelOperation(fuelVisual, reduced = false, quality = controller.getQuality(), time = 0) {
       return fuelHose.update(fuelVisual, reduced, quality, time);
+    },
+    updateSupplyOperation(supplyVisual) {
+      return Boolean(supply.userData.supplyCargo?.update(supplyVisual));
     },
     dispose() {
       fuelHose.dispose();

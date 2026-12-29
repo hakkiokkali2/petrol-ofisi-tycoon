@@ -8619,3 +8619,135 @@ test("9E.1 fuel tanker hose stays hidden while moving, connects/disconnects acro
     globalThis.document = oldDoc;
   }
 });
+
+
+test("9E.2 supply truck keeps doors closed while moving, animates doors & depletes crates across unload phases, works without staff and settles once alongside fuel tanker", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const s = createRuntimeState(createInitialSaveData("9E2 Supply"), true);
+    s.staff.warehouseClerk = 0; // Works cleanly even with 0 warehouse staff
+    s.facilities.market = 1;
+    s.facilities.highwayCafe = 1;
+    s.supplies.marketStock = 20;
+    s.supplies.cafeStock = 30;
+    const bus = new EventBus();
+    let supplyDeliveredCount = 0;
+    let fuelDeliveredCount = 0;
+    bus.on("supply:delivered", () => supplyDeliveredCount++);
+    bus.on("tanker:refillComplete", () => fuelDeliveredCount++);
+
+    const fleet = new DeliveryFleet(s, bus);
+    const net = network({}, 1, s);
+    fleet.setRouteDurations(net.depot as any, 1, net as any);
+    const dep = createDepot(17, -26);
+    const cargo = (dep.supply as any).userData.supplyCargo;
+    assert.ok(cargo, "supply truck must expose supplyCargo controller");
+
+    // Idle: doors strictly closed
+    dep.updateSupplyOperation(fleet.getSupplyUnloadVisualState());
+    assert.equal(cargo.getDoorAngle(), 0);
+    assert.equal(cargo.getVisibleCrateCount(), 0);
+
+    // Dispatch both fuel tanker and supply truck simultaneously
+    bus.emit("supply:dispatch", {
+      target: "all",
+      deliveries: { marketStock: 80, cafeStock: 70 },
+      cost: 500,
+      auto: false,
+    });
+    bus.emit("tanker:dispatch", {
+      target: "benzin",
+      deliveries: { benzin: 60 },
+      liters: 60,
+      cost: 120,
+      auto: false,
+    });
+    assert.equal(fleet.supplyPhase, "arrival");
+    assert.equal(fleet.fuelPhase, "queued");
+
+    // Arrival: doors strictly closed
+    fleet.tick(1.0);
+    dep.updateSupplyOperation(fleet.getSupplyUnloadVisualState());
+    assert.equal(fleet.getSupplyUnloadVisualState().doorOpen, 0);
+    assert.equal(cargo.getDoorAngle(), 0);
+
+    // Advance to supply unload
+    for (let i = 0; i < 600 && fleet.supplyPhase === "arrival"; i++) fleet.tick(0.05);
+    assert.equal(fleet.supplyPhase, "unload");
+
+    // 0-15% stop: doors closed, full crate load queued
+    fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.08;
+    let vis = fleet.getSupplyUnloadVisualState();
+    assert.equal(vis.subPhase, "stop");
+    assert.equal(vis.doorOpen, 0);
+    assert.ok(vis.totalCrates >= 4 && vis.totalCrates <= 6);
+    assert.equal(vis.remainingCrates, vis.totalCrates);
+    assert.ok(vis.crateTypes.includes("marketStock") && vis.crateTypes.includes("cafeStock"));
+    dep.updateSupplyOperation(vis);
+    assert.equal(cargo.getDoorAngle(), 0);
+
+    // 15-25% open_doors: doors swing open cleanly
+    fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.20;
+    vis = fleet.getSupplyUnloadVisualState();
+    assert.equal(vis.subPhase, "open_doors");
+    assert.ok(vis.doorOpen > 0.1 && vis.doorOpen < 0.99);
+    dep.updateSupplyOperation(vis);
+    assert.ok(cargo.getDoorAngle() > 0.2);
+
+    // 25-80% unload_crates: cargo progressively depletes
+    fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.30;
+    const earlyVis = fleet.getSupplyUnloadVisualState();
+    dep.updateSupplyOperation(earlyVis);
+    const earlyCrates = cargo.getVisibleCrateCount();
+
+    fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.72;
+    const lateVis = fleet.getSupplyUnloadVisualState();
+    assert.equal(lateVis.subPhase, "unload_crates");
+    assert.ok(lateVis.remainingCrates < earlyVis.remainingCrates);
+    dep.updateSupplyOperation(lateVis);
+    assert.ok(cargo.getVisibleCrateCount() < earlyCrates);
+
+    // 80-90% final_crate: all crates unloaded while doors still open
+    fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.85;
+    vis = fleet.getSupplyUnloadVisualState();
+    assert.equal(vis.subPhase, "final_crate");
+    assert.equal(vis.remainingCrates, 0);
+    assert.equal(vis.deliveredCrates, vis.totalCrates);
+    assert.equal(vis.doorOpen, 1);
+
+    // 90-100% close_doors: doors close before departure
+    fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.95;
+    vis = fleet.getSupplyUnloadVisualState();
+    assert.equal(vis.subPhase, "close_doors");
+    assert.ok(vis.doorOpen > 0 && vis.doorOpen < 1);
+
+    // Finish both simultaneous deliveries -> exact single settlement each
+    for (let i = 0; i < 1200 && (s.supplyTruckActive || s.tankerActive); i++) {
+      fleet.tick(0.05);
+    }
+    assert.equal(s.supplyTruckActive, false);
+    assert.equal(s.tankerActive, false);
+    assert.equal(supplyDeliveredCount, 1);
+    assert.equal(fuelDeliveredCount, 1);
+    assert.equal(s.supplies.marketStock, 100);
+    assert.equal(s.supplies.cafeStock, 100);
+
+    // Exit / idle: doors guaranteed closed
+    dep.updateSupplyOperation(fleet.getSupplyUnloadVisualState());
+    assert.equal(cargo.getDoorAngle(), 0);
+    assert.equal(cargo.getVisibleCrateCount(), 0);
+
+    // Verify 9E-B logistics snapshot API
+    const snap = fleet.getLogisticsSnapshot();
+    assert.equal(snap.fuel.active, false);
+    assert.equal(snap.supply.active, false);
+
+    dep.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});

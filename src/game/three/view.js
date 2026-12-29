@@ -546,6 +546,7 @@ export function createView(
             true,
           );
         }
+        depotBuilding.updateSupplyOperation?.(fleet.getSupplyUnloadVisualState());
         draw(
           live,
           op,
@@ -772,6 +773,8 @@ export function createView(
         false,
       );
     }
+    if (depotBuilding.updateSupplyOperation?.(fleet.getSupplyUnloadVisualState()))
+      dirty = true;
     for (const visit of visits) {
       if (
         updateGuest(
