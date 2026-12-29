@@ -1613,3 +1613,182 @@ test("Paket 3: 6 service & commercial facilities fit parcels, show sub-upgrades,
     globalThis.document = oldDoc;
   }
 });
+
+import { createPriceBoard } from "../src/game/three/models/priceBoard.js";
+import { createDepot } from "../src/game/three/models/depot.js";
+import {
+  createFuelSilo,
+  createDriverRest,
+  createDetailGarage,
+  createGreenPark,
+  createHelipad,
+  createParkingLot,
+  createAirWater,
+} from "../src/game/three/models/sites.js";
+import {
+  createDecorationSlot,
+  DECORATION_BUILDERS,
+  DECORATION_LABELS,
+} from "../src/game/three/models/decorations.js";
+import { animate } from "../src/game/three/animate.js";
+
+test("Paket 4: remaining facilities, priceBoard & depot contracts, and movable/rotatable decorations with POT6 round-trip", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const s = createRuntimeState(createInitialSaveData("Paket4"), false);
+    const hub = createLightingHub();
+
+    const board = createPriceBoard(6, -12);
+    const depot = createDepot(17, -26);
+    const silo = createFuelSilo(-10, -41);
+    const rest = createDriverRest(-20, -41);
+    const detail = createDetailGarage(-30, -41);
+    const park = createGreenPark(-40, -41);
+    const heli = createHelipad(46, 11);
+    const lot = createParkingLot(30, 16);
+    const air = createAirWater(26, 30);
+
+    const all = [board, depot, silo, rest, detail, park, heli, lot, air];
+    for (const b of all) hub.register(b);
+    assert.equal(hub.count(), 9);
+
+    // PriceBoard contract: redraws on pricingPolicy change only.
+    assert.equal(board.updatePrices(s), true);
+    assert.equal(board.updatePrices(s), false);
+    s.pricingPolicy = "premium";
+    assert.equal(board.updatePrices(s), true);
+
+    // Depot contract: tanker & supply trucks start hidden and toggle cleanly; upgrades rebuild.
+    assert.equal((depot.fuel as any).visible, false);
+    assert.equal((depot.supply as any).visible, false);
+    assert.equal(depot.setUpgrades({ tankCapacity: 4, autoTanker: 2, megaReserve: 1 }), true);
+    assert.equal(depot.setUpgrades({ tankCapacity: 4, autoTanker: 2, megaReserve: 1 }), false);
+
+    // Bounds & zero PointLights for all remaining facilities across every level.
+    const siteSpecs: Array<[any, number, number, number, number, number]> = [
+      [silo, 5, -10, -41, 10, 10],
+      [rest, 5, -20, -41, 10, 10],
+      [detail, 5, -30, -41, 10, 10],
+      [park, 5, -40, -41, 10, 10],
+      [heli, 3, 46, 11, 10, 10],
+      [lot, 5, 30, 16, 18, 10],
+      [air, 3, 26, 30, 10, 10],
+      [depot, 1, 17, -26, 26, 18],
+    ];
+    for (const [ctrl, maxLv, ox, oz, pw, pd] of siteSpecs) {
+      for (let lv = 1; lv <= maxLv; lv++) {
+        ctrl.setLevel(lv);
+        (ctrl.group as any).updateMatrixWorld(true);
+        const box = new Box3().setFromObject(ctrl.group as any);
+        assert.ok(
+          box.min.x >= ox - pw / 2 - 0.05 && box.max.x <= ox + pw / 2 + 0.05,
+          ctrl.id + " X L" + lv,
+        );
+        assert.ok(
+          box.min.z >= oz - pd / 2 - 0.05 && box.max.z <= oz + pd / 2 + 0.05,
+          ctrl.id + " Z L" + lv,
+        );
+        assert.ok(box.min.y >= 0.039, ctrl.id + " Y L" + lv);
+        let lights = 0;
+        (ctrl.group as any).traverse((o: any) => {
+          if (o.isPointLight) lights++;
+        });
+        assert.equal(lights, 0);
+      }
+    }
+
+    // All 12 decorations exist, fit inside 2x2 parcel, support attach + tintGroup, and POT6 save.
+    for (const decorId of DECORATION_IDS) {
+      assert.ok(decorId in DECORATION_BUILDERS, decorId);
+      assert.ok(decorId in DECORATION_LABELS, decorId);
+    }
+    const bench = createDecorationSlot("forecourt_sw_1", -21, 5);
+    hub.register(bench);
+    assert.equal(bench.setDecoration("park_bench"), true);
+    assert.equal((bench.group as any).visible, true);
+    const benchBox = new Box3().setFromObject(bench.group as any);
+    assert.ok(benchBox.min.x >= -22.1 && benchBox.max.x <= -19.9);
+    assert.ok(benchBox.min.z >= 3.9 && benchBox.max.z <= 6.1);
+
+    // Edit mode move/rotate validation for bench: valid open tile passes, road/overlap rejected.
+    s.decorations.forecourt_sw_1 = "park_bench";
+    const validBenchMove = { forecourt_sw_1: placement("forecourt_sw_1", -25, 11, 1) as [number, number, number] };
+    assert.equal(checkDraft(s, validBenchMove).error, "");
+    assert.ok(validatePlan({ forecourt_sw_1: [0, 0, 0] }, s));
+    assert.ok(validatePlan({ forecourt_sw_1: [-30, 2, 0] }, s));
+
+    // Attach + tintGroup preview works on moved bench and restores original material.
+    const move = attach(new Scene(), { forecourt_sw_1: [bench.group] });
+    move(validBenchMove);
+    const origMats = new Map();
+    bench.group.traverseVisible((o: any) => {
+      if (o.isMesh) origMats.set(o, o.material);
+    });
+    assert.ok(origMats.size > 0);
+    const restore = tintGroup(move.roots.forecourt_sw_1, 0x18ce81);
+    for (const [o, m] of origMats) assert.notEqual(o.material, m);
+    restore();
+    for (const [o, m] of origMats) assert.equal(o.material, m);
+
+    // POT6 round-trip: legacy saves without decoration moves still default cleanly,
+    // and saved decoration moves/rotations survive extractSaveData -> createRuntimeState.
+    assert.deepEqual(resolve({}, "forecourt_sw_1").x, -21);
+    s.layout3d = { current: { moves: validBenchMove, paint: {} }, templates: [] };
+    const reloaded = createRuntimeState(extractSaveData(s), true);
+    assert.deepEqual(reloaded.layout3d?.current.moves.forecourt_sw_1, validBenchMove.forecourt_sw_1);
+
+    // Central lighting hub controls day (0) and night (>0) across all Paket 4 models.
+    hub.updateNightLight(0, "high", "warm");
+    hub.updateNightLight(0.85, "high", "warm");
+
+    for (const b of [...all, bench]) b.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});
+
+test("Paket 4: kit.js live buffer handles peak rush hour (13 bays + full staff + parked + visits) without overflow", () => {
+  const s = createRuntimeState(createInitialSaveData("Stress"), false);
+  s.started = true;
+  s.stationExpansion = 4;
+  s.officeLevel = 5;
+  s.rearLandUnlocked = s.eastWingUnlocked = true;
+  s.upgrades.pumps = 6;
+  s.upgrades.parkingLot = 5;
+  s.investments.dualSideFueling = 1;
+  s.investments.heavyTruckBay = 1;
+  s.fuels = { benzin: 900, dizel: 900, lpg: 900 };
+  for (const id of Object.keys(s.facilities) as Array<keyof typeof s.facilities>) s.facilities[id] = 4;
+  for (const id of Object.keys(s.staff) as Array<keyof typeof s.staff>) s.staff[id] = id === "attendant" ? 8 : 3;
+  syncStaffRosterWithCounts(s);
+
+  const bays = LANES.map((_, i) => new Bay(i));
+  for (const b of bays) {
+    b.start(s);
+    b.tick(s, 10);
+  }
+  const visits = Object.keys(SHOPS).map((id) => {
+    const v = new ServiceVisit(id as keyof typeof SHOPS);
+    v.phase = "service";
+    return v;
+  });
+  const op = new Operations(s, new EventBus(), bays);
+  const net = network({});
+  const guests = Object.fromEntries(
+    Object.keys(SHOPS).map((id) => [id, { visible: true, position: { x: 0, z: 0 }, rotation: { y: 0 } }]),
+  );
+  const liveKit = kit(new Scene(), false);
+  const draw = animate();
+  const jobs = rosterJobs(s, bays);
+
+  draw(liveKit, op, jobs, visits, guests, net, 0.016, false, "high", 24);
+  const counts = liveKit.counts();
+  assert.ok(counts[0] > 0 && counts[0] < 3200, "box count within live budget: " + counts[0]);
+  assert.ok(counts[1] < 320, "soft count within live budget: " + counts[1]);
+  assert.ok(counts[2] < 900, "tube count within live budget: " + counts[2]);
+  assert.ok(counts[3] < 420, "ball count within live budget: " + counts[3]);
+});

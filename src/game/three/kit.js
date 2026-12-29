@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 // A fixed number of geometry buffers for the whole station, including moving parts.
 export function kit(scene, fixed = false) {
   const material = new T.MeshStandardMaterial({ roughness: 0.78 });
-  const counts = fixed ? [1700, 130, 350, 300] : [2400, 240, 650, 300];
+  const counts = fixed ? [1800, 160, 400, 320] : [3200, 320, 900, 420];
   const layers = [
     new T.BoxGeometry(),
     new RoundedBoxGeometry(1, 1, 1, 1, 0.14),

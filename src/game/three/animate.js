@@ -1,10 +1,10 @@
 import { transform, laneId } from "./layout";
 import * as T from "three";
-import { crew, person } from "./people";
-import { vehicle, vehiclePose } from "./vehicles";
+import { crew, person } from "./people.js";
+import { vehicle, vehiclePose } from "./vehicles.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
-import { moveAlong } from "./routes";
+import { moveAlong } from "./routes.js";
 const clamp = (x) => Math.min(1, Math.max(0, x));
 const lotX = (p) => 23.4 + p.slot * 2.64;
 
@@ -48,7 +48,7 @@ export function animate() {
       return car;
     }
 
-    function drive(key, id, x, z, yaw, y = 0.067, token) {
+    function drive(key, id, x, z, yaw, y = 0.075, token) {
       const car = getCar(key, token);
       vehiclePose(car, x, z);
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y);
@@ -78,7 +78,7 @@ export function animate() {
         car.mover.rotation.y = fyaw;
         car.mover.userData._yaw = fyaw;
         car.mover.userData._route = null;
-        drive(b.index, modelId, fx, fz, fyaw, 0.067, token);
+        drive(b.index, modelId, fx, fz, fyaw, 0.075, token);
       } else {
         const car = getCar(b.index, token);
         moveAlong(
@@ -89,7 +89,7 @@ export function animate() {
           { model: modelId, dt },
         );
         const { x, z } = car.mover.position;
-        drive(b.index, modelId, x, z, car.mover.rotation.y, 0.067, token);
+        drive(b.index, modelId, x, z, car.mover.rotation.y, 0.075, token);
         if (op.thief === b.index) {
           k.at(x, z);
           k.ball(0, 3.3, 0, 0.85, 0.85, 0.85, 0xea432b);

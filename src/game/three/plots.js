@@ -1,4 +1,3 @@
-import { buildDepot } from "./depot";
 import { createMarket } from "./market.js";
 import { createPump } from "./models/pump.js";
 import { createCarWash } from "./models/carWash.js";
@@ -7,13 +6,25 @@ import { createEvCharger } from "./models/evCharger.js";
 import { createCafe } from "./models/cafe.js";
 import { createDiner } from "./models/diner.js";
 import { createMotel } from "./models/motel.js";
+import { createDepot } from "./models/depot.js";
+import {
+  createFuelSilo,
+  createDriverRest,
+  createDetailGarage,
+  createGreenPark,
+  createHelipad,
+  createParkingLot,
+  createAirWater,
+} from "./models/sites.js";
+import { createDecorationSlot } from "./models/decorations.js";
 import * as T from "three";
 import { PUMP_SITES, SHOPS } from "./sites";
 import { places } from "./operations";
+import { slots } from "./layout";
 
-// Each changing plot owns its geometry. Modular buildings manage their own
-// geometry pool, level disposal, night lighting, and edit-mode tint compatibility.
-export function buildPlots({ scene, box, mesh, sign, batch }) {
+// Every plot, facility, depot, and decoration owns a modular 3D root
+// backed by models/shared.js (pool caching, clean dispose, edit tint & lightingHub).
+export function buildPlots({ scene, box, sign, batch }) {
   const ink = 0x263741,
     cream = 0xf7efe2;
   function group(draw, fixed = true) {
@@ -67,7 +78,7 @@ export function buildPlots({ scene, box, mesh, sign, batch }) {
 
     if (id !== "market") {
       markers[id] = group(() => {
-        box(x, 0.055, z, width, 0.022, 5.6, 0xb0b49d);
+        box(x, 0.065, z, width, 0.02, 5.6, 0xb0b49d);
         box(x, 0.83, z, 0.14, 1.6, 0.16, ink);
         box(x, 1.5, z, 3.75, 0.86, 0.16, cream);
         sign(x, 1.5, z + 0.1, "+ " + label, 3.5);
@@ -81,7 +92,7 @@ export function buildPlots({ scene, box, mesh, sign, batch }) {
     guests[id].visible = false;
   }
 
-  // East Wing hospitality buildings (now first-class modular roots for attach & lightingHub)
+  // East Wing hospitality buildings
   const diner = createDiner(places.diner[0], places.diner[1]);
   diner.group.visible = false;
   scene.add(diner.group);
@@ -89,9 +100,41 @@ export function buildPlots({ scene, box, mesh, sign, batch }) {
   const motel = createMotel(places.motel[0], places.motel[1]);
   motel.group.visible = false;
   scene.add(motel.group);
-
   const hospitality = { diner, motel };
-  const trucks = buildDepot({ scene, group, box, mesh });
+
+  // Rear, utility, and helipad sites (all modular, attachable & lightingHub-managed)
+  const extraFactories = {
+    fuelSilo: createFuelSilo,
+    driverRest: createDriverRest,
+    detailGarage: createDetailGarage,
+    greenPark: createGreenPark,
+    helipad: createHelipad,
+    parkingLot: createParkingLot,
+    airWater: createAirWater,
+  };
+  const extraSites = {};
+  for (const [id, factory] of Object.entries(extraFactories)) {
+    const [x, z] = places[id];
+    const ctrl = factory(x, z);
+    ctrl.group.visible = false;
+    scene.add(ctrl.group);
+    extraSites[id] = ctrl;
+  }
+
+  // Movable & rotatable 3D decoration slots (all 14 slots)
+  const decorations = {};
+  for (const [slotId, [x, z]] of Object.entries(slots)) {
+    const ctrl = createDecorationSlot(slotId, x, z);
+    scene.add(ctrl.group);
+    decorations[slotId] = ctrl;
+  }
+
+  // Modern industrial fuel depot + tanker/supply delivery trucks
+  const depot = createDepot(17, -26);
+  scene.add(depot.group);
+  scene.add(depot.fuel);
+  scene.add(depot.supply);
+  const trucks = { apron: depot.group, fuel: depot.fuel, supply: depot.supply };
 
   return {
     freight,
@@ -101,6 +144,9 @@ export function buildPlots({ scene, box, mesh, sign, batch }) {
     plots,
     shops,
     hospitality,
+    extraSites,
+    decorations,
+    depot,
     guests,
     markers,
     trucks,

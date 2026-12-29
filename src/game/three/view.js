@@ -50,6 +50,9 @@ export function createView(
     plots,
     shops,
     hospitality,
+    extraSites,
+    decorations,
+    depot: depotBuilding,
     markers,
     guests,
     trucks,
@@ -421,6 +424,27 @@ export function createView(
       }
       if (show && ctrl.setLevel(lv)) facilityChanged = true;
     }
+    for (const [id, ctrl] of Object.entries(extraSites)) {
+      const lv = level(state, id);
+      const show = lv > 0;
+      if (ctrl.group.visible !== show) {
+        ctrl.group.visible = show;
+        facilityChanged = true;
+      }
+      if (show && ctrl.setLevel(lv)) facilityChanged = true;
+    }
+    for (const [slotId, ctrl] of Object.entries(decorations)) {
+      if (ctrl.setDecoration(state.decorations[slotId] || null))
+        facilityChanged = true;
+    }
+    if (
+      depotBuilding.setUpgrades({
+        tankCapacity: state.upgrades.tankCapacity,
+        autoTanker: state.upgrades.autoTanker,
+        megaReserve: state.investments.megaReserve,
+      })
+    )
+      facilityChanged = true;
     if (facilityChanged) {
       r.shadowMap.needsUpdate = true;
       dirty = true;

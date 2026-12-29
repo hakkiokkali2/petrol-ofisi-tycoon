@@ -1,5 +1,6 @@
 import {items,slots,resolve,validatePlan} from "./layout";
 import {checkDraft,placement} from "./placement.js";
+import {DECORATION_LABELS} from "./models/decorations.js";
 import {level,places} from "./operations";
 import {SHOPS} from "./sites";
 
@@ -20,6 +21,7 @@ export function editor(host,s,bus,apply,layer){
  let draft,templates,chosen,brush,history,drag,problem,frame=0,checking=false;
  const active=id=>slots[id]?!!s.decorations[id]:id.startsWith("pump")?+id[4]<s.upgrades.pumps:id==="freight"?!!s.investments.heavyTruckBay:places[id]?!!level(s,id):SHOPS[id]?!!s.facilities[id]||id==="market":true;
  function remember(){history.push(structuredClone(draft));if(history.length>45)history.shift()}
+ const labelOf=id=>slots[id]&&s.decorations[id]&&DECORATION_LABELS[s.decorations[id]]?DECORATION_LABELS[s.decorations[id]]:items[id][0];
  function show(result){
  const p=resolve(draft.moves,chosen);
  problem=result.error;
@@ -28,7 +30,7 @@ export function editor(host,s,bus,apply,layer){
  btn("undo").disabled=!history.length;
  select.value=chosen;
  status.dataset.mode=problem?"bad":checking?"wait":"ok";
- status.textContent=p.name+" · "+p.w+"×"+p.h+"  "+(problem?"✕ "+problem:checking?"Yol kontrolü…":brush?"Zemini boya":"✓ Yer uygun");
+ status.textContent=labelOf(chosen)+" · "+p.w+"×"+p.h+"  "+(problem?"✕ "+problem:checking?"Yol kontrolü…":brush?"Zemini boya":"✓ Yer uygun");
  for(const b of extras.querySelectorAll("[data-brush]"))b.classList.toggle("picked",b.dataset.brush===brush);
  layer.show(draft,chosen,result,active)
  }
@@ -110,7 +112,7 @@ export function editor(host,s,bus,apply,layer){
  if(!s.started||open.disabled||s.editing3d||s.pending3d)return;
  s.editing3d=true;draft=structuredClone(s.layout3d?.current??empty());templates=structuredClone(s.layout3d?.templates??[]);
  history=[];extras.hidden=true;btn("more").setAttribute("aria-expanded","false");plans();
- select.innerHTML=Object.keys(items).filter(active).map(id=>'<option value="'+id+'">'+items[id][0]+'</option>').join("");
+ select.innerHTML=Object.keys(items).filter(active).map(id=>'<option value="'+id+'">'+labelOf(id)+'</option>').join("");
  host.parentElement.classList.add("building-now");bar.hidden=false;choose("pump0")
  };
  window.addEventListener("keydown",e=>{if(s.editing3d&&e.key==="Escape")close()});

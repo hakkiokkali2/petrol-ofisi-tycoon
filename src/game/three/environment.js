@@ -170,99 +170,25 @@ export function landscape(k, s, labels, selected, tint) {
   for (const id of sites) {
     const l = level(s, id),
       [x, z] = places[id];
-    const modularHospitality = id === "motel" || id === "diner";
-    labels[id].visible = l > 0 && !modularHospitality;
+    labels[id].visible = false;
     if (!l) continue;
     anchor(id, x, z);
-    if (modularHospitality) {
-      // Motel and Diner have their own modular 3D models & signs attached via world.js.
-      // Keep only roof-aligned level stars on the instanced fixed layer.
-      const starY =
-        id === "motel"
-          ? (l >= 5 ? 9.9 : l >= 3 ? 6.9 : 4.1)
-          : l >= 4
-            ? 5.2
-            : l >= 2
-              ? 4.7
-              : 4.4;
-      const starZ = id === "motel" ? (l >= 3 ? 1.9 : 1.1) : 1.4;
-      stars(l, starY, starZ);
-      continue;
-    }
-    let y = 3.4;
-    if (id === "helipad") {
-      t(0, 0.12, 0, 9, 0.12, 9, ink);
-      t(0, 0.19, 0, 7, 0.05, 7, cream);
-      t(0, 0.23, 0, 6.6, 0.04, 6.6, ink);
-      for (const a of [-1, 1]) b(a * 1.3, 0.27, 0, 0.5, 0.04, 4, cream);
-      b(0, 0.27, 0, 3, 0.04, 0.5, cream);
-      y = 1;
-    } else if (id === "fuelSilo") {
-      for (const j of [-1, 1]) {
-        t(j * 1.9, 2, -1, 3.38, 3.9, 3.38, cream);
-        t(j * 1.9, 2.95, -1, 3.44, 0.53, 3.44, brand);
-        ball(j * 1.9, 3.96, -1, 3.4, 1.13, 3.4, stone);
-      }
-    } else if (id === "parkingLot") {
-      b(0, 0.06, 0, 17, 0.07, 10, 0x848982);
-      for (let n = -3; n <= 3; n++)
-        b(n * 2.64, 0.106, 0, 0.086, 0.02, 5.7, cream);
-      y = 3.85;
-    } else if (id === "greenPark") {
-      b(0, 0.11, 0, 8.9, 0.07, 8.8, 0x85ae69);
-      for (const j of [-1, 1]) {
-        t(j * 3, 1, -2, 0.4, 2, 0.4, wood);
-        ball(j * 3, 2.8, -2, 3, 3, 3, season.foliageTint);
-      }
-      ornaments.park_bench(k);
-      y = 2;
-    } else if (id === "airWater") {
-      r(-2, 1.3, 0, 1.35, 2.46, 1, water);
-      b(-2, 1.63, 0.53, 1, 0.76, 0.07, ink);
-      t(-2, 0.74, 0.62, 0.72, 0.15, 0.72, ink, 1.57);
-      y = 2.83;
-    } else {
-      const floors = id === "motel" ? 1 + Math.ceil(l / 2) : 1;
-      const garage = id === "detailGarage";
-      for (let n = 0; n < floors; n++) {
-        const h = 1.68 + n * 3;
-        b(0, h, -1, 8, 3, 5, cream);
-        for (let j = -1; j <= 1; j++) {
-          b(j * 2.48, h, 1.53, 2.14, 1.88, 0.11, glass);
-          b(j * 2.48, h, 1.61, 0.13, 1.89, 0.12, ink);
-        }
-        b(0, h + 1.51, -1, 8.3, 0.22, 5.4, ink);
-      }
-      if (garage) {
-        b(0, 1.61, 1.69, 4, 3, 0.14, ink);
-        for (let a of [-1, 1]) b(a * 1.13, 0.19, 3, 0.22, 0.21, 3.4, gold);
-      }
-      y = floors * 3 + 0.48;
-    }
-
-    const signZ =
-      id === "helipad"
-        ? -4.72
-        : id === "parkingLot"
-          ? -3.12
-          : id === "greenPark"
-            ? -1.66
-            : 1.89;
-    if (
-      ["parkingLot", "greenPark", "airWater", "helipad", "fuelSilo"].includes(
-        id,
-      )
-    ) {
-      for (const side of [-1, 1])
-        b(side * 2.69, y * 0.5, signZ, 0.14, y, 0.14, ink);
-    }
-    b(0, y, signZ, 5.8, 0.99, 0.27, accent);
-    labels[id].position.y = y;
-    const [sx, sz, rot] = transform(moves, id, x, z + signZ + 0.15);
-    labels[id].position.x = sx;
-    labels[id].position.z = sz;
-    labels[id].rotation.y = rot;
-    stars(l, y + 0.68, signZ + 0.05);
+    // All 9 outlying sites (motel, diner, rear facilities, helipad, parkingLot, airWater)
+    // now use dedicated modular 3D models via models/ + attach() + lightingHub.
+    // Keep roof-aligned level stars on the instanced layer.
+    const starCoords = {
+      motel: [l >= 5 ? 9.9 : l >= 3 ? 6.9 : 4.1, l >= 3 ? 1.9 : 1.1],
+      diner: [l >= 4 ? 5.2 : l >= 2 ? 4.7 : 4.4, 1.4],
+      fuelSilo: [4.2 + l * 0.42, 3.65],
+      driverRest: [l >= 3 ? 6.7 : 3.9, 1.6],
+      detailGarage: [l >= 4 ? 4.9 : 4.6, 1.8],
+      greenPark: [3.2, 2.2],
+      helipad: [l >= 2 ? 2.9 : 1.1, -3.6],
+      parkingLot: [3.95, -4.35],
+      airWater: [l >= 2 ? 3.55 : 2.9, 0],
+    };
+    const [starY, starZ] = starCoords[id] ?? [3.8, 1.8];
+    stars(l, starY, starZ);
   }
   for (const [id, p] of Object.entries(SHOPS)) {
     const lv = s.facilities[id];
@@ -405,11 +331,6 @@ export function landscape(k, s, labels, selected, tint) {
         0.785,
       );
   }
-  for (const [id, name] of Object.entries(s.decorations)) {
-    if (slots[id] && ornaments[name]) {
-      anchor(id,...slots[id]);
-      ornaments[name](k);
-    }
-  }
+  // Decorations now render as movable/rotatable 3D roots via models/decorations.js + attach().
   k.end();
 }

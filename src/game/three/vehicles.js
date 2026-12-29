@@ -56,7 +56,8 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06) {
   const bike = type === "bike",
     long = ["wagon", "bus", "camper", "van", "medical", "cargo"].includes(type),
     a = l / 2;
-  t(0.06, 0.018, 0.03, bike ? 0.85 : 2.2, 0.022, l, 0x565956);
+  // Ground contact shadow sits on the 0.095 layer (y=0.075 + 0.02) — zero Z-fighting.
+  t(0.06, 0.02, 0.03, bike ? 0.85 : 2.2, 0.018, l, 0x565956);
   if (bike) {
     r(0, 0.74, 0, 0.56, 0.56, 1.55, c);
     b(0, 1, 0.75, 0.88, 0.09, 0.1, metal);

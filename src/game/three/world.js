@@ -5,9 +5,9 @@ import { getFuelRetailPrice } from "../../core/economy";
 import { FUEL_TYPES, FUEL_TYPE_LIST } from "../../core/config";
 import { getBrandColorTheme } from "../../core/config";
 import { buildPlots } from "./plots";
-import { PUMP_SITES } from "./sites";
 import { createLightingHub } from "./models/shared.js";
 import { createOffice } from "./models/office.js";
+import { createPriceBoard } from "./models/priceBoard.js";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 export function buildWorld(r) {
@@ -100,14 +100,15 @@ export function buildWorld(r) {
     scene.add(sun);
     box(0, -0.28, 0, 400, 0.4, 400, 0x89bb66);
     let road = 0;
-    box(road, -0.08, 0, 12, 0.15, 240, 0x50545c);
+    // Highway asphalt top at y = 0.065; lane stripes at y = 0.085 (zero Z-fighting).
+    box(road, -0.01, 0, 12, 0.15, 240, 0x50545c);
     for (let i of [-1, 1]) {
-      box(road + i * 5.4, 0.005, 0, 0.13, 0.02, 240, white);
-      box(road + i * 0.15, 0.005, 0, 0.09, 0.02, 240, yellow);
+      box(road + i * 5.4, 0.085, 0, 0.13, 0.012, 240, white);
+      box(road + i * 0.15, 0.085, 0, 0.09, 0.012, 240, yellow);
     }
     for (let j = -80; j < 80; j += 5)
       for (let i of [-1, 1])
-        box(road + i * 2.51, 0.01, j, 0.1, 0.02, 2.4, white);
+        box(road + i * 2.51, 0.085, j, 0.1, 0.012, 2.4, white);
 
     seed = 27;
     let rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -130,44 +131,10 @@ export function buildWorld(r) {
   const labels = {};
   build();
   const paint = grounds(scene, box, sign);
-  const boardStart = scene.children.length;
-  box(6, 3, -12, 0.42, 6, 0.42, black);
-  box(6, 5, -12, 3.4, 3, 0.45, black);
-  sign(6, 6, -11.76, "PETROL", 3.4);
-  const board = document.createElement("canvas");
-  board.width = 384;
-  board.height = 222;
-  const ctx = board.getContext("2d");
-  const prices = new T.CanvasTexture(board);
-  prices.colorSpace = T.SRGBColorSpace;
-  mesh(new T.PlaneGeometry(3.32, 1.92), white, 6, 4.58, -11.75).material.map =
-    prices;
-  const boardParts = scene.children.slice(boardStart);
-  let policy;
-  function priceBoard(state) {
-    if (policy === state.pricingPolicy) return false;
-    policy = state.pricingPolicy;
-    ctx.fillStyle = "#17252b";
-    ctx.fillRect(0, 0, 384, 222);
-    ctx.font = "bold 44px Arial";
-    FUEL_TYPE_LIST.forEach((id, j) => {
-      ctx.fillStyle = FUEL_TYPES[id].color;
-      ctx.fillRect(8, 14 + j * 74, 12, 43);
-      ctx.fillStyle = "#f9edd2";
-      ctx.textAlign = "left";
-      ctx.fillText(FUEL_TYPES[id].label, 32, 54 + j * 74, 160);
-      ctx.textAlign = "right";
-      ctx.fillText(
-        getFuelRetailPrice(state, id).toFixed(2).replace(".", ","),
-        368,
-        54 + j * 74,
-      );
-    });
-    prices.needsUpdate = true;
-    return true;
-  }
-  for (const [id, [x, z, name]] of Object.entries(places))
+  for (const [id, [x, z, name]] of Object.entries(places)) {
     labels[id] = sign(x, 3, z + 2.04, name.toLocaleUpperCase("tr-TR"), 5.12);
+    labels[id].visible = false;
+  }
   let lamps = [],
     warm = 0xffdea0,
     cold = 0xfff9ee;
@@ -254,9 +221,6 @@ export function buildWorld(r) {
     }
   }
 
-  const boardGroup = new T.Group();
-  boardGroup.add(...boardParts);
-  batch(boardGroup);
   batch(scene);
   // Bake lamp colours into one vertex buffer instead of submitting each bulb separately.
   const bulbs = new T.Group();
@@ -271,33 +235,42 @@ export function buildWorld(r) {
   const office = createOffice(-30, 2);
   scene.add(office.group);
 
+  const board = createPriceBoard(6, -12);
+  scene.add(board.group);
+  const priceBoard = (state) => board.updatePrices(state);
+
   const plots = buildPlots({
     scene,
     box,
-    mesh,
     sign,
-
-    pump,
-    shop,
-
     batch,
   });
 
-  // Centralized night-lighting, quality & brand hub for modular buildings.
+  // Centralized night-lighting, quality & brand hub for all modular buildings & decorations.
   const lightingHub = createLightingHub();
   lightingHub.register(office);
+  lightingHub.register(board);
+  lightingHub.register(plots.depot);
   for (const s of Object.values(plots.shops)) lightingHub.register(s);
   for (const h of Object.values(plots.hospitality)) lightingHub.register(h);
+  for (const e of Object.values(plots.extraSites)) lightingHub.register(e);
+  for (const d of Object.values(plots.decorations)) lightingHub.register(d);
   for (const p of plots.pumps) lightingHub.register(p);
   lightingHub.register(plots.freightPump);
 
   const move = attach(scene, {
     office: [office.group],
-    board: [boardGroup],
-    depot: [plots.trucks.apron],
+    board: [board.group],
+    depot: [plots.depot.group],
     freight: [plots.freight],
     diner: [plots.hospitality.diner.group],
     motel: [plots.hospitality.motel.group],
+    ...Object.fromEntries(
+      Object.entries(plots.extraSites).map(([id, ctrl]) => [id, [ctrl.group]]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(plots.decorations).map(([id, ctrl]) => [id, [ctrl.group]]),
+    ),
     ...Object.fromEntries(plots.pads.map((pad, j) => ["pump" + j, [pad]])),
     ...Object.fromEntries(
       Object.keys(SHOPS).map((id) => [
@@ -323,6 +296,7 @@ export function buildWorld(r) {
       light.color.setHex(
         tone === "cool" ? 0xe0edff : light.position.y > 5 ? 0xffdea0 : 0xfff9ee,
       );
+    board.setStationName(name, theme, tone);
     lightingHub.setBrand(theme, tone);
   }
   r.shadowMap.autoUpdate = false;

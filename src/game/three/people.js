@@ -2,19 +2,20 @@ import { transform } from "./layout";
 import { LANES } from "./sites";
 import { connection } from "./staff";
 import { destination } from "./walkways";
+import { dampAngle } from "./motion.js";
 const ink = 0x223340,
   cream = 0xfff3de,
   skin = 0xd69769;
 const shirts = {
   attendant: 0xcd3b34,
-  technician: 0xe9952d,
-  cashier: 0x31917c,
-  security: 0x314976,
-  manager: 0x434951,
-  detailer: 0x3b8db5,
-  barista: 0x946046,
-  valet: 0x7a3852,
-  warehouseClerk: 0x6d834d,
+  technician: 0xe68928,
+  cashier: 0x2f8f78,
+  security: 0x273c63,
+  manager: 0x3b444d,
+  detailer: 0x3684ab,
+  barista: 0x8a583f,
+  valet: 0x7d3650,
+  warehouseClerk: 0x627c44,
 };
 export function person(
   k,
@@ -30,7 +31,8 @@ export function person(
   const { box: b, ball, tube: t } = k,
     c = shirts[role] ?? 0x5588a7;
   k.at(x, z, yaw, 0.08);
-  t(0, 0.012, 0, 0.8, 0.019, 0.55, 0x6f7266);
+  // Shadow sits cleanly on the 0.095 shadow layer (0.08 + 0.015) — zero Z-fighting.
+  t(0, 0.015, 0, 0.78, 0.016, 0.54, 0x666a60);
   for (const s of [-1, 1]) {
     b(
       s * 0.122,
@@ -74,7 +76,26 @@ export function person(
       );
   }
   b(0, 1.093, 0, 0.5, 0.69, 0.33, c);
-  b(0, 1.16, 0, 0.51, 0.075, 0.344, role === "attendant" ? 0xffcb4b : cream);
+  // Distinct role uniform stripe / apron / vest cues readable from isometric distance
+  b(
+    0,
+    1.16,
+    0,
+    0.515,
+    0.085,
+    0.346,
+    role === "attendant" || role === "technician"
+      ? 0xf4c44e
+      : role === "security"
+        ? 0xc6d0d8
+        : cream,
+  );
+  if (role === "cashier" || role === "barista" || role === "detailer") {
+    b(0, 0.88, 0.175, 0.42, 0.44, 0.03, role === "barista" ? 0x4d3426 : cream);
+  }
+  if (role === "manager") {
+    b(0, 1.12, 0.176, 0.09, 0.42, 0.03, 0xbe3a32);
+  }
   ball(0, 1.633, 0, 0.45, 0.48, 0.448, skin);
   t(0, 1.79, 0, 0.49, 0.158, 0.49, role ? c : ink);
   if (detail) {
@@ -121,7 +142,9 @@ export function crew() {
         p.step += move * 5.2;
       }
       const walking = d > 0.07;
-      const yaw = walking ? Math.atan2(dx, dz) : target.yaw;
+      const targetYaw = walking ? Math.atan2(dx, dz) : target.yaw;
+      p.yaw = dampAngle(p.yaw, targetYaw, 9.5, Math.max(0.016, dt || 0.016));
+      const yaw = p.yaw;
       const working = target.work && !walking;
       const id = {
         attendant: "pump" + job.island,

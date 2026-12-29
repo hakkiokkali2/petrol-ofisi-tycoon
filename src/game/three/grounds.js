@@ -46,14 +46,14 @@ export function grounds(scene, box, sign) {
         entry ? 0x287e63 : 0xb64834,
       );
       sign(x, 3, z + (z > 0 ? -3.29 : 3.51), entry ? "GİRİŞ" : "ÇIKIŞ", 4.75);
-      box(x, 0.064, z, 3.5, 0.024, 0.32, 0xfff3bf);
+      box(x, 0.085, z, 3.5, 0.014, 0.32, 0xfff3bf);
       for (const h of [-1, 1])
         box(
           x + d * 0.97,
-          0.07,
+          0.086,
           z + h * 0.45,
           1.52,
-          0.026,
+          0.014,
           0.29,
           0xfff3bf,
         ).rotation.y = d * h * 0.7;
