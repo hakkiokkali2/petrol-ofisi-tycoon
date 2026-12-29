@@ -22,12 +22,12 @@ export function animate() {
   let paths = new WeakMap(),
     lastNet = null;
 
-  return (k, op, jobs, visits, guests, net, dt, reduced, quality, width) => {
-    // Clear cached routes & poses cleanly whenever the station layout changes.
+  return (k, op, jobs, visits, guests, net, dt, reduced, quality, width, move) => {
+    // Only invalidate parking route pair cache when network changes; preserve active vehicle poses
+    // so untouched vehicles never reset position, yaw, or wheel roll during instant edits.
     if (net !== lastNet) {
       lastNet = net;
       paths = new WeakMap();
-      poses.clear();
     }
 
     const s = op.state,
@@ -36,7 +36,11 @@ export function animate() {
       pi = Math.PI;
     const m = s.layout3d?.current.moves ?? {},
       routes = net.lanes;
-    const pose = (id, x, z, yaw = 0) => transform(m, id, x, z, yaw);
+    const pose = (id, x, z, yaw = 0) =>
+      move?.transformPoint
+        ? move.transformPoint(m, id, x, z, yaw)
+        : [...transform(m, id, x, z, yaw), 0];
+    const hasVisualOverride = (id) => Boolean(move?.visualPoses?.has(id));
     const activeKeys = new Set();
     k.begin();
 
@@ -56,7 +60,7 @@ export function animate() {
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y);
     }
 
-    // 1. Pump bays (render directly from Bay journey state; never draw when owned by parking transfer)
+    // 1. Pump bays (render directly from Bay journey state; fixed fill cars follow move.roots[id])
     for (const b of op.bays) {
       if (
         b.phase === "idle" ||
@@ -69,7 +73,7 @@ export function animate() {
       const modelId = b.heavy ? "tir" : b.model;
       const token = b.txId || b.order;
       if (b.phase === "fill") {
-        const [fx, fz, fyaw] = pose(
+        const [fx, fz, fyaw, fy] = pose(
           laneId(b.index),
           l.stop,
           l.z,
@@ -80,7 +84,7 @@ export function animate() {
         car.mover.rotation.y = fyaw;
         car.mover.userData._yaw = fyaw;
         car.mover.userData._route = null;
-        drive(b.index, modelId, fx, fz, fyaw, 0.075, token);
+        drive(b.index, modelId, fx, fz, fyaw, 0.075 + fy, token);
       } else {
         const car = getCar(b.index, token);
         moveAlong(
@@ -99,7 +103,7 @@ export function animate() {
       }
     }
 
-    // 2. Parking lot vehicles (render directly from Operations.parked explicit stage & journey)
+    // 2. Parking lot vehicles (render directly from Operations.parked; stationary cars follow parkingLot root)
     for (const p of op.parked) {
       const x = lotX(p);
       let route = paths.get(p);
@@ -109,6 +113,7 @@ export function animate() {
       }
       const key = "park:" + (p.id || p.slot);
       const car = getCar(key, p);
+      let py = 0.125;
       if (p.stage === "transfer") {
         moveAlong(
           car.mover,
@@ -125,6 +130,13 @@ export function animate() {
           true,
           { model: p.model, mode: "exit", dt, journey: p.journey },
         );
+      } else if (hasVisualOverride("parkingLot")) {
+        const [px, pz, pyaw, pLift] = pose("parkingLot", x, 16, 0);
+        car.mover.position.set(px, 0, pz);
+        car.mover.rotation.y = pyaw;
+        car.mover.userData._yaw = pyaw;
+        car.mover.userData._route = null;
+        py = 0.125 + pLift;
       } else {
         moveAlong(car.mover, route.arrival, 1, false, {
           model: p.model,
@@ -138,7 +150,7 @@ export function animate() {
         car.mover.position.x,
         car.mover.position.z,
         car.mover.rotation.y,
-        0.125,
+        py,
         p,
       );
       if (p.pedestrianVisible && s.facilities[p.destination]) {
@@ -167,7 +179,7 @@ export function animate() {
       ) {
         continue;
       }
-      const { x, z } = g.position;
+      const { x, y, z } = g.position;
       if (v.id === "market" || v.id === "highwayCafe")
         person(
           k,
@@ -191,25 +203,25 @@ export function animate() {
           x,
           z,
           g.rotation.y,
-          0.08 + lift,
+          0.08 + lift + (v.phase === "service" ? y || 0 : 0),
           v.txId,
         );
         if (lift) {
-          k.at(x, z, g.rotation.y);
+          k.at(x, z, g.rotation.y, v.phase === "service" ? y || 0 : 0);
           for (const a of [-1, 1])
             k.box(a * 0.78, lift / 2 + 0.1, 0, 0.29, lift, 3, 0x42454a);
         }
       }
     }
 
-    // 4. Extra facilities (render directly from Operations.extraVisits — zero render-side travel clocks)
+    // 4. Extra facilities (stationary queued/service vehicles follow live move.roots[id] during edit/settle)
     for (const v of op.extraVisits ?? []) {
       const id = v.siteId;
       if (!level(s, id) || id === "parkingLot" || v.phase === "complete") {
         continue;
       }
       if (id === "helipad") {
-        const [x, z] = pose(id, ...places[id].slice(0, 2));
+        const [x, z, , hy] = pose(id, ...places[id].slice(0, 2));
         const t = v.specialTime;
         const travel = clamp((3 - t) / 3) + clamp((t - 5) / 3);
         vehicle(
@@ -220,7 +232,7 @@ export function animate() {
           pi * 0.72,
           reduced ? 0 : time * 18,
           detail,
-          0.31 + travel * 13,
+          0.31 + hy + travel * 13,
         );
         if (v.phase === "service" || v.phase === "queued")
           person(k, null, x - 2.2, z + 1, 0);
@@ -247,6 +259,7 @@ export function animate() {
         if (!pair) continue;
         const key = "extra:" + v.id;
         const car = getCar(key, v.id);
+        let vy = 0.13;
         if (v.phase === "arrival" || v.phase === "exit") {
           const departing = v.phase === "exit";
           moveAlong(
@@ -256,8 +269,17 @@ export function animate() {
             departing,
             { model: v.model, dt, journey: v.journey },
           );
+        } else if (hasVisualOverride(id)) {
+          const [ox, oz] = places[id];
+          const stopZ = id === "airWater" ? oz : oz + 4.45;
+          const baseYaw = id === "airWater" ? 0 : ox < 0 ? pi / 2 : -pi / 2;
+          const [sx, sz, syaw, sLift] = pose(id, ox, stopZ, baseYaw);
+          car.mover.position.set(sx, 0, sz);
+          car.mover.rotation.y = syaw;
+          car.mover.userData._yaw = syaw;
+          car.mover.userData._route = null;
+          vy = 0.13 + sLift;
         } else {
-          // Stationary at the service pad during queued/service phases.
           moveAlong(car.mover, pair.arrival, 1, false, {
             model: v.model,
             smooth: false,
@@ -269,20 +291,17 @@ export function animate() {
           car.mover.position.x,
           car.mover.position.z,
           car.mover.rotation.y,
-          0.13,
+          vy,
           v.id,
         );
       }
     }
 
     if (s.motelGuestsCheckedIn) {
-      for (let i = 0; i < Math.min(3, s.motelGuestsCheckedIn); i++)
-        drive(
-          "inn" + i,
-          "sedan",
-          ...pose("motel", 39.6, -21 + i * 3, pi * 0.5),
-          0.12,
-        );
+      for (let i = 0; i < Math.min(3, s.motelGuestsCheckedIn); i++) {
+        const [mx, mz, myaw, my] = pose("motel", 39.6, -21 + i * 3, pi * 0.5);
+        drive("inn" + i, "sedan", mx, mz, myaw, 0.12 + my);
+      }
     }
     if (op.reveal) {
       const { x, y, z } = op.reveal;
@@ -300,13 +319,15 @@ export function animate() {
     }
     if (op.broken >= 0) {
       const p = LANES[op.broken];
-      k.at(...pose("pump" + op.broken, p.x, p.z));
+      const [bx, bz, byaw, by] = pose("pump" + op.broken, p.x, p.z);
+      k.at(bx, bz, byaw, by);
       k.box(0, 2.86, 0, 1.28, 1.1, 0.18, 0xd45030);
       k.box(0, 2.94, 0.12, 0.19, 0.51, 0.08, 0xfff4d9);
       k.box(0, 2.53, 0.12, 0.19, 0.14, 0.08, 0xfff4d9);
     }
     if (op.spill) {
-      k.at(...pose("pump0", 13.5, 3));
+      const [sx, sz, syaw, sy] = pose("pump0", 13.5, 3);
+      k.at(sx, sz, syaw, sy);
       k.tube(0, 0.083, 0, 1.9, 0.025, 1.24, 0x343345);
       k.tube(0.62, 0.09, 0.28, 1.1, 0.02, 1, 0x343345);
     }

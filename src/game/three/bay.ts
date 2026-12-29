@@ -25,13 +25,16 @@ import {
   stepJourney,
   syncJourneyRoute,
   type CurveLike,
+  type SpliceNetworkLike,
   type VehicleJourney,
 } from "./motion.js";
+import type { StationNetwork } from "./traffic";
 
 export interface BayTickOptions {
   route?: CurveLike | null;
   trafficFactor?: number;
   layoutRevision?: number;
+  net?: SpliceNetworkLike | null;
 }
 
 export function nextOrder(s: RuntimeGameState) {
@@ -62,6 +65,7 @@ export class Bay {
   model = "sedan";
   discovery: ReturnType<typeof catalogId> = "sedan";
   journey?: VehicleJourney;
+  layoutRevision = 0;
   txId = "";
   private settledTxId = "";
   readonly index: number;
@@ -87,6 +91,40 @@ export class Bay {
     this.journey = undefined;
     this.txId = "";
     this.settledTxId = "";
+  }
+  transitionToNetwork(net: StationNetwork) {
+    const rev = net.revision ?? 0;
+    this.layoutRevision = rev;
+    if (
+      this.phase === "idle" ||
+      this.phase === "fill" ||
+      (this.phase === "exit" && this.parking)
+    ) {
+      return;
+    }
+    const targetCurve = net.lanes[this.index]?.[this.phase];
+    if (!targetCurve) return;
+    if (!this.journey) {
+      this.journey = createJourney({
+        id: (this.txId || nextJourneyId("bay" + this.index)) + "-" + this.phase,
+        model: this.vehicleModel,
+        phase: this.phase,
+        route: targetCurve,
+        mode: this.phase,
+        layoutRevision: rev,
+        fallbackDuration: this.fallbackTravelSec(),
+      });
+      this.progress = this.journey.progress;
+      return;
+    }
+    syncJourneyRoute(
+      this.journey,
+      targetCurve,
+      rev,
+      this.fallbackTravelSec(),
+      net,
+    );
+    this.progress = this.journey.progress;
   }
   releaseFromParking() {
     if (!this.parking) return;
@@ -256,8 +294,11 @@ export class Bay {
         this.journey.progress = this.progress;
         this.journey.elapsed = this.progress * this.journey.duration;
       }
-    } else if (route !== this.journey.route || layoutRev !== this.journey.layoutRevision) {
-      syncJourneyRoute(this.journey, route, layoutRev, fallbackSec);
+    } else if (
+      layoutRev !== this.journey.layoutRevision ||
+      (!this.journey.route && route)
+    ) {
+      syncJourneyRoute(this.journey, route, layoutRev, fallbackSec, opts.net);
     } else if (!route && Math.abs(this.journey.duration - fallbackSec) > 1e-6) {
       syncJourneyRoute(this.journey, null, layoutRev, fallbackSec);
     }

@@ -169,7 +169,14 @@ export function moveAlong(obj, route, t, departing = false, options) {
   const model = journey?.model ?? options?.model ?? "compact";
   const activeRoute = journey?.route ?? route;
   const progress = journey ? journey.progress : t;
-  sampleSpeedProfile(activeRoute, progress, model, mode, _sample);
+  sampleSpeedProfile(
+    activeRoute,
+    progress,
+    model,
+    mode,
+    _sample,
+    journey?.initialSpeed,
+  );
   obj.position.set(_sample.x, 0, _sample.z);
 
   const dt = options?.dt;
@@ -200,7 +207,7 @@ export function moveAlong(obj, route, t, departing = false, options) {
   return _sample;
 }
 
-export function updateGuest(guest, visit, routes, reduced, dt = 0) {
+export function updateGuest(guest, visit, routes, reduced, dt = 0, options) {
   const visible = visit.phase !== "idle";
   const change =
     guest.visible !== visible || guest.userData.phase !== visit.phase;
@@ -218,9 +225,27 @@ export function updateGuest(guest, visit, routes, reduced, dt = 0) {
         ? "suv"
         : "sedan";
   if (visit.phase === "service") {
-    if (change)
-      moveAlong(guest, routes.arrival, 1, false, { model, smooth: false });
-    return change;
+    const rev = visit.layoutRevision ?? 0;
+    const visualPose = options?.visualPose;
+    if (
+      change ||
+      guest.userData._route !== routes.arrival ||
+      guest.userData._rev !== rev ||
+      visualPose
+    ) {
+      if (visualPose) {
+        guest.position.set(visualPose.x, visualPose.y ?? 0, visualPose.z);
+        guest.rotation.y = visualPose.yaw;
+        guest.userData._route = routes.arrival;
+        guest.userData._rev = rev;
+        guest.userData._yaw = visualPose.yaw;
+      } else {
+        moveAlong(guest, routes.arrival, 1, false, { model, smooth: false });
+        guest.userData._rev = rev;
+      }
+      return true;
+    }
+    return false;
   }
   moveAlong(guest, routes[visit.phase], visit.progress, visit.phase === "exit", {
     model,
@@ -335,6 +360,7 @@ export function moveTruck(
   dt = 0,
   model = "heavy",
   journey = null,
+  visualPose = null,
 ) {
   const visible = Boolean(order) && seconds >= 0;
   const changed = truck.visible !== visible;
@@ -345,10 +371,11 @@ export function moveTruck(
     return changed;
   }
   const unloadEnd = arrivalSec + unloadSec;
-  if (seconds < arrivalSec)
+  if (seconds < arrivalSec) {
+    const activeRoute = journey?.phase === "arrival" && journey.route ? journey.route : routes.arrival;
     moveAlong(
       truck,
-      routes.arrival,
+      activeRoute,
       Math.max(0, Math.min(1, seconds / Math.max(0.25, arrivalSec))),
       false,
       {
@@ -357,13 +384,25 @@ export function moveTruck(
         journey: journey?.phase === "arrival" ? journey : undefined,
       },
     );
-  else if (seconds < unloadEnd) {
-    if (truck.userData.parked) return false;
+  } else if (seconds < unloadEnd) {
+    if (visualPose) {
+      truck.position.set(visualPose.x, visualPose.y ?? 0, visualPose.z);
+      truck.rotation.y = visualPose.yaw;
+      truck.userData._yaw = visualPose.yaw;
+      truck.userData._route = routes.arrival;
+      truck.userData.parked = true;
+      return true;
+    }
+    if (truck.userData.parked && truck.userData._route === routes.arrival) {
+      return false;
+    }
     moveAlong(truck, routes.arrival, 1, false, { model, smooth: false });
-  } else
+    truck.position.y = 0;
+  } else {
+    const activeRoute = journey?.phase === "exit" && journey.route ? journey.route : routes.exit;
     moveAlong(
       truck,
-      routes.exit,
+      activeRoute,
       Math.max(0, Math.min(1, (seconds - unloadEnd) / Math.max(0.25, exitSec))),
       true,
       {
@@ -372,6 +411,7 @@ export function moveTruck(
         journey: journey?.phase === "exit" ? journey : undefined,
       },
     );
+  }
   truck.userData.parked = seconds >= arrivalSec && seconds < unloadEnd;
   return true;
 }

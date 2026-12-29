@@ -911,7 +911,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     eastWingUnlocked: Boolean(state.eastWingUnlocked) || anyHospitalityBuilt,
     hospitality,
     supplies: normalizeSupplies(state.supplies),
-    layout3d: normalizeLayout(state.pending3d??state.layout3d),
+    layout3d: normalizeLayout(state.layout3d),
     motelGuestsCheckedIn: clampInt(state.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),

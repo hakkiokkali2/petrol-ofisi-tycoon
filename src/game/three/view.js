@@ -2,7 +2,7 @@ import { editLayer } from "./editLayer";
 import "./editor.css";
 import { editor } from "./editor";
 import { resolve, transform, laneId } from "./layout";
-import { network } from "./network";
+import { network, trafficLayoutKey } from "./network";
 import { nearZoom, groundShift, framing, offset } from "./camera";
 import { createRain } from "./rain";
 import { kit } from "./kit";
@@ -324,10 +324,11 @@ export function createView(
   };
   let layoutRevision = 1;
   const initialMoves = fleet.state.layout3d?.current.moves ?? {};
+  let lastTrafficKey = trafficLayoutKey(initialMoves);
   let net = network(initialMoves, layoutRevision);
   let customerRoutes = net.shops;
   let depot = net.depot;
-  fleet.setRouteDurations(depot, layoutRevision);
+  fleet.setRouteDurations(depot, layoutRevision, net);
   op.setNetwork(net);
   let signature = "",
     map = "",
@@ -347,19 +348,100 @@ export function createView(
       camera();
     }
   }
+  function serviceVisualPose(id, state) {
+    if (!move.visualPoses?.has(id)) return null;
+    const m = state.layout3d?.current.moves ?? {};
+    const site = SHOPS[id];
+    if (!site) return null;
+    const [x, z, yaw, y] = move.transformPoint(
+      m,
+      id,
+      site.x,
+      site.z,
+      site.x > 0 ? 0 : Math.PI,
+    );
+    return { x, y, z, yaw };
+  }
+  function truckVisualPose(kind, state) {
+    if (!move.visualPoses?.has("depot")) return null;
+    const m = state.layout3d?.current.moves ?? {};
+    const [lx, lz] = kind === "fuel" ? [14, -22.7] : [22, -26.4];
+    const [x, z, yaw, y] = move.transformPoint(m, "depot", lx, lz, Math.PI / 2);
+    return { x, y, z, yaw };
+  }
   function update(dt, dark, employees, state) {
     if (contextLost) return;
     const reduced = motion.matches || state.settings.reduceMotion;
     if (state.editing3d) {
-      if (!editingFrame && net) {
-        draw(live, op, employees, visits, guests, net, 0, reduced, activeQuality, cam.right);
+      const animActive = tools?.tick?.(dt, reduced) ?? false;
+      if (!editingFrame || animActive || dirty) {
+        for (const visit of visits) {
+          if (visit.phase === "service") {
+            updateGuest(
+              guests[visit.id],
+              visit,
+              customerRoutes[visit.id],
+              reduced,
+              0,
+              { visualPose: serviceVisualPose(visit.id, state) },
+            );
+          }
+        }
+        if (fleet.fuelPhase === "unload") {
+          moveTruck(
+            trucks.fuel,
+            depot.fuel,
+            fleet.fuel,
+            fleet.fuelTime,
+            fleet.fuelArrival,
+            fleet.unloadDuration,
+            fleet.fuelExit,
+            0,
+            "tanker",
+            fleet.fuelJourney,
+            truckVisualPose("fuel", state),
+          );
+        }
+        if (fleet.supplyPhase === "unload") {
+          moveTruck(
+            trucks.supply,
+            depot.supply,
+            fleet.supply,
+            fleet.supplyTime,
+            fleet.supplyArrival,
+            fleet.unloadDuration,
+            fleet.supplyExit,
+            0,
+            "supply_truck",
+            fleet.supplyJourney,
+            truckVisualPose("supply", state),
+          );
+        }
+        draw(
+          live,
+          op,
+          employees,
+          visits,
+          guests,
+          net,
+          0,
+          reduced,
+          activeQuality,
+          cam.right,
+          move,
+        );
         editingFrame = true;
+        dirty = true;
       }
       zoomFrame(dt, reduced);
-      if (dirty) { r.render(scene, cam); dirty = false; }
+      if (dirty) {
+        r.render(scene, cam);
+        dirty = false;
+      }
       return;
     }
     editingFrame = false;
+    if (tools?.tick?.(dt, reduced)) dirty = true;
     check -= dt;
     if (check <= 0) {
       check = 0.2;
@@ -368,14 +450,20 @@ export function createView(
         map = token;
         const current = state.layout3d?.current;
         const m = current?.moves ?? {};
-        move(m);
+        const nextTrafficKey = trafficLayoutKey(m);
+        if (!move.visualPoses?.size) move(m);
         paint(current?.paint ?? {});
-        layoutRevision++;
-        net = network(m, layoutRevision);
-        customerRoutes = net.shops;
-        depot = net.depot;
-        fleet.setRouteDurations(depot, layoutRevision);
-        op.setNetwork(net);
+        // Separate traffic network revision from visual/brand/paint/seasonal updates:
+        // never rebuild routes or reset vehicles when road topology did not change.
+        if (nextTrafficKey !== lastTrafficKey) {
+          lastTrafficKey = nextTrafficKey;
+          layoutRevision++;
+          net = network(m, layoutRevision);
+          customerRoutes = net.shops;
+          depot = net.depot;
+          fleet.setRouteDurations(depot, layoutRevision, net);
+          op.setNetwork(net, m);
+        }
         landscape(fixed, state, labels);
         camera();
         r.shadowMap.needsUpdate = true;
@@ -507,6 +595,7 @@ export function createView(
         simDt,
         "tanker",
         fleet.fuelJourney,
+        fleet.fuelPhase === "unload" ? truckVisualPose("fuel", state) : null,
       )
     )
       dirty = true;
@@ -522,6 +611,7 @@ export function createView(
         simDt,
         "supply_truck",
         fleet.supplyJourney,
+        fleet.supplyPhase === "unload" ? truckVisualPose("supply", state) : null,
       )
     )
       dirty = true;
@@ -533,6 +623,9 @@ export function createView(
           customerRoutes[visit.id],
           reduced,
           simDt,
+          visit.phase === "service"
+            ? { visualPose: serviceVisualPose(visit.id, state) }
+            : undefined,
         )
       )
         dirty = true;
@@ -575,6 +668,7 @@ export function createView(
         reduced,
         activeQuality,
         cam.right,
+        move,
       );
       dirty = true;
     }
@@ -594,7 +688,46 @@ export function createView(
       return tools.open;
     },
     update,
-    refreshLayout() { check = 0; },
+    commitLayout(plan, committedNet, structuralChange = true) {
+      const m = plan.current.moves ?? {};
+      if (structuralChange && committedNet) {
+        layoutRevision = committedNet.revision ?? layoutRevision + 1;
+        net = committedNet;
+        customerRoutes = net.shops;
+        depot = net.depot;
+        lastTrafficKey = trafficLayoutKey(m);
+      }
+      if (!move.visualPoses?.size) move(m);
+      paint(plan.current.paint ?? {});
+      landscape(fixed, fleet.state, labels);
+      map = mapKey(fleet.state);
+      check = 0.2;
+      camera();
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    },
+    refreshLayout() {
+      const current = fleet.state.layout3d?.current;
+      const m = current?.moves ?? {};
+      const nextKey = trafficLayoutKey(m);
+      if (nextKey !== lastTrafficKey) {
+        lastTrafficKey = nextKey;
+        layoutRevision++;
+        net = network(m, layoutRevision);
+        customerRoutes = net.shops;
+        depot = net.depot;
+        fleet.setRouteDurations(depot, layoutRevision, net);
+        op.setNetwork(net, m);
+      }
+      move(m);
+      paint(current?.paint ?? {});
+      landscape(fixed, fleet.state, labels);
+      map = mapKey(fleet.state);
+      check = 0.2;
+      camera();
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    },
     getNetwork() { return net; },
     reset(all = true, near = false) {
       check = 0;

@@ -667,7 +667,6 @@ export interface SaveDataV6
   hospitality?: Record<HospitalityFacilityId, number>;
   supplies?: SupplyState;
   layout3d?: import('../game/three/layout').Layout;
-  pending3d?:import('../game/three/layout').Layout;
   editing3d?: boolean;
   motelGuestsCheckedIn?: number;
   staffRoster?: StaffMember[];

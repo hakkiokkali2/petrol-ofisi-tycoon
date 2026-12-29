@@ -1,5 +1,5 @@
 import * as T from "three";
-import { colors, gate, resolve } from "./layout";
+import { colors, gate, items, resolve, transform } from "./layout";
 export function grounds(scene, box, sign) {
   const g = new T.BufferGeometry(),
     verts = [],
@@ -92,19 +92,98 @@ export function grounds(scene, box, sign) {
 }
 export function attach(scene, objects) {
   const bindings = [];
+  const rootMap = {};
+  const visualPoses = new Map();
   for (const [id, parts] of Object.entries(objects)) {
     const root = new T.Group();
     scene.add(root);
     for (const obj of parts) if (obj) root.add(obj);
     bindings.push([id, root]);
+    rootMap[id] = root;
   }
-  const move=(moves)=>{
+
+  // Apply arbitrary visual pose (x, y, z, angle, scale) pivoting cleanly around the parcel's
+  // true center (origX, origZ) instead of swinging around world origin (0, 0, 0).
+  function applyPivotTransform(id, root, vx, vz, vAngle, vy = 0, sx = 1, sy = 1, sz = 1) {
+    const spec = items[id];
+    const origX = spec ? spec[1] : 0;
+    const origZ = spec ? spec[2] : 0;
+    const c = Math.cos(vAngle),
+      s = Math.sin(vAngle);
+    const rx = vx - (c * sx * origX + s * sz * origZ);
+    const rz = vz - (-s * sx * origX + c * sz * origZ);
+    root.position.set(rx, vy, rz);
+    root.rotation.y = vAngle;
+    root.scale.set(sx, sy, sz);
+  }
+
+  const move = (moves) => {
+    visualPoses.clear();
     for (const [id, root] of bindings) {
       const p = resolve(moves, id),
         [x, z] = p.point(0, 0);
       root.position.set(x, 0, z);
       root.rotation.y = p.angle;
+      root.scale.set(1, 1, 1);
     }
   };
- move.roots=Object.fromEntries(bindings);return move;
+
+  move.roots = rootMap;
+  move.visualPoses = visualPoses;
+
+  move.setPose = (id, vx, vz, vAngle, vy = 0, sx = 1, sy = 1, sz = 1) => {
+    const root = rootMap[id];
+    if (!root) return;
+    applyPivotTransform(id, root, vx, vz, vAngle, vy, sx, sy, sz);
+    const spec = items[id];
+    visualPoses.set(id, {
+      x: vx,
+      y: vy,
+      z: vz,
+      angle: vAngle,
+      origX: spec ? spec[1] : 0,
+      origZ: spec ? spec[2] : 0,
+    });
+  };
+
+  move.clearPose = (id, moves) => {
+    visualPoses.delete(id);
+    const root = rootMap[id];
+    if (!root || !moves) return;
+    const p = resolve(moves, id),
+      [x, z] = p.point(0, 0);
+    root.position.set(x, 0, z);
+    root.rotation.y = p.angle;
+    root.scale.set(1, 1, 1);
+  };
+
+  move.clearAllPoses = () => {
+    visualPoses.clear();
+    for (const [, root] of bindings) {
+      root.scale.set(1, 1, 1);
+      root.position.y = 0;
+    }
+  };
+
+  // Transform a building-local point (u, v, yaw) using the live visual pose if animating,
+  // or the logical layout transform otherwise. Returns [x, z, yaw, y].
+  move.transformPoint = (moves, id, u, v, yaw = 0) => {
+    const vp = visualPoses.get(id);
+    if (vp) {
+      const du = u - vp.origX;
+      const dv = v - vp.origZ;
+      const c = Math.cos(vp.angle),
+        s = Math.sin(vp.angle);
+      return [
+        vp.x + c * du + s * dv,
+        vp.z - s * du + c * dv,
+        yaw + vp.angle,
+        vp.y,
+      ];
+    }
+    const [x, z, a] = transform(moves, id, u, v, yaw);
+    return [x, z, a, 0];
+  };
+
+  return move;
 }

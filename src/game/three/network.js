@@ -2,6 +2,14 @@ import * as T from "three";
 import { items, resolve, gate, slots, laneId } from "./layout";
 import { LANES, SHOPS, frontage } from "./sites";
 import { places } from "./operations";
+
+export function trafficLayoutKey(moves = {}) {
+  const keys = Object.keys(moves)
+    .filter((id) => Object.hasOwn(items, id))
+    .sort();
+  return keys.map((id) => id + ":" + moves[id].join(",")).join("|");
+}
+
 const path = (points, routeMeta) => {
   const clean = points.filter(
     ([x, z], i) =>
@@ -58,6 +66,7 @@ export function network(moves, revision = 0) {
     .map((id) => resolve(moves, id));
   const used = new Uint8Array(120 * 112),
     index = (x, z) => x + 60 + (z + 55) * 120;
+  const inBounds = (x, z) => x >= -59 && x <= 59 && z >= -54 && z <= 55;
   for (const p of parcels) {
     const pad =
       p.id.startsWith("pump") || p.id === "freight"
@@ -67,7 +76,7 @@ export function network(moves, revision = 0) {
           : 0;
     for (let x = p.x - p.w - pad; x <= p.x + p.w + pad; x++)
       for (let z = p.z - p.h - pad; z <= p.z + p.h + pad; z++)
-        used[index(x, z)] = 1;
+        if (inBounds(x, z)) used[index(x, z)] = 1;
   }
   const fields = {};
   function field(d, incoming, goal) {
@@ -98,28 +107,26 @@ export function network(moves, revision = 0) {
     return (fields[key] = prev);
   }
   let error = "";
-  function trail(p, port, entry, goal) {
-    const d = Math.sign(p.x),
-      prev = field(d, entry, goal),
-      [x, z] = port;
+  function findReachableCell(prev, x, z, maxRadius = 4) {
     let a = -1,
       best = Infinity;
-    for (let i = -4; i <= 4; i++)
-      for (let j = -4; j <= 4; j++) {
+    for (let i = -maxRadius; i <= maxRadius; i++)
+      for (let j = -maxRadius; j <= maxRadius; j++) {
         const u = Math.round(x) + i,
-          v = Math.round(z) + j,
-          b = index(u, v),
+          v = Math.round(z) + j;
+        if (!inBounds(u, v)) continue;
+        const b = index(u, v),
           dist = (x - u) ** 2 + (z - v) ** 2;
         if (prev[b] >= 0 && dist < best) {
           best = dist;
           a = b;
         }
       }
-    if (a < 0) {
-      error += p.name + " için geçiş yolu yok";
-      return [port, gate(d, entry)];
-    }
-    const list = [port];
+    return a;
+  }
+  function traceFromCell(prev, startCell, startPort) {
+    const list = startPort ? [startPort] : [];
+    let a = startCell;
     let last;
     while (true) {
       const next = prev[a] - a;
@@ -128,6 +135,18 @@ export function network(moves, revision = 0) {
       last = next;
       a = prev[a];
     }
+    return list;
+  }
+  function trail(p, port, entry, goal) {
+    const d = Math.sign(p.x),
+      prev = field(d, entry, goal),
+      [x, z] = port;
+    const a = findReachableCell(prev, x, z, 4);
+    if (a < 0) {
+      error += p.name + " için geçiş yolu yok";
+      return [port, gate(d, entry)];
+    }
+    const list = traceFromCell(prev, a, port);
     if (goal) return smoothCorners(list);
     const g = gate(d, entry);
     list.push(
@@ -135,6 +154,119 @@ export function network(moves, revision = 0) {
       [4 * d, g[1] + (entry ? -22 : 22) * d],
     );
     return smoothCorners(list, g);
+  }
+  function isClear(x, z, pad = 0) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+    if (Math.abs(x) < 6) return true;
+    const rx = Math.round(x),
+      rz = Math.round(z);
+    const r = Math.ceil(pad);
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (!inBounds(rx + dx, rz + dz)) return false;
+        if (used[index(rx + dx, rz + dz)]) return false;
+      }
+    }
+    return true;
+  }
+  // Safe BFS splice from any live world position (x, z) to an arrival/transfer destination on the same side.
+  function spliceArrival(x, z, yaw, targetCurve, side, mode = "arrival") {
+    const d = side || Math.sign(x);
+    if (!d || !targetCurve) return null;
+    const meta = targetCurve.routeMeta || {};
+    const endPt = targetCurve.getPointAt(1);
+    const prePt = targetCurve.getPointAt(Math.max(0, 1 - 4.5 / Math.max(5, targetCurve.getLength())));
+    const exitField = field(d, false);
+    const goalCell = findReachableCell(exitField, prePt.x, prePt.z, 6);
+    if (goalCell < 0) return null;
+    const gx = (goalCell % 120) - 60,
+      gz = Math.floor(goalCell / 120) - 55;
+    const prev = field(d, true, [gx, gz]);
+    const startCell = findReachableCell(prev, x, z, 10);
+    if (startCell < 0) return null;
+    const sx = (startCell % 120) - 60,
+      sz = Math.floor(startCell / 120) - 55;
+    const startPort = isClear(x, z) ? [x, z] : [sx, sz];
+    const pts = traceFromCell(prev, startCell, startPort);
+    // Add a short tangent nudge in current heading if clear so initial yaw matches smoothly.
+    if (Number.isFinite(yaw) && pts.length >= 2) {
+      const lx = startPort[0] + Math.sin(yaw) * 1.1;
+      const lz = startPort[1] + Math.cos(yaw) * 1.1;
+      const dToNext = Math.hypot(pts[1][0] - startPort[0], pts[1][1] - startPort[1]);
+      if (dToNext > 2.2 && isClear(lx, lz) && Math.sign(lx) === d && Math.abs(lx) >= 6.8) {
+        pts.splice(1, 0, [lx, lz]);
+      }
+    }
+    pts.push([prePt.x, prePt.z], [endPt.x, endPt.z]);
+    const smoothed = smoothCorners(pts);
+    if (smoothed.length < 2) return null;
+    return path(smoothed, {
+      kind: meta.kind || "extra",
+      mode,
+      walk: false,
+      hasHighway: false,
+      gatePoint: null,
+      servicePoint: [endPt.x, endPt.z],
+      side: d,
+      approachDist: meta.approachDist ?? 5.0,
+      leaveDist: meta.leaveDist ?? 4.0,
+    });
+  }
+  // Safe BFS splice from any live world position (x, z) to the same-side exit gate & highway.
+  function spliceExit(x, z, yaw, side) {
+    const d = side || Math.sign(x);
+    if (!d) return null;
+    const g = gate(d, false);
+    const hwEnd = [4 * d, g[1] + 22 * d];
+    // Already past exit gate on the highway: continue straight off-camera without turning back.
+    if (Math.abs(x) < 6.4) {
+      const remaining = (hwEnd[1] - z) * d;
+      if (remaining <= 1.0) {
+        return path(
+          [
+            [x, z],
+            [4 * d, z + 1.5 * d],
+          ],
+          { kind: "lane", mode: "exit", walk: false, hasHighway: true, gatePoint: null, side: d },
+        );
+      }
+      return path(
+        [
+          [x, z],
+          [4 * d, z + Math.min(4, remaining * 0.5) * d],
+          hwEnd,
+        ],
+        { kind: "lane", mode: "exit", walk: false, hasHighway: true, gatePoint: null, side: d },
+      );
+    }
+    const prev = field(d, false);
+    const startCell = findReachableCell(prev, x, z, 10);
+    if (startCell < 0) return null;
+    const sx = (startCell % 120) - 60,
+      sz = Math.floor(startCell / 120) - 55;
+    const startPort = isClear(x, z) ? [x, z] : [sx, sz];
+    const pts = traceFromCell(prev, startCell, startPort);
+    if (Number.isFinite(yaw) && pts.length >= 2) {
+      const lx = startPort[0] + Math.sin(yaw) * 1.1;
+      const lz = startPort[1] + Math.cos(yaw) * 1.1;
+      const dToNext = Math.hypot(pts[1][0] - startPort[0], pts[1][1] - startPort[1]);
+      if (dToNext > 2.2 && isClear(lx, lz) && Math.sign(lx) === d && Math.abs(lx) >= 6.8) {
+        pts.splice(1, 0, [lx, lz]);
+      }
+    }
+    pts.push([4 * d, g[1] + 2 * d], hwEnd);
+    const smoothed = smoothCorners(pts, g);
+    if (smoothed.length < 2) return null;
+    return path(smoothed, {
+      kind: "lane",
+      mode: "exit",
+      walk: false,
+      hasHighway: true,
+      gatePoint: g,
+      side: d,
+      approachDist: 5.0,
+      leaveDist: 4.0,
+    });
   }
   function route(id, stop, before, after, kind = "extra", heavyApproach = false) {
     const p = resolve(moves, id),
@@ -234,7 +366,6 @@ export function network(moves, revision = 0) {
       continue;
     }
     const offset = 4.45;
-    // Drive-through arc across the frontage prevents 180-degree in-place spins.
     const dir = x < 0 ? 1 : -1;
     extra[id] = route(
       id,
@@ -298,6 +429,9 @@ export function network(moves, revision = 0) {
     parking,
     extra,
     revision,
+    isClear,
+    spliceArrival,
+    spliceExit,
     get error() {
       return error;
     },

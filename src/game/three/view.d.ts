@@ -3,6 +3,8 @@ import type { Duty } from "./staff";
 import type { DeliveryFleet } from "./delivery";
 import type { Bay } from "./bay";
 import type { ServiceVisit } from "./services";
+import type { Layout } from "./layout";
+import type { StationNetwork } from "./traffic";
 import type { RuntimeGameState, FacilityId } from "../../core/types";
 export function createView(
   canvas: HTMLCanvasElement | undefined,
@@ -15,7 +17,9 @@ export function createView(
   onShop: (id: FacilityId) => void,
   onPanel: (target: "prices" | "pumps") => void,
 ): {
-  edit(fn: (plan: import("./layout").Layout) => void): HTMLButtonElement;
+  edit(
+    fn: (plan: Layout, prebuiltNet?: StationNetwork) => void,
+  ): HTMLButtonElement;
   update(
     dt: number,
     dark: number,
@@ -23,8 +27,13 @@ export function createView(
     state: RuntimeGameState,
   ): void;
   frameMs(fps: string): number;
+  commitLayout(
+    plan: Layout,
+    committedNet: StationNetwork,
+    structuralChange?: boolean,
+  ): void;
   refreshLayout(): void;
-  getNetwork(): import("./traffic").StationNetwork;
+  getNetwork(): StationNetwork;
   resetSamples(): void;
   reset(all?: boolean, near?: boolean): void;
   magnify(f: number): void;

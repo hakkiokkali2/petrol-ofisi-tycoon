@@ -15,7 +15,26 @@ export interface RouteMetadata {
 export interface CurveLike {
   getLength(): number;
   getPointAt(u: number): { x: number; z: number };
+  points?: Array<{ x: number; z: number }>;
   routeMeta?: RouteMetadata;
+}
+
+export interface SpliceNetworkLike {
+  isClear?: (x: number, z: number, pad?: number) => boolean;
+  spliceArrival?: (
+    x: number,
+    z: number,
+    yaw: number,
+    targetCurve: CurveLike,
+    side: number,
+    mode?: MotionMode,
+  ) => CurveLike | null;
+  spliceExit?: (
+    x: number,
+    z: number,
+    yaw: number,
+    side: number,
+  ) => CurveLike | null;
 }
 
 export interface VehicleProfile {
@@ -66,6 +85,20 @@ export interface MotionSample {
   totalLength: number;
 }
 
+export interface RouteProjection {
+  index: number;
+  distance: number;
+  time: number;
+  progress: number;
+  totalTime: number;
+  distToCurve: number;
+  headingAlign: number;
+  x: number;
+  z: number;
+  yaw: number;
+  speed: number;
+}
+
 export interface VehicleJourney {
   id: string;
   model: string;
@@ -83,6 +116,7 @@ export interface VehicleJourney {
   x: number;
   z: number;
   yaw: number;
+  initialSpeed?: number;
 }
 
 export const VEHICLE_PROFILES: Record<string, VehicleProfile>;
@@ -100,11 +134,13 @@ export function routeDuration(
   curve: CurveLike | undefined | null,
   modelOrKey?: string,
   mode?: MotionMode,
+  initialSpeed?: number,
 ): number;
 export function compileSpeedProfile(
   curve: CurveLike,
   modelOrKey?: string,
   mode?: MotionMode,
+  initialSpeed?: number,
 ): {
   data: CompiledRouteData;
   totalTime: number;
@@ -120,7 +156,21 @@ export function sampleSpeedProfile(
   modelOrKey?: string,
   mode?: MotionMode,
   out?: Partial<MotionSample>,
+  initialSpeed?: number,
 ): MotionSample;
+export function routesEquivalent(
+  a: CurveLike | null | undefined,
+  b: CurveLike | null | undefined,
+): boolean;
+export function projectOntoRoute(
+  curve: CurveLike,
+  px: number,
+  pz: number,
+  pyaw: number,
+  modelOrKey?: string,
+  mode?: MotionMode,
+  minIndex?: number,
+): RouteProjection;
 export function nextJourneyId(prefix?: string): string;
 export function createJourney(options?: {
   id?: string;
@@ -130,12 +180,14 @@ export function createJourney(options?: {
   mode?: MotionMode;
   layoutRevision?: number;
   fallbackDuration?: number;
+  initialSpeed?: number;
 }): VehicleJourney;
 export function syncJourneyRoute(
   journey: VehicleJourney | undefined,
   route: CurveLike | null | undefined,
   layoutRevision?: number,
   fallbackDuration?: number,
+  net?: SpliceNetworkLike | null,
 ): VehicleJourney | undefined;
 export function stepJourney(
   journey: VehicleJourney,

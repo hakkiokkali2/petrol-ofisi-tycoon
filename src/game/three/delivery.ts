@@ -17,6 +17,7 @@ import {
   stepJourney,
   syncJourneyRoute,
   type CurveLike,
+  type SpliceNetworkLike,
   type VehicleJourney,
 } from "./motion.js";
 
@@ -121,8 +122,14 @@ export class DeliveryFleet {
     bus.on("game:reset", reset);
     bus.on("game:branchExpanded", reset);
   }
-  setRouteDurations(depot?: DepotRoutes, layoutRevision = 0) {
+  setRouteDurations(
+    depot?: DepotRoutes,
+    layoutRevision = 0,
+    net?: SpliceNetworkLike | null,
+  ) {
     if (!depot) return;
+    const prevFuelArrival = this.fuelArrival;
+    const prevSupplyArrival = this.supplyArrival;
     this.depot = depot;
     this.layoutRevision = layoutRevision;
     // Uncompressed true travel durations from real depot curves and heavy truck profile.
@@ -138,27 +145,50 @@ export class DeliveryFleet {
       "supply_truck",
       "exit",
     );
-    if (this.fuelJourney) {
-      const curve =
-        this.fuelJourney.phase === "exit"
-          ? depot.fuel.exit
-          : depot.fuel.arrival;
-      syncJourneyRoute(this.fuelJourney, curve, layoutRevision);
-      this.fuelTime =
-        this.fuelJourney.phase === "exit"
-          ? this.fuelArrival + this.unloadDuration + this.fuelJourney.elapsed
-          : this.fuelJourney.elapsed;
+
+    if (this.fuel) {
+      if (this.fuelPhase === "unload") {
+        // Preserve exact remaining unload duration without restarting or double-settling.
+        const unloadElapsed = Math.max(
+          0,
+          Math.min(this.unloadDuration, this.fuelTime - prevFuelArrival),
+        );
+        this.fuelTime = this.fuelArrival + unloadElapsed;
+      } else if (this.fuelJourney) {
+        const curve =
+          this.fuelJourney.phase === "exit"
+            ? depot.fuel.exit
+            : depot.fuel.arrival;
+        syncJourneyRoute(this.fuelJourney, curve, layoutRevision, undefined, net);
+        this.fuelTime =
+          this.fuelJourney.phase === "exit"
+            ? this.fuelArrival +
+              this.unloadDuration +
+              this.fuelJourney.progress * this.fuelExit
+            : this.fuelJourney.progress * this.fuelArrival;
+      }
     }
-    if (this.supplyJourney) {
-      const curve =
-        this.supplyJourney.phase === "exit"
-          ? depot.supply.exit
-          : depot.supply.arrival;
-      syncJourneyRoute(this.supplyJourney, curve, layoutRevision);
-      this.supplyTime =
-        this.supplyJourney.phase === "exit"
-          ? this.supplyArrival + this.unloadDuration + this.supplyJourney.elapsed
-          : this.supplyJourney.elapsed;
+
+    if (this.supply) {
+      if (this.supplyPhase === "unload") {
+        const unloadElapsed = Math.max(
+          0,
+          Math.min(this.unloadDuration, this.supplyTime - prevSupplyArrival),
+        );
+        this.supplyTime = this.supplyArrival + unloadElapsed;
+      } else if (this.supplyJourney) {
+        const curve =
+          this.supplyJourney.phase === "exit"
+            ? depot.supply.exit
+            : depot.supply.arrival;
+        syncJourneyRoute(this.supplyJourney, curve, layoutRevision, undefined, net);
+        this.supplyTime =
+          this.supplyJourney.phase === "exit"
+            ? this.supplyArrival +
+              this.unloadDuration +
+              this.supplyJourney.progress * this.supplyExit
+            : this.supplyJourney.progress * this.supplyArrival;
+      }
     }
   }
   // Safe early auto-reorder thresholds compensate for true uncompressed truck travel times
@@ -377,7 +407,10 @@ export class DeliveryFleet {
         const effFactor = Math.max(0, Math.min(1, factor));
         const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
         const done = stepJourney(this.fuelJourney, used, effFactor);
-        this.fuelTime = this.fuelJourney.elapsed;
+        this.fuelTime = Math.min(
+          this.fuelArrival,
+          this.fuelJourney.progress * this.fuelArrival,
+        );
         rem -= used;
         if (done) {
           this.fuelPhase = "unload";
@@ -418,7 +451,7 @@ export class DeliveryFleet {
         const effFactor = Math.max(0, Math.min(1, factor));
         const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
         const done = stepJourney(this.fuelJourney, used, effFactor);
-        this.fuelTime = unloadEnd + this.fuelJourney.elapsed;
+        this.fuelTime = unloadEnd + this.fuelJourney.progress * this.fuelExit;
         rem -= used;
         if (done) {
           this.fuelPhase = "idle";
@@ -449,7 +482,10 @@ export class DeliveryFleet {
         const effFactor = Math.max(0, Math.min(1, factor));
         const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
         const done = stepJourney(this.supplyJourney, used, effFactor);
-        this.supplyTime = this.supplyJourney.elapsed;
+        this.supplyTime = Math.min(
+          this.supplyArrival,
+          this.supplyJourney.progress * this.supplyArrival,
+        );
         rem -= used;
         if (done) {
           this.supplyPhase = "unload";
@@ -490,7 +526,8 @@ export class DeliveryFleet {
         const effFactor = Math.max(0, Math.min(1, factor));
         const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
         const done = stepJourney(this.supplyJourney, used, effFactor);
-        this.supplyTime = unloadEnd + this.supplyJourney.elapsed;
+        this.supplyTime =
+          unloadEnd + this.supplyJourney.progress * this.supplyExit;
         rem -= used;
         if (done) {
           this.supplyPhase = "idle";

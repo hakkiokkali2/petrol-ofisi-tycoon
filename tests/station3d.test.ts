@@ -6,7 +6,11 @@ import {
   createRuntimeState,
 } from "../src/core/config.ts";
 import { EventBus } from "../src/core/eventBus.ts";
-import { extractSaveData } from "../src/core/saveSystem.ts";
+import {
+  extractSaveData,
+  exportSaveCode,
+  importSaveCode,
+} from "../src/core/saveSystem.ts";
 import { ServiceVisit } from "../src/game/three/services.ts";
 import { Bay, dispatchNext } from "../src/game/three/bay.ts";
 import { PUMP_SITES } from "../src/game/three/sites.ts";
@@ -2246,5 +2250,731 @@ test("Paket 5A: 13-lane rush hour + all extra facilities + deliveries run deadlo
     assert.ok(s.stats.tankersCalled >= 1);
   } finally {
     Math.random = savedRandom;
+  }
+});
+
+import { applyLayoutTransaction } from "../src/game/three/layoutTransition.ts";
+import { trafficLayoutKey } from "../src/game/three/network.js";
+import { updateGuest, moveTruck } from "../src/game/three/routes.js";
+import { Group } from "three";
+
+test("Paket 5B: moving pump during active fill preserves order/progress and syncs visual root & vehicle pose", () => {
+  const s = createRuntimeState(createInitialSaveData("FillMove"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  let net = network({}, 1);
+  op.setNetwork(net);
+  fleet.setRouteDurations(net.depot, 1, net);
+
+  const b0 = bays[0];
+  b0.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  // Complete arrival to enter active fill
+  b0.tick(s, 30, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+  assert.equal(b0.phase, "fill");
+  b0.tick(s, 0.4);
+  const fillProgressBefore = b0.progress;
+  const orderBefore = { ...b0.order! };
+  const cashBefore = s.cash;
+  assert.ok(fillProgressBefore > 0 && fillProgressBefore < 1);
+
+  // Instant layout transaction moves pump0 without draining traffic
+  const plan = {
+    current: { moves: { pump0: [-29, 19, 1] as [number, number, number] }, paint: {} },
+    templates: [],
+  };
+  const tx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan,
+    currentNet: net,
+  });
+  assert.equal(tx.ok, true);
+  assert.equal(tx.structuralChange, true);
+  assert.equal(tx.revision, 2);
+  // Active fill must NOT auto-complete or lose progress/order.
+  assert.equal(b0.phase, "fill");
+  assert.equal(b0.progress, fillProgressBefore);
+  assert.deepEqual(b0.order, orderBefore);
+  assert.equal(s.cash, cashBefore);
+
+  // Fixed-vehicle sync with move.setPose / transformPoint (edit lift + rotate + settle)
+  const scene = new Scene();
+  const pumpMesh = new Mesh(new BoxGeometry(2, 3, 2), new MeshStandardMaterial());
+  pumpMesh.position.set(10, 1.5, 1);
+  const move = attach(scene, { pump0: [pumpMesh] });
+  move.setPose("pump0", -29, 19, Math.PI / 2, 0.4, 1, 1, 1);
+  const [vx, vz, vyaw, vy] = move.transformPoint(
+    plan.current.moves,
+    "pump0",
+    LANES[0].stop,
+    LANES[0].z,
+    0,
+  );
+  assert.ok(Math.abs(vx + 29) < 1e-5);
+  assert.ok(Math.abs(vz - (19 + 2.1)) < 1e-5);
+  assert.ok(Math.abs(vyaw - Math.PI / 2) < 1e-5);
+  assert.ok(Math.abs(vy - 0.4) < 1e-5);
+
+  // animate() draws cleanly with live move override and settles the order exactly once
+  const liveKit = kit(new Scene(), false);
+  const draw = animate();
+  const guests = Object.fromEntries(
+    FACILITY_ID_LIST.map((id) => [
+      id,
+      { visible: false, position: new Group().position, rotation: { y: 0 }, userData: {} },
+    ]),
+  );
+  draw(liveKit, op, [], visits, guests, tx.net, 0.016, false, "high", 24, move);
+  assert.ok(liveKit.counts()[0] > 0);
+  const settled = b0.tick(s, 30);
+  assert.ok(settled && settled > 0);
+  assert.equal(s.stats.carsServed, 1);
+});
+
+test("Paket 5B: moving service shops and extra facilities during active service remaps poses without double payout", () => {
+  const s = createRuntimeState(createInitialSaveData("SvcMove"), false);
+  s.started = true;
+  s.facilities.carWash = 1;
+  s.facilities.tireService = 1;
+  s.facilities.evCharger = 1;
+  s.upgrades.airWater = 1;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  let net = network({}, 1);
+  op.setNetwork(net);
+
+  // Put carWash, tireService, evCharger into active service
+  const guests: Record<string, any> = {};
+  for (const v of visits) {
+    guests[v.id] = new Group();
+    guests[v.id].visible = false;
+    if (["carWash", "tireService", "evCharger"].includes(v.id)) {
+      v.tick(s, 20, { route: net.shops[v.id].arrival, layoutRevision: 1, demandDt: 20 });
+      v.tick(s, 60, { route: net.shops[v.id].arrival, layoutRevision: 1, demandDt: 1 });
+      assert.equal(v.phase, "service");
+      v.tick(s, 1.0);
+      updateGuest(guests[v.id], v, net.shops[v.id], false, 0);
+    }
+  }
+  const washPosBefore = guests.carWash.position.clone();
+  const washProgBefore = visits.find((v) => v.id === "carWash")!.progress;
+
+  // Move carWash to a valid nearby west spot
+  const plan = {
+    current: { moves: { carWash: [-39, -22, 0] as [number, number, number] }, paint: {} },
+    templates: [],
+  };
+  const tx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan,
+    currentNet: net,
+  });
+  assert.equal(tx.ok, true);
+  const carWashVisit = visits.find((v) => v.id === "carWash")!;
+  assert.equal(carWashVisit.phase, "service");
+  assert.equal(carWashVisit.progress, washProgBefore);
+  assert.equal(carWashVisit.layoutRevision, 2);
+
+  // updateGuest must re-sync service pose immediately on layoutRevision change
+  const updated = updateGuest(guests.carWash, carWashVisit, tx.net.shops.carWash, false, 0);
+  assert.equal(updated, true);
+  assert.ok(guests.carWash.position.distanceTo(washPosBefore) > 5);
+  assert.ok(Math.abs(guests.carWash.position.x + 39) < 0.2);
+
+  // Complete service once — single settlement only
+  const amt = carWashVisit.tick(s, 10);
+  assert.ok(amt > 0);
+  assert.equal(s.stats.carsWashed, 1);
+});
+
+test("Paket 5B: moving airWater with approaching car splices smoothly from live world position without teleporting", () => {
+  const s = createRuntimeState(createInitialSaveData("AirSplice"), false);
+  s.started = true;
+  s.eastWingUnlocked = true;
+  s.upgrades.airWater = 1;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net1 = network({}, 1);
+  op.setNetwork(net1);
+
+  // Advance until an airWater visitor is actively driving inside the east yard
+  for (let i = 0; i < 450; i++) {
+    op.traffic.step(bays, visits, 0.05, {}, { net: net1, extraVisits: op.extraVisits });
+    op.tick(0.05, net1);
+  }
+  const v = op.extraVisits.find(
+    (x) => x.siteId === "airWater" && x.phase === "arrival" && (x.journey?.distance ?? 0) > 35,
+  );
+  assert.ok(v && v.journey, "expected active approaching airWater vehicle inside yard");
+  const beforeX = v!.journey!.x;
+  const beforeZ = v!.journey!.z;
+  const beforeSpeed = v!.journey!.actualSpeed;
+  assert.ok(beforeSpeed > 1.0);
+
+  // Relocate airWater on the same east side
+  const plan = {
+    current: { moves: { airWater: [41, 29, 0] as [number, number, number] }, paint: {} },
+    templates: [],
+  };
+  const tx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan,
+    currentNet: net1,
+  });
+  assert.equal(tx.ok, true);
+  // Vehicle stays near its previous world position (no teleport jump!) and inherits speed
+  const jump = Math.hypot(v!.journey!.x - beforeX, v!.journey!.z - beforeZ);
+  assert.ok(jump < 3.5, "airWater car teleported by " + jump.toFixed(2) + " m");
+  assert.ok(v!.journey!.actualSpeed > 0.5);
+
+  // Run to completion and verify single settlement
+  for (let i = 0; i < 1200 && !v!.settled; i++) {
+    op.traffic.step(bays, visits, 0.05, plan.current.moves, { net: tx.net, extraVisits: op.extraVisits });
+    op.tick(0.05, tx.net);
+  }
+  assert.equal(v!.settled, true);
+  assert.equal(op.cycles.find((c) => c.id === "airWater")!.visits, 1);
+});
+
+test("Paket 5B: moving pump/parkingLot during active parking transfer preserves ownership, single fee, and releaseFromParking", () => {
+  const s = createRuntimeState(createInitialSaveData("ParkMove"), false);
+  s.started = true;
+  s.eastWingUnlocked = true;
+  s.upgrades.parkingLot = 2;
+  s.facilities.market = 1;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net1 = network({}, 1);
+  op.setNetwork(net1);
+
+  const b0 = bays[0];
+  b0.start(s, { route: net1.lanes[0].arrival, layoutRevision: 1 });
+  b0.tick(s, 30, { route: net1.lanes[0].arrival, layoutRevision: 1, net: net1 });
+  b0.tick(s, 20);
+  op.departing(b0);
+  assert.equal(b0.parking, true);
+  assert.equal(op.parked.length, 1);
+  assert.equal(op.parked[0].stage, "transfer");
+
+  // Advance partway through parking transfer
+  for (let i = 0; i < 40; i++) {
+    op.traffic.step(bays, visits, 0.05, {}, { net: net1, parked: op.parked });
+    op.tick(0.05, net1);
+  }
+  assert.equal(op.parked[0].stage, "transfer");
+  assert.equal(b0.parking, true);
+  const parkId = op.parked[0].id;
+
+  // Move parkingLot while car is mid-transfer!
+  const plan = {
+    current: { moves: { parkingLot: [41, 27, 0] as [number, number, number] }, paint: {} },
+    templates: [],
+  };
+  const tx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan,
+    currentNet: net1,
+  });
+  assert.equal(tx.ok, true);
+  assert.equal(op.parked.length, 1);
+  assert.equal(op.parked[0].id, parkId);
+  assert.equal(b0.parking, true);
+  assert.equal(op.parkingExit(b0), true);
+
+  // Finish complete parking lifecycle: bay releases once parked, single shopping, single parking fee
+  const cashBefore = s.cash;
+  for (let i = 0; i < 2000 && op.parked.length > 0; i++) {
+    op.traffic.step(bays, visits, 0.05, plan.current.moves, { net: tx.net, parked: op.parked });
+    op.tick(0.05, tx.net);
+  }
+  assert.equal(op.parked.length, 0);
+  assert.equal(b0.parking, false);
+  assert.equal(b0.phase, "idle");
+  assert.equal(s.facilityStats.market.customers, 1);
+  assert.ok(s.cash > cashBefore);
+});
+
+test("Paket 5B: moving depot during tanker arrival and unload preserves prepayment, single delivery, and truck pose", () => {
+  const s = createRuntimeState(createInitialSaveData("DepotMove"), false);
+  s.started = true;
+  s.fuels.dizel = 40;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net1 = network({}, 1);
+  op.setNetwork(net1);
+  fleet.setRouteDurations(net1.depot, 1, net1);
+
+  bus.emit("tanker:dispatch", {
+    target: "dizel",
+    deliveries: { dizel: 120 },
+    liters: 120,
+    cost: 150,
+    auto: false,
+  });
+
+  // Advance partway through arrival, then move depot
+  for (let i = 0; i < 80; i++) fleet.tick(0.05);
+  assert.equal(fleet.fuelPhase, "arrival");
+  const plan1 = {
+    current: { moves: { depot: [21, -27, 0] as [number, number, number] }, paint: {} },
+    templates: [],
+  };
+  const tx1 = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan: plan1,
+    currentNet: net1,
+  });
+  assert.equal(tx1.ok, true);
+  assert.ok(s.prepaidFuel?.dizel === 120);
+
+  // Advance into unload phase
+  for (let i = 0; i < 600 && fleet.fuelPhase === "arrival"; i++) fleet.tick(0.05);
+  assert.equal(fleet.fuelPhase, "unload");
+  fleet.tick(1.0); // 1s of 3s unload done
+  const truckMesh = new Group();
+  moveTruck(
+    truckMesh,
+    tx1.net.depot.fuel,
+    fleet.fuel,
+    fleet.fuelTime,
+    fleet.fuelArrival,
+    fleet.unloadDuration,
+    fleet.fuelExit,
+    0,
+    "tanker",
+    fleet.fuelJourney,
+  );
+  const posAtUnload1 = truckMesh.position.clone();
+
+  // Move depot AGAIN during active unload!
+  const plan2 = {
+    current: { moves: { depot: [25, -27, 0] as [number, number, number] }, paint: {} },
+    templates: [],
+  };
+  const tx2 = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan: plan2,
+    currentNet: tx1.net,
+  });
+  assert.equal(tx2.ok, true);
+  assert.equal(fleet.fuelPhase, "unload");
+  // moveTruck must update parked truck pose immediately when depot route changes
+  const moved = moveTruck(
+    truckMesh,
+    tx2.net.depot.fuel,
+    fleet.fuel,
+    fleet.fuelTime,
+    fleet.fuelArrival,
+    fleet.unloadDuration,
+    fleet.fuelExit,
+    0,
+    "tanker",
+    fleet.fuelJourney,
+  );
+  assert.equal(moved, true);
+  assert.ok(truckMesh.position.distanceTo(posAtUnload1) > 2);
+
+  // Complete unload & exit — settles exactly once (+120 L)
+  for (let i = 0; i < 1600 && fleet.fuel; i++) fleet.tick(0.05);
+  assert.equal(s.fuels.dizel, 160);
+  assert.equal(s.stats.tankersCalled, 1);
+  assert.equal(s.prepaidFuel, undefined);
+  assert.equal(s.tankerActive, false);
+});
+
+test("Paket 5B: cross-highway relocation never cuts across center highway and paint-only edit preserves active vehicles", () => {
+  const s = createRuntimeState(createInitialSaveData("CrossHighway"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net1 = network({}, 1);
+  op.setNetwork(net1);
+
+  // Bay 0 arriving on east side, Bay 1 exiting on east side
+  const b0 = bays[0],
+    b1 = bays[1];
+  b0.start(s, { route: net1.lanes[0].arrival, layoutRevision: 1 });
+  b1.start(s, { route: net1.lanes[1].arrival, layoutRevision: 1 });
+  b1.tick(s, 30, { route: net1.lanes[1].arrival, layoutRevision: 1, net: net1 });
+  b1.tick(s, 20); // b1 enters exit
+  for (let i = 0; i < 120; i++) {
+    b0.tick(s, 0.05, { route: net1.lanes[0].arrival, layoutRevision: 1, net: net1 });
+    b1.tick(s, 0.05, { route: net1.lanes[1].exit, layoutRevision: 1, net: net1 });
+  }
+  assert.ok(b0.journey && b0.journey.x > 6);
+  assert.ok(b1.journey && b1.journey.x > 6);
+
+  // 1. Paint-only edit must NOT bump layoutRevision or reset any active vehicle speed/pose
+  const b0Snap = {
+    x: b0.journey!.x,
+    z: b0.journey!.z,
+    elapsed: b0.journey!.elapsed,
+    speed: b0.journey!.actualSpeed,
+  };
+  const paintTx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan: { current: { moves: {}, paint: { "15,5": "brick" } }, templates: [] },
+    currentNet: net1,
+  });
+  assert.equal(paintTx.ok, true);
+  assert.equal(paintTx.structuralChange, false);
+  assert.equal(paintTx.revision, 1);
+  assert.equal(b0.journey!.elapsed, b0Snap.elapsed);
+  assert.equal(b0.journey!.actualSpeed, b0Snap.speed);
+  assert.equal(trafficLayoutKey({}), "");
+
+  // 2. Relocate pump0 and pump1 across the highway to the west side!
+  const crossPlan = {
+    current: {
+      moves: {
+        pump0: [-29, 19, 1] as [number, number, number],
+        pump1: [-29, 31, 0] as [number, number, number],
+      },
+      paint: { "15,5": "brick" },
+    },
+    templates: [],
+  };
+  const crossTx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan: crossPlan,
+    currentNet: net1,
+  });
+  assert.equal(crossTx.ok, true);
+  assert.equal(crossTx.structuralChange, true);
+
+  // Arriving b0 re-enters cleanly from west highway entry (no horizontal highway crossing!)
+  assert.equal(b0.phase, "arrival");
+  assert.ok(b0.journey!.route);
+  for (let i = 0; i <= 40; i++) {
+    const pt = b0.journey!.route!.getPointAt(i / 40);
+    assert.ok(pt.x <= -2.0, "west arrival crossed into east side: x=" + pt.x);
+  }
+  // Exiting b1 continues exiting on the EAST side (never dragged across highway!)
+  assert.equal(b1.phase, "exit");
+  assert.ok(b1.journey!.route);
+  for (let i = 0; i <= 40; i++) {
+    const pt = b1.journey!.route!.getPointAt(i / 40);
+    assert.ok(pt.x >= 2.0, "east exit crossed into west side: x=" + pt.x);
+  }
+});
+
+test("Paket 5B: 20 consecutive instant layout changes keep zero NaN, zero lost orders, and clean POT6 save/load", () => {
+  const s = createRuntimeState(createInitialSaveData("Stress20"), false);
+  s.started = true;
+  s.cash = 200000;
+  s.eastWingUnlocked = true;
+  s.rearLandUnlocked = true;
+  s.upgrades.pumps = 4;
+  s.upgrades.airWater = 1;
+  s.upgrades.parkingLot = 2;
+  s.facilities.market = 1;
+  s.facilities.carWash = 1;
+  s.fuels = { benzin: 900, dizel: 900, lpg: 900 };
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  let net = network({}, 1);
+  op.setNetwork(net);
+  fleet.setRouteDurations(net.depot, 1, net);
+
+  const candidates: Array<Record<string, [number, number, number]>> = [
+    { pump0: [-29, 19, 1] },
+    { pump0: [-29, 19, 2] },
+    { pump0: [-29, 19, 3] },
+    { pump0: [-29, 19, 0] },
+    { pump0: [10, 1, 0], airWater: [41, 29, 0] },
+    { airWater: [41, 29, 1] },
+    { airWater: [26, 30, 0], office: [-34, 4, 0] },
+    { office: [-32, 6, 1], carWash: [-39, -22, 0] },
+    { carWash: [-10, -18, 0], parkingLot: [41, 27, 0] },
+    { parkingLot: [30, 16, 0], depot: [21, -27, 0] },
+  ];
+
+  let next = 0;
+  for (let round = 0; round < 20; round++) {
+    // Tick simulation 3 seconds between layout mutations
+    for (let step = 0; step < 60; step++) {
+      const m = s.layout3d?.current.moves ?? {};
+      op.traffic.step(bays, visits, 0.05, m, {
+        net,
+        fleet,
+        extraVisits: op.extraVisits,
+        parked: op.parked,
+      });
+      fleet.tick(0.05);
+      if (step % 20 === 0) {
+        const sent = dispatchNext(s, bays, next, (idx) => ({
+          route: net.lanes[idx].arrival,
+          layoutRevision: net.revision ?? 0,
+        }));
+        if (sent >= 0) next = (sent + 1) % 4;
+      }
+      op.tick(0.05, net);
+      for (const v of visits) {
+        const ph = v.phase === "arrival" || v.phase === "exit" ? v.phase : undefined;
+        v.tick(s, 0.05, {
+          route: ph ? net.shops[v.id][ph] : undefined,
+          trafficFactor: ph && !v.walking ? op.traffic.speedFactor(v) : 1,
+          layoutRevision: net.revision ?? 0,
+          demandDt: 0.05,
+          net,
+        });
+      }
+      for (const b of bays) {
+        const ph = b.phase === "arrival" || b.phase === "exit" ? b.phase : undefined;
+        const amt = b.tick(s, 0.05, {
+          route: ph ? net.lanes[b.index][ph] : undefined,
+          trafficFactor: ph ? op.traffic.speedFactor(b) : 1,
+          layoutRevision: net.revision ?? 0,
+          net,
+        });
+        if (amt && b.order) op.departing(b);
+      }
+    }
+
+    const moves = candidates[round % candidates.length];
+    const tx = applyLayoutTransaction({
+      state: s,
+      bus,
+      bays,
+      visits,
+      fleet,
+      op,
+      plan: { current: { moves, paint: {} }, templates: [] },
+      currentNet: net,
+    });
+    assert.equal(tx.ok, true, "round " + round + " failed: " + tx.error);
+    net = tx.net;
+    for (const b of bays) {
+      if (b.journey) {
+        assert.ok(Number.isFinite(b.journey.x + b.journey.z + b.journey.actualSpeed));
+      }
+    }
+    for (const v of op.extraVisits) {
+      if (v.journey) {
+        assert.ok(Number.isFinite(v.journey.x + v.journey.z + v.journey.actualSpeed));
+      }
+    }
+  }
+
+  assert.ok(Number.isFinite(s.cash));
+  assert.ok(s.stats.carsServed >= 1);
+
+  // POT6 save/load round-trip + legacy pending3d ignored cleanly via exportSaveCode/importSaveCode
+  const exported = extractSaveData(s) as any;
+  assert.equal("pending3d" in exported, false);
+  const pot6WithLegacyPending = exportSaveCode({
+    ...exported,
+    pending3d: { current: { moves: { office: [-34, 4, 0] }, paint: {} }, templates: [] },
+  });
+  const imported = importSaveCode(pot6WithLegacyPending);
+  assert.equal(imported.ok, true);
+  assert.deepEqual(imported.data?.layout3d, s.layout3d);
+  assert.equal("pending3d" in (imported.data as any), false);
+  const reloaded = createRuntimeState(imported.data!, true) as any;
+  assert.deepEqual(reloaded.layout3d, s.layout3d);
+  assert.equal(reloaded.pending3d, undefined);
+});
+
+test("Paket 5B: editLayer premium animations obey y >= 0.10, shortest 270->0 rotation, zero snap-back on commit, and reduceMotion", () => {
+  const scene = new Scene();
+  const s = createRuntimeState(createInitialSaveData("Anim"), false);
+  const pumpMat = new MeshStandardMaterial();
+  const pump = new Mesh(new BoxGeometry(2, 3, 2), pumpMat);
+  pump.position.set(10, 1.5, 1);
+  const move = attach(scene, { pump0: [pump] });
+  const cam = new OrthographicCamera(-50, 50, 50, -50, 0.1, 200);
+  cam.position.set(10, 80, 1);
+  cam.up.set(0, 0, -1);
+  cam.lookAt(10, 0, 1);
+  const layer = editLayer({
+    scene,
+    state: s,
+    move,
+    cam,
+    fixed: kit(scene, true),
+    labels: Object.fromEntries(Object.keys(places).map((id) => [id, { position: {}, rotation: {} }])),
+    cv: { getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }) },
+    renderer: { shadowMap: {} },
+    paint() {},
+    invalidate() {},
+  });
+
+  // Verify every overlay line & mesh in editLayer sits at y >= 0.10 (Z-fighting discipline)
+  const active = (id: string) => id === "pump0";
+  layer.show({ moves: {}, paint: {} }, "pump0", checkDraft(s, {}), active);
+  scene.traverse((obj: any) => {
+    if (obj.isLineSegments && obj.geometry?.attributes?.position) {
+      const pos = obj.geometry.attributes.position;
+      const count = obj.geometry.drawRange.count;
+      for (let i = 0; i < count; i++) {
+        assert.ok(pos.getY(i) >= 0.1, "edit overlay line below 0.10: " + pos.getY(i));
+      }
+    }
+  });
+
+  // Smooth lift up to ~0.4m during selection
+  for (let i = 0; i < 15; i++) layer.tick(0.016, false);
+  assert.ok(move.roots.pump0.position.y > 0.3 && move.roots.pump0.position.y < 0.5);
+
+  // Rotate 0 -> 90 -> 180 -> 270 -> 0 (360): angle must advance monotonically forward (never spin -270!)
+  let prevAngle = move.roots.pump0.rotation.y;
+  for (const r of [1, 2, 3, 0]) {
+    const m = { pump0: [10, 1, r] as [number, number, number] };
+    layer.show({ moves: m, paint: {} }, "pump0", checkDraft(s, m), active);
+    for (let i = 0; i < 14; i++) layer.tick(0.016, false);
+    assert.ok(move.roots.pump0.rotation.y > prevAngle, "rotation reversed at r=" + r);
+    prevAngle = move.roots.pump0.rotation.y;
+  }
+
+  // Commit (Apply) must NOT snap back to old saved (10, 1) position for 1 frame!
+  const movedDraft = { moves: { pump0: [-29, 19, 1] as [number, number, number] }, paint: {} };
+  layer.show(movedDraft, "pump0", checkDraft(s, movedDraft.moves), active);
+  for (let i = 0; i < 20; i++) layer.tick(0.016, false);
+  layer.commit(movedDraft);
+  // Immediately after commit, material is restored and root settles smoothly to (-29, 19) without jumping back
+  assert.equal(pump.material, pumpMat);
+  for (let i = 0; i < 30; i++) layer.tick(0.016, false);
+  assert.equal(layer.tick(0.016, false), false, "animation should stop once settled (no idle renders)");
+
+  // reduceMotion disables lift/bounce/hover while keeping instant logical placement
+  s.settings.reduceMotion = true;
+  layer.show(movedDraft, "pump0", checkDraft(s, movedDraft.moves), active);
+  assert.equal(move.roots.pump0.position.y, 0);
+  assert.equal(layer.tick(0.016, true), false);
+});
+
+test("Paket 5B: editor apply has zero pending3d lock and allows immediate re-open", () => {
+  const s = createRuntimeState(createInitialSaveData("InstantEdit"), false);
+  s.started = true;
+  const globals = ["document", "window", "requestAnimationFrame", "cancelAnimationFrame"];
+  const old = globals.map((k) => (globalThis as any)[k]);
+  const nodes = new Map<string, any>();
+  const node = (key: string) => {
+    if (!nodes.has(key))
+      nodes.set(key, {
+        dataset: {},
+        classList: { add() {}, remove() {} },
+        setAttribute() {},
+        querySelector: node,
+        querySelectorAll: () => [],
+      });
+    return nodes.get(key);
+  };
+  (globalThis as any).document = { createElement: node };
+  (globalThis as any).window = { addEventListener() {} };
+  (globalThis as any).requestAnimationFrame = () => 1;
+  (globalThis as any).cancelAnimationFrame = () => {};
+  try {
+    const applied: Array<{ plan: any; net: any }> = [];
+    const host = { parentElement: node("host"), after() {} };
+    let commits = 0;
+    const ui = editor(
+      host,
+      s,
+      new EventBus(),
+      (plan: any, prebuiltNet: any) => {
+        applied.push({ plan, net: prebuiltNet });
+        s.layout3d = plan;
+      },
+      {
+        project: (e: any) => ({ x: e.clientX, z: e.clientY }),
+        pick: (e: any) => e.id,
+        show() {},
+        hide() {},
+        commit() {
+          commits++;
+        },
+        onDrop() {},
+        tick() {
+          return false;
+        },
+      },
+    );
+    const action = (a: string) =>
+      node("section").onclick({ target: { closest: () => ({ dataset: { action: a } }) } });
+
+    ui.open.onclick();
+    assert.equal(s.editing3d, true);
+    ui.down({ clientX: -29, clientY: 19 });
+    ui.up({ clientX: -29, clientY: 19 });
+    action("turn");
+    action("apply");
+    assert.equal(s.editing3d, false);
+    assert.equal(commits, 1);
+    assert.equal(applied.length, 1);
+    assert.ok(applied[0].net, "apply should reuse validated network");
+    // Immediately re-open edit mode without waiting for any traffic to drain
+    ui.open.onclick();
+    assert.equal(s.editing3d, true);
+    action("cancel");
+    assert.equal(s.editing3d, false);
+  } finally {
+    globals.forEach((key, i) => {
+      if (old[i] === undefined) delete (globalThis as any)[key];
+      else (globalThis as any)[key] = old[i];
+    });
   }
 });

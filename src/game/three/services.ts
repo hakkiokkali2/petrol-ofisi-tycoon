@@ -21,8 +21,10 @@ import {
   stepJourney,
   syncJourneyRoute,
   type CurveLike,
+  type SpliceNetworkLike,
   type VehicleJourney,
 } from "./motion.js";
+import type { StationNetwork } from "./traffic";
 
 const supply = { market: "marketStock", highwayCafe: "cafeStock" } as const;
 const vehicleService = {
@@ -41,6 +43,7 @@ export interface ServiceTickOptions {
   trafficFactor?: number;
   layoutRevision?: number;
   demandDt?: number;
+  net?: SpliceNetworkLike | null;
 }
 
 // Model only active customers. The main economy tick owns passive income.
@@ -67,6 +70,7 @@ export class ServiceVisit {
   progress = 0;
   model: "ev_sedan" | "ev_suv" = "ev_sedan";
   journey?: VehicleJourney;
+  layoutRevision = 0;
   txId = "";
   private settledTxId = "";
   private delay = 0;
@@ -87,6 +91,36 @@ export class ServiceVisit {
       tireService: 5,
       evCharger: 8,
     }[this.id];
+  }
+  transitionToNetwork(net: StationNetwork) {
+    const rev = net.revision ?? 0;
+    this.layoutRevision = rev;
+    if (this.phase === "idle" || this.phase === "service") {
+      return;
+    }
+    const targetCurve = net.shops[this.id]?.[this.phase];
+    if (!targetCurve) return;
+    if (!this.journey) {
+      this.journey = createJourney({
+        id: (this.txId || nextJourneyId("svc-" + this.id)) + "-" + this.phase,
+        model: this.vehicleModel,
+        phase: this.phase,
+        route: targetCurve,
+        mode: this.phase,
+        layoutRevision: rev,
+        fallbackDuration: this.walking ? 3.2 : 5.2,
+      });
+      this.progress = this.journey.progress;
+      return;
+    }
+    syncJourneyRoute(
+      this.journey,
+      targetCurve,
+      rev,
+      this.walking ? 3.2 : 5.2,
+      net,
+    );
+    this.progress = this.journey.progress;
   }
   get walking() {
     return this.id === "market" || this.id === "highwayCafe";
@@ -203,10 +237,10 @@ export class ServiceVisit {
         this.journey.elapsed = this.progress * this.journey.duration;
       }
     } else if (
-      route !== this.journey.route ||
-      layoutRev !== this.journey.layoutRevision
+      layoutRev !== this.journey.layoutRevision ||
+      (!this.journey.route && route)
     ) {
-      syncJourneyRoute(this.journey, route, layoutRev, fallbackSec);
+      syncJourneyRoute(this.journey, route, layoutRev, fallbackSec, opts.net);
     } else if (!route && Math.abs(this.journey.duration - fallbackSec) > 1e-6) {
       syncJourneyRoute(this.journey, null, layoutRev, fallbackSec);
     }

@@ -10,11 +10,12 @@ import {
   sampleSpeedProfile,
   type CurveLike,
   type MotionMode,
+  type SpliceNetworkLike,
 } from "./motion.js";
 
 export type RoutePair = { arrival: CurveLike; exit: CurveLike; walk?: boolean };
 
-export interface StationNetwork {
+export interface StationNetwork extends SpliceNetworkLike {
   lanes: RoutePair[];
   shops: Record<string, RoutePair>;
   depot: {
@@ -117,6 +118,13 @@ export class Traffic {
     this.nextRank = 1;
   }
 
+  // Called during an atomic layout transition: release old gate reservations without
+  // wiping active speed factors or FIFO queue ranks (prevents 0 -> 1 speed jumps).
+  onLayoutChanged() {
+    this.gateHolders.clear();
+    this.waiting.clear();
+  }
+
   blocked(c: TrafficActorRef) {
     return this.waiting.has(c);
   }
@@ -177,6 +185,7 @@ export class Traffic {
       isTruck?: boolean;
       isStationary?: boolean;
       siteKey?: string;
+      initialSpeed?: number;
     }) => {
       const {
         ref,
@@ -189,11 +198,12 @@ export class Traffic {
         isTruck = false,
         isStationary = false,
         siteKey = "",
+        initialSpeed,
       } = params;
       const clampedP = Math.max(0, Math.min(1, progress));
       const compiled = compileRoute(curve);
       const prof = getVehicleProfile(model);
-      sampleSpeedProfile(curve, clampedP, model, mode, sample);
+      sampleSpeedProfile(curve, clampedP, model, mode, sample, initialSpeed);
       const rank = this.rankFor(ref, phaseKey);
       const stall = this.stallTimers.get(ref) ?? 0;
       const stallBoost =
@@ -249,6 +259,7 @@ export class Traffic {
         phaseKey: "bay:" + b.txId + ":" + b.phase,
         tier: b.phase === "exit" ? 300 : 150,
         siteKey: "lane:" + b.index,
+        initialSpeed: b.journey?.initialSpeed,
       });
     }
 
@@ -271,6 +282,7 @@ export class Traffic {
         phaseKey: "svc:" + v.txId + ":" + v.phase,
         tier: v.phase === "exit" ? 300 : 150,
         siteKey: "shop:" + v.id,
+        initialSpeed: v.journey?.initialSpeed,
       });
     }
 
@@ -292,6 +304,7 @@ export class Traffic {
             phaseKey: "extra:" + v.id + ":" + v.phase,
             tier: v.phase === "exit" ? 300 : 150,
             siteKey: "extra:" + v.siteId,
+            initialSpeed: v.journey?.initialSpeed,
           });
         } else if (v.phase === "service" || v.phase === "queued") {
           // Stationary vehicle at service pad ensures trailing customers queue physically behind it.
@@ -329,6 +342,7 @@ export class Traffic {
           phaseKey: "park:" + p.id + ":" + p.stage,
           tier: p.stage === "exit" ? 310 : 250,
           siteKey: "park:" + p.slot,
+          initialSpeed: p.journey?.initialSpeed,
         });
       }
     }
@@ -345,7 +359,12 @@ export class Traffic {
         ex: number;
         model: string;
         txId: string;
-        journey?: { route: CurveLike | null; progress: number; phase: string };
+        journey?: {
+          route: CurveLike | null;
+          progress: number;
+          phase: string;
+          initialSpeed?: number;
+        };
       }> = [
         {
           key: "fuel",
@@ -398,6 +417,7 @@ export class Traffic {
           isTruck: true,
           isStationary: unloading,
           siteKey: "depot:" + tr.key,
+          initialSpeed: unloading ? undefined : tr.journey?.initialSpeed,
         });
       }
     }

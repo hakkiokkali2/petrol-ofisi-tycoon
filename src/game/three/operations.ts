@@ -264,24 +264,39 @@ export class Operations {
     bus.on("game:branchExpanded", reset);
     bus.on("supply:delivered", () => creditModel(s, bus, "supply_truck"));
   }
-  setNetwork(net?: StationNetwork) {
+  setNetwork(net?: StationNetwork, movesOverride?: Record<string, [number, number, number]>) {
     if (!net || net === this.net) return;
+    const hadNet = Boolean(this.net);
     this.net = net;
     const rev = net.revision ?? 0;
+    if (hadNet) this.traffic.onLayoutChanged();
     for (const v of this.extraVisits) {
       if (!v.journey) continue;
       const pair = net.extra[v.siteId];
       if (!pair) continue;
       const curve = v.phase === "exit" ? pair.exit : pair.arrival;
-      syncJourneyRoute(v.journey, curve, rev);
+      syncJourneyRoute(v.journey, curve, rev, undefined, net);
     }
+    const moves = movesOverride ?? this.state.layout3d?.current.moves ?? {};
     for (const p of this.parked) {
       const pair = net.parking(p);
       p.transferDuration = routeDuration(pair.arrival, p.model, "transfer");
       p.exitDuration = routeDuration(pair.exit, p.model, "exit");
-      if (p.journey) {
+      const lotEntry = transform(moves, "parkingLot", 23.4 + p.slot * 2.64, 12);
+      const shopDoor = transform(
+        moves,
+        p.destination,
+        30,
+        p.destination === "highwayCafe" ? 3 : -8,
+      );
+      const walkDist = Math.hypot(
+        shopDoor[0] - lotEntry[0],
+        shopDoor[1] - lotEntry[1],
+      );
+      p.walkDuration = Math.max(2.0, walkDist / 1.8);
+      if (p.journey && (p.stage === "transfer" || p.stage === "exit")) {
         const curve = p.stage === "exit" ? pair.exit : pair.arrival;
-        syncJourneyRoute(p.journey, curve, rev);
+        syncJourneyRoute(p.journey, curve, rev, undefined, net);
       }
     }
   }

@@ -15,6 +15,8 @@ import { LANES, SHOPS } from "./sites";
 import { FACILITY_ID_LIST, FUEL_TYPE_LIST } from "../../core/config";
 import { Bay, dispatchNext } from "./bay";
 import { createView } from "./view.js";
+import type { StationNetwork } from "./traffic";
+import { applyLayoutTransaction } from "./layoutTransition";
 import "./station.css";
 
 export function createStationGame(
@@ -58,7 +60,7 @@ export function createStationGame(
   const initialNet = view.getNetwork();
   if (initialNet) {
     op.setNetwork(initialNet);
-    fleet.setRouteDurations(initialNet.depot, initialNet.revision ?? 0);
+    fleet.setRouteDurations(initialNet.depot, initialNet.revision ?? 0, initialNet);
   }
   const bar = document.createElement("div");
   bar.className = "pump-controls";
@@ -117,19 +119,31 @@ export function createStationGame(
   alert.hidden = true;
   host.after(alert);
   alert.onclick = () => (op.thief >= 0 ? op.catch() : op.clean());
-  let pending: Layout | undefined;
-  const editButton = view.edit((plan: Layout) => {
-    pending = plan;
-    state.pending3d = plan;
-    bus.emit("state:changed");
+
+  // Instant atomic layout application — zero traffic draining lock, immediate re-editability.
+  const editButton = view.edit((plan: Layout, prebuiltNet?: StationNetwork) => {
+    const tx = applyLayoutTransaction({
+      state,
+      bus,
+      bays,
+      visits,
+      fleet,
+      op,
+      plan,
+      currentNet: view.getNetwork(),
+      prebuiltNet,
+    });
+    if (!tx.ok) return;
+    view.commitLayout(plan, tx.net, tx.structuralChange);
+    jobs = rosterJobs(state, bays);
   });
   editButton.hidden = !state.started;
+
   let timer = 0,
     next = 0,
     last = performance.now(),
     hud = 0;
   const clear = () => {
-    pending = state.pending3d = undefined;
     jobs = [];
     timer = next = 0;
     tipTimer = 0;
@@ -200,28 +214,12 @@ export function createStationGame(
     const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
     editButton.hidden = !state.started;
+    editButton.disabled = false;
+    if (editButton.textContent !== "Düzenle") editButton.textContent = "Düzenle";
     if (state.editing3d) {
       view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);
       return;
     }
-    if (pending) {
-      const ready =
-        bays.every((b) => b.phase === "idle") &&
-        visits.every((v) => v.phase === "idle") &&
-        !op.parked.length &&
-        !op.extraVisits.length &&
-        !fleet.fuel &&
-        !fleet.supply;
-      if (ready) {
-        state.layout3d = pending;
-        pending = state.pending3d = undefined;
-        view.refreshLayout();
-        bus.emit("state:changed");
-      }
-    }
-    editButton.disabled = !!pending;
-    const label = pending ? "Trafik boşalıyor…" : "Düzenle";
-    if (editButton.textContent !== label) editButton.textContent = label;
     if (state.started) {
       const net = view.getNetwork();
       if (net) {
@@ -244,9 +242,9 @@ export function createStationGame(
             fuel: op.traffic.speedFactor("fuel"),
             supply: op.traffic.speedFactor("supply"),
           });
-          if (!pending) fleet.checkProactiveAutoReorder();
+          fleet.checkProactiveAutoReorder();
           timer -= stepDt;
-          if (!pending && timer <= 0) {
+          if (timer <= 0) {
             const sent = dispatchNext(state, bays, next, (idx) => ({
               route: net.lanes[idx]?.arrival,
               layoutRevision: rev,
@@ -265,9 +263,8 @@ export function createStationGame(
             }
             timer = sent < 0 ? 0.4 : Math.max(2, getSpawnIntervalSec(state));
           }
-          op.tick(stepDt, net, Boolean(pending));
+          op.tick(stepDt, net, false);
           for (const visit of visits) {
-            if (pending && visit.phase === "idle") continue;
             if (
               visit.phase === "arrival" &&
               visit.progress <= 0 &&
@@ -286,6 +283,7 @@ export function createStationGame(
               trafficFactor: factor,
               layoutRevision: rev,
               demandDt: stepDt,
+              net,
             });
             if (amount) {
               if (visit.id === "evCharger")
@@ -317,6 +315,7 @@ export function createStationGame(
               route,
               trafficFactor: factor,
               layoutRevision: rev,
+              net,
             });
             if (amount && b.order) {
               creditModel(state, bus, b.discovery);
@@ -369,13 +368,15 @@ export function createStationGame(
         broken: op.broken,
         spill: op.spill,
         ...view.diagnostics(),
-        visits: visits.map(({ id, phase, progress, actualSpeed, trafficFactor }) => ({
-          id,
-          phase,
-          progress,
-          actualSpeed,
-          trafficFactor,
-        })),
+        visits: visits.map(
+          ({ id, phase, progress, actualSpeed, trafficFactor }) => ({
+            id,
+            phase,
+            progress,
+            actualSpeed,
+            trafficFactor,
+          }),
+        ),
         bays: bays.map((b) => ({ ...b })),
       }),
     },

@@ -10,8 +10,9 @@ export function tintGroup(root,color){
  function clone(m){
  if(!copies.has(m)){
  const c=m.clone();
- if(c.color)c.color.lerp(c.color.clone().setHex(color),.72);
- if(c.emissive){c.emissive.setHex(color);c.emissiveIntensity=.32}
+ // Subtle body tint keeps building details crisp while preserving emissive status cues.
+ if(c.color)c.color.lerp(c.color.clone().setHex(color),.38);
+ if(c.emissive){c.emissive.setHex(color);c.emissiveIntensity=.24}
  copies.set(m,c)
  }
  return copies.get(m)

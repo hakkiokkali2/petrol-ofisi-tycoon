@@ -1,5 +1,5 @@
 // Distance-based (m/s) vehicle kinematics, metadata & curvature-aware speed profiles,
-// arc-length route sampling, and shared VehicleJourney state for unified station traffic.
+// arc-length route sampling, world-position route projection/splicing, and shared VehicleJourney state.
 
 export const VEHICLE_PROFILES = {
   compact: {
@@ -214,7 +214,6 @@ export function compileRoute(curve) {
       }
       gateS = gateIdx >= 0 ? s[gateIdx] : -1;
     } else {
-      // Fallback: locate where the curve crosses the |x| = 7.6 gate line.
       let bestCross = Infinity;
       for (let i = 0; i < count; i++) {
         const diff = Math.abs(Math.abs(x[i]) - 7.6);
@@ -257,7 +256,6 @@ export function compileRoute(curve) {
       }
     }
   } else {
-    // Pure yard/walk/transfer route: never treat as highway or gate.
     zone.fill(0);
     side = meta?.side || Math.sign(x[count - 1] || x[0]);
   }
@@ -307,10 +305,15 @@ export function compileSpeedProfile(
   curve,
   modelOrKey = "compact",
   mode = "arrival",
+  initialSpeed,
 ) {
   const data = compileRoute(curve);
   const profile = getVehicleProfile(modelOrKey);
-  const cacheKey = profile.key + ":" + mode;
+  const hasInitial =
+    typeof initialSpeed === "number" && Number.isFinite(initialSpeed) && initialSpeed >= 0;
+  const qInit = hasInitial ? Math.round(initialSpeed * 10) / 10 : null;
+  const cacheKey =
+    profile.key + ":" + mode + (qInit !== null ? ":v" + qInit : "");
   const existing = data.profiles.get(cacheKey);
   if (existing) return existing;
 
@@ -344,7 +347,7 @@ export function compileSpeedProfile(
           if (approachLimit < limit) limit = approachLimit;
         }
       }
-      if (mode === "exit" || mode === "transfer") {
+      if (!hasInitial && (mode === "exit" || mode === "transfer")) {
         const distFromStart = s[i];
         if (distFromStart < leaveDist) {
           const blend = Math.max(
@@ -367,8 +370,13 @@ export function compileSpeedProfile(
     speed[i] = limit;
   }
 
-  // 2. Endpoint boundary speeds.
-  if (mode === "arrival") {
+  // 2. Endpoint boundary speeds (splice routes inherit live initialSpeed instead of forcing 0).
+  if (hasInitial) {
+    speed[0] = Math.min(speed[0], qInit);
+    if (mode === "arrival" || mode === "transfer") {
+      speed[count - 1] = 0;
+    }
+  } else if (mode === "arrival") {
     speed[count - 1] = 0;
   } else if (mode === "exit") {
     speed[0] = 0;
@@ -412,9 +420,14 @@ export function compileSpeedProfile(
   return result;
 }
 
-export function routeDuration(curve, modelOrKey = "compact", mode = "arrival") {
+export function routeDuration(
+  curve,
+  modelOrKey = "compact",
+  mode = "arrival",
+  initialSpeed,
+) {
   if (!curve) return 5;
-  return compileSpeedProfile(curve, modelOrKey, mode).totalTime;
+  return compileSpeedProfile(curve, modelOrKey, mode, initialSpeed).totalTime;
 }
 
 export function sampleRouteAtDistance(data, dist, lookAhead = 1.1, out = {}) {
@@ -427,7 +440,6 @@ export function sampleRouteAtDistance(data, dist, lookAhead = 1.1, out = {}) {
   const px = x[i0] + (x[i0 + 1] - x[i0]) * frac;
   const pz = z[i0] + (z[i0 + 1] - z[i0]) * frac;
 
-  // Constant-world-distance chord look-ahead prevents corner drift and length scaling bugs.
   const half = Math.max(0.25, lookAhead * 0.5);
   const dBack = Math.max(0, clamped - half);
   const dFwd = Math.min(length, clamped + half);
@@ -464,13 +476,13 @@ export function sampleSpeedProfile(
   modelOrKey = "compact",
   mode = "arrival",
   out = {},
+  initialSpeed,
 ) {
-  const compiled = compileSpeedProfile(curve, modelOrKey, mode);
+  const compiled = compileSpeedProfile(curve, modelOrKey, mode, initialSpeed);
   const { data, times, speed, totalTime, profile } = compiled;
   const clampedT = Math.max(0, Math.min(1, t));
   const targetTime = clampedT * totalTime;
 
-  // Binary search in monotonic times array
   let lo = 0;
   let hi = times.length - 1;
   while (hi - lo > 1) {
@@ -484,7 +496,6 @@ export function sampleSpeedProfile(
   const v0 = speed[lo];
   const v1 = speed[hi];
   const sumV = v0 + v1;
-  // Exact constant-acceleration displacement ensures ds/dt === out.speed at takeoff & stop.
   const weight =
     sumV > 1e-4 ? (2 * v0 * frac + (v1 - v0) * frac * frac) / sumV : frac;
   const dist = data.s[lo] + (data.s[hi] - data.s[lo]) * weight;
@@ -495,6 +506,74 @@ export function sampleSpeedProfile(
   out.totalTime = totalTime;
   out.totalLength = data.length;
   return out;
+}
+
+export function routesEquivalent(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const pa = a.points;
+  const pb = b.points;
+  if (!Array.isArray(pa) || !Array.isArray(pb) || pa.length !== pb.length) {
+    return false;
+  }
+  if (
+    Boolean(a.routeMeta?.walk) !== Boolean(b.routeMeta?.walk) ||
+    a.routeMeta?.mode !== b.routeMeta?.mode
+  ) {
+    return false;
+  }
+  for (let i = 0; i < pa.length; i++) {
+    if (
+      Math.abs(pa[i].x - pb[i].x) > 1e-3 ||
+      Math.abs(pa[i].z - pb[i].z) > 1e-3
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function projectOntoRoute(
+  curve,
+  px,
+  pz,
+  pyaw,
+  modelOrKey = "compact",
+  mode = "arrival",
+  minIndex = 0,
+) {
+  const compiled = compileSpeedProfile(curve, modelOrKey, mode);
+  const { data, times, totalTime } = compiled;
+  const start = Math.max(0, Math.min(data.count - 1, minIndex));
+  let bestIdx = start;
+  let bestDist2 = Infinity;
+  for (let i = start; i < data.count; i++) {
+    const dx = data.x[i] - px;
+    const dz = data.z[i] - pz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestDist2) {
+      bestDist2 = d2;
+      bestIdx = i;
+    }
+  }
+  const time = times[bestIdx];
+  const progress = totalTime > 0 ? Math.max(0, Math.min(1, time / totalTime)) : 0;
+  const headingAlign = Number.isFinite(pyaw)
+    ? Math.cos(normalizeAngle(pyaw - data.yaw[bestIdx]))
+    : 1;
+  return {
+    index: bestIdx,
+    distance: data.s[bestIdx],
+    time,
+    progress,
+    totalTime,
+    distToCurve: Math.sqrt(bestDist2),
+    headingAlign,
+    x: data.x[bestIdx],
+    z: data.z[bestIdx],
+    yaw: data.yaw[bestIdx],
+    speed: compiled.speed[bestIdx],
+  };
 }
 
 let nextJourneySeq = 1;
@@ -512,9 +591,12 @@ export function createJourney({
   mode = "arrival",
   layoutRevision = 0,
   fallbackDuration = 5,
+  initialSpeed,
 } = {}) {
+  const hasInit =
+    typeof initialSpeed === "number" && Number.isFinite(initialSpeed) && initialSpeed >= 0;
   const duration = route
-    ? routeDuration(route, model, mode)
+    ? routeDuration(route, model, mode, hasInit ? initialSpeed : undefined)
     : Math.max(0.25, fallbackDuration);
   const journey = {
     id,
@@ -533,9 +615,17 @@ export function createJourney({
     x: 0,
     z: 0,
     yaw: 0,
+    initialSpeed: hasInit ? initialSpeed : undefined,
   };
   if (route) {
-    sampleSpeedProfile(route, 0, model, mode, _jSample);
+    sampleSpeedProfile(
+      route,
+      0,
+      model,
+      mode,
+      _jSample,
+      journey.initialSpeed,
+    );
     journey.distance = _jSample.distance;
     journey.profileSpeed = _jSample.speed;
     journey.actualSpeed = _jSample.speed;
@@ -551,39 +641,231 @@ export function syncJourneyRoute(
   route,
   layoutRevision = journey.layoutRevision,
   fallbackDuration = journey.duration,
+  net = null,
 ) {
   if (!journey) return journey;
   if (journey.route === route && journey.layoutRevision === layoutRevision) {
     return journey;
   }
-  const prevProgress = Math.max(0, Math.min(1, journey.progress));
-  journey.route = route || null;
-  journey.layoutRevision = layoutRevision;
-  journey.duration = route
-    ? routeDuration(route, journey.model, journey.mode)
-    : Math.max(0.25, fallbackDuration || 5);
-  journey.elapsed = prevProgress * journey.duration;
-  journey.progress = prevProgress;
-  if (route) {
-    sampleSpeedProfile(
-      route,
-      journey.progress,
-      journey.model,
-      journey.mode,
-      _jSample,
-    );
+  if (!route) {
+    const prevProgress = Math.max(0, Math.min(1, journey.progress));
+    journey.route = null;
+    journey.layoutRevision = layoutRevision;
+    journey.initialSpeed = undefined;
+    journey.duration = Math.max(0.25, fallbackDuration || 5);
+    journey.elapsed = prevProgress * journey.duration;
+    journey.progress = prevProgress;
+    return journey;
+  }
+
+  // 1. If the new route is geometrically identical to the old route (e.g. unrelated edit/paint),
+  // preserve exact elapsed time, distance, speed, and pose with zero discontinuity.
+  if (routesEquivalent(journey.route, route)) {
+    journey.route = route;
+    journey.layoutRevision = layoutRevision;
+    return journey;
+  }
+
+  // 2. If the vehicle hasn't entered the road yet (still off-camera at elapsed <= 0),
+  // simply attach the new route cleanly at start.
+  if (!journey.route || (journey.elapsed <= 1e-4 && journey.mode === "arrival")) {
+    journey.route = route;
+    journey.layoutRevision = layoutRevision;
+    journey.initialSpeed = undefined;
+    journey.duration = routeDuration(route, journey.model, journey.mode);
+    journey.elapsed = 0;
+    journey.progress = 0;
+    sampleSpeedProfile(route, 0, journey.model, journey.mode, _jSample);
     journey.distance = _jSample.distance;
     journey.profileSpeed = _jSample.speed;
     journey.actualSpeed = _jSample.speed * journey.trafficFactor;
     journey.x = _jSample.x;
     journey.z = _jSample.z;
     journey.yaw = _jSample.yaw;
+    return journey;
   }
+
+  // Snapshot live world state before transition.
+  const curX = journey.x;
+  const curZ = journey.z;
+  const curYaw = journey.yaw;
+  const curSpeed = Math.max(0, Number.isFinite(journey.actualSpeed) ? journey.actualSpeed : 0);
+  const compiledNew = compileRoute(route);
+  const isWalk = journey.model === "walk" || Boolean(compiledNew.meta?.walk);
+  const oldSide = Math.abs(curX) >= 4.5 ? Math.sign(curX) : (compileRoute(journey.route).side || compiledNew.side);
+  const newSide = compiledNew.side || oldSide;
+
+  if (isWalk) {
+    const proj = projectOntoRoute(route, curX, curZ, curYaw, journey.model, journey.mode);
+    journey.route = route;
+    journey.layoutRevision = layoutRevision;
+    journey.initialSpeed = undefined;
+    journey.duration = proj.totalTime;
+    journey.elapsed = proj.time;
+    journey.progress = proj.progress;
+    sampleSpeedProfile(route, journey.progress, journey.model, journey.mode, _jSample);
+    journey.distance = _jSample.distance;
+    journey.profileSpeed = _jSample.speed;
+    journey.actualSpeed = _jSample.speed * journey.trafficFactor;
+    journey.x = _jSample.x;
+    journey.z = _jSample.z;
+    journey.yaw = _jSample.yaw;
+    return journey;
+  }
+
+  // 3. Cross-highway protection: never cut horizontally across the center highway!
+  const crossedHighway =
+    oldSide !== 0 && newSide !== 0 && oldSide !== newSide && Math.abs(curX) >= 5.2;
+
+  if (crossedHighway) {
+    if (journey.mode === "exit" && net?.spliceExit) {
+      // Exiting vehicles keep leaving on their current side instead of crossing or turning back.
+      const exitSplice = net.spliceExit(curX, curZ, curYaw, oldSide);
+      if (exitSplice) {
+        return applySplice(journey, exitSplice, layoutRevision, curSpeed);
+      }
+    }
+    // Arrival or cross-side transfer: safe off-camera / clean-side re-entry on new route.
+    journey.route = route;
+    journey.layoutRevision = layoutRevision;
+    journey.initialSpeed = undefined;
+    journey.duration = routeDuration(route, journey.model, journey.mode);
+    journey.elapsed = 0;
+    journey.progress = 0;
+    sampleSpeedProfile(route, 0, journey.model, journey.mode, _jSample);
+    journey.distance = _jSample.distance;
+    journey.profileSpeed = _jSample.speed;
+    journey.actualSpeed = _jSample.speed * journey.trafficFactor;
+    journey.x = _jSample.x;
+    journey.z = _jSample.z;
+    journey.yaw = _jSample.yaw;
+    return journey;
+  }
+
+  // 4. Same-side transition: try direct projection if already on/near the new route and clear.
+  const clearHere = !net?.isClear || net.isClear(curX, curZ);
+  const proj = projectOntoRoute(route, curX, curZ, curYaw, journey.model, journey.mode);
+  const closeEnough = proj.distToCurve <= 2.4 && proj.headingAlign > 0.35;
+  // For exit mode, never pull an exiting vehicle backward toward a relocated building.
+  const exitSafe =
+    journey.mode !== "exit" ||
+    proj.progress >= Math.max(0.05, journey.progress - 0.15) ||
+    proj.distToCurve <= 1.2;
+
+  if (clearHere && closeEnough && exitSafe) {
+    journey.route = route;
+    journey.layoutRevision = layoutRevision;
+    journey.initialSpeed = undefined;
+    journey.duration = proj.totalTime;
+    journey.elapsed = proj.time;
+    journey.progress = proj.progress;
+    sampleSpeedProfile(route, journey.progress, journey.model, journey.mode, _jSample);
+    journey.distance = _jSample.distance;
+    journey.profileSpeed = _jSample.speed;
+    journey.actualSpeed = _jSample.speed * journey.trafficFactor;
+    journey.x = _jSample.x;
+    journey.z = _jSample.z;
+    journey.yaw = _jSample.yaw;
+    return journey;
+  }
+
+  // 5. Same-side BFS splice from live world position (x, z) inheriting live actualSpeed.
+  if (net) {
+    let splice = null;
+    if (journey.mode === "exit" && net.spliceExit) {
+      splice = net.spliceExit(curX, curZ, curYaw, oldSide || newSide);
+    } else if (net.spliceArrival) {
+      // If vehicle is still on the highway approaching the entry gate, project onto new highway entry.
+      if (Math.abs(curX) < 6.4 && compiledNew.hasHighway) {
+        const hwProj = projectOntoRoute(route, curX, curZ, curYaw, journey.model, journey.mode);
+        if (hwProj.distToCurve <= 4.5 && hwProj.headingAlign > 0.2) {
+          journey.route = route;
+          journey.layoutRevision = layoutRevision;
+          journey.initialSpeed = undefined;
+          journey.duration = hwProj.totalTime;
+          journey.elapsed = hwProj.time;
+          journey.progress = hwProj.progress;
+          sampleSpeedProfile(route, journey.progress, journey.model, journey.mode, _jSample);
+          journey.distance = _jSample.distance;
+          journey.profileSpeed = _jSample.speed;
+          journey.actualSpeed = _jSample.speed * journey.trafficFactor;
+          journey.x = _jSample.x;
+          journey.z = _jSample.z;
+          journey.yaw = _jSample.yaw;
+          return journey;
+        }
+      }
+      splice = net.spliceArrival(curX, curZ, curYaw, route, newSide, journey.mode);
+    }
+    if (splice) {
+      return applySplice(journey, splice, layoutRevision, curSpeed);
+    }
+  }
+
+  // 6. Controlled safe fallback: nearest unobstructed sample on new route (never NaN, never inside building).
+  let fallbackIdx = proj.index;
+  if (net?.isClear && !net.isClear(compiledNew.x[fallbackIdx], compiledNew.z[fallbackIdx])) {
+    for (let offset = 1; offset < compiledNew.count; offset++) {
+      const hi = Math.min(compiledNew.count - 1, fallbackIdx + offset);
+      if (net.isClear(compiledNew.x[hi], compiledNew.z[hi])) {
+        fallbackIdx = hi;
+        break;
+      }
+      const lo = Math.max(0, fallbackIdx - offset);
+      if (net.isClear(compiledNew.x[lo], compiledNew.z[lo])) {
+        fallbackIdx = lo;
+        break;
+      }
+    }
+  }
+  const compiledProf = compileSpeedProfile(route, journey.model, journey.mode);
+  const tSafe = compiledProf.times[fallbackIdx];
+  journey.route = route;
+  journey.layoutRevision = layoutRevision;
+  journey.initialSpeed = undefined;
+  journey.duration = compiledProf.totalTime;
+  journey.elapsed = tSafe;
+  journey.progress = compiledProf.totalTime > 0 ? tSafe / compiledProf.totalTime : 0;
+  sampleSpeedProfile(route, journey.progress, journey.model, journey.mode, _jSample);
+  journey.distance = _jSample.distance;
+  journey.profileSpeed = _jSample.speed;
+  journey.actualSpeed = _jSample.speed * journey.trafficFactor;
+  journey.x = _jSample.x;
+  journey.z = _jSample.z;
+  journey.yaw = _jSample.yaw;
+  return journey;
+}
+
+function applySplice(journey, spliceCurve, layoutRevision, initialSpeed) {
+  const initV = Math.max(0, Number.isFinite(initialSpeed) ? initialSpeed : 0);
+  journey.route = spliceCurve;
+  journey.layoutRevision = layoutRevision;
+  journey.initialSpeed = initV;
+  journey.duration = routeDuration(spliceCurve, journey.model, journey.mode, initV);
+  journey.elapsed = 0;
+  journey.progress = 0;
+  sampleSpeedProfile(
+    spliceCurve,
+    0,
+    journey.model,
+    journey.mode,
+    _jSample,
+    initV,
+  );
+  journey.distance = _jSample.distance;
+  journey.profileSpeed = _jSample.speed;
+  journey.actualSpeed = _jSample.speed * journey.trafficFactor;
+  journey.x = _jSample.x;
+  journey.z = _jSample.z;
+  journey.yaw = _jSample.yaw;
   return journey;
 }
 
 export function stepJourney(journey, dt, trafficFactor = 1) {
-  const tf = Math.max(0, Math.min(1, Number.isFinite(trafficFactor) ? trafficFactor : 1));
+  const tf = Math.max(
+    0,
+    Math.min(1, Number.isFinite(trafficFactor) ? trafficFactor : 1),
+  );
   const stepDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
   journey.trafficFactor = tf;
   const dur = Math.max(0.25, journey.duration);
@@ -596,6 +878,7 @@ export function stepJourney(journey, dt, trafficFactor = 1) {
       journey.model,
       journey.mode,
       _jSample,
+      journey.initialSpeed,
     );
     journey.distance = _jSample.distance;
     journey.profileSpeed = _jSample.speed;
