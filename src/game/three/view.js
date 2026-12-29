@@ -23,6 +23,7 @@ import * as T from "three";
 import { getCurrentSeason } from "../../core/economy";
 import { buildWorld } from "./world.js";
 import { hitTestCustomers } from "./customerHitTest.js";
+import { hitTestDeliveryTrucks } from "./deliveryCard";
 export function createView(
   canvas,
   host,
@@ -34,6 +35,7 @@ export function createView(
   onShop,
   onPanel,
   onCustomer,
+  onDelivery,
 ) {
   const r = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const cv = r.domElement;
@@ -233,24 +235,65 @@ export function createView(
         }
       }
 
-      // Priority 3: Occlusion-safe 3D customer hit-testing (never intercepts spill/broken/fill tap;
-      // rejects customers occluded behind building walls; ignores staff & invisible customers).
-      if (s.started && onCustomer) {
-        const custHit = hitTestCustomers(
-          ray.ray,
-          cam.position,
-          draw.customers.concat(draw.staff),
-          s,
-          m,
-          office.getMeta().height,
-        );
-        if (custHit) {
+      // Priority 3: Occlusion-safe 3D customer/staff (9B/9D) & delivery truck (9E.5) hit-testing.
+      // Never intercepts spill/broken/fill tap; picks nearest visible unoccluded entity and enforces
+      // strict triple-card mutual exclusion (customer / staff / delivery).
+      if (s.started && (onCustomer || onDelivery)) {
+        const officeH = office.getMeta().height;
+        const custHit = onCustomer
+          ? hitTestCustomers(
+              ray.ray,
+              cam.position,
+              draw.customers.concat(draw.staff),
+              s,
+              m,
+              officeH,
+            )
+          : null;
+        const truckHit = onDelivery
+          ? hitTestDeliveryTrucks(
+              ray.ray,
+              cam.position,
+              trucks,
+              fleet,
+              s,
+              m,
+              officeH,
+            )
+          : null;
+
+        if (custHit && truckHit) {
+          const custDist = Math.hypot(
+            custHit.x - cam.position.x,
+            (custHit.y || 0) + 0.9 - cam.position.y,
+            custHit.z - cam.position.z,
+          );
+          if (truckHit.distance < custDist) {
+            draw.setSelectedCustomerId?.(null);
+            onCustomer?.(null);
+            onDelivery?.(truckHit);
+            return;
+          }
+          onDelivery?.(null);
           draw.setSelectedCustomerId?.(custHit.id);
-          onCustomer(custHit);
+          onCustomer?.(custHit);
+          return;
+        }
+        if (custHit) {
+          onDelivery?.(null);
+          draw.setSelectedCustomerId?.(custHit.id);
+          onCustomer?.(custHit);
+          return;
+        }
+        if (truckHit) {
+          draw.setSelectedCustomerId?.(null);
+          onCustomer?.(null);
+          onDelivery?.(truckHit);
           return;
         }
         draw.setSelectedCustomerId?.(null);
-        onCustomer(null);
+        onCustomer?.(null);
+        onDelivery?.(null);
       }
 
       if (plotHit("board", 6.6)) {
@@ -477,6 +520,7 @@ export function createView(
       if (!editingFrame) {
         draw.setSelectedCustomerId?.(null);
         onCustomer?.(null);
+        onDelivery?.(null);
       }
       const animActive = tools?.tick?.(dt, reduced) ?? false;
       if (!editingFrame || animActive || dirty) {
@@ -882,6 +926,7 @@ export function createView(
     startBuyPlacement(req) {
       draw.setSelectedCustomerId?.(null);
       onCustomer?.(null);
+      onDelivery?.(null);
       return Boolean(tools?.startBuyPlacement?.(req));
     },
     isBuyPlacementActive() {
@@ -956,6 +1001,7 @@ export function createView(
     getNetwork() { return net; },
     getCustomers() { return draw.customers; },
     getStaff() { return draw.staff; },
+    getDeliveryTrucks() { return { fuel: trucks.fuel, supply: trucks.supply }; },
     setSelectedCustomerId(id) { draw.setSelectedCustomerId?.(id); },
     reset(all = true, near = false) {
       check = 0;

@@ -101,11 +101,14 @@ export function isOccludedByBuilding(
     }
   }
 
-  // 3. Fuel depot tanks/structure
+  // 3. Fuel depot solid north tank bund & dock building only (keep south delivery apron unoccluded)
   if (!state || isStructureActive(state, "depot")) {
     const pl = resolve(m, "depot");
-    const h = 4.8;
-    if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, 2 * pl.w * 0.85, h, 2 * pl.h * 0.65) < customerDist - eps) {
+    const [dx, dz] = pl.point(17, -26 - 4.4);
+    const w = pl.r % 2 ? 4.4 : 21.6;
+    const d = pl.r % 2 ? 21.6 : 4.4;
+    const h = 4.6;
+    if (rayHitBoxDist(ray, camPos, dx, h * 0.5, dz, w, h, d) < customerDist - eps) {
       return true;
     }
   }

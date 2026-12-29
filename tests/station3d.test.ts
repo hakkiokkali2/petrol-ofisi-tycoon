@@ -9025,3 +9025,164 @@ test("9E.3 warehouseClerk uses DEPOT_LOGISTICS_ANCHORS across rotated/moved depo
   assert.equal(s0.supplyTruckActive, false);
   assert.equal(s0.supplies.marketStock, 100);
 });
+
+
+import {
+  hitTestDeliveryTrucks,
+  createDeliveryInspectionCard,
+} from "../src/game/three/deliveryCard.ts";
+test("9E.5 delivery OBB hit-test, building occlusion, read-only delivery card live updates, auto-close on departure/txId/edit, and triple-card mutual exclusion", () => {
+  const s = createRuntimeState(createInitialSaveData("9E5 Card"), true);
+  s.started = true;
+  s.facilities.market = 1;
+  s.facilities.highwayCafe = 1;
+  const bus = new EventBus();
+  const fleet = new DeliveryFleet(s, bus);
+  const net = network({}, 1, s);
+  fleet.setRouteDurations(net.depot as any, 1, net as any);
+
+  bus.emit("tanker:dispatch", {
+    target: "benzin",
+    deliveries: { benzin: 120 },
+    liters: 120,
+    cost: 200,
+    auto: false,
+  });
+  for (let i = 0; i < 600 && fleet.fuelPhase === "arrival"; i++) fleet.tick(0.05);
+  fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.5;
+
+  const trucks = {
+    fuel: { visible: true, position: { x: 14, y: 0, z: -21.3 }, rotation: { y: -Math.PI / 2 } },
+    supply: { visible: false, position: { x: 22, y: 0, z: -24.0 }, rotation: { y: -Math.PI / 2 } },
+  };
+
+  // 1. Direct unoccluded ray from south-west hits tanker OBB cleanly (even on depot apron)
+  const camOpen = new Vector3(14, 12, -10);
+  const dirOpen = new Vector3(14, 1.6, -21.3).sub(camOpen).normalize();
+  const hitOpen = hitTestDeliveryTrucks(new Ray(camOpen, dirOpen), camOpen, trucks, fleet, s, {}, 4);
+  assert.ok(hitOpen, "unoccluded tanker on depot apron must be pickable");
+  assert.equal(hitOpen!.kind, "fuel");
+  assert.equal(hitOpen!.txId, fleet.fuelTxId);
+
+  // 2. Ray passing through solid Market building in front of tanker is rejected by building occlusion
+  // Market sits at (30, -12, w=12, d=6.9, h=8.5); camera south-east of Market looking through Market toward tanker at (14,-21.3)
+  const camBehindMarket = new Vector3(44, 2.5, -4);
+  const dirThroughMarket = new Vector3(14, 1.6, -21.3).sub(camBehindMarket).normalize();
+  const hitOccluded = hitTestDeliveryTrucks(
+    new Ray(camBehindMarket, dirThroughMarket),
+    camBehindMarket,
+    trucks,
+    fleet,
+    s,
+    {},
+    4,
+  );
+  assert.equal(hitOccluded, null, "truck occluded behind solid Market building must not be pickable");
+
+  // 3. Edit mode disables hit-test completely
+  s.editing3d = true;
+  assert.equal(
+    hitTestDeliveryTrucks(new Ray(camOpen, dirOpen), camOpen, trucks, fleet, s, {}, 4),
+    null,
+  );
+  s.editing3d = false;
+
+  // 4. Hidden truck is never pickable
+  trucks.fuel.visible = false;
+  assert.equal(
+    hitTestDeliveryTrucks(new Ray(camOpen, dirOpen), camOpen, trucks, fleet, s, {}, 4),
+    null,
+  );
+  trucks.fuel.visible = true;
+
+  // 5. Read-only Delivery Inspection Card DOM behavior (no fake data, auto-close on edit/departure/txId change)
+  const oldDoc = globalThis.document;
+  const oldWin = globalThis.window;
+  const keyListeners: Array<(ev: any) => void> = [];
+  function makeEl(tag: string) {
+    const attrs: Record<string, string> = {};
+    const children: any[] = [];
+    const el: any = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      hidden: false,
+      textContent: "",
+      style: { width: "" },
+      _listeners: {} as Record<string, Array<(ev: any) => void>>,
+      setAttribute(k: string, v: string) { attrs[k] = v; },
+      getAttribute(k: string) { return attrs[k]; },
+      addEventListener(type: string, fn: (ev: any) => void) {
+        (this._listeners[type] ??= []).push(fn);
+      },
+      removeEventListener(type: string, fn: (ev: any) => void) {
+        this._listeners[type] = (this._listeners[type] ?? []).filter((f: any) => f !== fn);
+      },
+      after() {},
+      remove() {},
+      set innerHTML(_html: string) {
+        // Populate minimal queryable nodes for deliveryCard without full DOM parser
+        const vals = ["title", "summary", "status", "detailLabel", "detail", "progress", "bar", "remaining"];
+        const rows = ["status", "detail", "progress", "remaining"];
+        this._map = new Map<string, any>();
+        for (const v of vals) this._map.set(`[data-val="${v}"]`, makeEl("span"));
+        for (const r of rows) this._map.set(`[data-row="${r}"]`, makeEl("div"));
+        this._map.set(".customer-card-close", makeEl("button"));
+      },
+      querySelector(sel: string) { return this._map?.get(sel) ?? null; },
+      children,
+    };
+    return el;
+  }
+  globalThis.document = { createElement: (tag: string) => makeEl(tag) } as unknown as Document;
+  globalThis.window = {
+    addEventListener: (t: string, fn: any) => { if (t === "keydown") keyListeners.push(fn); },
+    removeEventListener: () => {},
+  } as unknown as Window & typeof globalThis;
+
+  try {
+    const host = makeEl("div");
+    const card = createDeliveryInspectionCard(host, fleet, () => trucks, s);
+    assert.equal(card.isOpen(), false);
+
+    card.open({ kind: "fuel", txId: fleet.fuelTxId });
+    assert.equal(card.isOpen(), true);
+    const sel = card.getSelected()!;
+    assert.equal(sel.title, "YAKIT TANKERİ");
+    assert.equal(sel.status, "Yakıt aktarılıyor");
+    assert.equal(sel.summary, "Benzin");
+    assert.equal(sel.detail, "120 L");
+    assert.equal(sel.progressPct, 50);
+    assert.ok(sel.remainingSec !== null && sel.remainingSec > 0);
+
+    // Edit mode auto-closes card on sync
+    s.editing3d = true;
+    card.sync();
+    assert.equal(card.isOpen(), false);
+    s.editing3d = false;
+
+    // Re-open, then simulate txId replacement -> auto-closes (no hijack!)
+    card.open({ kind: "fuel", txId: fleet.fuelTxId });
+    assert.equal(card.isOpen(), true);
+    fleet.fuelTxId = "tanker-other";
+    card.sync();
+    assert.equal(card.isOpen(), false);
+
+    // Re-open, then ESC closes cleanly
+    card.open({ kind: "fuel", txId: fleet.fuelTxId });
+    assert.equal(card.isOpen(), true);
+    for (const fn of keyListeners) fn({ key: "Escape" });
+    assert.equal(card.isOpen(), false);
+
+    // Re-open, then truck departs (invisible) -> auto-closes
+    card.open({ kind: "fuel", txId: fleet.fuelTxId });
+    assert.equal(card.isOpen(), true);
+    trucks.fuel.visible = false;
+    card.sync();
+    assert.equal(card.isOpen(), false);
+
+    card.destroy();
+  } finally {
+    globalThis.document = oldDoc;
+    globalThis.window = oldWin;
+  }
+});

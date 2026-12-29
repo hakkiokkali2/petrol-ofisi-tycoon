@@ -25,6 +25,10 @@ import {
   createCustomerInspectionCard,
   type CustomerInspectionCardController,
 } from "./customerCard";
+import {
+  createDeliveryInspectionCard,
+  type DeliveryInspectionCardController,
+} from "./deliveryCard";
 import "./station.css";
 
 export function createStationGame(
@@ -40,6 +44,7 @@ export function createStationGame(
   const op = new Operations(state, bus, bays);
   let jobs: Duty[] = [];
   let customerCard: CustomerInspectionCardController | null = null;
+  let deliveryCard: DeliveryInspectionCardController | null = null;
   const view = createView(
     canvas,
     host,
@@ -65,15 +70,36 @@ export function createStationGame(
             : '[data-card-id="station-pumps"]',
       }),
     (snap) => {
+      if (snap) deliveryCard?.close();
       if (!customerCard) return;
       if (snap) customerCard.open(snap);
       else customerCard.close();
     },
+    (hit) => {
+      if (hit) {
+        customerCard?.close();
+        view.setSelectedCustomerId(null);
+      }
+      if (!deliveryCard) return;
+      if (hit) deliveryCard.open(hit);
+      else deliveryCard.close();
+    },
   );
   customerCard = createCustomerInspectionCard(host, view, op, visits, state);
-  bus.on("game:reset", () => customerCard?.close());
-  bus.on("game:branchExpanded", () => customerCard?.close());
-  bus.on("scene:focusUpgrade", () => customerCard?.close());
+  deliveryCard = createDeliveryInspectionCard(
+    host,
+    fleet,
+    () => view.getDeliveryTrucks(),
+    state,
+  );
+  const closeAllCards = () => {
+    customerCard?.close();
+    deliveryCard?.close();
+    view.setSelectedCustomerId(null);
+  };
+  bus.on("game:reset", closeAllCards);
+  bus.on("game:branchExpanded", closeAllCards);
+  bus.on("scene:focusUpgrade", closeAllCards);
   // Ensure the first route network is wired into Operations and DeliveryFleet before simulation begins.
   const initialNet = view.getNetwork();
   if (initialNet) {
@@ -147,6 +173,7 @@ export function createStationGame(
     );
     if (!pending) return;
     customerCard?.close();
+    deliveryCard?.close();
     view.setSelectedCustomerId(null);
     view.startBuyPlacement(pending);
   };
@@ -203,8 +230,9 @@ export function createStationGame(
 
   bus.on("scene:startBuyPlacement", (req) => {
     if (!state.started) return;
-    // Paket 9B.2 customer card lock: close card & clear selection before entering placement mode.
+    // Paket 9B.2/9E.5 card lock: close customer/staff/delivery cards & clear selection before placement mode.
     customerCard?.close();
+    deliveryCard?.close();
     view.setSelectedCustomerId(null);
     view.startBuyPlacement(req);
   });
@@ -444,6 +472,7 @@ export function createStationGame(
     if (hud <= 0) {
       controls();
       customerCard?.sync();
+      deliveryCard?.sync();
       hud = 0.1;
     }
     view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);
@@ -469,6 +498,8 @@ export function createStationGame(
         spill: op.spill,
         visibleCustomers: view.getCustomers().length,
         selectedCustomer: customerCard?.getSelected() ?? null,
+        selectedDelivery: deliveryCard?.getSelected() ?? null,
+        logistics: fleet.getLogisticsSnapshot(),
         ...view.diagnostics(),
         visits: visits.map(
           ({ id, phase, progress, actualSpeed, trafficFactor }) => ({

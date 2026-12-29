@@ -41,12 +41,15 @@ export interface TankerUnloadVisualState {
   phase: TruckPhase;
   subPhase: TankerUnloadSubPhase;
   progress: number;
+  overallProgress: number;
+  remainingSec: number | null;
   hoseAttach: number;
   hoseVisible: boolean;
   transferring: boolean;
   txId: string;
   target: GameEvents["tanker:dispatch"]["target"] | null;
   liters: number;
+  deliveries: Partial<Record<import("../../core/types").FuelType, number>>;
 }
 
 export type SupplyUnloadSubPhase =
@@ -62,6 +65,8 @@ export interface SupplyUnloadVisualState {
   phase: TruckPhase;
   subPhase: SupplyUnloadSubPhase;
   progress: number;
+  overallProgress: number;
+  remainingSec: number | null;
   doorOpen: number;
   totalCrates: number;
   remainingCrates: number;
@@ -69,6 +74,7 @@ export interface SupplyUnloadVisualState {
   crateTypes: SupplyId[];
   txId: string;
   target: SupplyId | "all" | null;
+  deliveries: Partial<Record<SupplyId, number>>;
 }
 
 export interface LogisticsSnapshot {
@@ -86,29 +92,75 @@ function smooth01(t: number): number {
 export function computeTankerUnloadVisualState(
   fleet: Pick<
     DeliveryFleet,
-    "fuel" | "fuelPhase" | "fuelTime" | "fuelArrival" | "unloadDuration" | "fuelTxId"
+    | "fuel"
+    | "fuelPhase"
+    | "fuelTime"
+    | "fuelArrival"
+    | "fuelExit"
+    | "fuelJourney"
+    | "unloadDuration"
+    | "fuelTxId"
   >,
 ): TankerUnloadVisualState {
   const phase = fleet.fuelPhase;
   const order = fleet.fuel;
+  const deliveries = order?.deliveries ? { ...order.deliveries } : {};
+  const dur = Math.max(0.01, fleet.unloadDuration);
+  const arr = Math.max(0.01, fleet.fuelArrival);
+  const ext = Math.max(0.01, fleet.fuelExit ?? 4);
+  const unloadEnd = arr + dur;
+
+  let remainingSec: number | null = null;
+  let overallProgress = 0;
+  if (order && phase !== "idle") {
+    if (phase === "queued") {
+      remainingSec = Math.max(0, -fleet.fuelTime) + arr + dur;
+      overallProgress = 0;
+    } else if (phase === "arrival") {
+      const remArr =
+        fleet.fuelJourney?.phase === "arrival"
+          ? Math.max(0, fleet.fuelJourney.duration - fleet.fuelJourney.elapsed)
+          : Math.max(0, arr - fleet.fuelTime);
+      remainingSec = remArr + dur;
+      overallProgress =
+        fleet.fuelJourney?.phase === "arrival"
+          ? Math.max(0, Math.min(1, fleet.fuelJourney.progress))
+          : Math.max(0, Math.min(1, fleet.fuelTime / arr));
+    } else if (phase === "unload") {
+      remainingSec = Math.max(0, unloadEnd - fleet.fuelTime);
+      overallProgress = Math.max(0, Math.min(1, (fleet.fuelTime - arr) / dur));
+    } else if (phase === "exit") {
+      remainingSec =
+        fleet.fuelJourney?.phase === "exit"
+          ? Math.max(0, fleet.fuelJourney.duration - fleet.fuelJourney.elapsed)
+          : Math.max(0, unloadEnd + ext - fleet.fuelTime);
+      overallProgress =
+        fleet.fuelJourney?.phase === "exit"
+          ? Math.max(0, Math.min(1, fleet.fuelJourney.progress))
+          : Math.max(0, Math.min(1, (fleet.fuelTime - unloadEnd) / ext));
+    }
+  }
+
   if (!order || phase !== "unload") {
     return {
       active: false,
       phase,
       subPhase: "none",
       progress: 0,
+      overallProgress,
+      remainingSec,
       hoseAttach: 0,
       hoseVisible: false,
       transferring: false,
       txId: fleet.fuelTxId || "",
       target: order?.target ?? null,
       liters: order?.liters ?? 0,
+      deliveries,
     };
   }
-  const dur = Math.max(0.01, fleet.unloadDuration);
   const progress = Math.max(
     0,
-    Math.min(1, (fleet.fuelTime - fleet.fuelArrival) / dur),
+    Math.min(1, (fleet.fuelTime - arr) / dur),
   );
   let subPhase: TankerUnloadSubPhase = "prep";
   let hoseAttach = 0;
@@ -135,12 +187,15 @@ export function computeTankerUnloadVisualState(
     phase,
     subPhase,
     progress,
+    overallProgress: progress,
+    remainingSec,
     hoseAttach,
     hoseVisible: hoseAttach > 0.02,
     transferring,
     txId: fleet.fuelTxId || "",
     target: order.target,
     liters: order.liters,
+    deliveries,
   };
 }
 
@@ -191,15 +246,58 @@ function buildCrateTypes(
 export function computeSupplyUnloadVisualState(
   fleet: Pick<
     DeliveryFleet,
-    "supply" | "supplyPhase" | "supplyTime" | "supplyArrival" | "unloadDuration" | "supplyTxId"
+    | "supply"
+    | "supplyPhase"
+    | "supplyTime"
+    | "supplyArrival"
+    | "supplyExit"
+    | "supplyJourney"
+    | "unloadDuration"
+    | "supplyTxId"
   >,
 ): SupplyUnloadVisualState {
   const phase = fleet.supplyPhase;
   const order = fleet.supply;
+  const deliveries = order?.deliveries ? { ...order.deliveries } : {};
   const crateTypes = order
     ? buildCrateTypes(order.deliveries, order.target)
     : [];
   const totalCrates = crateTypes.length;
+  const dur = Math.max(0.01, fleet.unloadDuration);
+  const arr = Math.max(0.01, fleet.supplyArrival);
+  const ext = Math.max(0.01, fleet.supplyExit ?? 4);
+  const unloadEnd = arr + dur;
+
+  let remainingSec: number | null = null;
+  let overallProgress = 0;
+  if (order && phase !== "idle") {
+    if (phase === "queued") {
+      remainingSec = Math.max(0, -fleet.supplyTime) + arr + dur;
+      overallProgress = 0;
+    } else if (phase === "arrival") {
+      const remArr =
+        fleet.supplyJourney?.phase === "arrival"
+          ? Math.max(0, fleet.supplyJourney.duration - fleet.supplyJourney.elapsed)
+          : Math.max(0, arr - fleet.supplyTime);
+      remainingSec = remArr + dur;
+      overallProgress =
+        fleet.supplyJourney?.phase === "arrival"
+          ? Math.max(0, Math.min(1, fleet.supplyJourney.progress))
+          : Math.max(0, Math.min(1, fleet.supplyTime / arr));
+    } else if (phase === "unload") {
+      remainingSec = Math.max(0, unloadEnd - fleet.supplyTime);
+      overallProgress = Math.max(0, Math.min(1, (fleet.supplyTime - arr) / dur));
+    } else if (phase === "exit") {
+      remainingSec =
+        fleet.supplyJourney?.phase === "exit"
+          ? Math.max(0, fleet.supplyJourney.duration - fleet.supplyJourney.elapsed)
+          : Math.max(0, unloadEnd + ext - fleet.supplyTime);
+      overallProgress =
+        fleet.supplyJourney?.phase === "exit"
+          ? Math.max(0, Math.min(1, fleet.supplyJourney.progress))
+          : Math.max(0, Math.min(1, (fleet.supplyTime - unloadEnd) / ext));
+    }
+  }
 
   if (!order || phase !== "unload") {
     const remaining = phase === "exit" || phase === "idle" ? 0 : totalCrates;
@@ -208,6 +306,8 @@ export function computeSupplyUnloadVisualState(
       phase,
       subPhase: "none",
       progress: 0,
+      overallProgress,
+      remainingSec,
       doorOpen: 0,
       totalCrates,
       remainingCrates: remaining,
@@ -215,13 +315,13 @@ export function computeSupplyUnloadVisualState(
       crateTypes,
       txId: fleet.supplyTxId || "",
       target: order?.target ?? null,
+      deliveries,
     };
   }
 
-  const dur = Math.max(0.01, fleet.unloadDuration);
   const progress = Math.max(
     0,
-    Math.min(1, (fleet.supplyTime - fleet.supplyArrival) / dur),
+    Math.min(1, (fleet.supplyTime - arr) / dur),
   );
   let subPhase: SupplyUnloadSubPhase = "stop";
   let doorOpen = 0;
@@ -259,6 +359,8 @@ export function computeSupplyUnloadVisualState(
     phase,
     subPhase,
     progress,
+    overallProgress: progress,
+    remainingSec,
     doorOpen,
     totalCrates,
     remainingCrates,
@@ -266,6 +368,7 @@ export function computeSupplyUnloadVisualState(
     crateTypes,
     txId: fleet.supplyTxId || "",
     target: order.target,
+    deliveries,
   };
 }
 

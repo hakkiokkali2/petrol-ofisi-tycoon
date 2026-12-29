@@ -52,6 +52,7 @@ export function createView(
   onShop: (id: FacilityId) => void,
   onPanel: (target: "prices" | "pumps") => void,
   onCustomer?: (snapshot: CustomerRuntimeRecord | null) => void,
+  onDelivery?: (hit: import("./deliveryCard").DeliveryHitResult | null) => void,
 ): {
   edit(
     fn: (plan: Layout, prebuiltNet?: StationNetwork) => void,
@@ -82,6 +83,7 @@ export function createView(
   getNetwork(): StationNetwork;
   getCustomers(): readonly CustomerRuntimeRecord[];
   getStaff?(): readonly ReturnType<typeof import('./staffCard').staffRecord>[];
+  getDeliveryTrucks(): import("./deliveryCard").DeliveryTruckSet;
   setSelectedCustomerId(id: string | null): void;
   resetSamples(): void;
   reset(all?: boolean, near?: boolean): void;
