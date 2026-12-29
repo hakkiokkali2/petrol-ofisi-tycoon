@@ -2930,7 +2930,13 @@ export class UIManager {
     this.renderActiveTab(false);
   }
 
+  private previewRevision = 0;
+  private stopPreviews?: () => void;
+
   private renderActiveTab(forceResetSig: boolean): void {
+    const revision = ++this.previewRevision;
+    this.stopPreviews?.();
+    this.stopPreviews = undefined;
     if (forceResetSig) {
       this.lastTabSignature = this.computeTabSignature();
     }
@@ -2950,6 +2956,14 @@ export class UIManager {
       case 'settings':
         this.tabContentEl.innerHTML = this.buildSettingsTab();
         break;
+    }
+    if (this.state.activeTab === 'facilities' || this.state.activeTab === 'station') {
+      void import('../game/three/previews.js').then(({ mountPreviews }) => {
+        if (revision !== this.previewRevision) return;
+        this.stopPreviews = mountPreviews(
+          this.tabContentEl, this.state, getBrandColorTheme(this.state.brandColor).primaryHex,
+        );
+      }).catch(error => console.warn('Tesis önizlemeleri yüklenemedi', error));
     }
   }
 

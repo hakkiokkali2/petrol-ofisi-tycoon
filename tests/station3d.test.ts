@@ -1792,3 +1792,53 @@ test("Paket 4: kit.js live buffer handles peak rush hour (13 bays + full staff +
   assert.ok(counts[2] < 900, "tube count within live budget: " + counts[2]);
   assert.ok(counts[3] < 420, "ball count within live budget: " + counts[3]);
 });
+
+import { previewSpec, withPreview, previewCache } from "../src/game/three/previews.js";
+
+test("catalogue reuses thumbnails across visits and bounds the image cache", () => {
+  let calls = 0;
+  const cache = previewCache(() => "image-" + ++calls, 2);
+  const state = createRuntimeState(createInitialSaveData("Preview"), false);
+  const visit = (color = "#c83c35") =>
+    previewSpec({cardId:"facility-carWash"}, state, color);
+  assert.equal(cache.get(visit()), "image-1");
+  assert.equal(cache.peek(visit().cacheKey), "image-1");
+  assert.equal(cache.get(visit()), "image-1");
+  const original = visit();
+  state.facilitySubUpgrades.carwash_wax = 1;
+  assert.equal(cache.get(visit()), "image-2");
+  assert.equal(cache.get(visit("#123456")), "image-3");
+  assert.equal(cache.peek(original.cacheKey), undefined);
+});
+
+test("catalogue frames real standalone facilities and decor without changing saves", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  try {
+    const s = createRuntimeState(createInitialSaveData("Catalogue"), false);
+    const before = JSON.stringify(s);
+    const cards = [
+      ...Object.keys(SHOPS).map(id => "facility-" + id),
+      ...Object.keys(s.rearFacilities).map(id => "rear-" + id),
+      ...Object.keys(s.hospitality).map(id => "hospitality-" + id),
+      "upgrade-airWater", "upgrade-parkingLot", "office-hq",
+      "station-pumps", "station-tankCapacity", "investment-heavyTruckBay",
+    ].map(cardId => ({cardId}));
+    for (const card of [...cards,...Object.keys(DECORATION_LABELS).map(decorId => ({decorId}))]) {
+      const spec = previewSpec(card,s,"#c83c35");
+      assert.ok(spec,JSON.stringify(card));
+      withPreview(spec,(group,cam) => {
+        assert.deepEqual(group.position.toArray(),[0,0,0]);
+        assert.ok(Number.isFinite(cam.right) && cam.right > cam.left);
+        assert.ok(cam.top > cam.bottom);
+      });
+    }
+    assert.equal(JSON.stringify(s),before);
+    const market = () => previewSpec({cardId:"facility-market"},s,"#c83c35");
+    const first = market();
+    s.facilities.market = 8;
+    assert.equal(market().opts.level,8);
+    assert.notEqual(first.cacheKey,market().cacheKey);
+  } finally { globalThis.document = oldDoc; }
+});

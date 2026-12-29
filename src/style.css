@@ -7365,3 +7365,37 @@ html[data-theme="dark"] .decor-img-wrap,
 }
 
 .view-switch { display:block; text-align:center; padding:10px; background:#17483d; color:white; border-radius:12px; font-weight:700; text-decoration:none; margin-bottom:8px; }
+
+/* Daylight model portraits in the construction catalogue. */
+.model-thumbnail {
+  display: block;
+  width: 84px;
+  aspect-ratio: 4 / 3;
+  flex: none;
+  object-fit: contain;
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 1px #234f4720;
+  background: radial-gradient(ellipse 38% 12% at 50% 80%, #274d4330, transparent),
+    linear-gradient(155deg, #f1f6f4, #d6e5df);
+  pointer-events: none;
+}
+.upgrade-card.has-model-thumbnail {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.facility-card-top.has-model-thumbnail {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.has-model-thumbnail .card-head { flex-wrap: wrap; }
+.office-hq-title-wrap .model-thumbnail { width: 60px; }
+.shop-card-head .model-thumbnail { width: 100px; }
+@media (max-width: 540px) {
+  .model-thumbnail { width: 68px; }
+  .office-hq-title-wrap { flex-wrap: wrap; }
+  .upgrade-card.has-model-thumbnail {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .upgrade-card.has-model-thumbnail > .buy-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
