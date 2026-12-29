@@ -2,6 +2,7 @@ import * as T from "three";
 import { items, laneId, resolve, slots, transform } from "./layout";
 import { LANES, SHOPS } from "./sites";
 import { level, places } from "./operations";
+import { getLockedLandRects } from "./landParcels.js";
 
 // ============================================================================
 // Network-Driven Ground Corridors, Concrete Aprons, Pedestrian Plazas & Markings
@@ -228,6 +229,10 @@ export function createPavementLayer(scene) {
         ),
       ) +
       ":" +
+      Number(Boolean(state?.rearLandUnlocked)) +
+      ":" +
+      Number(Boolean(state?.eastWingUnlocked)) +
+      ":" +
       Object.keys(SHOPS)
         .map((id) => Number((state?.facilities?.[id] ?? 0) > 0))
         .join("") +
@@ -241,9 +246,10 @@ export function createPavementLayer(scene) {
     rebuildCount++;
 
     const masks = buildBuildingMasks(moves, state);
+    const lockedRects = getLockedLandRects(state);
     const painted = paint || {};
-    // Partition two broad forecourts at actual rectangle edges. Merge equal
-    // intervals along Z. Neither routes nor the editing grid define the silhouette.
+    // Partition owned station forecourts at actual rectangle edges. Owned yard
+    // stays uniform asphalt while locked parcels remain untouched natural grass.
     const surfBucket = createBucket();
     const holes = Object.keys(painted).map((key) => {
       const [x, z] = key.split(",").map(Number);
@@ -270,11 +276,10 @@ export function createPavementLayer(scene) {
     for (const side of [-1, 1]) {
       const limit = side < 0 ? 52 : 42;
       const local = aprons.filter((q) => q.x * side > 0);
-      const edge = Math.min(
-        56,
-        Math.max(18, ...local.map((q) => Math.abs(q.x) + q.w + 3)),
-      );
-      const rects = [...local, ...holes, ...masks].filter(
+      const localLocked = lockedRects.filter((q) => q.x * side > 0);
+      const edge =
+        side < 0 ? 56 : state && !state.eastWingUnlocked ? 38 : 56;
+      const rects = [...local, ...holes, ...masks, ...localLocked].filter(
         (q) => q.x * side > 0,
       );
       const cuts = (axis, size, min, max) =>
@@ -300,7 +305,10 @@ export function createPavementLayer(scene) {
             Math.abs(x - q.x) < q.w && Math.abs(z - q.z) < q.h;
           const apron = local.find(inside);
           const kind =
-            j === zs.length || holes.some(inside) || masks.some(inside)
+            j === zs.length ||
+            localLocked.some(inside) ||
+            holes.some(inside) ||
+            masks.some(inside)
               ? 0
               : apron
                 ? apron.plaza

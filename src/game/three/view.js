@@ -58,6 +58,7 @@ export function createView(
     market,
     office,
     pavement,
+    landParcels,
     nightFx,
     updateWind,
   } = buildWorld(r);
@@ -283,6 +284,15 @@ export function createView(
           panel({ openDecorSlot: id });
           return;
         }
+      const lockedHit = landParcels.hitTest(ray.ray);
+      if (lockedHit === "rearLand") {
+        panel({ openRearLand: true });
+        return;
+      }
+      if (lockedHit === "eastWing") {
+        panel({ openEastWing: true });
+        return;
+      }
     }
     tap = null;
   };
@@ -333,6 +343,8 @@ export function createView(
   let depot = net.depot;
   fleet.setRouteDurations(depot, layoutRevision, net);
   op.setNetwork(net);
+  paint(fleet.state.layout3d?.current.paint ?? {}, fleet.state);
+  landParcels.sync(fleet.state);
   pavement.rebuild(
     net,
     initialMoves,
@@ -469,7 +481,11 @@ export function createView(
         const m = current?.moves ?? {};
         const nextTrafficKey = trafficLayoutKey(m, fleet.state);
         if (!move.visualPoses?.size) move(m);
-        paint(current?.paint ?? {});
+        paint(current?.paint ?? {}, state);
+        if (landParcels.sync(state)) {
+          r.shadowMap.needsUpdate = true;
+          dirty = true;
+        }
         // Separate traffic network revision from visual/brand/paint/seasonal updates:
         // never rebuild routes or reset vehicles when road topology did not change.
         if (nextTrafficKey !== lastTrafficKey) {
@@ -519,6 +535,10 @@ export function createView(
       dirty = true;
     }
     if (priceBoard(state)) dirty = true;
+    if (landParcels.sync(state)) {
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    }
     budget.configure(state.settings.quality, state.settings.autoQuality);
     if (rendered) {
       samples[frames++ % samples.length] = dt * 1000;
@@ -762,7 +782,8 @@ export function createView(
         lastTrafficKey = trafficLayoutKey(m, fleet.state);
       }
       if (!move.visualPoses?.size) move(m);
-      paint(plan.current.paint ?? {});
+      paint(plan.current.paint ?? {}, fleet.state);
+      landParcels.sync(fleet.state);
       pavement.rebuild(net, m, plan.current.paint ?? {}, fleet.state);
       nightFx.rebuildPools(
         m,
@@ -794,7 +815,8 @@ export function createView(
         for (const visit of visits) visit.transitionToNetwork(net);
       }
       move(m);
-      paint(current?.paint ?? {});
+      paint(current?.paint ?? {}, fleet.state);
+      landParcels.sync(fleet.state);
       pavement.rebuild(net, m, current?.paint ?? {}, fleet.state);
       nightFx.rebuildPools(
         m,
@@ -850,6 +872,7 @@ export function createView(
       effects: {
         ...nightFx.counts(),
         pavement: pavement.stats(),
+        landParcels: landParcels.stats(),
       },
       sites: sites.filter((id) => level(fleet.state, id)),
       quality: budget.preset,

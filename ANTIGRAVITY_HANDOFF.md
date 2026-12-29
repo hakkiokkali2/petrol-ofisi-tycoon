@@ -1,6 +1,6 @@
-# ANTIGRAVITY HANDOFF — 3D Station Architecture (Packages 1–7)
+# ANTIGRAVITY HANDOFF — 3D Station Architecture (Packages 1–8)
 
-Bu belge, Petrol Ofisi Tycoon projesinin 3D izometrik (`?view=3d`) güncellemesinin (Paket 1–6B) teknik mimarisini ve sonraki geliştirmelerde anında devralınabilmesi için tüm sözleşmeleri özetler.
+Bu belge, Petrol Ofisi Tycoon projesinin 3D izometrik (`?view=3d`) güncellemesinin (Paket 1–8) teknik mimarisini ve sonraki geliştirmelerde anında devralınabilmesi için tüm sözleşmeleri özetler.
 
 ---
 
@@ -139,3 +139,8 @@ Tüm `createBuilding()` kontrolcüleri şu standart arayüzü sağlar:
 - clearance.js katı engelleri ve yönlü araç kutularını kontrol eder. Model veya servis noktası değişirse engelleri, yaklaşma payını ve station3d testlerini birlikte güncelle. Güvensiz kısa yol üretme. Eski sıkışık yerleşimlerde kapalı rotayı yeniden düzenlemek gerekebilir.
 - network.js normal ve geçiş rotalarını denetler. Dekor değişikliği de trafik anahtarına dahildir. POT6 şeması değişmedi.
 - pavement.js tek parça asfalt alanları ve açık beton önlükler üretir. Kullanıcı boyası korunur. grounds.js dört sabit kapıda y=0.085 zemin boyası kullanır. Boş tesisler için tabela ve görünmez seçim hedefi oluşturma.
+
+## Paket 8 — Tek Tip İstasyon Zemini, Çevre Duvarı ve Satılık Araziler
+- `landParcels.js`: Sahip olunan istasyon dış sınırında alçak beton bordür + antrasit çevre duvarı (`perimeterMesh`, açıldıkça genişler ve eski geometri `dispose()` edilir); kilitli Arka Arazi (`x ∈ [-56, -14], z ∈ [-52, -34]`) ve Doğu Kanadı (`x ∈ [38, 56], z ∈ [-42, +42]`) için direkli tel örgü çit, doğal çimen/çalı/kaya/toprak (`y = 0.054`) ve tıklanabilir 3D **"SATILIK ARSA"** emlakçı tabelası (`REAR_LAND_COST` / `EAST_WING_UNLOCK_COST`, canlı Ofis/nakit durum rozeti, gündüz `emissive = 0`, gece yumuşak okunabilir).
+- Batı çıkış koridoru (`x ∈ [-14, -6], z ∈ [-52, -34]`) Arka Arazi kilitliyken bile çitsiz ve asfaltlı kalır (`gate(-1, false) = [-8, -50]`).
+- `grounds.js` ve `pavement.js`: Sahip olunan saha tek tip istasyon asfaltı olur; kilitli araziler doğal çevre çimeni olarak görünür ve kullanıcı boyaması (`layout3d.current.paint`) önceliği korunur.

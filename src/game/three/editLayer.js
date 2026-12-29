@@ -349,7 +349,7 @@ export function editLayer({
 
     const nextPaintKey = JSON.stringify(draft.paint);
     if (nextPaintKey !== paintKey) {
-      paint(draft.paint);
+      paint(draft.paint, state);
       paintKey = nextPaintKey;
     }
     const nextLandscapeKey = JSON.stringify(m) + "|" + nextPaintKey + "|" + id + "|" + c;
@@ -399,7 +399,7 @@ export function editLayer({
         triggerRing(resolve(m, lastId), 0x18ce81);
       }
     }
-    paint(draft.paint ?? {});
+    paint(draft.paint ?? {}, state);
     landscape(fixed, { ...state, layout3d: { current: draft } }, labels);
     renderer.shadowMap.needsUpdate = true;
     invalidate();
@@ -417,7 +417,7 @@ export function editLayer({
     activeMoves = saved?.moves ?? {};
     move.clearAllPoses?.();
     move(activeMoves);
-    paint(saved?.paint ?? {});
+    paint(saved?.paint ?? {}, state);
     landscape(fixed, state, labels);
     renderer.shadowMap.needsUpdate = true;
     invalidate();

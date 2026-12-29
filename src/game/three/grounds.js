@@ -1,5 +1,6 @@
 import * as T from "three";
 import { colors, gate, items, resolve, transform } from "./layout";
+import { isInLockedLand } from "./landParcels.js";
 export function grounds(scene, box) {
   const g = new T.BufferGeometry(),
     verts = [],
@@ -47,12 +48,23 @@ export function grounds(scene, box) {
   const group = new T.Group();
   group.add(ground);
   scene.add(group);
-  return (paint) => {
+  const meadowBase = new T.Color(0x89bb66).offsetHSL(0, -0.16, -0.04);
+  return (paint, state = null) => {
     const color = new T.Color();
     cells.forEach((key, i) => {
       const custom = paint[key];
-      if (custom) {
+      const [x, z] = key.split(",").map(Number);
+      if (state && isInLockedLand(x, z, state)) {
+        color.copy(meadowBase);
+        const patch =
+          (((Math.floor((x + 60) / 4) * 7 + Math.floor((z + 60) / 4) * 13) & 3) -
+            1.5) *
+          0.012;
+        color.offsetHSL(0, 0, patch);
+      } else if (custom) {
         color.set(colors[custom]);
+      } else if (state) {
+        color.set("#747a7e");
       } else {
         color.set("#c3c1b8");
       }

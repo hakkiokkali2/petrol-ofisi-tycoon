@@ -1,6 +1,7 @@
 import { grounds, attach } from "./grounds.js";
 import { createPavementLayer } from "./pavement.js";
 import { createNightEffects } from "./nightEffects.js";
+import { createLandParcels } from "./landParcels.js";
 import { places } from "./operations";
 import { SHOPS, SERVICE_ROAD } from "./sites";
 import { getFuelRetailPrice } from "../../core/economy";
@@ -263,8 +264,9 @@ export function buildWorld(r) {
   if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
   scene.add(canopyMesh);
 
-  // Network-driven pavement corridors/markings & warm night ground light pools/headlights
+  // Network-driven pavement corridors/markings, owned perimeter/for-sale parcels & warm night effects
   const pavement = createPavementLayer(scene);
+  const landParcels = createLandParcels(scene);
   const nightFx = createNightEffects(scene);
 
   // Bake lamp colours into one vertex buffer instead of submitting each bulb separately.
@@ -297,6 +299,7 @@ export function buildWorld(r) {
   for (const d of Object.values(plots.decorations)) lightingHub.register(d);
   for (const p of plots.pumps) lightingHub.register(p);
   lightingHub.register(plots.freightPump);
+  lightingHub.register(landParcels);
 
   const move = attach(scene, {
     office: [office.group],
@@ -441,6 +444,7 @@ export function buildWorld(r) {
     office,
     lightingHub,
     pavement,
+    landParcels,
     nightFx,
     updateWind,
     ...plots,

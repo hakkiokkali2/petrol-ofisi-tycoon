@@ -4139,3 +4139,151 @@ test("Paket 7 fix: consistent Market clearance across L1->L2, safe highway splic
   assert.equal(sent, -1);
   assert.equal(bays[0].phase, "idle");
 });
+
+import {
+  LAND_ZONES,
+  createLandParcels,
+  isInLockedLand,
+} from "../src/game/three/landParcels.js";
+import { Ray, Vector3 } from "three";
+
+test("Paket 8: unified owned asphalt excludes locked Rear Land & East Wing while keeping west exit corridor open and fence-free", () => {
+  const s = createRuntimeState(createInitialSaveData("Land8A"), false);
+  s.started = true;
+  s.rearLandUnlocked = false;
+  s.eastWingUnlocked = false;
+  const net = network({}, 1, s);
+
+  // West exit corridor [-14..-6, -52..-34] must NEVER be treated as locked land
+  assert.equal(isInLockedLand(-8, -50, s), false);
+  assert.equal(isInLockedLand(-10, -42, s), false);
+  assert.equal(isInLockedLand(-35, -43, s), true);
+  assert.equal(isInLockedLand(47, 0, s), true);
+
+  const scene = new Scene();
+  const pav = createPavementLayer(scene);
+  pav.rebuild(net, {}, {}, s);
+  const lockedArea = pav.stats().asphaltArea;
+  assert.ok(lockedArea > 2500, "owned yard should be uniformly paved: " + lockedArea);
+
+  // Verify ZERO pavement surface quads overlap locked Rear Land or East Wing
+  const surfMesh = pav.group.children[0] as Mesh;
+  const pos = surfMesh.geometry.attributes.position;
+  for (let i = 0; i < pos.count; i += 4) {
+    const cx = (pos.getX(i) + pos.getX(i + 2)) * 0.5;
+    const cz = (pos.getZ(i) + pos.getZ(i + 2)) * 0.5;
+    assert.equal(
+      isInLockedLand(cx, cz, s),
+      false,
+      `pavement quad leaked into locked land at (${cx}, ${cz})`,
+    );
+  }
+
+  // Verify Rear Land fence geometry never enters the west exit corridor (x > -14)
+  const lp = createLandParcels(scene);
+  const rearFencePos = lp.parcels.rearLand.lotGeo.attributes.position;
+  for (let i = 0; i < rearFencePos.count; i++) {
+    assert.ok(
+      rearFencePos.getX(i) <= LAND_ZONES.rearLand.maxX + 0.05,
+      "rearLand fence intruded into west exit corridor: x=" + rearFencePos.getX(i),
+    );
+  }
+
+  // Unlocking both lands expands asphalt area & hides both fenced for-sale parcels
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  assert.equal(pav.rebuild(net, {}, {}, s), true);
+  assert.ok(pav.stats().asphaltArea > lockedArea + 1800);
+  assert.equal(lp.sync(s), true);
+  assert.equal(lp.stats().rearLocked, false);
+  assert.equal(lp.stats().eastLocked, false);
+
+  lp.dispose();
+  pav.dispose();
+});
+
+test("Paket 8: realtor billboards track office/cash/GodMode status, obey day/night lighting, hitTest clicks, and dispose cleanly without leaks", () => {
+  // Works cleanly even without document (headless DataTexture fallback)
+  const oldDoc = globalThis.document;
+  delete (globalThis as any).document;
+  let disposedCount = 0;
+  const origDispose = BufferGeometry.prototype.dispose;
+  BufferGeometry.prototype.dispose = function () {
+    disposedCount++;
+    return origDispose.call(this);
+  };
+
+  try {
+    const scene = new Scene();
+    const lp = createLandParcels(scene);
+    const s = createRuntimeState(createInitialSaveData("Land8B"), false);
+    s.started = true;
+    s.rearLandUnlocked = false;
+    s.eastWingUnlocked = false;
+    s.officeLevel = 1;
+    s.cash = 1000;
+
+    // 1. Office too low -> officeLocked
+    lp.sync(s);
+    const st1 = lp.getBillboardState();
+    assert.equal(st1.rearLand.visible, true);
+    assert.equal(st1.rearLand.status, "officeLocked");
+    assert.equal(st1.eastWing.status, "officeLocked");
+    const paintsAfterInit = st1.rearLand.paintCount;
+
+    // Repeated sync with same state must NOT repaint billboard textures
+    assert.equal(lp.sync(s), false);
+    assert.equal(lp.getBillboardState().rearLand.paintCount, paintsAfterInit);
+
+    // 2. Office ready, cash low -> ready
+    s.officeLevel = 4;
+    s.cash = 500_000;
+    assert.equal(lp.sync(s), true);
+    assert.equal(lp.getBillboardState().rearLand.status, "ready");
+    assert.equal(lp.getBillboardState().eastWing.status, "ready");
+
+    // 3. Cash enough -> affordable
+    s.cash = 7_000_000;
+    assert.equal(lp.sync(s), true);
+    assert.equal(lp.getBillboardState().rearLand.status, "affordable");
+    assert.equal(lp.getBillboardState().eastWing.status, "affordable");
+
+    // 4. Day vs night emissive discipline (zero PointLight/SpotLight)
+    lp.updateNightLight(0.01, { quality: "high" });
+    assert.equal(lp.getBillboardState().rearLand.emissiveIntensity, 0);
+    lp.updateNightLight(1.0, { quality: "high" });
+    assert.ok(lp.getBillboardState().rearLand.emissiveIntensity > 0.35);
+
+    let lights = 0;
+    lp.group.traverse((o: any) => {
+      if (o.isPointLight || o.isSpotLight) lights++;
+    });
+    assert.equal(lights, 0);
+
+    // 5. Raycast hitTest picks both billboards when locked, null when unlocked
+    const rearRay = new Ray(new Vector3(-35, 10, -43), new Vector3(0, -1, 0));
+    const eastRay = new Ray(new Vector3(47, 10, 0), new Vector3(0, -1, 0));
+    assert.equal(lp.hitTest(rearRay), "rearLand");
+    assert.equal(lp.hitTest(eastRay), "eastWing");
+
+    // 6. Repeated lock/unlock toggles dispose replaced perimeter geometries (zero GPU leak)
+    const disposedBefore = disposedCount;
+    for (let i = 0; i < 10; i++) {
+      s.rearLandUnlocked = i % 2 === 0;
+      s.eastWingUnlocked = i % 3 === 0;
+      lp.sync(s);
+    }
+    assert.ok(disposedCount - disposedBefore >= 8);
+
+    s.rearLandUnlocked = true;
+    s.eastWingUnlocked = true;
+    lp.sync(s);
+    assert.equal(lp.hitTest(rearRay), null);
+    assert.equal(lp.hitTest(eastRay), null);
+
+    lp.dispose();
+  } finally {
+    BufferGeometry.prototype.dispose = origDispose;
+    globalThis.document = oldDoc;
+  }
+});
