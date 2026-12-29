@@ -81,6 +81,7 @@ export interface CustomerCardSnapshot {
 }
 
 export interface CustomerCardViewBridge {
+  trackButton?(card: HTMLElement): void;
   getCustomers(): readonly CustomerRuntimeRecord[];
   getStaff?(): readonly ReturnType<typeof import('./staffCard').staffRecord>[];
   setSelectedCustomerId(id: string | null): void;
@@ -160,6 +161,7 @@ export function createCustomerInspectionCard(
     </div>
   `;
   host.after(card);
+  view.trackButton?.(card);
 
   const nameEl = card.querySelector<HTMLElement>(".customer-card-name")!;
   const profileEl = card.querySelector<HTMLElement>(".customer-card-profile")!;
@@ -194,6 +196,10 @@ export function createCustomerInspectionCard(
 
   function renderDom(snap: CustomerCardSnapshot) {
     card.setAttribute("aria-label", snap.profileId === "staff" ? "Çalışan Bilgisi" : "Müşteri Bilgisi");
+    if (view.trackButton) {
+      card.dataset.who = snap.id;
+      card.dataset.token = snap.token;
+    }
     const titleName =
       snap.ageGroup === "child" ? `${snap.name} (Çocuk)` : snap.name;
     if (rendered.name !== titleName) {

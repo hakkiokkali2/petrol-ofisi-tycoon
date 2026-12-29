@@ -1,3 +1,5 @@
+import { director } from "./director.js";
+import { frozen } from "../../core/stationPolicy";
 import { editLayer } from "./editLayer";
 import "./editor.css";
 import { editor } from "./editor";
@@ -159,6 +161,7 @@ export function createView(
   new ResizeObserver(size).observe(host);
   size();
   function magnify(f, x, y) {
+    if (studio.mode) { studio.zoom(f); return; }
     const rect = cv.getBoundingClientRect();
     anchor.x = x === undefined ? 0 : x - rect.left - rect.width / 2;
     anchor.y = y === undefined ? 0 : y - rect.top - rect.height / 2;
@@ -191,6 +194,10 @@ export function createView(
         ),
         cam,
       );
+      if (studio.mode) {
+        if (studio.mode === 'pick') studio.hit(ray.ray,office.getMeta().height);
+        tap=null; return;
+      }
       const s = fleet.state;
       const m = s.layout3d?.current.moves ?? {};
       const hits = (x, z, w, h, d) =>
@@ -415,6 +422,7 @@ export function createView(
       );
       return;
     }
+    if (studio.mode) { studio.drag(prev.clientX-e.clientX,prev.clientY-e.clientY); return; }
     if (fleet.state.editing3d && tools.move(e)) return;
     translate(
       prev.clientX - e.clientX,
@@ -527,7 +535,15 @@ export function createView(
     const [x, z, yaw, y] = move.transformPoint(m, "depot", lx, lz, -Math.PI / 2);
     return { x, y, z, yaw };
   }
+  const studio = director({ host,canvas:cv,cam,renderer:r,rendererScene:scene,draw,bays,visits,op,fleet,trucks,hidden:hiddenSet,
+    closeCards(){ onCustomer?.(null); onDelivery?.(null); draw.setSelectedCustomerId?.(null); },
+    reset(){ camera(); }
+  });
   function update(dt, dark, employees, state) {
+    if (state.editing3d || !state.started) studio.frame(0,true,layoutRevision);
+    const cameraDt = dt;
+    dark = studio.lighting(dark);
+    if (frozen.has(state)) dt = 0;
     if (contextLost) return;
     const reduced = motion.matches || state.settings.reduceMotion;
     if (state.editing3d) {
@@ -925,6 +941,7 @@ export function createView(
       }
       dirty = true;
     }
+    studio.frame(cameraDt,reduced,layoutRevision);
     if (dirty) {
       r.render(scene, cam);
       rendered = true;
@@ -932,6 +949,7 @@ export function createView(
     }
   }
   return {
+    trackButton(card) { studio.track(card); },
     edit(fn, onConfirmBuy) {
       const layer = editLayer({
         scene, move, paint, fixed, labels, cam, cv, state: fleet.state, renderer: r,
@@ -1042,6 +1060,7 @@ export function createView(
       dirty = true;
     },
     reset(all = true, near = false) {
+      studio.end();
       check = 0;
       overview = all;
       goal = 1;
@@ -1094,6 +1113,9 @@ export function createView(
                 trucks.supply.position.z,
               )
             : null,
+          vehicles: Array.from(draw.poses.values()).filter(c=>c.init).map(c=>({
+            id:c.token,screen:projectScreen(c.x,0.95,c.z)
+          })),
           staff: draw.staff.map((r) => ({
             id: r.id,
             screen: projectScreen(r.x, (r.y || 0) + 0.9, r.z),

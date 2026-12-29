@@ -221,3 +221,9 @@ StaffPresence görsel geçişleri takip eder. Gerçek görev her zaman öncelikl
 - Onay ve kayıt yükleme pencereleri gerçek dialog kimliklerini kullanır. TIR kısayolu da sahne etkileşim kontrolünden geçer.
 - 3D yerleşim çakışmalarında gizlenen yapılar asfalt, zemin işaretleri, ışık havuzları ve sabit detay çiziminden de çıkarılır. Depo dispose işlemi güncel modelde zaten vardı.
 - Tarayıcı regresyon testi: node tests/classic-expansion.mjs (eşzamanlı iki sipariş ve kısmi dolum). 3D görünürlük testi: npm test.
+
+## Paket 9F — İstasyonu izle ve yönet
+- 3D Kamera & analiz: olaylara göre hedef seçen ortografik tur, tesis ve yol açıları, serbest kamera, araç seçimi, kişi takibi, duraklatılabilir PNG fotoğraf ve görsel ışık önizlemesi. 3D plakalar görsel araç kimliğinden üretilir. İç mekân yok.
+- Son 60 oyun saniyesinin araç, görünür yaya ve bekleyen pompa trafiği örnekleri geçicidir. Yerleşim ağı değiştiğinde sıfırlanır. Kayıp müşteri tahmini yapılmaz.
+- Otomasyon tercihleri tarayıcıda pot.station.9f anahtarında. Standart dışı tercihlerde 3D filo siparişleri yönetir. Otomatik siparişler rezervi korur, elle sipariş aynı kalır. Yoğunluk kuralı ve ücretsiz mola isteğe bağlıdır. POT6 değişmedi.
+- Ek test: node tests/director.mjs. Otomatik sipariş rezervi ve öncelik testi npm test kapsamında.

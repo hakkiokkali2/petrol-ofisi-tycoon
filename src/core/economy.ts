@@ -1,3 +1,4 @@
+import { availableCash, policies } from "./stationPolicy";
 import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
@@ -1024,13 +1025,14 @@ export function selectAutoSupplyOrder(
 
   if (critical.length === 0) return null;
 
-  const cash = Number.isFinite(state.cash) ? state.cash : 0;
+  const cash = Number.isFinite(state.cash) ? availableCash(state) : 0;
+  const priority = policies.get(state)?.priority;
   if (critical.length >= 2) {
     const allQuote = getSupplyOrderQuote(state, 'all', pending);
     if (allQuote.missing > 0.01 && cash >= allQuote.cost) {
       return 'all';
     }
-    const sorted = [...critical].sort((a, b) => readStock(a) - readStock(b));
+    const sorted = [...critical].sort((a, b) => Number(b === priority) - Number(a === priority) || readStock(a) - readStock(b));
     for (const id of sorted) {
       const q = getSupplyOrderQuote(state, id, pending);
       if (q.missing > 0.01 && cash >= q.cost) {
@@ -3862,7 +3864,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   }
 
   // Auto-tanker check across all 3 fuel tanks
-  if (state.upgrades.autoTanker > 0 && !state.tankerActive) {
+  if (!policies.has(state) && state.upgrades.autoTanker > 0 && !state.tankerActive) {
     const maxCap = Math.max(1, getMaxFuelCapacity(state));
     const anyLow = FUEL_TYPE_LIST.some((ft) => state.fuels[ft] / maxCap < 0.28);
     if (anyLow) {
@@ -3876,7 +3878,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   }
 
   // Auto-supply check via warehouseClerk
-  out.autoSupplyOrder = shouldAutoOrderSupply(state);
+  if (!policies.has(state)) out.autoSupplyOrder = shouldAutoOrderSupply(state);
 
   return out;
 }

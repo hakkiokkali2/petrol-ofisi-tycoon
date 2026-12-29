@@ -954,6 +954,16 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9F',
+    date: '29 Aralık 2026',
+    title: 'İstasyonu izle ve yönet',
+    items: [
+      'Kamera & analiz üzerinden sinematik tura çık, tesislere odaklan veya serbest kamerayla fotoğraf çek.',
+      'Araç seç ile araçları, bilgi kartlarıyla müşteri ve çalışanları takip et.',
+      'Son 60 oyun saniyesinin yoğunluk haritasını incele. Otomatik sipariş eşiklerini, nakit rezervini ve mola politikasını belirle.',
+    ],
+  },
+  {
     version: 'Paket 9E.8',
     date: '29 Aralık 2026',
     title: 'Saha büyütme ve teslimat güvenliği',

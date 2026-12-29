@@ -1,3 +1,4 @@
+import { frozen } from "../../core/stationPolicy";
 import type { Layout } from "./layout";
 import { computeNightFactor } from "../../core/daylight";
 import { soundEngine } from "../../core/audio";
@@ -345,7 +346,7 @@ export function createStationGame(
       view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);
       return;
     }
-    if (state.started) {
+    if (state.started && !frozen.has(state)) {
       const net = view.getNetwork();
       if (net) {
         op.setNetwork(net);

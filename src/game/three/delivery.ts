@@ -1,3 +1,4 @@
+import { availableCash, policies } from "../../core/stationPolicy";
 import type { EventBus, GameEvents } from "../../core/eventBus";
 import {
   applySupplyDelivery,
@@ -561,12 +562,12 @@ export class DeliveryFleet {
     const s = this.state;
     if (s.upgrades.autoTanker > 0 && !s.tankerActive && !this.fuel) {
       const maxCap = Math.max(1, getMaxFuelCapacity(s));
-      const threshold = this.getAutoFuelThresholdRatio();
+      const threshold = (policies.get(s)?.fuel ?? 0) / 100 || this.getAutoFuelThresholdRatio();
       const anyLow = FUEL_TYPE_LIST.some((ft) => s.fuels[ft] / maxCap < threshold);
       if (anyLow) {
         const target = getUrgentTankTarget(s);
         const quote = getTankerRefillQuote(s, target);
-        if (quote.affordableLiters > 0) {
+        if (quote.affordableLiters > 0 && quote.actualCost <= availableCash(s)) {
           spendCash(s, quote.actualCost);
           s.tankerFuelTarget = target;
           this.bus.emit("tanker:dispatch", {
@@ -581,7 +582,7 @@ export class DeliveryFleet {
       }
     }
     const autoSupplyTarget = selectAutoSupplyOrder(s, {
-      threshold: this.getAutoSupplyThreshold(),
+      threshold: policies.get(s)?.supply || this.getAutoSupplyThreshold(),
       pendingDeliveries: this.supply?.deliveries ?? s.prepaidSupplies,
       truckBusy: Boolean(this.supply),
     });

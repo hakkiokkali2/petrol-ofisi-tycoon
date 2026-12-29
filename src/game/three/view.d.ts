@@ -85,6 +85,7 @@ export function createView(
   ): void;
   refreshLayout(): void;
   getNetwork(): StationNetwork;
+  trackButton(card: HTMLElement): void;
   getCustomers(): readonly CustomerRuntimeRecord[];
   getStaff?(): readonly ReturnType<typeof import('./staffCard').staffRecord>[];
   getDeliveryTrucks(): import("./deliveryCard").DeliveryTruckSet;

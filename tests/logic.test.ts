@@ -6184,3 +6184,23 @@ test('Paket 9E.7-B Staff instant rotation restores named roster energy and worki
   assert.equal(free.ok, true);
   assert.equal(s.staffOps.restingSec, 12);
 });
+
+import { policies, normalizePolicy } from '../src/core/stationPolicy.ts';
+test('9F reserve protects automatic orders and fallback priority respects affordability',()=>{
+  const s=createRuntimeState(createInitialSaveData('9F'),true);
+  s.staff.warehouseClerk=1;
+  s.facilities.market=s.facilities.highwayCafe=1;
+  s.supplies.marketStock=5;
+  s.supplies.cafeStock=20;
+  const bulk=getSupplyOrderQuote(s,'all').cost;
+  const single=Math.max(getSupplyOrderQuote(s,'marketStock').cost,getSupplyOrderQuote(s,'cafeStock').cost);
+  s.cash=bulk+500;
+  policies.set(s,normalizePolicy({reserve:s.cash}));
+  assert.equal(selectAutoSupplyOrder(s),null);
+  policies.set(s,normalizePolicy({reserve:s.cash-single,priority:'cafeStock'}));
+  assert.equal(selectAutoSupplyOrder(s),'cafeStock');
+  assert.equal(getSupplyOrderQuote(s,'all').cost,bulk);
+  assert.equal(s.cash,bulk+500);
+  policies.delete(s);
+  assert.equal(selectAutoSupplyOrder(s),'all');
+});

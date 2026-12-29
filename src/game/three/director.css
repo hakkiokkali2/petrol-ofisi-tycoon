@@ -1,0 +1,175 @@
+.director {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 45;
+  color: #eefbf4;
+  font: 14px/1.45 system-ui;
+}
+.director [hidden],
+.building-now .director,
+.dir-focus > :not(#game-container, .director) {
+  display: none !important;
+}
+.director :is(button, select, input),
+.dir-track {
+  font: 600 13px system-ui;
+  color: white;
+  background: #24453f;
+  border: 1px solid #ffffff38;
+  border-radius: 11px;
+  min-height: 40px;
+  padding: 8px 11px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.director button:hover,
+.dir-track:hover {
+  background: #346456;
+}
+.dir-open,
+.dir-panel,
+.dir-car,
+.dir-strip {
+  pointer-events: auto;
+  position: absolute;
+}
+.dir-open {
+  right: 100px;
+  top: max(72px, 16%);
+  box-shadow: 0 3px 12px #001d1533;
+}
+.dir-panel,
+.dir-car,
+.dir-strip {
+  background: linear-gradient(140deg, #173e37fa, #112b29fa);
+  border: 1px solid #ffffff38;
+  border-radius: 18px;
+  padding: 15px;
+  box-shadow: 0 12px 35px #00180f50;
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  z-index: 1;
+}
+.dir-panel,
+.dir-car {
+  top: 10px;
+  right: 10px;
+  width: min(350px, 100% - 20px);
+}
+.dir-panel header,
+.dir-panel nav,
+.dir-panel label,
+.dir-strip,
+.dir-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dir-panel strong,
+.dir-car strong {
+  font-size: 17px;
+}
+.dir-panel nav {
+  margin: 12px 0 16px;
+}
+.dir-panel nav button {
+  flex: 1;
+  padding: 6px;
+}
+.director :is([aria-pressed="true"], .dir-primary),
+.dir-track {
+  background: #f7c66d;
+  color: #17352a;
+}
+.director .dir-primary {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.dir-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.dir-panel label {
+  margin: 10px 0;
+  font-size: 13px;
+}
+.dir-panel input,
+.dir-panel select {
+  max-width: 54%;
+  min-width: 0;
+}
+.dir-panel input[type="checkbox"] {
+  width: 22px;
+  accent-color: #78dbac;
+}
+.dir-panel small,
+.director p,
+.dir-panel output {
+  color: #bbdbcd;
+  white-space: pre-line;
+  line-height: 1.65;
+}
+.dir-panel small,
+.dir-panel output {
+  display: block;
+  margin: 8px 0;
+}
+.dir-strip {
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 7px 10px;
+}
+.dir-strip span {
+  padding: 0 6px;
+  font-weight: 600;
+}
+.dir-tools button {
+  min-width: 38px;
+  font-size: 17px;
+  padding: 5px;
+}
+.dir-track {
+  width: 100%;
+  margin-top: 8px;
+}
+.dir-track:hover {
+  color: white;
+}
+.director canvas {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+@media (max-width: 520px) {
+  .director .dir-open {
+    font-size: 11px;
+    padding: 6px;
+    right: 94px;
+  }
+  .dir-panel {
+    padding: 12px;
+  }
+}
+
+.dir-open {
+  top: max(118px, 16%);
+}
+@media (max-height: 550px) {
+  .dir-open {
+    top: 118px;
+    right: 12px;
+  }
+  .stage-zone:has(.scene-alert:not([hidden])) .dir-open {
+    right: 140px;
+  }
+}

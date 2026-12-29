@@ -1,3 +1,4 @@
+import { frozen } from "./core/stationPolicy";
 import './style.css';
 import { soundEngine } from './core/audio';
 import {
@@ -306,7 +307,7 @@ function bootstrap(createStationGame: StationFactory): void {
     const dt = Math.min(0.5, (now - lastTickMs) / 1000);
     lastTickMs = now;
 
-    if (document.hidden||state.editing3d) return;
+    if (document.hidden || state.editing3d || frozen.has(state)) return;
 
     const events = stepEconomy(state, dt);
     const nightFactor = computeNightFactor(state.dayTimeHours);

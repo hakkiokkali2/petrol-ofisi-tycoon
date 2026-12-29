@@ -1,3 +1,4 @@
+import { policies } from "../../core/stationPolicy";
 import type { RuntimeGameState, StaffId } from "../../core/types";
 import type { Bay } from "./bay";
 import type { Operations } from "./operations";
@@ -96,6 +97,9 @@ export function rosterJobs(s: RuntimeGameState, bays: Bay[]): Duty[] {
 
   // Pass 2: idle attendants whose home island has no active/imminent car temporarily assist nearby unlocked faces.
   const moves = s.layout3d?.current.moves ?? {};
+  // During rushes idle attendants can favor the least advanced fill.
+  const rush = policies.get(s)?.rush && bays.filter(b=>b.enabled(s) && b.phase!=="idle").length >=
+    bays.filter(b=>b.enabled(s)).length * 0.75;
   for (const job of attendants) {
     if (job.lane !== undefined) continue;
     const homeIsland = job.island ?? 0;
@@ -113,6 +117,8 @@ export function rosterJobs(s: RuntimeGameState, bays: Bay[]): Duty[] {
       .sort((a, b) => {
         if (a.phase === "fill" && b.phase !== "fill") return -1;
         if (b.phase === "fill" && a.phase !== "fill") return 1;
+        if (rush && a.phase === "fill" && b.phase === "fill" && a.progress !== b.progress)
+          return a.progress - b.progress;
         const pa = transform(moves, "pump" + a.pump, LANES[a.pump].x, LANES[a.pump].z);
         const pb = transform(moves, "pump" + b.pump, LANES[b.pump].x, LANES[b.pump].z);
         const da = Math.hypot(pa[0] - homePos[0], pa[1] - homePos[1]);
