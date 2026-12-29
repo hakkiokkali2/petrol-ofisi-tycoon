@@ -59,12 +59,31 @@ function shopWindow(b, cx, cy, zFront, w, h, mullions = 1, rows = 2) {
   }
 }
 
+function entrance(b, x, y, z, options) {
+  if (b.architecture !== "aegean") return b.door(x, y, z, options);
+  b.door(x, y, z, { ...options, frameColor: 0x267c78 });
+  const { w, h } = options;
+  for (const side of [-1, 1]) {
+    const post = x + side * (w / 2 + 0.32);
+    b.box(post, y + 0.25, z + 0.18, 0.46, 0.5, 0.42, 0xe2cbab);
+    for (let i = -1; i <= 1; i++)
+      b.box(post + i * 0.13, y + (h + 0.5) / 2, z + 0.17, 0.095, h - 0.5, 0.23, i ? 0xad7344 : 0xd49d64);
+  }
+  b.box(x, y + h + 0.06, z + 0.21, w + 1.16, 0.13, 0.42, 0xffedcb);
+  if (b.level !== 1) stripedAwning(b, x, y + h + 0.23, z + 0.12, w + 1.11, 0.77);
+}
+
 function stripedAwning(b, cx, y, zFront, w, depth = 0.9, stripes = 7) {
   const sw = w / stripes;
   const tilt = 0.26;
   for (let i = 0; i < stripes; i++) {
     const sx = cx - w / 2 + sw * (i + 0.5);
-    if (i % 2 === 0) {
+    if (b.architecture === "aegean") {
+      const fabric = i % 2 ? 0xffedcb : 0x368985;
+      b.box(sx, y, zFront + depth * 0.45, sw - 0.01, 0.07, depth, fabric, tilt);
+      if (i === 0 || i === stripes - 1) b.brand(sx, y - 0.17, zFront + depth * 0.92, sw - 0.01, 0.14, 0.05);
+      else b.box(sx, y - 0.17, zFront + depth * 0.92, sw - 0.01, 0.14, 0.05, fabric);
+    } else if (i % 2 === 0) {
       b.brand(sx, y, zFront + depth * 0.45, sw - 0.01, 0.07, depth, tilt);
       b.brand(sx, y - 0.17, zFront + depth * 0.92, sw - 0.01, 0.14, 0.05);
     } else {
@@ -172,7 +191,7 @@ function buildTier1(b) {
     }
   }
 
-  b.door(0, baseY, zFront, { w: 1.65, h: 2.2 });
+  entrance(b, 0, baseY, zFront, { w: 1.65, h: 2.2 });
   shopWindow(b, -2.1, baseY + 1.45, zFront, 1.98, 1.48, 1, 2);
   shopWindow(b, 2.1, baseY + 1.45, zFront, 1.98, 1.48, 1, 2);
   stripedAwning(b, 0, baseY + 2.46, zFront, w - 0.16, 0.88, 9);
@@ -206,7 +225,7 @@ function buildTier2(b) {
   }
 
   b.windowSide(-w / 2, baseY + 1.62, 0.3, 2.2, 1.54, -1, { mullions: 1 });
-  b.door(0, baseY, zFront, { w: 1.84, h: 2.32 });
+  entrance(b, 0, baseY, zFront, { w: 1.84, h: 2.32 });
   shopWindow(b, -2.42, baseY + 1.54, zFront, 2.26, 1.64, 1, 2);
   shopWindow(b, 2.42, baseY + 1.54, zFront, 2.26, 1.64, 1, 2);
 
@@ -252,7 +271,7 @@ function buildTier3(b) {
   }
   b.box(0, baseY + h - 0.26, zMid, w + 0.1, 0.34, d + 0.1, PALETTE.wood);
 
-  b.door(0, baseY, zFront, { w: 2.02, h: 2.4 });
+  entrance(b, 0, baseY, zFront, { w: 2.02, h: 2.4 });
   shopWindow(b, -2.8, baseY + 1.52, zFront, 2.78, 1.88, 2, 3);
   shopWindow(b, 2.8, baseY + 1.52, zFront, 2.78, 1.88, 2, 3);
   b.windowSide(-w / 2, baseY + 1.55, zMid + 0.28, 2.9, 1.8, -1, { mullions: 2 });
@@ -301,7 +320,7 @@ function buildTier4(b) {
     b.box(s * 1.42, baseY + (portalH - 0.36) / 2, zFront + 0.2, 0.06, portalH - 0.42, 0.88, PALETTE.wood);
   }
   b.lightFixture(0, baseY + portalH - 0.42, zFront + 0.6, "downlight", { w: 2.2 });
-  b.door(0, baseY, zFront, { w: 2.2, h: 2.48 });
+  entrance(b, 0, baseY, zFront, { w: 2.2, h: 2.48 });
 
   shopWindow(b, -3.35, baseY + 1.6, zFront, 2.98, 2.12, 2, 3);
   shopWindow(b, 3.35, baseY + 1.6, zFront, 2.98, 2.12, 2, 3);
@@ -368,7 +387,7 @@ function buildTier5(b) {
     b.box(s * (w / 2 - 0.2), baseY + h / 2, zFront + 0.3, 0.4, h - 0.4, 0.07, PALETTE.wood);
   }
 
-  b.door(0, baseY, zFront, { w: 2.38, h: 2.58 });
+  entrance(b, 0, baseY, zFront, { w: 2.38, h: 2.58 });
   shopWindow(b, -3.38, baseY + 1.58, zFront, 3.45, 2.28, 2, 3);
   shopWindow(b, 3.38, baseY + 1.58, zFront, 3.45, 2.28, 2, 3);
 
@@ -427,7 +446,7 @@ function buildTier6(b) {
   b.box(0, baseY + 0.34, zMid, w + 0.1, 0.68, d + 0.1, PALETTE.slate);
   b.soft(0, baseY + 1.46, zFront + 0.2, 3.1, 2.92, 0.58, PALETTE.anthracite);
   b.brand(0, baseY + 2.82, zFront + 0.5, 3.14, 0.18, 0.07);
-  b.door(0, baseY, zFront + 0.38, { w: 2.42, h: 2.54 });
+  entrance(b, 0, baseY, zFront + 0.38, { w: 2.42, h: 2.54 });
   shopWindow(b, -3.65, baseY + 1.54, zFront, 3.55, 2.22, 2, 3);
   shopWindow(b, 3.65, baseY + 1.54, zFront, 3.55, 2.22, 2, 3);
   b.windowSide(-w / 2, baseY + 1.54, zMid + 0.62, 3.7, 2.2, -1, { mullions: 2 });
@@ -486,7 +505,7 @@ function buildTier7(b) {
   // Floor 1 — Refined modern station market
   b.soft(0, baseY + h1 / 2, zMid, w, h1, d, PALETTE.plasterLight);
   b.box(0, baseY + 0.32, zMid, w + 0.1, 0.64, d + 0.1, PALETTE.anthracite);
-  b.door(0, baseY, zFront, { w: 2.65, h: 2.74, handleColor: PALETTE.warmBrass });
+  entrance(b, 0, baseY, zFront, { w: 2.65, h: 2.74, handleColor: PALETTE.warmBrass });
   for (const s of [-1, 1]) {
     b.column(s * 1.56, baseY, zFront + 0.52, h1, 0.15, { color: PALETTE.anthracite });
   }
@@ -569,7 +588,7 @@ function buildTier8(b) {
 
   // Clean projecting entrance canopy with paired structural columns
   b.soft(0, baseY + h1 / 2, zFront + 0.28, 3.85, h1 + 0.04, 0.76, PALETTE.anthracite);
-  b.door(0, baseY, zFront + 0.62, { w: 2.8, h: 2.86, handleColor: PALETTE.warmBrass });
+  entrance(b, 0, baseY, zFront + 0.62, { w: 2.8, h: 2.86, handleColor: PALETTE.warmBrass });
   for (const s of [-1, 1]) {
     b.column(s * 1.82, baseY, zFront + 0.72, h1, 0.15, { color: PALETTE.warmBrass });
   }
@@ -668,6 +687,7 @@ export function createMarket(originX = 0, originZ = 0, optionsOrBrand = "#c83c35
       : optionsOrBrand || {};
 
   const controller = createBuilding({
+    architecture: opts.architecture,
     id: "market",
     tiers: TIER_BUILDERS,
     footprint: { w: 14, d: 10 },

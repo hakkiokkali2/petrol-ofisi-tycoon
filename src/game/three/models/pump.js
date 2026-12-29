@@ -151,16 +151,26 @@ function buildStandardPump(b, ctx, stateRef) {
 
   // Top dispenser header cap
   const headerY = baseY + cabH;
+  const coastal = b.architecture === "aegean";
+  if (coastal) {
+    // Slatted soffit, kept inside the island and below the automation module.
+    b.box(0, headerY + 0.18, 0, 1.52, 0.1, 1.32, 0xffedcb);
+    for (const side of [-1, 1]) {
+      b.box(0, headerY + 0.12, side * 0.62, 1.5, 0.045, 0.065, 0x267c78);
+      for (let i = -3; i <= 3; i++)
+        b.box(i * 0.2, headerY + 0.09, side * 0.51, 0.15, 0.07, 0.16, 0xb67a47);
+    }
+  }
   b.soft(0, headerY, 0, 1.16, 0.26, 0.82, PALETTE.anthracite);
   b.brand(0, headerY, 0, 1.18, 0.12, 0.84);
-  if (prestige) {
+  if (prestige && !coastal) {
     b.box(0, headerY + 0.15, 0, 1.12, 0.06, 0.78, PALETTE.warmBrass);
   }
   if (smart) {
     // Sleek smart-automation status module (controlled emissive, no PointLight)
-    b.soft(0, headerY + 0.24, 0, 0.72, 0.16, 0.34, PALETTE.anthracite);
-    b.fixture(0, headerY + 0.24, 0.18, 0.56, 0.06, 0.03);
-    if (dual) b.fixture(0, headerY + 0.24, -0.18, 0.56, 0.06, 0.03);
+    b.soft(0, headerY + (coastal ? 0.32 : 0.24), 0, 0.72, 0.16, 0.34, PALETTE.anthracite);
+    b.fixture(0, headerY + (coastal ? 0.32 : 0.24), 0.18, 0.56, 0.06, 0.03);
+    if (dual) b.fixture(0, headerY + (coastal ? 0.32 : 0.24), -0.18, 0.56, 0.06, 0.03);
   }
 
   // 3. Digital meter displays (single face or dual-sided upgrade)
@@ -228,8 +238,8 @@ function buildStandardPump(b, ctx, stateRef) {
 
   return {
     meta: {
-      roofY: headerY + 0.16,
-      height: headerY + (smart ? 0.4 : 0.2),
+      roofY: headerY + (coastal ? 0.23 : 0.16),
+      height: headerY + (smart ? 0.4 : coastal ? 0.23 : 0.2),
       tier,
       dualSide: dual,
     },
@@ -318,6 +328,7 @@ export function createPump(originX = 0, originZ = 0, options = {}) {
   const tiers = [1, 2, 3, 4].map(() => (b, ctx) => builder(b, ctx, stateRef));
 
   const controller = createBuilding({
+    architecture: options.architecture,
     id: isHeavy ? "freight" : "pump_" + upgradeState.label,
     tiers,
     footprint: isHeavy ? { w: 8, d: 12 } : { w: 6, d: 10 },

@@ -23,6 +23,16 @@ export function createPriceBoard(originX = 6, originZ = -12, options = {}) {
 
   const tiers = [
     (b) => {
+      const coastal = b.architecture === "aegean";
+      const shell = coastal ? 0xffedcb : PALETTE.anthracite;
+      if (coastal) {
+        for (const side of [-1, 1]) {
+          const x = side * 0.72;
+          for (let i = 0; i < 4; i++)
+            b.box(x, GROUND_Y + 0.33 + i * 0.27, 0, 0.41, 0.26, 0.58, i % 2 ? 0xdac3a1 : 0xecdabc);
+          b.box(x, GROUND_Y + 2.1, 0, 0.32, 1.68, 0.41, 0xad7344);
+        }
+      }
       // Grounded stone plinth + twin sleek anthracite pylons
       const baseY = b.plinth(1.85, 0.95, 0.2, {
         topColor: PALETTE.concreteLight,
@@ -35,16 +45,22 @@ export function createPriceBoard(originX = 6, originZ = -12, options = {}) {
       b.brand(-1.66, baseY + 4.45, 0, 0.14, 3.6, 0.44);
       b.brand(1.66, baseY + 4.45, 0, 0.14, 3.6, 0.44);
       // Main price display cabinet & top crown
-      b.soft(0, baseY + 4.35, 0, 3.3, 3.25, 0.44, PALETTE.anthracite);
-      b.soft(0, baseY + 6.18, 0, 3.46, 0.56, 0.48, PALETTE.anthracite);
+      b.soft(0, baseY + 4.35, 0, 3.3, 3.25, 0.44, shell);
+      b.soft(0, baseY + 6.18, 0, 3.46, 0.56, 0.48, shell);
       b.brand(0, baseY + 6.49, 0, 3.5, 0.12, 0.5);
+      if (coastal) {
+        b.box(0, baseY + 6.61, 0, 3.74, 0.1, 0.76, 0xad7344);
+        b.soft(0, baseY + 6.76, 0, 3.88, 0.2, 0.84, shell);
+        b.box(0, baseY + 6.9, 0, 3.26, 0.08, 0.62, 0x267c78);
+      }
       // Subtle top & side light strip on totem fascia
       b.fixture(0, baseY + 5.88, 0.24, 3.05, 0.05, 0.03);
-      return { meta: { roofY: baseY + 6.55, height: baseY + 6.65 } };
+      return { meta: { roofY: baseY + (coastal ? 6.94 : 6.55), height: baseY + (coastal ? 6.94 : 6.65) } };
     },
   ];
 
   const controller = createBuilding({
+    architecture: options.architecture,
     id: "board",
     tiers,
     footprint: { w: 2, d: 4 },

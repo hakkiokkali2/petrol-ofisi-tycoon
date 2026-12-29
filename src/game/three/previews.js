@@ -1,3 +1,4 @@
+import { styleFor } from "../../core/architecture";
 import * as T from "three";
 import { createMarket } from "./market.js";
 import { disposeObject } from "./models/shared.js";
@@ -41,6 +42,7 @@ export function previewSpec(card, s, brandHex) {
   if (!Object.hasOwn(factories,id)) return;
   const u = s.upgrades, v = s.investments;
   const opts = { standalone:true, quality:"high", brandHex, tone:"warm" };
+  if (id === "market" || id === "pump") opts.architecture = styleFor(s.architecture, id === "pump" ? "pump0" : id);
   if (decorId) opts.decorationId = decorId;
   else if (id === "pump" || id === "freight") {
     Object.assign(opts, {

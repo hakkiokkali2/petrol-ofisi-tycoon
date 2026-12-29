@@ -741,6 +741,7 @@ export function createBuilding(config) {
     activeSigns = [];
   }
 
+  let architecture = config.architecture ?? "classic";
   function rebuild(level, quality, force = false) {
     if (disposed) return false;
     const clamped = Math.max(1, Math.min(maxLevel, Math.floor(Number(level) || 1)));
@@ -753,6 +754,8 @@ export function createBuilding(config) {
     clearActiveTier();
 
     const builder = createPartBuilder(nextQ);
+    builder.level = clamped;
+    builder.architecture = architecture;
     const tierResult =
       tiers[clamped - 1](builder, {
         level: clamped,
@@ -806,6 +809,11 @@ export function createBuilding(config) {
     maxLevel,
     standalone,
     getLevel: () => activeLevel,
+    setArchitecture(style) {
+      if (disposed || architecture === style) return false;
+      architecture = style;
+      return rebuild(activeLevel, activeQuality, true);
+    },
     getQuality: () => activeQuality,
     getMeta: () => activeMeta,
     setLevel(level) {

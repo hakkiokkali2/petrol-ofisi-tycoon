@@ -9841,3 +9841,38 @@ test("9G: attendant shoes align with the ankles throughout the walking cycle",()
     }
   }
 });
+
+test("9I.1 architecture swaps preserve all tiers, material counts and transforms", () => {
+  const old = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  try {
+    for (const [model, levels] of [[createMarket(), 8], [createPump(), 4], [createPriceBoard(), 1]]) {
+      function stats() {
+        let draws = 0, vertices = 0;
+        model.group.traverse(o => {
+          if (!o.isMesh) return;
+          draws++;
+          vertices += o.geometry.attributes.position.count;
+        });
+        return { draws, vertices };
+      }
+      for (let i = 1; i <= levels; i++) {
+        model.setLevel(i);
+        const before = stats();
+        const position = model.group.position.clone();
+        assert.ok(model.setArchitecture("aegean"));
+        assert.equal(model.setArchitecture("aegean"), false);
+        assert.equal(model.getLevel(), i);
+        assert.deepEqual(model.group.position, position);
+        assert.equal(stats().draws, before.draws);
+        assert.ok(stats().vertices > before.vertices);
+        assert.ok(model.setArchitecture("classic"));
+        assert.deepEqual(stats(), before);
+      }
+      model.dispose();
+    }
+  } finally {
+    globalThis.document = old;
+  }
+});
