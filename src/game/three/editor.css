@@ -1,6 +1,6 @@
 .plan-open,.build-strip button,.build-strip select{background:#24453f;border:1px solid #ffffff38;border-radius:10px;font:600 13px system-ui;padding:8px 11px;color:white;cursor:pointer;min-height:42px}
 .plan-open{position:absolute;right:12px;top:18%;z-index:12}
-.building-now :is(.pump-controls,.scene-alert,.plan-open,.pump-tip,.stage-bottom-row){display:none!important}
+.building-now :is(.pump-controls,.scene-alert,.plan-open,.pump-tip,.stage-bottom-row,.customer-card){display:none!important}
 .build-strip:not([hidden]){position:absolute;bottom:max(9px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:97%;display:grid;gap:5px;z-index:24;font:600 13px system-ui;color:white;pointer-events:none}
 .build-strip div:not([hidden]),.build-strip output{background:#122f2def;border:1px solid #ffffff36;border-radius:14px;padding:6px;box-shadow:0 3px 10px #10211f33}
 .build-strip div:not([hidden]){display:flex;flex-wrap:wrap;gap:5px;justify-content:center;pointer-events:auto}

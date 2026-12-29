@@ -4315,6 +4315,12 @@ import {
   sampleGroupMemberPose,
 } from "../src/game/three/customers.js";
 import { customerPerson } from "../src/game/three/people.js";
+import {
+  copyCustomerSnapshot,
+  hitTestCustomers,
+  isOccludedByBuilding,
+} from "../src/game/three/customerHitTest.js";
+import { createCustomerInspectionCard } from "../src/game/three/customerCard.ts";
 import { PATCH_NOTES, SAVE_VERSION } from "../src/core/config.ts";
 
 function withMockCanvas9A<T>(fn: () => T): T {
@@ -5921,4 +5927,471 @@ test("Paket 9B.1 #6: zero soft-channel overhead on customerPerson, MAX_VISIBLE_C
   }
 
   nightFx.dispose();
+});
+
+// ============================================================================
+// PAKET 9B.2 — Customer Inspection Card, AABB Occlusion Hit-Test & Priorities
+// ============================================================================
+
+function makeMiniDom9B2() {
+  const makeEl = (tag = "div") => {
+    const listeners: Record<string, Array<(e: any) => void>> = {};
+    const el: any = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      hidden: false,
+      textContent: "",
+      style: {},
+      attrs: {} as Record<string, string>,
+      children: [] as any[],
+      setAttribute(k: string, v: string) { this.attrs[k] = v; },
+      addEventListener(type: string, fn: (e: any) => void) {
+        (listeners[type] ||= []).push(fn);
+      },
+      removeEventListener(type: string, fn: (e: any) => void) {
+        if (listeners[type]) listeners[type] = listeners[type].filter((f) => f !== fn);
+      },
+      dispatch(type: string, ev: any = {}) {
+        for (const fn of listeners[type] || []) fn({ stopPropagation() {}, ...ev });
+      },
+      after(node: any) { this.nextSibling = node; },
+      remove() { this.removed = true; },
+      querySelector(sel: string) { return this._map?.[sel] ?? null; },
+    };
+    return el;
+  };
+
+  const oldDoc = globalThis.document;
+  const oldWin = (globalThis as any).window;
+  const winListeners: Record<string, Array<(e: any) => void>> = {};
+  const winStub: any = {
+    addEventListener(type: string, fn: (e: any) => void) { (winListeners[type] ||= []).push(fn); },
+    removeEventListener(type: string, fn: (e: any) => void) {
+      if (winListeners[type]) winListeners[type] = winListeners[type].filter((f) => f !== fn);
+    },
+    dispatch(type: string, ev: any = {}) {
+      for (const fn of winListeners[type] || []) fn(ev);
+    },
+    listenerCount(type: string) { return (winListeners[type] || []).length; },
+  };
+  (globalThis as any).window = winStub;
+  globalThis.document = {
+    createElement(tag: string) {
+      const root = makeEl(tag);
+      const selectors = [
+        ".customer-card-name",
+        ".customer-card-profile",
+        ".customer-card-close",
+        '[data-val="activity"]',
+        '[data-row="vehicle"]',
+        ".customer-card-swatch",
+        '[data-val="vehicle"]',
+        '[data-row="group"]',
+        '[data-val="group"]',
+        '[data-row="services"]',
+        '[data-val="services"]',
+        '[data-row="fuel"]',
+        '[data-val="fuel"]',
+        '[data-row="spent"]',
+        '[data-val="spentLabel"]',
+        '[data-val="spent"]',
+      ];
+      root._map = {};
+      for (const sel of selectors) {
+        const child = makeEl("span");
+        if (sel.startsWith("[data-row=")) child.hidden = true;
+        root._map[sel] = child;
+      }
+      return root;
+    },
+  } as unknown as Document;
+
+  const host = makeEl("div");
+  return {
+    host,
+    winStub,
+    cleanup() {
+      globalThis.document = oldDoc;
+      (globalThis as any).window = oldWin;
+    },
+  };
+}
+
+test("Paket 9B.2 TEST 20: occlusion-safe customer hit-test binds exact customer & detached snapshot copy, rejects occluded/invisible/staff targets", () => {
+  const s = createRuntimeState(createInitialSaveData("Hit9B2"), false);
+  s.started = true;
+  s.facilities.market = 2; // Market sits around x = -18, z = -14 (default SHOPS.market)
+  const moves = {};
+
+  // Visible customer standing in open forecourt (x = 18, z = 12)
+  const pooledRec: any = {
+    id: "park:pk-hit:m1",
+    token: "tx-fam-hit",
+    name: "Defne Kaya",
+    profileId: "family",
+    profileLabel: "Aile Müşterisi",
+    ageGroup: "child",
+    isLeader: false,
+    groupId: "grp:tx-fam-hit",
+    groupSize: 4,
+    memberIndex: 1,
+    sourceKind: "parking",
+    linkedVehicleKey: "park:pk-hit",
+    vehicleModel: "suv",
+    vehicleColorHex: 0x558265,
+    destination: "market",
+    activity: "Ailesiyle yürüyor",
+    spentAmount: 68,
+    purchaseSuccess: true,
+    fuelLiters: 42,
+    fuelType: "benzin",
+    fuelSpentAmount: 120,
+    carrying: "none",
+    leftItem: "none",
+    rightItem: "none",
+    micro: "none",
+    benchSlotId: null,
+    x: 18,
+    y: 0,
+    z: 12,
+    yaw: 0,
+    height: 1.2,
+  };
+
+  // Ray from camera at (18, 25, 32) directly at customer (18, 0.7, 12) -> clear hit!
+  const camOpen = new Vector3(18, 25, 32);
+  const dirOpen = new Vector3(18, 0.7, 12).sub(camOpen).normalize();
+  const rayOpen = new Ray(camOpen, dirOpen);
+  const hit = hitTestCustomers(rayOpen, camOpen, [pooledRec], s, moves, 4);
+  assert.ok(hit, "unoccluded visible customer must be hit");
+  assert.equal(hit.id, "park:pk-hit:m1");
+  assert.equal(hit.name, "Defne Kaya");
+  assert.equal(hit.groupSize, 4);
+  assert.notEqual(hit, pooledRec, "must return fresh snapshot copy, NEVER pooled reference");
+
+  // Mutating the pooled record on next frame MUST NOT mutate the returned snapshot!
+  pooledRec.name = "Mutated Other";
+  pooledRec.spentAmount = 9999;
+  assert.equal(hit.name, "Defne Kaya");
+  assert.equal(hit.spentAmount, 68);
+
+  // Occluded customer standing BEHIND Market building wall (Market center at SHOPS.market.x, z)
+  const marketPos = resolve(moves, "market");
+  const occludedRec = {
+    ...copyCustomerSnapshot(hit),
+    id: "park:pk-hidden:m0",
+    x: marketPos.x,
+    z: marketPos.z - 5.5, // behind Market wall relative to south camera (+Z)
+    height: 1.72,
+  };
+  const camSouth = new Vector3(marketPos.x, 3.0, marketPos.z + 18);
+  const dirBehind = new Vector3(occludedRec.x, 1.0, occludedRec.z).sub(camSouth).normalize();
+  const rayBehind = new Ray(camSouth, dirBehind);
+  const distToCust = camSouth.distanceTo(new Vector3(occludedRec.x, 1.0, occludedRec.z));
+  assert.equal(isOccludedByBuilding(rayBehind, camSouth, distToCust, s, moves, 4), true);
+  assert.equal(
+    hitTestCustomers(rayBehind, camSouth, [occludedRec], s, moves, 4),
+    null,
+    "customer occluded behind Market wall must NEVER be selected",
+  );
+
+  // Invisible customer (absent from visible list) & staff (never in customers list) cannot be picked
+  assert.equal(hitTestCustomers(rayOpen, camOpen, [], s, moves, 4), null);
+});
+
+test("Paket 9B.2 TEST 21: inspection card never creates fake revenue, estimated sales, fake satisfaction, or second economic calls", () => {
+  const dom = makeMiniDom9B2();
+  try {
+    const s = createRuntimeState(createInitialSaveData("CardEco9B2"), false);
+    s.started = true;
+    const bus = new EventBus();
+    const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+    const op = new Operations(s, bus, bays);
+    const visits = ["market", "highwayCafe"].map((id) => new ServiceVisit(id as any));
+    let selectedId: string | null = null;
+    const liveCustomers: any[] = [
+      {
+        id: "park:zero:m0",
+        token: "tx-zero",
+        name: "Ahmet Yılmaz",
+        profileId: "hurried",
+        profileLabel: "Aceleci Sürücü",
+        ageGroup: "adult",
+        isLeader: true,
+        groupId: "grp:tx-zero",
+        groupSize: 1,
+        memberIndex: 0,
+        sourceKind: "parking",
+        linkedVehicleKey: "park:zero",
+        vehicleModel: "sedan",
+        vehicleColorHex: 0x357ac5,
+        destination: "market",
+        activity: "Markete yürüyor",
+        spentAmount: 0,
+        purchaseSuccess: false,
+        fuelLiters: 0,
+        fuelType: "",
+        fuelSpentAmount: 0,
+        carrying: "none",
+      },
+    ];
+    const viewBridge = {
+      getCustomers: () => liveCustomers,
+      setSelectedCustomerId: (id: string | null) => { selectedId = id; },
+    };
+
+    const cashBefore = s.cash;
+    const stockBefore = s.supplies.marketStock;
+    const servedBefore = s.stats.carsServed;
+    const card = createCustomerInspectionCard(dom.host, viewBridge, op, visits, s);
+    card.open(liveCustomers[0]);
+    card.sync();
+    assert.equal(card.isOpen(), true);
+    assert.equal(selectedId, "park:zero:m0");
+
+    // Zero-spend visitor MUST hide both fuel & spent rows (never show estimated income!)
+    assert.equal((card.element.querySelector('[data-row="fuel"]') as any).hidden, true);
+    assert.equal((card.element.querySelector('[data-row="spent"]') as any).hidden, true);
+    // Card has ZERO fake satisfaction row
+    assert.equal(card.element.querySelector('[data-row="satisfaction"]'), null);
+    // Zero economic mutations
+    assert.equal(s.cash, cashBefore);
+    assert.equal(s.supplies.marketStock, stockBefore);
+    assert.equal(s.stats.carsServed, servedBefore);
+
+    // Family member shows shared "Ortak Harcama" label (never per-person duplication)
+    liveCustomers[0] = {
+      ...liveCustomers[0],
+      id: "park:fam:m2",
+      token: "tx-fam-2",
+      ageGroup: "child",
+      groupSize: 4,
+      profileId: "family",
+      profileLabel: "Aile Müşterisi",
+      purchaseSuccess: true,
+      spentAmount: 75,
+      fuelLiters: 30,
+      fuelType: "dizel",
+      fuelSpentAmount: 90,
+    };
+    card.open(liveCustomers[0]);
+    assert.equal((card.element.querySelector('[data-row="spent"]') as any).hidden, false);
+    assert.equal((card.element.querySelector('[data-val="spentLabel"]') as any).textContent, "Ortak Harcama");
+    assert.ok((card.element.querySelector(".customer-card-name") as any).textContent.includes("(Çocuk)"));
+
+    card.destroy();
+    assert.equal(selectedId, null);
+    assert.equal(dom.winStub.listenerCount("keydown"), 0, "destroy() must remove keydown listener");
+  } finally {
+    dom.cleanup();
+  }
+});
+
+test("Paket 9B.2 TEST 22: card live-updates across shopping, auto-closes on departure with setSelectedCustomerId(null), and blocks pool-reuse hijacking", () => {
+  const dom = makeMiniDom9B2();
+  try {
+    const s = createRuntimeState(createInitialSaveData("CardLife9B2"), false);
+    s.started = true;
+    const bus = new EventBus();
+    const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+    const op = new Operations(s, bus, bays);
+    const visits: ServiceVisit[] = [];
+    const pk: any = {
+      id: "pk-life",
+      vehicleToken: "tok-life-1",
+      slot: 0,
+      lane: 0,
+      model: "sedan",
+      stage: "walkOut",
+      stageTime: 1,
+      time: 4,
+      duration: 20,
+      destination: "market",
+      transferDuration: 4,
+      walkDuration: 5,
+      shopDuration: 4,
+      dwellDuration: 3,
+      exitDuration: 4,
+      shopped: false,
+      shopPurchaseSuccess: false,
+      shopSpentAmount: 0,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: 0.4,
+      pedestrianVisible: true,
+      pedX: 18,
+      pedZ: 12,
+      pedYaw: 0,
+      pedStepDist: 2,
+      pedPathLength: 10,
+    };
+    op.parked.push(pk);
+
+    let selectedId: string | null = null;
+    let liveCustomers: any[] = [
+      {
+        id: "park:pk-life:m0",
+        token: "tok-life-1",
+        name: "Selin Arslan",
+        profileId: "business",
+        profileLabel: "İş İnsanı",
+        ageGroup: "adult",
+        isLeader: true,
+        groupId: "grp:tok-life-1",
+        groupSize: 1,
+        memberIndex: 0,
+        sourceKind: "parking",
+        linkedVehicleKey: "park:pk-life",
+        vehicleModel: "sedan",
+        vehicleColorHex: 0x357ac5,
+        destination: "market",
+        activity: "Markete yürüyor",
+        spentAmount: 0,
+        purchaseSuccess: false,
+        fuelLiters: 0,
+        fuelType: "",
+        fuelSpentAmount: 0,
+        carrying: "none",
+      },
+    ];
+    const viewBridge = {
+      getCustomers: () => liveCustomers,
+      setSelectedCustomerId: (id: string | null) => { selectedId = id; },
+    };
+
+    const card = createCustomerInspectionCard(dom.host, viewBridge, op, visits, s);
+    card.open(liveCustomers[0]);
+    assert.equal(selectedId, "park:pk-life:m0");
+    assert.equal((card.element.querySelector('[data-val="activity"]') as any).textContent, "Markete yürüyor");
+
+    // Step 1: Customer walks INSIDE Market (`stage === "shopping"` -> not in visible list, card stays open!)
+    pk.stage = "shopping";
+    liveCustomers = [];
+    card.sync();
+    assert.equal(card.isOpen(), true);
+    assert.equal((card.element.querySelector('[data-val="activity"]') as any).textContent, "Markette alışveriş yapıyor");
+
+    // Step 2: Customer exits Market with real purchase -> card live-updates activity & spend
+    pk.stage = "walkBack";
+    pk.shopped = true;
+    pk.shopPurchaseSuccess = true;
+    pk.shopSpentAmount = 64;
+    liveCustomers = [{
+      id: "park:pk-life:m0",
+      token: "tok-life-1",
+      name: "Selin Arslan",
+      profileId: "business",
+      profileLabel: "İş İnsanı",
+      ageGroup: "adult",
+      isLeader: true,
+      groupId: "grp:tok-life-1",
+      groupSize: 1,
+      memberIndex: 0,
+      sourceKind: "parking",
+      linkedVehicleKey: "park:pk-life",
+      vehicleModel: "sedan",
+      vehicleColorHex: 0x357ac5,
+      destination: "market",
+      activity: "Alışveriş sonrası aracına dönüyor",
+      spentAmount: 64,
+      purchaseSuccess: true,
+      fuelLiters: 0,
+      fuelType: "",
+      fuelSpentAmount: 0,
+      carrying: "market_bag",
+    }];
+    card.sync();
+    assert.equal((card.element.querySelector('[data-val="activity"]') as any).textContent, "Alışveriş sonrası aracına dönüyor");
+    assert.equal((card.element.querySelector('[data-row="spent"]') as any).hidden, false);
+
+    // Step 3: Pool slot reused for a DIFFERENT token on same id -> card MUST close (never hijack!)
+    liveCustomers = [{ ...liveCustomers[0], token: "tok-NEW-CUSTOMER-2", name: "Başka Müşteri" }];
+    pk.stage = "exit";
+    card.sync();
+    assert.equal(card.isOpen(), false, "card must close instead of binding to reused slot token");
+    assert.equal(selectedId, null, "setSelectedCustomerId(null) must fire on auto-close");
+
+    // Step 4: ESC key closes open card & clears selection
+    liveCustomers = [{ ...liveCustomers[0], token: "tok-esc" }];
+    card.open(liveCustomers[0]);
+    assert.equal(card.isOpen(), true);
+    dom.winStub.dispatch("keydown", { key: "Escape" });
+    assert.equal(card.isOpen(), false);
+    assert.equal(selectedId, null);
+
+    card.destroy();
+  } finally {
+    dom.cleanup();
+  }
+});
+
+test("Paket 9B.2 TEST 23: edit mode disables/closes card, tap priority preserves spill/fill/landParcels, and PATCH_NOTES includes Paket 9B cleanly", () => {
+  const dom = makeMiniDom9B2();
+  try {
+    const s = createRuntimeState(createInitialSaveData("CardEdit9B2"), false);
+    s.started = true;
+    const bus = new EventBus();
+    const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+    const op = new Operations(s, bus, bays);
+    let selectedId: string | null = null;
+    const sample: any = {
+      id: "park:ed:m0",
+      token: "tok-ed",
+      name: "Emre Demir",
+      profileId: "regular",
+      profileLabel: "Düzenli Müşteri",
+      ageGroup: "adult",
+      isLeader: true,
+      groupId: "grp:tok-ed",
+      groupSize: 1,
+      memberIndex: 0,
+      sourceKind: "parking",
+      linkedVehicleKey: "park:ed",
+      vehicleModel: "sedan",
+      vehicleColorHex: 0x357ac5,
+      destination: "market",
+      activity: "Markete yürüyor",
+      spentAmount: 0,
+      purchaseSuccess: false,
+      fuelLiters: 0,
+      fuelType: "",
+      fuelSpentAmount: 0,
+      carrying: "none",
+    };
+    const viewBridge = {
+      getCustomers: () => [sample],
+      setSelectedCustomerId: (id: string | null) => { selectedId = id; },
+    };
+    const card = createCustomerInspectionCard(dom.host, viewBridge, op, [], s);
+    card.open(sample);
+    assert.equal(card.isOpen(), true);
+
+    // Entering 3D edit mode immediately closes card & resets selection
+    s.editing3d = true;
+    card.sync();
+    assert.equal(card.isOpen(), false);
+    assert.equal(selectedId, null);
+    // Opening while in edit mode is ignored
+    card.open(sample);
+    assert.equal(card.isOpen(), false);
+    card.destroy();
+  } finally {
+    dom.cleanup();
+  }
+
+  // Verify view.js tap priority order: spill -> bay fill/repair -> hitTestCustomers -> board/shops/landParcels
+  const viewSrc = readFileSync(new URL("../src/game/three/view.js", import.meta.url), "utf8");
+  const idxSpill = viewSrc.indexOf("op.clean()");
+  const idxBayTap = viewSrc.indexOf("onTap(bay.index)");
+  const idxCustHit = viewSrc.indexOf("hitTestCustomers(");
+  const idxBoard = viewSrc.indexOf('plotHit("board"');
+  const idxLand = viewSrc.indexOf("landParcels.hitTest(");
+  assert.ok(idxSpill > 0 && idxBayTap > idxSpill, "spill clean must precede bay tap");
+  assert.ok(idxCustHit > idxBayTap, "bay fill tap must precede customer hit-test");
+  assert.ok(idxBoard > idxCustHit && idxLand > idxCustHit, "customer hit-test precedes board/landParcels");
+  assert.ok(viewSrc.includes("if (pinched)"), "pinch-zoom guard must prevent accidental tap");
+
+  // PATCH_NOTES invariant: v23.0 stays index 0, Paket 9B present, zero emojis
+  assert.equal(PATCH_NOTES[0].version, "v23.0");
+  assert.ok(PATCH_NOTES.some((p) => p.version.includes("Paket 9B")));
 });

@@ -15,6 +15,7 @@ import { updateGuest } from "./routes";
 import { RenderBudget } from "./budget";
 import * as T from "three";
 import { buildWorld } from "./world.js";
+import { hitTestCustomers } from "./customerHitTest.js";
 export function createView(
   canvas,
   host,
@@ -25,6 +26,7 @@ export function createView(
   onTap,
   onShop,
   onPanel,
+  onCustomer,
 ) {
   const r = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const cv = r.domElement;
@@ -152,10 +154,15 @@ export function createView(
     let [a, b] = fingers.values();
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   };
-  let tap, tools, editingFrame = false;
-  cv.onpointercancel = () => { tap = null; tools?.cancelDrag(); };
+  let tap, tools, editingFrame = false, pinched = false;
+  cv.onpointercancel = () => { tap = null; pinched = false; tools?.cancelDrag(); };
   cv.onpointerup = (e) => {
-    if (fleet.state.editing3d) { tap = null; tools.up(e); return; }
+    if (fleet.state.editing3d) { tap = null; pinched = false; tools.up(e); return; }
+    if (pinched) {
+      tap = null;
+      if (fingers.size <= 1) pinched = false;
+      return;
+    }
     if (
       tap &&
       Math.hypot(tap.clientX - e.clientX, tap.clientY - e.clientY) < 8
@@ -215,6 +222,26 @@ export function createView(
           onTap(bay.index);
           return;
         }
+      }
+
+      // Priority 3: Occlusion-safe 3D customer hit-testing (never intercepts spill/broken/fill tap;
+      // rejects customers occluded behind building walls; ignores staff & invisible customers).
+      if (s.started && onCustomer) {
+        const custHit = hitTestCustomers(
+          ray.ray,
+          cam.position,
+          draw.customers,
+          s,
+          m,
+          office.getMeta().height,
+        );
+        if (custHit) {
+          draw.setSelectedCustomerId?.(custHit.id);
+          onCustomer(custHit);
+          return;
+        }
+        draw.setSelectedCustomerId?.(null);
+        onCustomer(null);
       }
 
       if (plotHit("board", 6.6)) {
@@ -301,12 +328,14 @@ export function createView(
       if (fingers.size) tools.cancelDrag();
       else tools.down(e);
     }
-    tap = fingers.size ? null : e;
+    if (fingers.size >= 1) pinched = true;
+    tap = fingers.size || pinched ? null : e;
     cv.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, e);
   };
   cv.onlostpointercapture = (e) => {
     fingers.delete(e.pointerId);
+    if (!fingers.size) pinched = false;
     if (!fingers.size && fleet.state.editing3d) tools.cancelDrag();
   };
   cv.onpointermove = (e) => {
@@ -401,6 +430,10 @@ export function createView(
     if (contextLost) return;
     const reduced = motion.matches || state.settings.reduceMotion;
     if (state.editing3d) {
+      if (!editingFrame) {
+        draw.setSelectedCustomerId?.(null);
+        onCustomer?.(null);
+      }
       const animActive = tools?.tick?.(dt, reduced) ?? false;
       if (!editingFrame || animActive || dirty) {
         for (const visit of visits) {

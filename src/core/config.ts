@@ -954,6 +954,17 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9B',
+    date: '29 Aralık 2026',
+    title: '3D Yaşayan Müşteriler, Aile Grupları ve Müşteri İnceleme Kartı',
+    items: [
+      '8 müşteri profili (Aceleci Sürücü, Aile Müşterisi, Uzun Yol Şoförü, Turist, İş İnsanı, Düzenli Müşteri, Elektrikli Araç ve Motosikletli Müşteri) ve 14 temel görsel arketiple gerçek boy ve çocuk oranları eklendi.',
+      'Uygun araç kapasitesine göre 2-4 kişilik aile ve arkadaş grupları eklendi; tüm grup tek ekonomik satışla yönetilir, dar alanda tek sıraya geçer ve araç çıkışında eksiksiz araca biner.',
+      'Gerçek satış sonucuna bağlı market poşeti ve kahve bardağı, yağmurda şemsiye, mesafeye bağlı yürüyüş, bekleme mikro davranışları ve taşınabilir park bankında oturma eklendi.',
+      'Görünür müşterilere tıklama/dokunma ile açılan kompakt Müşteri İnceleme Kartı eklendi; duvar arkası AABB gizleme koruması, canlı faaliyet ve gerçek harcama takibi, ESC/dışarı tıklama ve ayrılışta otomatik kapanma desteklenir.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9A',
     date: '29 Aralık 2026',
     title: '3D Gerçekçi Araç Animasyonları, Kirlenme ve Senkron Oto Yıkama',

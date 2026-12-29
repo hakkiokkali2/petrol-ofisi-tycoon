@@ -1,0 +1,169 @@
+import * as T from "three";
+import { resolve } from "./layout";
+import { SHOPS } from "./sites";
+import { level } from "./operations";
+
+// ============================================================================
+// Paket 9B.2 — Lightweight Occlusion-Safe 3D Customer Hit-Testing
+// - Zero extra per-customer meshes, zero full-scene mesh Raycaster overhead.
+// - Tests tight proportional customer AABBs against ray, then checks solid
+//   building AABBs so customers behind walls can NEVER be selected.
+// - Always returns a fresh primitive snapshot copy (NEVER a pooled reference!).
+// ============================================================================
+
+const _box = new T.Box3();
+const _center = new T.Vector3();
+const _size = new T.Vector3();
+const _hitPt = new T.Vector3();
+
+// Copies primitive fields out of a pooled CustomerRuntimeRecord so callers
+// never retain mutable frame-reused pool references.
+export function copyCustomerSnapshot(rec) {
+  if (!rec) return null;
+  return {
+    id: String(rec.id || ""),
+    token: String(rec.token || ""),
+    name: String(rec.name || ""),
+    profileId: String(rec.profileId || ""),
+    profileLabel: String(rec.profileLabel || ""),
+    ageGroup: rec.ageGroup || "adult",
+    isLeader: Boolean(rec.isLeader),
+    groupId: String(rec.groupId || ""),
+    groupSize: Number(rec.groupSize) || 1,
+    memberIndex: Number(rec.memberIndex) || 0,
+    sourceKind: rec.sourceKind || "parking",
+    linkedVehicleKey: rec.linkedVehicleKey ?? null,
+    vehicleModel: String(rec.vehicleModel || ""),
+    vehicleColorHex: Number(rec.vehicleColorHex) || 0,
+    destination: rec.destination ?? null,
+    activity: String(rec.activity || ""),
+    spentAmount: Number(rec.spentAmount) || 0,
+    purchaseSuccess: Boolean(rec.purchaseSuccess),
+    fuelLiters: Number(rec.fuelLiters) || 0,
+    fuelType: String(rec.fuelType || ""),
+    fuelSpentAmount: Number(rec.fuelSpentAmount) || 0,
+    carrying: String(rec.carrying || "none"),
+    leftItem: String(rec.leftItem || "none"),
+    rightItem: String(rec.rightItem || "none"),
+    micro: String(rec.micro || "none"),
+    benchSlotId: rec.benchSlotId ?? null,
+    x: Number(rec.x) || 0,
+    y: Number(rec.y) || 0,
+    z: Number(rec.z) || 0,
+    yaw: Number(rec.yaw) || 0,
+    height: Number(rec.height) || 1.72,
+  };
+}
+
+function rayHitBoxDist(ray, camPos, cx, cy, cz, w, h, d) {
+  _center.set(cx, cy, cz);
+  _size.set(w, h, d);
+  _box.setFromCenterAndSize(_center, _size);
+  const hit = ray.intersectBox(_box, _hitPt);
+  if (!hit) return Infinity;
+  return _hitPt.distanceTo(camPos);
+}
+
+// Checks whether any solid active building AABB sits strictly closer to the camera
+// along `ray` than `customerDist` (prevents picking customers behind walls).
+export function isOccludedByBuilding(
+  ray,
+  camPos,
+  customerDist,
+  state,
+  moves,
+  officeHeight = 4,
+) {
+  const m = moves || {};
+  const eps = 0.15;
+
+  // 1. Core shop buildings (market, highwayCafe, carWash, tireService, evCharger)
+  for (const [id, site] of Object.entries(SHOPS)) {
+    const visible = id === "market" || Boolean(state?.facilities?.[id] > 0);
+    if (!visible) continue;
+    const pl = resolve(m, id);
+    const h = id === "market" ? Math.max(site.height, 8.5) : site.height;
+    const w = (id === "highwayCafe") !== !!(pl.r % 2) ? 6.9 : site.width;
+    const d = (id === "highwayCafe") !== !!(pl.r % 2) ? site.width : 6.9;
+    if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, w, h, d) < customerDist - eps) {
+      return true;
+    }
+  }
+
+  // 2. Management office
+  {
+    const pl = resolve(m, "office");
+    const h = Math.max(4, officeHeight || 4);
+    if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, 2 * pl.w, h, 2 * pl.h) < customerDist - eps) {
+      return true;
+    }
+  }
+
+  // 3. Fuel depot tanks/structure
+  {
+    const pl = resolve(m, "depot");
+    const h = 4.8;
+    if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, 2 * pl.w * 0.85, h, 2 * pl.h * 0.65) < customerDist - eps) {
+      return true;
+    }
+  }
+
+  // 4. Unlocked tall solid extra buildings (motel, diner, fuelSilo, driverRest, detailGarage)
+  const solidSites = ["motel", "diner", "fuelSilo", "driverRest", "detailGarage"];
+  for (let i = 0; i < solidSites.length; i++) {
+    const id = solidSites[i];
+    const lv = state ? level(state, id) : 0;
+    if (!lv) continue;
+    const pl = resolve(m, id);
+    const h = id === "motel" ? 4 + 3 * Math.ceil(lv / 2) : 4.2;
+    if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, 2 * pl.w * 0.9, h, 2 * pl.h * 0.82) < customerDist - eps) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// Performs tight-capsule AABB hit-testing against currently visible customers only,
+// rejecting occluded hits behind buildings and returning a safe snapshot copy.
+export function hitTestCustomers(
+  ray,
+  camPos,
+  customers,
+  state,
+  moves,
+  officeHeight = 4,
+) {
+  if (!customers || customers.length === 0) return null;
+
+  let bestRec = null;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < customers.length; i++) {
+    const c = customers[i];
+    if (!c || !c.id) continue;
+    const h = Math.max(1.05, c.height || 1.72);
+    const width = c.ageGroup === "child" ? 0.72 : 0.88;
+    const d = rayHitBoxDist(
+      ray,
+      camPos,
+      c.x,
+      (c.y || 0) + 0.08 + h * 0.5,
+      c.z,
+      width,
+      h + 0.16,
+      width,
+    );
+    if (d < bestDist) {
+      bestDist = d;
+      bestRec = c;
+    }
+  }
+
+  if (!bestRec || !Number.isFinite(bestDist)) return null;
+  if (isOccludedByBuilding(ray, camPos, bestDist, state, moves, officeHeight)) {
+    return null;
+  }
+
+  return copyCustomerSnapshot(bestRec);
+}

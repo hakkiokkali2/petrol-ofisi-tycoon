@@ -20,10 +20,15 @@ export interface CustomerRuntimeRecord {
   memberIndex: number;
   sourceKind: "parking" | "shop" | "airWater" | "greenPark" | "helipad" | "evCharger";
   linkedVehicleKey: string | null;
+  vehicleModel: string;
+  vehicleColorHex: number;
   destination: string | null;
   activity: string;
   spentAmount: number;
   purchaseSuccess: boolean;
+  fuelLiters: number;
+  fuelType: string;
+  fuelSpentAmount: number;
   carrying: string;
   leftItem: string;
   rightItem: string;
@@ -46,6 +51,7 @@ export function createView(
   onTap: (index: number) => void,
   onShop: (id: FacilityId) => void,
   onPanel: (target: "prices" | "pumps") => void,
+  onCustomer?: (snapshot: CustomerRuntimeRecord | null) => void,
 ): {
   edit(
     fn: (plan: Layout, prebuiltNet?: StationNetwork) => void,

@@ -83,3 +83,125 @@
   font-weight: 700;
   cursor: pointer;
 }
+
+.customer-card:not([hidden]) {
+  position: absolute;
+  left: 12px;
+  bottom: max(70px, calc(env(safe-area-inset-bottom) + 64px));
+  z-index: 16;
+  width: min(264px, calc(100vw - 24px));
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  background: rgba(16, 36, 34, 0.94);
+  color: #f4f7f5;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 14px;
+  box-shadow: 0 10px 26px rgba(6, 18, 17, 0.44);
+  backdrop-filter: blur(8px);
+  padding: 10px 12px;
+  font: 500 12.5px/1.38 system-ui, -apple-system, sans-serif;
+}
+.customer-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+.customer-card-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.customer-card-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.customer-card-profile {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a8dbd0;
+}
+.customer-card-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.customer-card-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.customer-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.customer-card-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.customer-card-row[hidden] {
+  display: none;
+}
+.customer-card-label {
+  color: #9bb8b3;
+  font-size: 11.5px;
+  flex: 0 0 auto;
+}
+.customer-card-val {
+  color: #f3f7f6;
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+.customer-card-veh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.customer-card-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex: 0 0 auto;
+}
+.customer-card-money {
+  color: #7ee3a6;
+}
+@media (max-width: 520px) {
+  .customer-card:not([hidden]) {
+    left: 8px;
+    width: min(244px, calc(100vw - 16px));
+    bottom: max(112px, calc(env(safe-area-inset-bottom) + 104px));
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+}
+@media (max-height: 460px) {
+  .customer-card:not([hidden]) {
+    left: 8px;
+    bottom: auto;
+    top: 56px;
+    width: min(236px, calc(100vw - 16px));
+    max-height: calc(100vh - 76px);
+    padding: 7px 9px;
+    font-size: 11.5px;
+  }
+}

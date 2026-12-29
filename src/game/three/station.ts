@@ -17,6 +17,10 @@ import { Bay, dispatchNext } from "./bay";
 import { createView } from "./view.js";
 import type { StationNetwork } from "./traffic";
 import { applyLayoutTransaction } from "./layoutTransition";
+import {
+  createCustomerInspectionCard,
+  type CustomerInspectionCardController,
+} from "./customerCard";
 import "./station.css";
 
 export function createStationGame(
@@ -31,6 +35,7 @@ export function createStationGame(
   const fleet = new DeliveryFleet(state, bus);
   const op = new Operations(state, bus, bays);
   let jobs: Duty[] = [];
+  let customerCard: CustomerInspectionCardController | null = null;
   const view = createView(
     canvas,
     host,
@@ -55,7 +60,16 @@ export function createStationGame(
             ? "#fuel-market-section"
             : '[data-card-id="station-pumps"]',
       }),
+    (snap) => {
+      if (!customerCard) return;
+      if (snap) customerCard.open(snap);
+      else customerCard.close();
+    },
   );
+  customerCard = createCustomerInspectionCard(host, view, op, visits, state);
+  bus.on("game:reset", () => customerCard?.close());
+  bus.on("game:branchExpanded", () => customerCard?.close());
+  bus.on("scene:focusUpgrade", () => customerCard?.close());
   // Ensure the first route network is wired into Operations and DeliveryFleet before simulation begins.
   const initialNet = view.getNetwork();
   if (initialNet) {
@@ -353,6 +367,7 @@ export function createStationGame(
     hud -= dt;
     if (hud <= 0) {
       controls();
+      customerCard?.sync();
       hud = 0.1;
     }
     view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);
@@ -376,6 +391,8 @@ export function createStationGame(
         cycles: op.cycles,
         broken: op.broken,
         spill: op.spill,
+        visibleCustomers: view.getCustomers().length,
+        selectedCustomer: customerCard?.getSelected() ?? null,
         ...view.diagnostics(),
         visits: visits.map(
           ({ id, phase, progress, actualSpeed, trafficFactor }) => ({

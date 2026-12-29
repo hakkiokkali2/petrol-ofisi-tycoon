@@ -129,10 +129,15 @@ const _custQueue = Array.from({ length: MAX_CUSTOMER_CANDIDATES }, () => ({
   group: null,
   sourceKind: "parking",
   linkedVehicleKey: null,
+  vehicleModel: "",
+  vehicleColorHex: 0,
   destination: null,
   activity: "",
   spentAmount: 0,
   purchaseSuccess: false,
+  fuelLiters: 0,
+  fuelType: "",
+  fuelSpentAmount: 0,
   returning: false,
   outdoors: true,
   isBiker: false,
@@ -164,10 +169,15 @@ function makeCustomerRecord() {
     memberIndex: 0,
     sourceKind: "parking",
     linkedVehicleKey: null,
+    vehicleModel: "",
+    vehicleColorHex: 0,
     destination: null,
     activity: "",
     spentAmount: 0,
     purchaseSuccess: false,
+    fuelLiters: 0,
+    fuelType: "",
+    fuelSpentAmount: 0,
     carrying: "none",
     leftItem: "none",
     rightItem: "none",
@@ -284,6 +294,10 @@ export function animate() {
       workWave,
       nearCompanion,
       benchSlotId = null,
+      vehicleModel = "",
+      fuelLiters = 0,
+      fuelType = "",
+      fuelSpentAmount = 0,
     ) {
       if (custCount >= MAX_CUSTOMER_CANDIDATES) return;
       activeCustomerIds.add(id);
@@ -300,10 +314,17 @@ export function animate() {
       slot.group = group;
       slot.sourceKind = sourceKind;
       slot.linkedVehicleKey = linkedVehicleKey;
+      slot.vehicleModel = vehicleModel || "";
+      slot.vehicleColorHex = vehicleModel
+        ? (models[vehicleModel] ?? models.sedan)[0]
+        : 0;
       slot.destination = destination;
       slot.activity = activity;
       slot.spentAmount = spentAmount;
       slot.purchaseSuccess = Boolean(purchaseSuccess);
+      slot.fuelLiters = fuelLiters || 0;
+      slot.fuelType = fuelType || "";
+      slot.fuelSpentAmount = fuelSpentAmount || 0;
       slot.returning = Boolean(returning);
       slot.outdoors = Boolean(outdoors);
       slot.isBiker = Boolean(isBiker);
@@ -771,6 +792,10 @@ export function animate() {
           0,
           group.size > 1,
           null,
+          p.model,
+          p.fuelLiters || 0,
+          p.fuelType || "",
+          p.fuelSpentAmount || 0,
         );
 
         // Secondary family / companion group members (priority 3) follow leader's SAME cached path
@@ -827,6 +852,10 @@ export function animate() {
               0,
               true,
               null,
+              p.model,
+              p.fuelLiters || 0,
+              p.fuelType || "",
+              p.fuelSpentAmount || 0,
             );
           }
         }
@@ -1020,6 +1049,7 @@ export function animate() {
             0,
             false,
             null,
+            v.model,
           );
         }
       } else if (id === "greenPark") {
@@ -1215,6 +1245,7 @@ export function animate() {
             c.work > 0.05 && !reduced ? Math.sin(time * 7.2) : 0,
             false,
             null,
+            v.model,
           );
         }
       }
@@ -1462,10 +1493,15 @@ export function animate() {
         rec.memberIndex = item.member.memberIndex;
         rec.sourceKind = item.sourceKind;
         rec.linkedVehicleKey = item.linkedVehicleKey;
+        rec.vehicleModel = item.vehicleModel;
+        rec.vehicleColorHex = item.vehicleColorHex;
         rec.destination = item.destination;
         rec.activity = yielding ? "Araca yol veriyor" : item.activity;
         rec.spentAmount = item.spentAmount;
         rec.purchaseSuccess = item.purchaseSuccess;
+        rec.fuelLiters = item.fuelLiters;
+        rec.fuelType = item.fuelType;
+        rec.fuelSpentAmount = item.fuelSpentAmount;
         rec.carrying = _carryScratch.primary;
         rec.leftItem = _carryScratch.left;
         rec.rightItem = _carryScratch.right;

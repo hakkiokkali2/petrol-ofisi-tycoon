@@ -127,6 +127,9 @@ export interface ParkedVehicle {
   shopped: boolean;
   shopPurchaseSuccess?: boolean;
   shopSpentAmount?: number;
+  fuelLiters?: number;
+  fuelType?: string;
+  fuelSpentAmount?: number;
   feePaid: boolean;
   bayReleased: boolean;
   journey?: VehicleJourney;
@@ -495,6 +498,9 @@ export class Operations {
           shopped: false,
           shopPurchaseSuccess: false,
           shopSpentAmount: 0,
+          fuelLiters: b.lastSoldLiters || 0,
+          fuelType: b.lastSoldFuel || "",
+          fuelSpentAmount: b.lastSoldAmount || 0,
           feePaid: false,
           bayReleased: false,
           journey: transferJourney,

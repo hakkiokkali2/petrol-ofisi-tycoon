@@ -68,6 +68,9 @@ export class Bay {
   journey?: VehicleJourney;
   layoutRevision = 0;
   txId = "";
+  lastSoldLiters = 0;
+  lastSoldFuel = "";
+  lastSoldAmount = 0;
   private settledTxId = "";
   readonly index: number;
   constructor(index: number) {
@@ -91,6 +94,9 @@ export class Bay {
     this.boosted = false;
     this.journey = undefined;
     this.txId = "";
+    this.lastSoldLiters = 0;
+    this.lastSoldFuel = "";
+    this.lastSoldAmount = 0;
     this.settledTxId = "";
   }
   transitionToNetwork(net: StationNetwork) {
@@ -180,6 +186,9 @@ export class Bay {
       this.progress = 0;
       this.boosted = false;
       this.txId = nextJourneyId("bay" + this.index);
+      this.lastSoldLiters = 0;
+      this.lastSoldFuel = "";
+      this.lastSoldAmount = 0;
       this.settledTxId = "";
       this.journey = options?.route
         ? createJourney({
@@ -246,6 +255,9 @@ export class Bay {
       const amount = this.heavy
         ? getHeavyTruckRevenue(s, sold)
         : getFuelRevenueForVehicle(s, kind, fuel, sold);
+      this.lastSoldLiters = sold;
+      this.lastSoldFuel = fuel;
+      this.lastSoldAmount = amount;
       s.fuels[fuel] -= sold;
       addCash(s, amount);
       s.stats.carsServed++;
