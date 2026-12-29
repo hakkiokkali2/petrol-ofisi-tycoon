@@ -127,6 +127,12 @@ function thumbnail(spec) {
     try {
       renderer = new T.WebGLRenderer({alpha:true,antialias:true});
       renderer.setSize(240,180,false);
+      renderer.domElement.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        const lost = renderer;
+        renderer = null;
+        try { lost?.dispose(); } catch {}
+      }, { once: true });
     } catch {
       unavailable = true;
       return;
@@ -216,6 +222,7 @@ export function mountPreviews(root,state,brand) {
     observer?.disconnect();
     observer = null;
     cancelAnimationFrame(frame);
+    frame = 0;
     jobs.clear();
     visible.clear();
   };

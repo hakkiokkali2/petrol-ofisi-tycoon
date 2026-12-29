@@ -141,9 +141,9 @@ export function buildWorld(r) {
   const labels = {};
   build();
   const paint = grounds(scene, box);
-  for (const [id, [x, z, name]] of Object.entries(places)) {
-    labels[id] = sign(x, 3, z + 2.04, name.toLocaleUpperCase("tr-TR"), 5.12);
-    labels[id].visible = false;
+  for (const id of Object.keys(places)) {
+    // Outlying sites use dedicated modular 3D signage; avoid allocating unused 512x96 GPU textures.
+    labels[id] = { visible: false };
   }
   let lamps = [],
     warm = 0xffdea0,
@@ -189,6 +189,8 @@ export function buildWorld(r) {
         (Math.abs(o.position.x) > 68 || (Math.abs(o.position.z) > 64 && Math.abs(o.position.x) > 6))
       ) {
         parent.remove(o);
+        o.geometry.dispose();
+        o.material.dispose();
         continue;
       }
       let key =

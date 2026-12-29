@@ -9715,3 +9715,80 @@ test("Paket 9E.7-B 9E Logistics 10 edge cases & warehouseClerk crate carry sync 
   for (let i = 0; i < 160 && fleet.supplyPhase !== "idle"; i++) fleet.tick(0.4);
   assert.equal(s.supplies.marketStock, 100);
 });
+
+test("Paket 9E.7-B Performance, memory & EventBus leak stress: 30x preview cache cycles, 10x layout transitions, consecutive deliveries, and bounded maps", () => {
+  // 1) Bounded LRU preview cache across 30+ open/close cycles never grows unbounded
+  let renders = 0;
+  const cache = previewCache((spec: { cacheKey: string }) => {
+    renders++;
+    return "data:image/png;base64," + spec.cacheKey;
+  }, 64);
+  for (let cycle = 0; cycle < 30; cycle++) {
+    for (let i = 0; i < 12; i++) {
+      cache.get({ cacheKey: "card_" + i });
+    }
+  }
+  assert.equal(renders, 12, "30x panel reopen must reuse cached thumbnails without re-rendering");
+  // Even with > 64 unique keys, LRU evicts old entries cleanly
+  for (let i = 0; i < 100; i++) {
+    cache.get({ cacheKey: "uniq_" + i });
+  }
+  assert.equal(cache.peek("uniq_0"), undefined, "LRU cache must evict oldest entries past limit");
+  assert.ok(cache.peek("uniq_99"), "LRU cache must retain newest entries");
+
+  // 2) Consecutive deliveries & 10x layout transitions: zero double-settlement, zero listener accumulation, bounded runtime maps
+  const s = createRuntimeState(createInitialSaveData("Stres 9E7B"), true);
+  s.started = true;
+  s.cash = 500_000;
+  s.facilities.market = 2;
+  s.staff.warehouseClerk = 1;
+  syncStaffRosterWithCounts(s);
+
+  const bus = new EventBus();
+  const bays = [new Bay(0), new Bay(1)];
+  const visits = [new ServiceVisit("market", bus)];
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  let net = network({}, 1, s);
+  fleet.setRouteDurations(net.depot, 1, net);
+  op.setNetwork(net);
+
+  let fuelSettledEvents = 0;
+  let supplySettledEvents = 0;
+  const offFuel = bus.on("tanker:refillComplete", () => fuelSettledEvents++);
+  const offSupply = bus.on("supply:delivered", () => supplySettledEvents++);
+
+  for (let round = 0; round < 5; round++) {
+    s.fuels.benzin = 100;
+    s.supplies.marketStock = 20;
+    bus.emit("tanker:dispatch", { target: "benzin", deliveries: { benzin: 100 }, liters: 100, cost: 100, auto: false });
+    bus.emit("supply:dispatch", { target: "marketStock", deliveries: { marketStock: 80 }, cost: 100, auto: false });
+    for (let i = 0; i < 180 && (fleet.fuelPhase !== "idle" || fleet.supplyPhase !== "idle"); i++) {
+      fleet.tick(0.4);
+    }
+    assert.equal(s.fuels.benzin, 200);
+    assert.equal(s.supplies.marketStock, 100);
+  }
+  assert.equal(fuelSettledEvents, 5, "5 consecutive tanker deliveries must settle exactly 5 times");
+  assert.equal(supplySettledEvents, 5, "5 consecutive supply deliveries must settle exactly 5 times");
+
+  // 10 repeated layout transitions keep route revision & worker maps bounded
+  for (let k = 0; k < 10; k++) {
+    const dx = k % 2 === 0 ? 19 : 17;
+    const moves = { depot: [dx, -26, k % 4] as [number, number, number] };
+    s.layout3d = { current: { moves, paint: {} }, templates: [] };
+    net = network(moves, k + 2, s);
+    fleet.setRouteDurations(net.depot, k + 2, net);
+    op.setNetwork(net, moves);
+    const jobs = rosterJobs(s, bays);
+    op.staffTasks.step(0.1, jobs, op, visits, fleet, k + 2);
+  }
+  assert.equal(op.staffTasks.workers.size, 1, "repeated layout edits must not duplicate worker entries");
+
+  // Unsubscribing stops our callbacks completely without leaking duplicate listeners
+  offFuel();
+  offSupply();
+  assert.equal(bus.hasListeners("tanker:refillComplete"), false);
+  bus.emit("supply:delivered", { target: "marketStock" });
+  assert.equal(supplySettledEvents, 5, "unsubscribed supply listener must not fire again");
+});

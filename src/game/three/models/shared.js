@@ -365,11 +365,15 @@ export function createPartBuilder(quality = "high") {
     glass: (x, y, z, w, h, d, rx, ry, rz) =>
       addBox("glass", x, y, z, w, h, d, 0xffffff, rx, ry, rz, false),
     railGlass: (x, y, z, w, h, d, rx, ry, rz) =>
-      addBox("rail", x, y, z, w, h, d, 0xffffff, rx, ry, rz, false),
+      addBox(q === "low" ? "glass" : "rail", x, y, z, w, h, d, 0xffffff, rx, ry, rz, false),
     interior: (x, y, z, w, h, d, rx, ry, rz) =>
-      addBox("interior", x, y, z, w, h, d, 0xffffff, rx, ry, rz, false),
+      q === "low"
+        ? addBox("solid", x, y, z, w, h, d, PALETTE.interiorDay, rx, ry, rz, false)
+        : addBox("interior", x, y, z, w, h, d, 0xffffff, rx, ry, rz, false),
     fixture: (x, y, z, w, h, d, rx, ry, rz) =>
-      addBox("fixture", x, y, z, w, h, d, 0xffffff, rx, ry, rz, false),
+      q === "low"
+        ? addBox("solid", x, y, z, w, h, d, PALETTE.fixtureDay, rx, ry, rz, false)
+        : addBox("fixture", x, y, z, w, h, d, 0xffffff, rx, ry, rz, false),
     cyl: (x, y, z, rt, rb, h, c, seg, rx, ry, rz) =>
       addCyl("solid", x, y, z, rt, rb, h, c, seg, rx, ry, rz),
     cone: (x, y, z, r, h, c, seg, rx, ry, rz) =>

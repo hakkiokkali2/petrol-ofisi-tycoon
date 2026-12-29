@@ -35,7 +35,11 @@ export class SoundEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return null;
+      }
 
       this.masterGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
@@ -49,7 +53,12 @@ export class SoundEngine {
 
       this.applyBusGains();
     }
-    if (this.ctx.state === 'suspended' && this.enabled && !this.backgroundMuted) {
+    if (
+      this.ctx.state !== 'running' &&
+      this.ctx.state !== 'closed' &&
+      this.enabled &&
+      !this.backgroundMuted
+    ) {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -164,7 +173,7 @@ export class SoundEngine {
     if (!this.ctx) return;
     if (paused && this.ctx.state === 'running') {
       void this.ctx.suspend().catch(() => {});
-    } else if (!paused && this.enabled && this.ctx.state === 'suspended') {
+    } else if (!paused && this.enabled && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
       void this.ctx.resume().catch(() => {});
     }
   }
