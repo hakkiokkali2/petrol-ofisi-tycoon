@@ -37,8 +37,12 @@ function bootstrap(createStationGame: StationFactory): void {
   const state = createRuntimeState(loaded.data, loaded.found);
   const bus = new EventBus();
 
-  // Compute offline earnings if returning to an existing save after >= 30s
-  if (loaded.found && loaded.data.savedAt > 0) {
+  // Compute offline earnings only for genuinely played saves (never fresh reset saves)
+  if (
+    loaded.found &&
+    loaded.data.savedAt > 0 &&
+    (state.stats.carsServed > 0 || state.stats.playTimeSec > 0)
+  ) {
     const awaySec = Math.max(0, (Date.now() - loaded.data.savedAt) / 1000);
     const offlineEarned = computeOfflineEarnings(state, awaySec);
     if (offlineEarned > 0) {
@@ -472,5 +476,12 @@ async function start() {
     bootstrap((await import('./game/createGame')).createStationGame);
   }
 }
-void start();
+void start().catch((err) => {
+  console.error('Başlatma hatası:', err);
+  const url = new URL(location.href);
+  if (url.searchParams.get('view') === '3d') {
+    url.searchParams.delete('view');
+    location.replace(url);
+  }
+});
 

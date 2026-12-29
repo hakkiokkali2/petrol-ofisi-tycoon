@@ -6059,3 +6059,98 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
   assert.deepEqual(movedLoaded.data.layout3d?.current.moves.depot, [19, -24, 2]);
   assert.equal(movedLoaded.data.layout3d?.current.paint['11,11'], 'concrete');
 });
+
+test('Paket 9E.7-A Finance & Economy consistency: solar/staff passive parity, zero double-count, day wrap isolation, gameSpeed & paused guard', () => {
+  // 1) getFinanceSummary reflects cashier, barista (with training & efficiency), solarRoof, and solarFarm identically to getPassiveIncomePerSec * 60
+  const base = createRuntimeState(createInitialSaveData('Finans 9E7A'), true);
+  base.started = true;
+  const f0 = getFinanceSummary(base);
+  assert.equal(f0.shopIncomePerMin, 0);
+
+  base.upgrades.solarRoof = 2;
+  base.investments.solarFarm = 1;
+  base.staff.cashier = 2;
+  base.staff.barista = 1;
+  base.staffOps.training.cashier = 2;
+  base.staffOps.training.barista = 1;
+  const expectedPassivePerMin = Math.round(getPassiveIncomePerSec(base) * 60);
+  const f1 = getFinanceSummary(base);
+  assert.equal(f1.shopIncomePerMin, expectedPassivePerMin, 'shopIncomePerMin must match exact staff+solar passive income without double-counting');
+  assert.equal(
+    f1.grossIncomePerMin,
+    f1.fuelIncomePerMin + f1.shopIncomePerMin + f1.parkingIncomePerMin + f1.rearIncomePerMin + f1.hospitalityIncomePerMin
+  );
+
+  // Branch multiplier scales both getPassiveIncomePerSec and getFinanceSummary consistently
+  base.branchIndex = 2;
+  const fBranch = getFinanceSummary(base);
+  assert.equal(fBranch.shopIncomePerMin, Math.round(getPassiveIncomePerSec(base) * 60));
+  assert.ok(fBranch.shopIncomePerMin > f1.shopIncomePerMin);
+
+  // 2) Unstarted / paused game must NOT advance dayCount, season, weatherTimerSec, cash, or playTimeSec
+  const paused = createRuntimeState(createInitialSaveData('Duraklatilmis'), true);
+  paused.started = false;
+  paused.dayCount = 1;
+  paused.dayTimeHours = 23.99;
+  paused.settings.timeLock = 'auto';
+  paused.weatherTimerSec = 0.05;
+  paused.upgrades.solarRoof = 3;
+  const cashBeforePause = paused.cash;
+  const evPaused = stepEconomy(paused, 0.25, () => 0.1);
+  assert.equal(paused.dayCount, 1, 'unstarted game must not advance dayCount');
+  assert.equal(paused.dayTimeHours, 23.99, 'unstarted game must not advance dayTimeHours');
+  assert.equal(evPaused.seasonChanged, null);
+  assert.equal(evPaused.dailyReportGenerated, null);
+  assert.equal(paused.cash, cashBeforePause);
+  assert.equal(paused.stats.playTimeSec, 0);
+
+  // 3) gameSpeed (1x vs 1.5x) scales passive income and staff wages accurately with zero double-deduction
+  const makeSpeedState = (speed: 1 | 1.5) => {
+    const st = createRuntimeState(createInitialSaveData('Hiz Test'), true);
+    st.started = true;
+    st.cash = 10_000;
+    st.upgrades.solarRoof = 3; // passive income
+    st.staff.attendant = 2;
+    st.staffOps.shiftMode = 'extended'; // has wagePerSec > 0
+    st.settings.gameSpeed = speed;
+    return st;
+  };
+  const s1 = makeSpeedState(1);
+  const s15 = makeSpeedState(1.5);
+  const passive1 = getPassiveIncomePerSec(s1);
+  stepEconomy(s1, 0.2, () => 0.9);
+  stepEconomy(s15, 0.2, () => 0.9);
+  const rev1 = s1.dailyTracker.revenueTotal;
+  const rev15 = s15.dailyTracker.revenueTotal;
+  const exp1 = s1.dailyTracker.expenseTotal;
+  const exp15 = s15.dailyTracker.expenseTotal;
+  assert.ok(Math.abs(rev1 - passive1 * 0.2) < 1e-6);
+  assert.ok(Math.abs(rev15 - rev1 * 1.5) < 1e-6, '1.5x speed should scale passive revenue by 1.5x');
+  assert.ok(exp1 > 0 && Math.abs(exp15 - exp1 * 1.5) < 1e-6, '1.5x speed should scale shift wage by 1.5x once');
+
+  // 4) Day wrap finalizes Z-Report and resets dailyTracker cleanly (no carry-over from previous day)
+  const dayRt = createRuntimeState(createInitialSaveData('Gun Degisimi'), true);
+  dayRt.started = true;
+  dayRt.dayCount = 0;
+  dayRt.dayTimeHours = 23.99;
+  dayRt.settings.timeLock = 'auto';
+  dayRt.upgrades.solarRoof = 2;
+  addCash(dayRt, 5000);
+  spendCash(dayRt, 1000);
+  const wrapEv = stepEconomy(dayRt, 0.25, () => 0.9);
+  assert.ok(wrapEv.dailyReportGenerated);
+  assert.equal(wrapEv.dailyReportGenerated.revenueTotal, 5000);
+  assert.equal(wrapEv.dailyReportGenerated.expenseTotal, 1000);
+  assert.equal(wrapEv.dailyReportGenerated.netProfit, 4000);
+  // New day's dailyTracker must contain ONLY the new day's tick passive income, NOT old 5000/1000
+  assert.ok(dayRt.dailyTracker.revenueTotal < 100, 'previous day revenue must not carry over after midnight wrap');
+  assert.equal(dayRt.dailyTracker.expenseTotal, 0, 'previous day expense must not carry over after midnight wrap');
+
+  // 5) God Mode heavyTruckBay investment unlocks bay consistently in isHeavyTruckBayUnlocked & getFinanceSummary
+  const gm = createRuntimeState(createInitialSaveData('GM TIR'), true);
+  gm.started = true;
+  gm.settings.godMode = true;
+  gm.stationExpansion = 1;
+  assert.equal(buyInvestmentUpgrade(gm, 'heavyTruckBay').ok, true);
+  assert.equal(isHeavyTruckBayUnlocked(gm), true);
+});

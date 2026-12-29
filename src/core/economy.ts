@@ -399,7 +399,10 @@ export function isDualSideFuelingUnlocked(state: RuntimeGameState): boolean {
 }
 
 export function isHeavyTruckBayUnlocked(state: RuntimeGameState): boolean {
-  return (state.investments?.heavyTruckBay ?? 0) >= 1 && state.stationExpansion >= 3;
+  return (
+    (state.investments?.heavyTruckBay ?? 0) >= 1 &&
+    (state.stationExpansion >= 3 || isGodMode(state))
+  );
 }
 
 export function getTotalActiveFuelingLanes(state: RuntimeGameState): number {
@@ -3156,11 +3159,22 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
     : 0;
   const fuelIncomePerMin = Math.max(0, Math.round(effectiveCarsPerMin * avgFuelRev + heavyBayPerMin));
 
+  const globalMult = getGlobalProfitMultiplier(state);
   let shopIncomePerMin = 0;
   for (const fid of FACILITY_ID_LIST) {
     shopIncomePerMin += getFacilityIncomePerMinute(state, fid);
   }
-  shopIncomePerMin = Math.max(0, Math.round(shopIncomePerMin));
+  const staffEff = getStaffEfficiencyMultiplier(state);
+  const cashierTrainingMult = 1 + (state.staffOps?.training?.cashier ?? 0) * 0.12;
+  const baristaTrainingMult = 1 + (state.staffOps?.training?.barista ?? 0) * 0.12;
+  const staffAndSolarPassivePerMin =
+    (state.staff.cashier * 6 * cashierTrainingMult * staffEff +
+      state.staff.barista * 14 * baristaTrainingMult * staffEff +
+      state.upgrades.solarRoof * 8 +
+      (state.investments?.solarFarm ?? 0) * 120) *
+    globalMult *
+    60;
+  shopIncomePerMin = Math.max(0, Math.round(shopIncomePerMin + staffAndSolarPassivePerMin));
 
   const parkingCap = getParkingCapacity(state.upgrades.parkingLot ?? 0);
   const parkingIncomePerMin =
@@ -3181,13 +3195,12 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
   const detailGarageLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.detailGarage ?? 0)));
   const rearIncomePerMin = Math.max(
     0,
-    Math.round((driverRestLvl * 240 + detailGarageLvl * 360) * getGlobalProfitMultiplier(state) * 60)
+    Math.round((driverRestLvl * 240 + detailGarageLvl * 360) * globalMult * 60)
   );
 
   const motelLvl = Math.max(0, Math.min(5, Math.floor(state.hospitality?.motel ?? 0)));
   const dinerLvl = Math.max(0, Math.min(5, Math.floor(state.hospitality?.diner ?? 0)));
   const helipadLvl = Math.max(0, Math.min(3, Math.floor(state.hospitality?.helipad ?? 0)));
-  const globalMult = getGlobalProfitMultiplier(state);
   const seasonCafeMult = getCurrentSeason(state).cafeMarketMult;
   const bikerMult = state.activeEvent?.id === 'biker_convoy' ? 1.5 : 1.0;
   const motelCheckoutsPerMin = motelLvl > 0 ? (getMotelCapacity(state) * getMotelNightlyRate(state)) / 3 : 0;
@@ -3491,6 +3504,24 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   const prevDayTimeHours = state.dayTimeHours;
   let didWrapDay = false;
 
+  // Before gameplay starts (welcome screen / paused), honor explicit visual locks only;
+  // never advance dayCount, season, weather timers, or economic state.
+  if (!state.started) {
+    if (state.settings.timeLock === 'day') {
+      state.dayTimeHours = 13.0;
+    } else if (state.settings.timeLock === 'night') {
+      state.dayTimeHours = 22.5;
+    }
+    if (state.settings.weatherMode === 'sunny' && state.activeWeather !== 'sunny') {
+      state.activeWeather = 'sunny';
+      out.weatherChanged = true;
+    } else if (state.settings.weatherMode === 'rain' && state.activeWeather !== 'rain') {
+      state.activeWeather = 'rain';
+      out.weatherChanged = true;
+    }
+    return out;
+  }
+
   // Time of day & season progression (1 full 24h day = ~180 real seconds at 1x)
   if (state.settings.timeLock === 'day') {
     state.dayTimeHours = 13.0;
@@ -3533,10 +3564,6 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
         out.weatherChanged = true;
       }
     }
-  }
-
-  if (!state.started) {
-    return out;
   }
 
   state.stats.playTimeSec += dtSec;
