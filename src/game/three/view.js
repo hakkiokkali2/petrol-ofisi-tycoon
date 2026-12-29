@@ -1003,6 +1003,25 @@ export function createView(
     getStaff() { return draw.staff; },
     getDeliveryTrucks() { return { fuel: trucks.fuel, supply: trucks.supply }; },
     setSelectedCustomerId(id) { draw.setSelectedCustomerId?.(id); },
+    clearTransientVisuals() {
+      draw.setSelectedCustomerId?.(null);
+      trucks.fuel.visible = false;
+      trucks.supply.visible = false;
+      depotBuilding.updateFuelOperation?.(
+        fleet.getFuelUnloadVisualState(),
+        false,
+        activeQuality || fleet.state.settings.quality,
+        0,
+      );
+      depotBuilding.updateSupplyOperation?.(fleet.getSupplyUnloadVisualState());
+      depotBuilding.setStockLevel?.(
+        fleet.state,
+        activeQuality || fleet.state.settings.quality,
+      );
+      map = "";
+      check = 0;
+      dirty = true;
+    },
     reset(all = true, near = false) {
       check = 0;
       overview = all;

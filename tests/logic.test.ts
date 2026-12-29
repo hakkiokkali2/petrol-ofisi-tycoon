@@ -205,6 +205,7 @@ import {
   recordContractProgress,
   recordDailyMetric,
   recordFacilityTransaction,
+  recordIncomeSecondSample,
   recordLoyaltyVisit,
   recordVehicleCatalogVisit,
   registerComboTapWithOverdrive,
@@ -5760,4 +5761,85 @@ test('Paket 9E.7-A Auto-Supply: bulk quote excludes unowned/pending, falls back 
   assert.equal(bus.hasListeners('supply:dispatch'), true);
   off();
   assert.equal(bus.hasListeners('supply:dispatch'), false);
+});
+
+test('Paket 9E.7-A expandToNextBranch cleans all transient branch state while preserving persistent player progress', () => {
+  const s = createRuntimeState(createInitialSaveData('Sube Gecis 9E7A'), true);
+  s.started = true;
+  addCash(s, 20_000);
+  s.claimedAchievements = ['first_car', 'branch_goal'];
+  s.settings.quality = 'balanced';
+  s.ownedDecorations = ['stone_fountain'];
+  s.unlockedBrandColors = ['crimson', 'cobalt'];
+  s.loyalty.tier = 2;
+  s.loyalty.members = 45;
+
+  // Dirty transient branch state
+  s.prepaidFuel = { benzin: 200, dizel: 150 };
+  s.prepaidSupplies = { marketStock: 80, cafeStock: 60 };
+  s.recentRevenueBucket = 4200;
+  s.currentIncomePerSec = 980;
+  s.stats.incomeHistory = [900, 950, 1000, 1100, 1200];
+  s.tankerActive = true;
+  s.tankerStage = 'refilling';
+  s.tankerFuelTarget = 'dizel';
+  s.supplyTruckActive = true;
+  s.pendingDecision = {
+    id: 'tour_bus_deal',
+    title: 'Tur Otobüsü',
+    description: 'Test',
+    remainingSec: 25,
+    durationSec: 30,
+    options: [],
+  };
+  s.staff.attendant = 3;
+  syncStaffRosterWithCounts(s);
+  s.staffOps.shiftMode = 'double';
+  s.staffOps.fatigue = 74;
+  s.staffOps.restingSec = 9;
+  s.competitor.adBudgetLevel = 3;
+  s.competitor.activeCampaign = {
+    id: 'weekend_discount',
+    title: 'Kampanya',
+    remainingSec: 40,
+    durationSec: 60,
+    discountMult: 0.9,
+    trafficMult: 1.25,
+    shareGainPerMin: 5,
+  };
+
+  const totalEarnedBefore = s.stats.totalEarned;
+  const res = expandToNextBranch(s);
+  assert.equal(res.ok, true);
+  assert.equal(res.newBranchIndex, 1);
+
+  // Transient fields must all be cleanly reset
+  assert.equal(s.prepaidFuel, undefined);
+  assert.equal(s.prepaidSupplies, undefined);
+  assert.equal(s.recentRevenueBucket, 0);
+  assert.equal(s.currentIncomePerSec, 0);
+  assert.equal(s.tankerActive, false);
+  assert.equal(s.tankerStage, 'idle');
+  assert.equal(s.tankerFuelTarget, 'all');
+  assert.equal(s.supplyTruckActive, false);
+  assert.equal(s.pendingDecision, null);
+  assert.equal(s.staffOps.shiftMode, 'standard');
+  assert.equal(s.staffOps.fatigue, 0);
+  assert.equal(s.staffOps.restingSec, 0);
+  assert.deepEqual(s.staffRoster, []);
+  assert.equal(s.competitor.adBudgetLevel, 0);
+  assert.equal(s.competitor.activeCampaign, null);
+
+  // Income sampling right after expansion must NOT resurrect old branch income speed
+  recordIncomeSecondSample(s);
+  assert.equal(s.currentIncomePerSec, 0);
+
+  // Persistent progress & settings must remain intact
+  assert.equal(s.stats.totalEarned, totalEarnedBefore);
+  assert.deepEqual(s.claimedAchievements, ['first_car', 'branch_goal']);
+  assert.equal(s.settings.quality, 'balanced');
+  assert.deepEqual(s.ownedDecorations, ['stone_fountain']);
+  assert.deepEqual(s.unlockedBrandColors, ['crimson', 'cobalt']);
+  assert.equal(s.loyalty.tier, 2);
+  assert.equal(s.loyalty.members, 45);
 });

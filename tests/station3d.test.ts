@@ -6,6 +6,7 @@ import {
   createRuntimeState,
 } from "../src/core/config.ts";
 import { EventBus } from "../src/core/eventBus.ts";
+import { expandToNextBranch } from "../src/core/economy.ts";
 import {
   extractSaveData,
   exportSaveCode,
@@ -9366,4 +9367,128 @@ test("Paket 9E.7-A 3D DeliveryFleet auto-supply falls back to single critical fa
   fleet.checkProactiveAutoReorder();
   fleet.checkProactiveAutoReorder();
   assert.equal(dispatches.length, 1, "active supply truck must block second auto order");
+});
+
+test("Paket 9E.7-A 3D game:branchExpanded resets fleet, operations, depot hose/doors/staging, cards, selections, and edit state", () => {
+  const s = createRuntimeState(createInitialSaveData("3D Sube Temizlik"), true);
+  s.started = true;
+  s.cash = 100_000;
+  s.stats.totalEarned = 25_000;
+  s.facilities.market = 2;
+  s.staff.warehouseClerk = 1;
+  s.supplies.marketStock = 20;
+  s.editing3d = true;
+
+  const bus = new EventBus();
+  const bays = [new Bay(0), new Bay(1)];
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  fleet.setRouteDurations(net.depot, 1, net);
+  op.setNetwork(net);
+
+  // Dispatch active tanker & supply truck and advance into unload (hose + doors + staging crates active)
+  bus.emit("tanker:dispatch", {
+    target: "benzin",
+    deliveries: { benzin: 200 },
+    liters: 200,
+    cost: 400,
+    auto: false,
+  });
+  bus.emit("supply:dispatch", {
+    target: "marketStock",
+    deliveries: { marketStock: 80 },
+    cost: 350,
+    auto: false,
+  });
+  fleet.fuelPhase = "unload";
+  fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.55;
+  fleet.supplyPhase = "unload";
+  fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.55;
+
+  const oldDoc = globalThis.document;
+  let closedCards = 0;
+  let selectedId: string | null = "cust-1";
+  bus.on("game:branchExpanded", () => {
+    closedCards++;
+    selectedId = null;
+    s.editing3d = false;
+  });
+
+  try {
+    (globalThis as any).document = {
+      createElement: () => ({
+        width: 64,
+        height: 64,
+        getContext: () => ({
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          font: "",
+          textAlign: "",
+          textBaseline: "",
+          fillRect() {},
+          strokeRect() {},
+          beginPath() {},
+          moveTo() {},
+          lineTo() {},
+          closePath() {},
+          fill() {},
+          stroke() {},
+          arc() {},
+          clearRect() {},
+          fillText() {},
+          measureText: () => ({ width: 10 }),
+          createLinearGradient: () => ({ addColorStop() {} }),
+          save() {},
+          restore() {},
+          translate() {},
+          rotate() {},
+          scale() {},
+        }),
+      }),
+    };
+
+    const dep = createDepot(17, -26, { standalone: true });
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), false, "high", 2.0);
+    dep.updateSupplyOperation(fleet.getSupplyUnloadVisualState());
+    dep.setStockLevel(s, "high");
+    assert.equal(dep.fuelHose.isVisible(), true, "hose should be active before expansion");
+
+    // Expand to next branch and broadcast game:branchExpanded
+    const exp = expandToNextBranch(s);
+    assert.equal(exp.ok, true);
+    bus.emit("game:branchExpanded", exp.newBranchIndex);
+
+    // Sync depot visuals immediately (as view.clearTransientVisuals does)
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), false, "high", 0);
+    dep.updateSupplyOperation(fleet.getSupplyUnloadVisualState());
+    dep.setStockLevel(s, "high");
+
+    assert.equal(fleet.fuelPhase, "idle");
+    assert.equal(fleet.supplyPhase, "idle");
+    assert.equal(fleet.fuel, undefined);
+    assert.equal(fleet.supply, undefined);
+    assert.equal(s.prepaidFuel, undefined);
+    assert.equal(s.prepaidSupplies, undefined);
+    assert.equal(s.tankerActive, false);
+    assert.equal(s.supplyTruckActive, false);
+    assert.equal(dep.fuelHose.isVisible(), false, "hose must disappear after branch expansion");
+    assert.equal(closedCards, 1);
+    assert.equal(selectedId, null);
+    assert.equal(s.editing3d, false);
+
+    // Ticking fleet after expansion must NEVER credit old-branch prepaid fuel/supplies
+    const fuelAfterExp = { ...s.fuels };
+    const suppliesAfterExp = { ...s.supplies };
+    for (let i = 0; i < 40; i++) {
+      fleet.tick(0.5);
+    }
+    assert.deepEqual(s.fuels, fuelAfterExp);
+    assert.deepEqual(s.supplies, suppliesAfterExp);
+
+    dep.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
 });

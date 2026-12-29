@@ -2451,9 +2451,19 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.dailyTracker = createInitialDailyTracker();
   state.loan = createInitialLoanState();
   state.stats.branchEarned = 0;
+  state.stats.incomeHistory = [...fresh.stats.incomeHistory];
   state.activeEvent = null;
   state.tankerActive = false;
   state.tankerStage = 'idle';
+  state.prepaidFuel = undefined;
+  state.prepaidSupplies = undefined;
+  state.recentRevenueBucket = 0;
+  state.currentIncomePerSec = 0;
+  state.competitor.adBudgetLevel = 0;
+  state.competitor.activeCampaign = null;
+  state.staffOps.shiftMode = 'standard';
+  state.staffOps.fatigue = 0;
+  state.staffOps.restingSec = 0;
   state.comboCount = 0;
   state.comboTimerSec = 0;
 

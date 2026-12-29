@@ -251,6 +251,9 @@ export function createStationGame(
   bus.on("game:reset", () => {
     dismissedFreeRelocations.clear();
   });
+  bus.on("game:branchExpanded", () => {
+    dismissedFreeRelocations.clear();
+  });
 
   let timer = 0,
     next = 0,
@@ -263,6 +266,7 @@ export function createStationGame(
     receipt.textContent = "";
     bays.forEach((b) => b.reset());
     visits.forEach((v) => v.reset());
+    view.clearTransientVisuals?.();
     view.reset(false);
     reset.textContent = "Tüm alan";
   };

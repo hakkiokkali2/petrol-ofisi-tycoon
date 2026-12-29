@@ -85,6 +85,7 @@ export function createView(
   getStaff?(): readonly ReturnType<typeof import('./staffCard').staffRecord>[];
   getDeliveryTrucks(): import("./deliveryCard").DeliveryTruckSet;
   setSelectedCustomerId(id: string | null): void;
+  clearTransientVisuals?(): void;
   resetSamples(): void;
   reset(all?: boolean, near?: boolean): void;
   magnify(f: number): void;
