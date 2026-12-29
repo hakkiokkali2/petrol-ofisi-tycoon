@@ -8449,3 +8449,48 @@ test("9C.4 scenery stays within tier budgets and reuses resources across weather
   }
   env.dispose();
 });
+
+import { StaffPresence } from "../src/game/three/staffPresence";
+test("9D shift change waits for work, avoids fake first shift and yields on break", () => {
+  const p = new StaffPresence();
+  const home = {x:0,z:0,yaw:0}, office = {x:4,z:0,yaw:0};
+  const route = () => ({length:4,sample:(x:number)=>({...home,x})});
+  for (const [i,period] of ["night","day","night"].entries()) {
+    p.begin(period);
+    assert.equal(p.step("a",home,false,false,office,1,route,()=>false).x,0);
+    const x=p.step("a",home,false,true,office,1,route,()=>false).x;
+    assert.equal(x,i===0 ? 0 : 2.2);
+    p.step("a",home,false,false,office,1,route,()=>false);
+  }
+  assert.equal(p.step("a",undefined,true,false,office,1,route,()=>true).x,0);
+  assert.ok(p.step("a",undefined,true,false,office,1,route,()=>false).x>0);
+  const blocked = () => ({...route(),blocked:true});
+  const moved = {...office,x:8};
+  const stuck = p.step("a",undefined,true,false,moved,1,blocked,()=>false);
+  assert.equal(stuck.x,2.2);
+  assert.equal(p.step("a",home,false,false,office,1,route,()=>false).x,0);
+  assert.equal(p.step("b",undefined,true,false,office,1,route,()=>false).x,4);
+});
+
+import { crew } from "../src/game/three/people.js";
+test("9D shared bench, office and live employee card leave save and roster untouched", () => {
+  const state = createRuntimeState(createInitialSaveData("crew"),false);
+  state.staff.attendant = 2;
+  state.staff.ledSign = 1;
+  syncStaffRosterWithCounts(state);
+  state.staffOps.restingSec = 4;
+  const before = JSON.stringify(state);
+  const draw = crew(), noop = () => {};
+  const occupied = new Set(["taken"]);
+  const records: Array<{id:string;activity:string;x:number}> = [];
+  const net = {revision:1,pedestrianPath:()=>({length:0})};
+  draw({at:noop,box:noop,tube:noop,ball:noop},[],{state,time:1,staffTasks:{get:noop}},
+    [],0.1,false,true,null,net,[
+      {slotId:"taken",x:-18,z:3,r:0},{slotId:"free",x:-20,z:3,r:1}
+    ],occupied,new Map(),records);
+  assert.equal(records.length,1);
+  assert.equal(records[0].x,-20);
+  assert.match(records[0].activity,/Bankta dinleniyor.*Enerji/);
+  assert.ok(occupied.has("free"));
+  assert.equal(JSON.stringify(state),before);
+});

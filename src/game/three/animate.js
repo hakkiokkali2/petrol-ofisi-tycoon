@@ -1304,7 +1304,7 @@ export function animate() {
       k.tube(0, 0.083, 0, 1.9, 0.025, 1.24, 0x343345);
       k.tube(0.62, 0.09, 0.28, 1.1, 0.02, 1, 0x343345);
     }
-    staff(k, jobs, op, visits, dt, reduced, detail, move);
+    staff(k, jobs, op, visits, dt, reduced, detail, move, net, cachedBenches, occupiedBenchSlots, poses, render.staff);
     if (!reduced && s.started) {
       sampleRoadTraffic(time, roadCars);
       for (const car of roadCars) {
@@ -1585,6 +1585,7 @@ export function animate() {
     if (nightFx) nightFx.endHeadlights();
     k.end();
   };
+  render.staff = [];
   render.poses = poses;
   render.customers = activeCustomerRecords;
   render.customerStates = customerAnim;

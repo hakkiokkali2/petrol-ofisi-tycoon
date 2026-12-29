@@ -1,4 +1,7 @@
-import { transform } from "./layout";
+import { StaffPresence } from "./staffPresence";
+import { checkVehicleYield } from "./customers.js";
+import { staffRecord } from "./staffCard";
+import { transform, EAST_WING_MIN_X, REAR_LAND_MAX_Z } from "./layout";
 import { LANES } from "./sites";
 import { connection } from "./staff";
 import { destination } from "./walkways";
@@ -44,7 +47,7 @@ export function person(
   const lean = Math.max(0, Math.min(1, pose?.lean ?? 0));
   const tool = pose?.tool ?? "none";
   const wave = pose?.workWave ?? 0;
-  const drop = crouch * 0.25;
+  const drop = pose?.seated ? 0.34 : crouch * 0.25;
   const torsoZ = lean * 0.09 + crouch * 0.06;
 
   k.at(x, z, yaw, 0.08 + liftY);
@@ -53,8 +56,8 @@ export function person(
 
   // Legs & arms ALWAYS animate with stride (even in distant camera / battery mode; reduced is handled by caller).
   for (const s of [-1, 1]) {
-    const legPitch = -stride * s * 0.49 + crouch * 0.42;
-    const legZ = -stride * s * 0.17 - crouch * 0.08;
+    const legPitch = pose?.seated ? -1.25 : -stride * s * 0.49 + crouch * 0.42;
+    const legZ = pose?.seated ? 0.24 : -stride * s * 0.17 - crouch * 0.08;
     b(s * 0.122, 0.43 - drop * 0.45, legZ, 0.194, 0.76 - drop * 0.5, 0.236, ink, legPitch);
     if (detail)
       b(
@@ -133,17 +136,18 @@ export function person(
       0.107,
       0.085,
       0.02,
-      level > 1 ? 0xffcd47 : cream,
+      level >= 3 ? 0xffcd47 : level === 2 ? 0xb7c9d8 : cream,
     );
     for (const s of [-1, 1])
       b(s * 0.089, 1.622 - drop, torsoZ * 1.1 + 0.207, 0.033, 0.048, 0.027, ink);
   }
 
   // Compact single-primitive role tools (reuses existing kit.js instanced boxes — zero extra geometries)
+  if (pose?.offDuty) return;
   const handY = 0.92 - drop + work * 0.16;
   const handZ = torsoZ + 0.46 * Math.max(0.45, work);
   if (tool === "box" || (role === "warehouseClerk" && tool === "none")) {
-    b(0, 1.015 - drop, torsoZ + 0.49, 0.6, 0.44, 0.5, cardboard);
+    b(0, 1.015 - drop - (pose?.lowerBox ?? 0), torsoZ + 0.49, 0.6, 0.44, 0.5, cardboard);
   } else if (tool === "wrench") {
     b(0.32, handY, handZ + 0.08, 0.07, 0.08, 0.42, steel, wave * 0.5);
   } else if (tool === "cloth") {
@@ -413,11 +417,16 @@ export function customerPerson(
 }
 
 export function crew() {
+  let presence = new StaffPresence();
   const fallbackPeople = new Map();
   let lastTime = 0;
 
-  return function draw(k, jobs, op, visits, dt, reduced, detail, move) {
-    if (op.time < lastTime) fallbackPeople.clear();
+  return function draw(k, jobs, op, visits, dt, reduced, detail, move, net, benches, occupied, poses, records = []) {
+    records.length = 0;
+    if (op.time < lastTime) {
+      fallbackPeople.clear();
+      presence = new StaffPresence();
+    }
     lastTime = op.time;
     const m = op.state.layout3d?.current.moves ?? {};
     const poseAt = (id, x, z, yaw = 0) =>
@@ -426,15 +435,44 @@ export function crew() {
         : [...transform(m, id, x, z, yaw), 0];
 
     const engine = op.staffTasks;
-    const useEngine = Boolean(engine && engine.workers.size > 0);
-
-    if (useEngine) {
-      for (const job of jobs) {
-        const w = engine.get(job.id);
-        if (!w) continue;
-        const [wx, wz, wyaw, wy] = w.worldSpace
-          ? [w.x, w.z, w.yaw, 0]
-          : poseAt(w.targetId, w.x, w.z, w.yaw);
+    if (engine && net && op.state.staffRoster) {
+      const roster = op.state.staffRoster;
+      presence.begin(op.state.lastShiftPeriod);
+      for (const id of presence.tracks.keys())
+        if (!roster.some(m => m.id === id)) presence.tracks.delete(id);
+      const [ox,oz,oyaw] = poseAt("office",-30,5.2,Math.PI);
+      const office = {x:ox,z:oz,yaw:oyaw};
+      for (const member of roster) {
+        if (member.role === "ledSign") continue;
+        const w = engine.get(member.id);
+        const rest = member.status === "resting" || op.state.staffOps.restingSec > 0;
+        if (!w && !rest && !presence.tracks.has(member.id)) continue;
+        const [wx,wz,wyaw,wy] = !w ? [] : w.worldSpace
+          ? [w.x,w.z,w.yaw,0] : poseAt(w.targetId,w.x,w.z,w.yaw);
+        const prev = presence.tracks.get(member.id);
+        const bench = rest && benches.find(b => !occupied.has(b.slotId) &&
+          Math.sign(b.x) === Math.sign(prev?.x ?? ox));
+        if (bench) occupied.add(bench.slotId);
+        const goal = bench ? {x:bench.x,z:bench.z,yaw:bench.r*Math.PI/2} : office;
+        if (prev && prev.rev !== net.revision) prev.path = undefined;
+        const p = presence.step(member.id,w && {x:wx,z:wz,yaw:wyaw},rest,
+          w?.phase === "idle" && !w.moving && !reduced,goal,dt,
+          (a,b)=>net.pedestrianPath(null,[a.x,a.z],[b.x,b.z]),
+          (x,z)=> (x<0 && z<REAR_LAND_MAX_Z && !op.state.rearLandUnlocked) ||
+            (x>EAST_WING_MIN_X && !op.state.eastWingUnlocked) ||
+            checkVehicleYield(x,z,poses));
+        p.rev = net.revision;
+        if (p.mode || !w || rest) {
+          if (rest && !bench && p.arrived) continue;
+          const seated = Boolean(rest && bench && p.arrived);
+          const stride = p.walking && !reduced ? Math.sin(p.distance*5.2) : 0;
+          person(k,member.role,p.x,p.z,p.yaw,stride,0,member.level,detail,{offDuty:true,seated});
+          records.push(staffRecord(member,p,0,seated ? "Bankta dinleniyor" :
+            rest ? (bench ? "Banka gidiyor" : "Ofise gidiyor") :
+            p.mode === "return" ? "Göreve dönüyor" : "Vardiya değişimi"));
+          continue;
+        }
+        records.push(staffRecord(member,p,wy,null,w));
         const stride = w.moving && !reduced ? Math.sin(w.stepDist * 5.2) : 0;
         const isActiveWork =
           !w.moving &&
@@ -442,7 +480,7 @@ export function crew() {
         const workAmt = isActiveWork ? Math.max(0.35, w.workIntensity) : 0;
         const workWave =
           isActiveWork && !reduced
-            ? Math.sin(op.time * 6.8 + w.phaseOffset)
+            ? Math.sin(op.time * 6.8 + w.phaseOffset) * (w.tool === 'tray' ? 0.15 : w.phase === 'finish' ? 0.35 : 1)
             : 0;
 
         person(k, w.role, wx, wz, wyaw, stride, workAmt, w.level, detail, {
@@ -450,6 +488,7 @@ export function crew() {
           crouch: w.crouch,
           lean: w.lean,
           tool: w.tool,
+          lowerBox: !reduced && w.phase === "finish" ? 0.14 : 0,
           workWave,
         });
 
