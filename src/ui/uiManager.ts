@@ -1030,6 +1030,8 @@ export class UIManager {
         this.renderTopHud();
         if (this.state.activeTab === 'settings') this.renderActiveTab(true);
       } else if (action === 'open-menu') {
+        // The start menu can navigate between renderers before the next autosave.
+        if (this.state.started) this.callbacks.onManualSave();
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
         this.dismissZReport(true);
@@ -1997,12 +1999,14 @@ export class UIManager {
       .replace('.', ',');
     const marketShareRounded = Math.round(this.state.competitor.marketShare);
 
+    const in3D = new URLSearchParams(location.search).get("view") === "3d";
     this.startOverlayEl.innerHTML = `
       <div class="start-card">
+        <a class="view-switch" href="${in3D ? '?view=classic':'?view=3d'}">${in3D ? 'Klasik görünüme dön':'3D istasyona geç'}</a>
         <div class="start-brand">
           <div class="start-emblem">${iconSvg('pump', 30)}</div>
           <div>
-            <p class="start-kicker">2.5D AKARYAKIT YÖNETİM SİMÜLASYONU</p>
+            <p class="start-kicker">${in3D ? '3D':'2.5D'} AKARYAKIT YÖNETİM SİMÜLASYONU</p>
             <h1 class="start-title">Petrol Ofisi Tycoon</h1>
           </div>
         </div>
@@ -5873,6 +5877,18 @@ export class UIManager {
             <p>Petrol Ofisi Tycoon son sürüm yenilikleri ve değişiklik özeti</p>
           </div>
           <div class="patch-notes-list">
+            <article class="patch-note-entry is-latest">
+              <div class="patch-note-head"><span class="patch-version-pill is-latest">3D · Yerel</span><span class="patch-note-date">29 Aralık 2026</span></div>
+              <h4 class="patch-note-title">İstasyonda vardiya başladı</h4>
+              <ul class="patch-note-items">
+                <li>Düzenle ile yapıları taşı, döndür, zemini boya ve üç yerleşim planı sakla. İki yol yönünde ayrı giriş ve çıkışları takip et.</li>
+                <li>Ofis artık kendi binasında. Pompa üstündeki sabit çatı kaldırıldı.</li>
+                <li>Dokuz görevde çalışan ekibi ve iki taraflı pompaları yakından izle.</li>
+                <li>Arka araziye ve doğu kanadına uğra. Motel misafirleri görünüm değiştirdiğinde odalarını korur.</li>
+                <li>Arızalı pompaya dokunarak onar. Döküntüleri temizle ve kaçan araçları yakala.</li>
+                <li>Tüm alan ile araziyi gör, Yakın ile pompalara dön. İki parmakla veya fare tekeriyle ölçeği değiştir.</li>
+              </ul>
+            </article>
             ${PATCH_NOTES.map(
               (entry, idx) => `
                 <article class="patch-note-entry ${idx === 0 ? 'is-latest' : ''}">

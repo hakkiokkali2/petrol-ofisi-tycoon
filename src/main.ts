@@ -27,17 +27,12 @@ import {
   saveGameAtomic,
 } from './core/saveSystem';
 import type { FuelType, SupplyId } from './core/types';
-import { createStationGame } from './game/createGame';
+type StationFactory = typeof import('./game/createGame').createStationGame | typeof import('./game/three/station').createStationGame;
 import { UIManager } from './ui/uiManager';
 
-function computeNightFactor(hours: number): number {
-  if (hours >= 20.5 || hours < 5.2) return 1.0;
-  if (hours >= 17.5 && hours < 20.5) return (hours - 17.5) / 3.0;
-  if (hours >= 5.2 && hours < 7.8) return 1.0 - (hours - 5.2) / 2.6;
-  return 0;
-}
+import {computeNightFactor} from './core/daylight';
 
-function bootstrap(): void {
+function bootstrap(createStationGame: StationFactory): void {
   const loaded = loadGameSafe();
   const state = createRuntimeState(loaded.data, loaded.found);
   const bus = new EventBus();
@@ -307,7 +302,7 @@ function bootstrap(): void {
     const dt = Math.min(0.5, (now - lastTickMs) / 1000);
     lastTickMs = now;
 
-    if (document.hidden) return;
+    if (document.hidden||state.editing3d) return;
 
     const events = stepEconomy(state, dt);
     const nightFactor = computeNightFactor(state.dayTimeHours);
@@ -461,4 +456,21 @@ function bootstrap(): void {
   }
 }
 
-bootstrap();
+async function start() {
+  const url = new URL(location.href);
+  if (url.searchParams.get('view') === '3d') {
+    const canvas = document.createElement('canvas');
+    if (!canvas.getContext('webgl2', { antialias: true, alpha: false })) {
+      url.searchParams.delete('view');
+      location.replace(url);
+      return;
+    }
+    const { createStationGame } = await import('./game/three/station');
+    const create3D: typeof createStationGame = (id, state, bus) => createStationGame(id, state, bus, canvas);
+    bootstrap(create3D);
+  } else {
+    bootstrap((await import('./game/createGame')).createStationGame);
+  }
+}
+void start();
+

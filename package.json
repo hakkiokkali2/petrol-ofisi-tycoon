@@ -8,10 +8,12 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "start": "node server.mjs",
-    "test": "node --import ./tests/ts-loader.mjs --test tests/logic.test.ts"
+    "test": "node --import ./tests/ts-loader.mjs --test tests/logic.test.ts tests/station3d.test.ts",
+    "test:3d": "node tests/station3d.mjs"
   },
   "dependencies": {
-    "phaser": "^4.3.0"
+    "phaser": "^4.3.0",
+    "three": "^0.170.0"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1",

@@ -141,7 +141,7 @@ export function mapKey(s) {
     getActiveFestivalTheme(s),
   ]);
 }
-export function landscape(k, s, labels) {
+export function landscape(k, s, labels, selected, tint) {
   k.begin();
   const { box: b, tube: t, ball, soft: r, at } = k,
     brand = getBrandColorTheme(s.brandColor).primaryNum;
@@ -162,13 +162,16 @@ export function landscape(k, s, labels) {
       b((n - (l - 1) * 0.5) * 0.32, y, z, 0.21, 0.21, 0.075, gold, 0, 0, 0.785);
   }
   const moves = s.layout3d?.current.moves ?? {};
-  const anchor = (id) => at(...transform(moves, id, 0, 0));
+  function anchor(id,...args){
+    k.tint(id===selected?tint:undefined);
+    at(...transform(moves,id,...(args.length?args:[0,0])));
+  }
   for (const id of sites) {
     const l = level(s, id),
       [x, z] = places[id];
     labels[id].visible = l > 0;
     if (!l) continue;
-    at(...transform(moves, id, x, z));
+    anchor(id,x,z);
     let y = 3.4;
     if (id === "helipad") {
       t(0, 0.12, 0, 9, 0.12, 9, ink);
@@ -250,7 +253,7 @@ export function landscape(k, s, labels) {
     const cafe = id === "highwayCafe",
       shop = cafe || id === "market",
       mk = id === "market" ? marketMeta(lv) : null;
-    at(...transform(moves, id, p.x, p.z, cafe ? -Math.PI / 2 : 0));
+    anchor(id,p.x,p.z,cafe?-Math.PI/2:0);
     stars(lv, mk ? mk.starY : shop ? 3.89 : 4.14, mk ? mk.starZ : shop ? 3.46 : 2.57);
     if (cafe) {
       b(0, 1.38, 2.73, 2.07, 2.65, 0.15, ink);
@@ -403,7 +406,7 @@ export function landscape(k, s, labels) {
   }
   for (const [id, name] of Object.entries(s.decorations)) {
     if (slots[id] && ornaments[name]) {
-      at(...transform(moves, id, ...slots[id]));
+      anchor(id,...slots[id]);
       ornaments[name](k);
     }
   }

@@ -1,0 +1,1107 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import {
+  createInitialSaveData,
+  createRuntimeState,
+} from "../src/core/config.ts";
+import { EventBus } from "../src/core/eventBus.ts";
+import { extractSaveData } from "../src/core/saveSystem.ts";
+import { ServiceVisit } from "../src/game/three/services.ts";
+import { Bay, dispatchNext } from "../src/game/three/bay.ts";
+import { PUMP_SITES } from "../src/game/three/sites.ts";
+import { RenderBudget } from "../src/game/three/budget.ts";
+import { DeliveryFleet } from "../src/game/three/delivery.ts";
+import { catalogId, creditDiscovery } from "../src/game/three/catalog.ts";
+import { computeNightFactor } from "../src/core/daylight.ts";
+import { groundShift, framing } from "../src/game/three/camera.ts";
+test("3D pump settles only once and never overdraws a shared tank", () => {
+  const state = createRuntimeState(createInitialSaveData("Test"), false);
+  state.upgrades.pumps = 2;
+  const a = new Bay(0),
+    b = new Bay(1);
+  a.start(state);
+  b.start(state);
+  const fuel = a.order!.fuel;
+  b.order = { ...a.order! };
+  state.fuels[fuel] = 17;
+  for (const bay of [a, b]) {
+    bay.tick(state, 10);
+    assert.equal(bay.phase, "fill");
+    const beforeTap = state.cash;
+    bay.boost(state);
+    if (bay === a) assert.ok(bay.progress > 0);
+    else {
+      assert.equal(bay.progress, 0);
+      assert.equal(state.cash, beforeTap);
+    }
+    bay.tick(state, 20);
+    bay.tick(state, 10);
+  }
+  assert.equal(state.stats.carsServed, 1);
+  assert.equal(state.stats.litersSold, 17);
+  assert.equal(state.fuels[fuel], 0);
+});
+
+test("3D pump stays idle when locked or out of stock", () => {
+  const state = createRuntimeState(createInitialSaveData("Test"), false);
+  const bay = new Bay(1);
+  bay.start(state);
+  assert.equal(bay.phase, "idle");
+  state.upgrades.pumps = 2;
+  state.fuels = { benzin: 0, dizel: 0, lpg: 0 };
+  bay.start(state);
+  assert.equal(bay.phase, "idle");
+});
+
+test("3D shops consume supplies once and stop taking orders when empty", () => {
+  for (const [id, supply, use] of [
+    ["market", "marketStock", 1.8],
+    ["highwayCafe", "cafeStock", 2],
+  ] as const) {
+    const s = createRuntimeState(createInitialSaveData("Test"), false);
+    const visit = new ServiceVisit(id);
+    s.facilities[id] = 0;
+    visit.tick(s, 60);
+    assert.equal(visit.phase, "idle");
+    s.facilities[id] = 1;
+    s.supplies[supply] = 100;
+    const cash = s.cash;
+    visit.tick(s, 60);
+    visit.tick(s, 10);
+    const amount = visit.tick(s, 10);
+    assert.ok(amount > 0);
+    assert.equal(s.cash, cash + amount);
+    assert.equal(s.supplies[supply], 100 - use);
+    assert.equal(s.facilityStats[id].customers, 1);
+    visit.tick(s, 10);
+    s.supplies[supply] = 0;
+    visit.tick(s, 60);
+    assert.equal(visit.phase, "idle");
+    assert.equal(s.cash, cash + amount);
+    visit.reset();
+    assert.equal(visit.progress, 0);
+  }
+});
+
+test("3D service vehicles credit the matching service counter once per visit", () => {
+  for (const [id, counter] of [
+    ["carWash", "carsWashed"],
+    ["tireService", "tiresServiced"],
+    ["evCharger", "evCharged"],
+  ] as const) {
+    const s = createRuntimeState(createInitialSaveData("Test"), false);
+    s.facilities[id] = 1;
+    const visit = new ServiceVisit(id);
+    for (const dt of [60, 10, 10, 10]) visit.tick(s, dt);
+    assert.equal(s.stats[counter], 1);
+    assert.equal(s.facilityStats[id].customers, 1);
+    assert.ok(s.facilityStats[id].revenue > 0);
+    assert.equal(visit.phase, "idle");
+  }
+});
+
+test("3D dispatch rotates across six bays and respects locked pumps", () => {
+  const s = createRuntimeState(createInitialSaveData("Test"), false);
+  const bays = PUMP_SITES.map((_, index) => new Bay(index));
+  assert.equal(bays.length, 6);
+  assert.equal(dispatchNext(s, bays, 0), 0);
+  assert.equal(dispatchNext(s, bays, 1), -1);
+  s.upgrades.pumps = 6;
+  for (let j = 1; j < 6; j++) assert.equal(dispatchNext(s, bays, j), j);
+  assert.equal(dispatchNext(s, bays, 0), -1);
+  for (const b of bays) b.reset();
+  assert.equal(dispatchNext(s, bays, 4), 4);
+  assert.equal(new Set(PUMP_SITES.map((p) => p.x + "," + p.z)).size, 6);
+});
+
+test("3D quality adapts only to sustained load and respects manual choice", () => {
+  const b = new RenderBudget();
+  b.configure("high", true);
+  for (let j = 0; j < 20; j++) b.record(60);
+  assert.equal(b.preset, "high");
+  for (let j = 0; j < 150; j++) b.record(60);
+  assert.equal(b.preset, "battery");
+  assert.equal(b.frameMs, 32);
+  b.configure("high", false);
+  for (let j = 0; j < 150; j++) b.record(60);
+  assert.equal(b.preset, "high");
+  b.configure("battery", true);
+  for (let j = 0; j < 900; j++) b.record(16);
+  assert.equal(b.preset, "battery");
+  assert.ok(b.pixelRatio(3, 390, 844) <= 1);
+  assert.ok(b.pixelRatio(3, 3840, 2160) < 1);
+});
+
+test("3D prepaid deliveries survive reload and settle exactly once", () => {
+  const s = createRuntimeState(createInitialSaveData("Test"), false);
+  const bus = new EventBus(),
+    fleet = new DeliveryFleet(s, bus);
+  s.fuels.dizel = 20;
+  s.supplies.cafeStock = 15;
+  bus.emit("tanker:dispatch", {
+    target: "dizel",
+    deliveries: { dizel: 100 },
+    liters: 100,
+    cost: 120,
+    auto: false,
+  });
+  bus.emit("supply:dispatch", {
+    target: "cafeStock",
+    deliveries: { cafeStock: 45 },
+    cost: 60,
+    auto: false,
+  });
+  fleet.tick(1);
+  const snapshot = extractSaveData(s);
+  assert.equal(s.fuels.dizel, 20);
+  assert.equal(s.supplies.cafeStock, 15);
+  assert.equal(snapshot.fuels.dizel, 120);
+  assert.equal(snapshot.supplies.cafeStock, 60);
+  assert.equal(snapshot.stats.tankersCalled, 1);
+  for (let j = 0; j < 120; j++) fleet.tick(0.125);
+  assert.equal(s.fuels.dizel, 120);
+  assert.equal(s.supplies.cafeStock, 60);
+  assert.equal(extractSaveData(s).fuels.dizel, 120);
+  assert.equal(s.stats.tankersCalled, 1);
+  assert.equal(s.tankerActive, false);
+  assert.equal(s.supplyTruckActive, false);
+  bus.emit("tanker:dispatch", {
+    target: "dizel",
+    deliveries: { dizel: 20 },
+    liters: 20,
+    cost: 12,
+    auto: true,
+  });
+  bus.emit("game:reset");
+  fleet.tick(30);
+  assert.equal(extractSaveData(s).fuels.dizel, 120);
+});
+
+test("3D dual lanes and the diesel truck bay require their own upgrades", () => {
+  const s = createRuntimeState(createInitialSaveData("Test"), false);
+  const dual = new Bay(6),
+    truck = new Bay(12);
+  dual.start(s);
+  truck.start(s);
+  assert.equal(dual.phase, "idle");
+  assert.equal(truck.phase, "idle");
+  s.investments.dualSideFueling = 1;
+  s.investments.heavyTruckBay = 1;
+  dual.start(s);
+  truck.start(s);
+  assert.equal(dual.phase, "arrival");
+  assert.equal(truck.phase, "idle");
+  s.stationExpansion = 3;
+  s.fuels.dizel = 79;
+  truck.start(s);
+  assert.equal(truck.phase, "idle");
+  s.fuels.dizel = 300;
+  truck.start(s);
+  assert.equal(truck.order?.fuel, "dizel");
+  const liters = truck.order!.liters;
+  assert.ok(liters >= 180 && liters <= 260);
+  truck.tick(s, 15);
+  truck.tick(s, 15);
+  assert.equal(s.fuels.dizel, 300 - liters);
+  assert.equal(s.stats.carsServed, 1);
+});
+
+test("3D hard reset clears outstanding loads before the first automatic save", () => {
+  const s = createRuntimeState(createInitialSaveData("Old"), false);
+  const bus = new EventBus();
+  new DeliveryFleet(s, bus);
+  bus.emit("tanker:dispatch", {
+    target: "benzin",
+    deliveries: { benzin: 20 },
+    liters: 20,
+    cost: 10,
+    auto: false,
+  });
+  bus.emit("supply:dispatch", {
+    target: "marketStock",
+    deliveries: { marketStock: 10 },
+    cost: 10,
+    auto: false,
+  });
+  Object.assign(s, createRuntimeState(createInitialSaveData("New"), false));
+  const saved = extractSaveData(s);
+  assert.equal(saved.stats.tankersCalled, 0);
+  assert.equal(saved.fuels.benzin, s.fuels.benzin);
+  assert.equal(s.prepaidSupplies, undefined);
+});
+test("3D delivery trucks stagger simultaneous bookings in either order", () => {
+  for (const first of [true, false]) {
+    const s = createRuntimeState(createInitialSaveData("Test"), false),
+      bus = new EventBus(),
+      fleet = new DeliveryFleet(s, bus);
+    const sendFuel = () =>
+      bus.emit("tanker:dispatch", {
+        target: "benzin",
+        deliveries: { benzin: 20 },
+        liters: 20,
+        cost: 10,
+        auto: false,
+      });
+    const sendSupplies = () =>
+      bus.emit("supply:dispatch", {
+        target: "marketStock",
+        deliveries: { marketStock: 10 },
+        cost: 10,
+        auto: false,
+      });
+    if (first) {
+      sendFuel();
+      sendSupplies();
+    } else {
+      sendSupplies();
+      sendFuel();
+    }
+    fleet.tick(0.5);
+    assert.ok(fleet.fuelTime < 0 !== fleet.supplyTime < 0);
+    fleet.tick(15);
+    assert.equal(s.tankerActive || s.supplyTruckActive, false);
+  }
+});
+test("3D station has no fixed canopy", () => {
+  const plots = readFileSync(
+    new URL("../src/game/three/plots.js", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    readFileSync(
+      new URL("../src/game/three/world.js", import.meta.url),
+      "utf8",
+    ),
+    /\broof\(/,
+  );
+  assert.doesNotMatch(plots, /\broof\(/);
+});
+
+test("3D visits count each vehicle, awarding the discovery bonus only once", () => {
+  const s = createRuntimeState(createInitialSaveData("Test"), false);
+  const bus = new EventBus();
+  let events = 0;
+  bus.on("catalog:unlocked", () => events++);
+  assert.equal(catalogId("courier"), "van");
+  assert.equal(catalogId("vip"), "supercar");
+  assert.equal(catalogId("ev"), "ev_sedan");
+  creditDiscovery(s, bus, "taxi");
+  const cash = s.cash;
+  creditDiscovery(s, bus, "taxi");
+  assert.equal(s.cash, cash);
+  assert.equal(events, 1);
+  assert.equal(s.vehicleCatalog.taxi.count, 2);
+});
+
+test("3D taps credit tips and overdrive once per effective boost", () => {
+  const s = createRuntimeState(createInitialSaveData("Test"), false);
+  const b = new Bay(0);
+  const start = s.cash;
+  b.start(s);
+  b.boost(s);
+  assert.equal(s.cash, start);
+  b.tick(s, 10);
+  s.comboCount = 4;
+  s.overdriveCharge = 75;
+  const result = b.boost(s);
+  assert.ok(result?.triggeredOverdrive);
+  assert.equal(s.cash, start + result!.tip);
+  assert.equal(s.overdriveTimerSec, 10);
+  for (let n = 0; n < 8; n++) b.boost(s);
+  const cash = s.cash;
+  assert.equal(b.boost(s), undefined);
+  assert.equal(s.cash, cash);
+});
+
+test("3D light and ambience share continuous dawn and dusk", () => {
+  assert.equal(computeNightFactor(0), 1);
+  assert.equal(computeNightFactor(5.2), 1);
+  assert.ok(Math.abs(computeNightFactor(6.5) - 0.5) < 1e-6);
+  assert.equal(computeNightFactor(7.8), 0);
+  assert.equal(computeNightFactor(17.5), 0);
+  assert.equal(computeNightFactor(19), 0.5);
+  assert.equal(computeNightFactor(20.5), 1);
+});
+
+test("3D framing includes distant service buildings and zoom respects the pointer anchor", () => {
+  const s = createRuntimeState(createInitialSaveData("Test"), false);
+  const small = framing(s, 390, 740);
+  s.upgrades.pumps = 6;
+  s.facilities.evCharger = 1;
+  const large = framing(s, 390, 740);
+  assert.ok(large.width > small.width);
+  assert.ok(large.width >= 66);
+  const start = groundShift(140, -32, small.width / 390);
+  const end = groundShift(140, -32, small.width / 780);
+  const correction = groundShift(
+    140,
+    -32,
+    small.width / 390 - small.width / 780,
+  );
+  assert.ok(Math.abs(start.x - end.x - correction.x) < 1e-9);
+  assert.ok(Math.abs(start.z - end.z - correction.z) < 1e-9);
+});
+
+import {
+  createRoutes,
+  createCustomerRoutes,
+  depotRoutes,
+} from "../src/game/three/routes.js";
+import { LANES } from "../src/game/three/sites.ts";
+test("3D vehicles line up with the original pump positions", () => {
+  const routes = createRoutes();
+  assert.equal(routes.length, LANES.length);
+  routes.forEach(({ arrival, exit }, j) => {
+    const p = LANES[j];
+    for (const point of [arrival.getPointAt(1), exit.getPointAt(0)]) {
+      assert.ok(Math.abs(point.x - p.stop) < 1e-6);
+      assert.ok(Math.abs(point.z - p.z) < 1e-6);
+    }
+  });
+});
+import { SHOPS, frontage } from "../src/game/three/sites.ts";
+import { network } from "../src/game/three/network.js";
+test("moving and turning a pump moves both faces and swaps gate direction", () => {
+  const m = { pump0: [-29, 19, 1] },
+    net = network(m);
+  assert.equal(net.error, "");
+  for (const j of [0, 6]) {
+    const { arrival, exit } = net.lanes[j];
+    const a = arrival.getPointAt(1),
+      b = exit.getPointAt(0);
+    assert.ok(a.distanceTo(b) < 0.01);
+    assert.ok(Math.abs(a.x + 29) < 0.01);
+    assert.ok(Math.abs(Math.abs(a.z - 19) - 2.1) < 0.01);
+    assert.ok(arrival.getPointAt(0).z > 50 && exit.getPointAt(1).z < -50);
+  }
+});
+test("rear and east expansion boundaries protect locked land", () => {
+  const s = createRuntimeState(createInitialSaveData("plot"), false);
+  assert.ok(validatePlan({ office: [-51, -41, 0] }, s));
+  s.rearLandUnlocked = true;
+  assert.equal(validatePlan({ office: [-51, -41, 0] }, s), "");
+});
+test("west service plots leave three metres between buildings", () => {
+  const row = [SHOPS.carWash, SHOPS.tireService, SHOPS.evCharger];
+  for (const [a, b] of [
+    [row[0], row[1]],
+    [row[1], row[2]],
+  ])
+    assert.ok(a.x - b.x - (a.width + b.width) / 2 >= 3);
+});
+
+test("Overview fits all storefronts across four expansion tiers and screen sizes", () => {
+  const s = createRuntimeState(createInitialSaveData("Test"), false);
+  for (const tier of [1, 2, 3, 4] as const) {
+    s.stationExpansion = tier;
+    for (const [w, h] of [
+      [360, 800],
+      [390, 844],
+      [844, 390],
+      [1280, 800],
+    ]) {
+      const frame = framing(s, w, h, true);
+      for (const { x, z, height } of Object.values(SHOPS)) {
+        const dx = x - frame.x,
+          dz = z - frame.z;
+        assert.ok(Math.abs(dx * 0.81915 + dz * 0.57358) < frame.width / 2 - 2);
+        assert.ok(
+          Math.abs(
+            (dx * 0.57358 - dz * 0.81915) * 0.40674 + (height - 1) * 0.91355,
+          ) <
+            (frame.width * h) / w / 2 - 1,
+        );
+      }
+    }
+  }
+});
+
+test("Customer and delivery routes keep clear of neighbouring shops", () => {
+  const visits = createCustomerRoutes();
+  for (const [id, route] of Object.entries({ ...visits, ...depotRoutes() })) {
+    if (route.walk) {
+      const p = route.arrival.getPointAt(1),
+        [x, z] = frontage(id);
+      assert.ok(Math.hypot(p.x - x, p.z - z) < 0.001);
+    }
+    for (const curve of [route.arrival, route.exit])
+      for (const p of curve.getSpacedPoints(120)) {
+        for (const [key, shop] of Object.entries(SHOPS)) {
+          if (id === key) continue;
+          const dx = key === "highwayCafe" ? 2.6 : shop.width / 2;
+          const dz = key === "highwayCafe" ? shop.width / 2 : 2.6;
+          assert.ok(
+            Math.abs(p.x - shop.x) > dx + 1.2 ||
+              Math.abs(p.z - shop.z) > dz + 1.2,
+            id + " crosses " + key,
+          );
+        }
+      }
+  }
+});
+
+import { rosterJobs, connection } from "../src/game/three/staff.ts";
+import { syncStaffRosterWithCounts } from "../src/core/economy.ts";
+test("one attendant serves only one face, yields on break and keeps identity", () => {
+  const s = createRuntimeState(createInitialSaveData("staff"), false);
+  const bays = [new Bay(0), new Bay(6)];
+  s.investments.dualSideFueling = 1;
+  s.staff.attendant = 1;
+  s.staff.ledSign = 1;
+  syncStaffRosterWithCounts(s);
+  for (const b of bays) {
+    b.start(s);
+    b.tick(s, 10);
+  }
+  const jobs = rosterJobs(s, bays);
+  assert.equal(jobs.length, 1);
+  assert.equal(
+    jobs[0].id,
+    s.staffRoster.find((x) => x.role === "attendant")!.id,
+  );
+  assert.deepEqual(
+    bays.map((b) => b.assisted),
+    [true, false],
+  );
+  for (const b of bays) b.tick(s, 0.2);
+  assert.ok(bays[0].progress > bays[1].progress);
+  s.staffOps.restingSec = 2;
+  assert.equal(rosterJobs(s, bays).length, 0);
+  assert.ok(bays.every((b) => !b.assisted));
+});
+test("hose clears body on both faces and stays in reach", () => {
+  for (let i = 0; i < 12; i++) {
+    const p = connection(i);
+    assert.ok(Math.abs(p.x - p.capX) > 0.3 && Math.abs(p.x - p.capX) < 0.7);
+    assert.ok(Math.hypot(p.capX - p.pumpX, p.z - p.pumpZ) < 2.2);
+  }
+});
+
+import { Operations, places } from "../src/game/three/operations.ts";
+test("guest stays across view switches, diner consumes stock, helipad pays once", () => {
+  const s = createRuntimeState(createInitialSaveData("inn"), false);
+  s.eastWingUnlocked = true;
+  s.hospitality = { motel: 1, diner: 1, helipad: 1 };
+  s.supplies.dinerStock = 2.5;
+  const op = new Operations(s, new EventBus(), [new Bay(0)]);
+  const before = s.cash;
+  for (let i = 0; i < 170; i++) op.tick(0.1);
+  assert.equal(s.motelGuestsCheckedIn, 1);
+  assert.equal(
+    createRuntimeState(extractSaveData(s), true).motelGuestsCheckedIn,
+    1,
+  );
+  assert.equal(s.supplies.dinerStock, 0);
+  assert.ok(s.cash > before);
+  assert.equal(s.vehicleCatalog.helicopter.count, 1);
+});
+test("broken pump closes both faces until repaired, reset releases everything", () => {
+  const s = createRuntimeState(createInitialSaveData("shop"), false);
+  const bus = new EventBus(),
+    b = [new Bay(0), new Bay(6)],
+    op = new Operations(s, bus, b);
+  s.stats.carsServed = 5;
+  for (let i = 0; i < 80; i++) op.tick(1);
+  assert.ok(b.every((x) => x.broken));
+  b[0].start(s);
+  assert.equal(b[0].phase, "idle");
+  for (let i = 0; i < 8; i++) op.repair(0);
+  assert.equal(s.stats.pumpsRepaired, 1);
+  bus.emit("decision:spawnBuses", 2);
+  bus.emit("game:reset");
+  assert.equal(op.buses, 0);
+  assert.equal(op.spill, false);
+  assert.ok(b.every((x) => !x.broken));
+});
+test("outlying plots cover every purchasable facility", () => {
+  const s = createRuntimeState(createInitialSaveData("plots"), false);
+  for (const id of [
+    ...Object.keys(s.rearFacilities),
+    ...Object.keys(s.hospitality),
+    "airWater",
+    "parkingLot",
+  ])
+    assert.ok(id in places);
+});
+
+import {
+  VEHICLE_CATALOG_IDS,
+  DECOR_SLOT_IDS,
+  DECORATION_IDS,
+  FACILITY_SUB_UPGRADE_IDS,
+} from "../src/core/config.ts";
+import { models, vehiclePose } from "../src/game/three/vehicles.js";
+import { slots, ornaments, extras } from "../src/game/three/environment.js";
+test("all 3D catalogue, decoration and upgrade assets have a model", () => {
+  for (const [ids, table] of [
+    [VEHICLE_CATALOG_IDS, models],
+    [DECOR_SLOT_IDS, slots],
+    [DECORATION_IDS, ornaments],
+    [FACILITY_SUB_UPGRADE_IDS, extras],
+  ] as const)
+    for (const id of ids) assert.ok(id in table, id);
+});
+test("rolling follows distance including a stationary stop", () => {
+  const car = {};
+  vehiclePose(car, 2, 0);
+  vehiclePose(car, 2, 3.5);
+  assert.ok(Math.abs(car.roll - 10) < 0.001);
+  vehiclePose(car, 2, 3.5);
+  assert.ok(Math.abs(car.roll - 10) < 0.001);
+});
+
+test("fuel parking has one owner, charges once and releases after shopping", () => {
+  const s = createRuntimeState(createInitialSaveData("lot"), false);
+  s.upgrades.parkingLot = 1;
+  s.facilities.market = 1;
+  const b = new Bay(0),
+    op = new Operations(s, new EventBus(), [b]);
+  b.start(s);
+  b.tick(s, 8);
+  b.tick(s, 10);
+  op.departing(b);
+  assert.equal(op.parked.length, 1);
+  assert.equal(op.parked[0].model, b.model);
+  const before = s.cash;
+  for (let i = 0; i < 35; i++) op.tick(1);
+  assert.ok(s.cash > before);
+  assert.equal(s.facilityStats.market.customers, 1);
+  assert.equal(op.parked.length, 0);
+});
+
+import { Traffic } from "../src/game/three/traffic.ts";
+test("conflicting exits wait for clearance, opposite traffic continues", () => {
+  const t = new Traffic(),
+    a = new Bay(0),
+    b = new Bay(1),
+    c = new Bay(2);
+  a.phase = b.phase = c.phase = "exit";
+  t.step([a, b, c], [], 0.1);
+  assert.ok(!t.blocked(a) && t.blocked(b) && !t.blocked(c));
+  a.progress = 0.9;
+  t.step([a, b, c], [], 0.1);
+  assert.ok(!t.blocked(b));
+  t.reset();
+  assert.ok(!t.blocked(b));
+});
+test("long bodies clear the backs of cars parked at neighbouring pumps", () => {
+  for (const [i, pair] of createRoutes().entries())
+    for (const path of [pair.arrival, pair.exit]) {
+      for (let j = 0; j <= 140; j++) {
+        const at = path.getPointAt(j / 140),
+          v = path.getTangentAt(j / 140);
+        for (const [k, p] of LANES.entries()) {
+          if (k === i) continue;
+          const dx = p.stop - at.x,
+            dz = p.z - at.z,
+            half = i === 12 ? 3.6 : 2.68,
+            other = k === 12 ? 3.6 : 2.68;
+          const w = 1.02;
+          const front = half + Math.abs(v.x) * w + Math.abs(v.z) * other;
+          const side = w + Math.abs(v.z) * w + Math.abs(v.x) * other;
+          assert.ok(
+            Math.abs(dx) > w + Math.abs(v.z) * w + Math.abs(v.x) * half ||
+              Math.abs(dz) > other + Math.abs(v.x) * w + Math.abs(v.z) * half ||
+              Math.abs(dx * v.x + dz * v.z) > front ||
+              Math.abs(dx * v.z - dz * v.x) > side,
+            "moving " + i + " parked " + k + " at " + j,
+          );
+        }
+      }
+    }
+});
+
+test("rush hour with 13 lanes maintains clearance and every queue advances", () => {
+  const s = createRuntimeState(createInitialSaveData("traffic"), false);
+  s.stationExpansion = 4;
+  s.officeLevel = 5;
+  s.upgrades.pumps = 6;
+  s.investments.heavyTruckBay = s.investments.dualSideFueling = 1;
+  const traffic = new Traffic(),
+    bays = LANES.map((_, j) => new Bay(j)),
+    routes = createRoutes(),
+    seen = new Set(),
+    hits = new Set();
+  let next = 0;
+  for (let i = 0; i < 2000; i++) {
+    s.fuels = { benzin: 900, dizel: 900, lpg: 900 };
+    if (i % 12 === 0) {
+      const sent = dispatchNext(s, bays, next);
+      if (sent >= 0) next = (sent + 1) % 13;
+    }
+    traffic.step(bays, [], 0.1);
+    const moving = [];
+    for (const b of bays) {
+      if (!traffic.blocked(b) && b.tick(s, 0.1)) seen.add(b.index);
+      if (b.phase === "idle" || b.phase === "fill" || traffic.blocked(b))
+        continue;
+      const t = b.progress,
+        u =
+          b.phase === "arrival"
+            ? t * (1.5 - 0.5 * t * t)
+            : t * t * (1.5 - 0.5 * t);
+      const route = routes[b.index][b.phase],
+        pos = route.getPointAt(u),
+        dir = route.getTangentAt(u);
+      const body = {
+        pos,
+        dir,
+        l: b.heavy ? 3.6 : 2.68,
+        id: b.index + "-" + b.phase,
+      };
+      for (const other of moving) {
+        const rel = other.pos.clone().sub(pos),
+          dot = Math.abs(dir.dot(other.dir)),
+          cross = Math.sqrt(1 - Math.min(1, dot * dot));
+        const clear = (a, b) =>
+          Math.abs(rel.dot(a.dir)) > a.l + dot * b.l + cross ||
+          Math.abs(rel.x * a.dir.z - rel.z * a.dir.x) > 1 + dot + cross * b.l;
+        if (!clear(body, other) && !clear(other, body))
+          hits.add(other.id + "/" + body.id);
+      }
+      moving.push(body);
+    }
+  }
+  assert.equal(seen.size, 13);
+  assert.deepEqual([...hits], []);
+});
+
+import { destination } from "../src/game/three/walkways.ts";
+import { mapKey, landscape } from "../src/game/three/environment.js";
+import { kit } from "../src/game/three/kit.js";
+import { Scene } from "three";
+test("every upgrade level and flag style changes an actual 3D instance", () => {
+  const s = createRuntimeState(createInitialSaveData("upgrade"), false);
+  s.eastWingUnlocked = s.rearLandUnlocked = true;
+  s.upgrades.pumps = 6;
+  for (const id in s.facilities) s.facilities[id] = 1;
+  const scene = new Scene(),
+    k = kit(scene, true);
+  const labels = Object.fromEntries(
+    Object.keys(places).map((key) => [key, { position: {}, rotation: {} }]),
+  );
+  const signature = () => {
+    landscape(k, s, labels);
+    return scene.children
+      .map(
+        (layer) =>
+          Array.from(
+            layer.instanceMatrix.array.slice(0, layer.count * 16),
+          ).join(",") +
+          Array.from(
+            layer.instanceColor?.array.slice(0, layer.count * 3) ?? [],
+          ).join(","),
+      )
+      .join("|");
+  };
+  for (const rec of [
+    s.upgrades,
+    s.investments,
+    s.facilitySubUpgrades,
+    s.rearFacilities,
+    s.hospitality,
+  ]) {
+    for (const id of Object.keys(rec)) {
+      if (["pumps", "heavyTruckBay"].includes(id)) continue;
+      const before = signature();
+      rec[id] = 1;
+      const first = signature();
+      assert.ok(before !== first, id + " has no model");
+      if (rec === s.upgrades || rec === s.facilitySubUpgrades) {
+        rec[id] = 2;
+        assert.ok(signature() !== first, id + " has no level change");
+      }
+    }
+  }
+  const flags = new Set();
+  for (const style of ["classic", "star", "wave", "diamond"]) {
+    s.settings.flagStyle = style;
+    flags.add(signature());
+  }
+  assert.equal(flags.size, 4);
+  assert.ok(mapKey(s));
+});
+test("full shift uses unique physical work points and surplus staff cover other faces", () => {
+  const s = createRuntimeState(createInitialSaveData("crew"), false);
+  s.upgrades.pumps = 6;
+  s.investments.dualSideFueling = 1;
+  for (const key in s.staff) s.staff[key] = key === "attendant" ? 8 : 4;
+  for (const key in s.facilities) s.facilities[key] = 1;
+  syncStaffRosterWithCounts(s);
+  const bays = LANES.map((_, j) => new Bay(j)),
+    op = new Operations(s, new EventBus(), bays);
+  for (const b of bays) {
+    b.start(s);
+    b.tick(s, 10);
+  }
+  const jobs = rosterJobs(s, bays),
+    points = new Set();
+  assert.equal(jobs.filter((j) => j.lane !== undefined).length, 8);
+  for (const j of jobs) {
+    const { x, z } = destination(j, op, []);
+    const key = x.toFixed(1) + "," + z.toFixed(1);
+    assert.ok(!points.has(key), j.role + " " + key);
+    points.add(key);
+  }
+});
+
+import { nearZoom } from "../src/game/three/camera.ts";
+test("pump close-up keeps a useful scale as the estate grows", () => {
+  const s = createRuntimeState(createInitialSaveData("zoom"), false);
+  s.eastWingUnlocked = true;
+  s.rearLandUnlocked = true;
+  s.hospitality.motel = 4;
+  s.rearFacilities.detailGarage = 3;
+  for (const [w, h] of [
+    [360, 800],
+    [844, 390],
+    [1280, 800],
+  ]) {
+    const f = framing(s, w, h);
+    assert.ok(f.width / nearZoom(f.width, w, h) <= (w > h ? 48 : 31));
+  }
+});
+test("3D deliveries and staff reservations clear on branch change", () => {
+  const s = createRuntimeState(createInitialSaveData("branch"), false),
+    bus = new EventBus(),
+    b = new Bay(0);
+  const fleet = new DeliveryFleet(s, bus),
+    op = new Operations(s, bus, [b]);
+  bus.emit("tanker:dispatch", {
+    target: "dizel",
+    deliveries: { dizel: 77 },
+    liters: 77,
+    cost: 0,
+    auto: false,
+  });
+  bus.emit("decision:spawnBuses", 3);
+  bus.emit("game:branchExpanded", 1);
+  assert.equal(op.buses, 0);
+  assert.equal(fleet.fuel, undefined);
+  assert.equal(s.prepaidFuel, undefined);
+});
+
+test("a car bound for parking cannot reappear on the road when its exit is delayed", () => {
+  const s = createRuntimeState(createInitialSaveData("hold"), false);
+  s.upgrades.parkingLot = 2;
+  const b = new Bay(0);
+  b.start(s);
+  b.tick(s, 10);
+  b.tick(s, 10);
+  const op = new Operations(s, new EventBus(), [b]);
+  op.departing(b);
+  for (let i = 0; i < 65; i++) op.tick(0.1);
+  assert.ok(op.parkingExit(b));
+  b.reset();
+  assert.ok(!op.parkingExit(b));
+});
+test("a new purchase creates a temporary marker, reset clears it", () => {
+  const s = createRuntimeState(createInitialSaveData("gift"), false),
+    bus = new EventBus(),
+    op = new Operations(s, bus, []);
+  bus.emit("scene:giftReveal", { kind: "facility", id: "highwayCafe" });
+  assert.ok(op.reveal);
+  op.tick(4);
+  assert.equal(op.reveal, undefined);
+  bus.emit("scene:giftReveal", { kind: "office" });
+  bus.emit("game:reset");
+  assert.equal(op.reveal, undefined);
+});
+
+import { parkingRoutes } from "../src/game/three/routes.js";
+test("all parking exits clear air service and occupied slots", () => {
+  for (let slot = 0; slot < 6; slot++) {
+    const curve = parkingRoutes(0, slot).exit;
+    for (let i = 0; i <= 160; i++) {
+      const pos = curve.getPointAt(i / 160),
+        dir = curve.getTangentAt(i / 160);
+      for (const [x, z] of [
+        [places.airWater[0] - 2, places.airWater[1]],
+        [places.airWater[0], places.airWater[1]],
+        ...Array.from({ length: 6 }, (_, n) => [23.4 + n * 2.64, 16]).filter(
+          (_, n) => n !== slot,
+        ),
+      ]) {
+        const dx = pos.x - x,
+          dz = pos.z - z;
+        const overlap =
+          Math.abs(dx) <
+            1.03 + 1.03 * Math.abs(dir.z) + 2.68 * Math.abs(dir.x) &&
+          Math.abs(dz) <
+            2.68 + 1.03 * Math.abs(dir.x) + 2.68 * Math.abs(dir.z) &&
+          Math.abs(dx * dir.z - dz * dir.x) <
+            1.03 + 1.03 * Math.abs(dir.z) + 2.68 * Math.abs(dir.x) &&
+          Math.abs(dx * dir.x + dz * dir.z) <
+            2.68 + 1.03 * Math.abs(dir.x) + 2.68 * Math.abs(dir.z);
+        assert.ok(
+          !overlap,
+          "slot " + slot + " at " + i + " conflict " + [x, z],
+        );
+      }
+    }
+  }
+});
+
+test("through lane remains clear beside turning service and delivery vehicles", () => {
+  const list = [
+    ...createRoutes(),
+    ...Object.values(createCustomerRoutes()).filter((p) => !p.walk),
+    ...Object.values(depotRoutes()),
+  ];
+  for (const [i, p] of list.entries()) {
+    const rig = i === 12 || i >= 16;
+    for (const curve of [p.arrival, p.exit])
+      for (let j = 0; j <= 150; j++) {
+        const n = j / 150,
+          v = curve.getTangentAt(n),
+          x = Math.abs(curve.getPointAt(n).x);
+        const edge =
+          x -
+          Math.abs(v.x) * (rig ? 3.6 : 2.68) -
+          Math.abs(v.z) * (rig ? 1.2 : 1.02);
+        assert.ok(
+          edge > 2.18,
+          "turn " + i + " crosses through traffic at " + j + " edge " + edge,
+        );
+      }
+  }
+});
+
+import { settle } from "../src/game/three/services.ts";
+test("cross sales only credit stocked shops and consume a single order", () => {
+  const s = createRuntimeState(createInitialSaveData("combo"), false);
+  s.facilities.carWash = s.facilities.highwayCafe = 1;
+  const saved = Math.random;
+  try {
+    Math.random = () => 0;
+    s.supplies.cafeStock = 0;
+    settle(s, "carWash");
+    assert.equal(s.facilityStats.highwayCafe.customers, 0);
+    s.supplies.cafeStock = 6;
+    settle(s, "carWash");
+    assert.equal(s.supplies.cafeStock, 4);
+    assert.equal(s.facilityStats.highwayCafe.combos, 1);
+  } finally {
+    Math.random = saved;
+  }
+});
+test("parking approach clears decoration footprints", () => {
+  for (const lane of [0, 1, 6, 7])
+    for (let slot = 0; slot < 6; slot++) {
+      const curve = parkingRoutes(lane, slot).arrival;
+      for (let i = 0; i <= 120; i++) {
+        const t = i / 120,
+          v = curve.getTangentAt(t),
+          p = curve.getPointAt(t);
+        for (const [name, [x, z]] of Object.entries(slots)) {
+          const dx = x - p.x,
+            dz = z - p.z;
+          assert.ok(
+            Math.abs(dx * v.x + dz * v.z) > 3.78 ||
+              Math.abs(dx * v.z - dz * v.x) > 2.12,
+            name,
+          );
+        }
+      }
+    }
+});
+
+import {
+  validatePlan,
+  normalizeLayout,
+  items,
+  resolve,
+  gate,
+} from "../src/game/three/layout.ts";
+test("layout snapshots reject overlaps, road and malformed saves", () => {
+  const s = createRuntimeState(createInitialSaveData("plan"), false);
+  assert.equal(validatePlan({}), "");
+  assert.ok(validatePlan({ pump0: [0, 0, 0] }));
+  assert.ok(validatePlan({ office: [30, -12, 0] }));
+  const plan = { office: [-32, 6, 1] };
+  assert.equal(validatePlan(plan), "");
+  s.layout3d = {
+    current: { moves: plan, paint: { "-31,1": "brick" } },
+    templates: [],
+  };
+  const result = createRuntimeState(extractSaveData(s), true);
+  assert.deepEqual(result.layout3d, s.layout3d);
+  assert.equal(
+    normalizeLayout({ current: { moves: { office: [0, 0, 1] } } }),
+    undefined,
+  );
+  assert.ok(items.market && items.office);
+  assert.equal(resolve(plan, "office").x, -32);
+  assert.ok(
+    gate(1, true)[1] < gate(1, false)[1] &&
+      gate(-1, true)[1] > gate(-1, false)[1],
+  );
+});
+
+test("gate reservations follow relocated pumps", () => {
+  const a = new Bay(0),
+    b = new Bay(2),
+    traffic = new Traffic();
+  a.phase = b.phase = "arrival";
+  traffic.step([a, b], [], 0.1, { pump0: [-29, 19, 1] });
+  assert.ok(traffic.blocked(b));
+});
+test("every saved layout has finite curves and a single signed gate per direction", () => {
+  for (const m of [
+    {},
+    { market: [-37, 13, 1], pump0: [-29, 19, 1], office: [-34, 4, 0] },
+  ]) {
+    const n = network(m);
+    assert.equal(n.error, "");
+    for (const pair of [
+      ...n.lanes,
+      ...Object.values(n.shops),
+      ...Object.values(n.depot),
+      ...Object.values(n.extra),
+    ]) {
+      if (pair.walk) continue;
+      for (const phase of ["arrival", "exit"]) {
+        const curve = pair[phase],
+          start = curve.getPointAt(phase === "arrival" ? 1 : 0),
+          g = gate(Math.sign(start.x), phase === "arrival");
+        assert.ok(curve.points.some((p) => p.x === g[0] && p.z === g[1]));
+        assert.ok(
+          curve.getSpacedPoints(50).every((p) => Number.isFinite(p.x + p.z)),
+        );
+      }
+    }
+  }
+});
+
+test("west parking transfer stays inside station and avoids backtracking to exit", () => {
+  const n = network({ parkingLot: [-39, 19, 0] });
+  const curve = n.parking({ lane: 2, slot: 0 }).arrival;
+  assert.ok(curve.getLength() < 100, curve.getLength() + " m");
+  assert.ok(curve.getSpacedPoints(150).every((v) => v.z > -30));
+});
+
+import {createMarket} from "../src/game/three/market.js";
+import {attach} from "../src/game/three/grounds.js";
+import {tintGroup,placement,checkDraft} from "../src/game/three/placement.js";
+test("edit preview uses all eight original market tiers and restores their materials",()=>{
+ const old=globalThis.document;
+ const ctx=new Proxy({},{get:()=>()=>({addColorStop(){}})});
+ globalThis.document={createElement:()=>({getContext:()=>ctx})};
+ try{
+ const market=createMarket(30,-12);
+ const move=attach(new Scene(),{market:[market.group]});
+ for(let tier=1;tier<=8;tier++){
+ market.setLevel(tier);market.setLighting(.85);
+ move({market:[-37,13,1]});market.group.updateWorldMatrix(true,true);
+ const pos=market.group.matrixWorld.elements;
+ assert.ok(Math.abs(pos[12]+37)<1e-6&&Math.abs(pos[14]-13)<1e-6);
+ const originals=new Map();
+ market.group.traverseVisible(o=>{if(o.isMesh)originals.set(o,o.material)});
+ assert.ok(originals.size);
+ for(const color of [0x20c080,0xed413b]){
+ const restore=tintGroup(move.roots.market,color);
+ for(const [o,m] of originals)assert.notEqual(o.material,m);
+ restore();for(const [o,m] of originals)assert.equal(o.material,m);
+ }
+ assert.equal(market.getLevel(),tier)
+ }
+ }finally{globalThis.document=old}
+});
+test("scene placement snaps to rotated dimensions, validates road and route without mutating the save",()=>{
+ const s=createRuntimeState(createInitialSaveData("Edit"),false);
+ assert.deepEqual(placement("pump0",-29,19,1),[-29,19,1]);
+ assert.ok(checkDraft(s,{pump0:[1,1,0]}).error);
+ assert.equal(checkDraft(s,{pump0:[-29,19,1]}).error,"");
+ const blocked={office:[-27,-11,0]};
+ let overlap;
+ validatePlan({office:[-11,-7,0]},s,(a,b)=>{overlap=[a.id,b.id]});
+ assert.ok(overlap.includes("office"));
+ assert.equal(validatePlan(blocked,s),"");
+ assert.match(checkDraft(s,blocked).error,/kapalı/);
+ assert.equal(s.layout3d,undefined);
+});
+
+import { editLayer } from "../src/game/three/editLayer.js";
+import { Mesh, MeshStandardMaterial, BoxGeometry, OrthographicCamera } from "three";
+
+test("scene edit picks the moved pump, isolates shared materials and cancels without moving the camera", () => {
+  const scene = new Scene(), state = createRuntimeState(createInitialSaveData("Edit"), false);
+  const material = new MeshStandardMaterial(), pump = new Mesh(new BoxGeometry(2, 3, 2), material);
+  pump.position.set(10, 1.5, 1);
+  const neighbour = pump.clone();
+  const move = attach(scene, { pump0: [pump], pump1: [neighbour] });
+  const cam = new OrthographicCamera(-50,50,50,-50,.1,200);
+  cam.position.set(-29,80,19);
+  cam.up.set(0,0,-1);
+  cam.lookAt(-29,0,19);
+  const layer = editLayer({
+    scene, state, move, cam, fixed: kit(scene,true),
+    labels: Object.fromEntries(Object.keys(places).map(id=>[id,{position:{},rotation:{}}])),
+    cv: { getBoundingClientRect:()=>({width:100,height:100,left:0,top:0}) },
+    renderer: {shadowMap:{}}, paint(){}, invalidate(){}
+  });
+  const moves = { pump0: [-29,19,1] }, active = id => id==="pump0";
+  layer.show({moves,paint:{}}, "pump0", checkDraft(state,moves), active);
+  assert.equal(layer.pick({clientX:50,clientY:50},moves,active), "pump0");
+  assert.equal(pump.material.emissive.getHex(),0x18ce81);
+  assert.equal(neighbour.material,material);
+  layer.show({moves,paint:{}}, "pump0", {error:"Yol kapalı"}, active);
+  assert.equal(pump.material.emissive.getHex(),0xef4338);
+  layer.hide();
+  assert.equal(pump.material,material);
+  assert.equal(move.roots.pump0.position.length(),0);
+  assert.deepEqual(cam.position.toArray(),[-29,80,19]);
+  assert.equal(state.layout3d,undefined);
+});
+
+import { editor } from "../src/game/three/editor.js";
+
+test("inline tools block invalid drops, undo, cancel and submit only the confirmed draft", () => {
+  const s = createRuntimeState(createInitialSaveData("Edit"), false);
+  s.started = true;
+  const globals = ["document","window","requestAnimationFrame","cancelAnimationFrame"];
+  const old = globals.map(k=>globalThis[k]);
+  const nodes = new Map();
+  const node = key => {
+    if(!nodes.has(key)) nodes.set(key, {
+      dataset: {}, classList: {add(){},remove(){}}, setAttribute(){},
+      querySelector: node, querySelectorAll: () => []
+    });
+    return nodes.get(key);
+  };
+  globalThis.document = {createElement: node};
+  globalThis.window = {addEventListener(){}};
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const plans = [], host = {parentElement:node("host"),after(){}};
+    const ui = editor(host,s,new EventBus(),p=>plans.push(p),{
+      project:e=>({x:e.clientX,z:e.clientY}), pick:e=>e.id, show(){}, hide(){}
+    });
+    const action = action => node("section").onclick({target:{closest:()=>({dataset:{action}})}});
+    const tap = (clientX,clientY) => {ui.down({clientX,clientY});ui.up({clientX,clientY})};
+    ui.open.onclick();
+    assert.equal(s.editing3d,true);
+    tap(0,0);
+    action("apply");
+    assert.equal(plans.length,0);
+    action("undo");
+    ui.down({clientX:10,clientY:1,id:"pump0"});
+    ui.move({clientX:-29,clientY:19});
+    assert.equal(node('[data-action="apply"]').disabled,true);
+    ui.cancelDrag();
+    action("cancel");
+    assert.equal(s.editing3d,false);
+    assert.equal(s.layout3d,undefined);
+    ui.open.onclick();
+    tap(-29,19);
+    action("turn");
+    action("apply");
+    assert.equal(plans.length,1);
+    assert.deepEqual(plans[0].current.moves.pump0,[-29,19,1]);
+    assert.equal(s.editing3d,false);
+  } finally {
+    globals.forEach((key,i)=>{if(old[i]===undefined)delete globalThis[key];else globalThis[key]=old[i]});
+  }
+});

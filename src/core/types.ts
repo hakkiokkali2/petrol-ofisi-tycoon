@@ -666,6 +666,10 @@ export interface SaveDataV6
   eastWingUnlocked?: boolean;
   hospitality?: Record<HospitalityFacilityId, number>;
   supplies?: SupplyState;
+  layout3d?: import('../game/three/layout').Layout;
+  pending3d?:import('../game/three/layout').Layout;
+  editing3d?: boolean;
+  motelGuestsCheckedIn?: number;
   staffRoster?: StaffMember[];
   vehicleCatalog?: Record<VehicleCatalogId, VehicleCatalogEntry>;
   lastDailyReport?: DailyZReport | null;
@@ -700,6 +704,8 @@ export interface RuntimeGameState extends SaveDataV6 {
   overdriveTimerSec: number; // 0..10
   pendingDecision: ManagerDecisionState | null;
   nextDecisionCooldownSec: number;
+  prepaidFuel?: Partial<Record<FuelType, number>>;
+  prepaidSupplies?: Partial<SupplyState>;
   tankerActive: boolean;
   tankerStage: 'idle' | 'arriving' | 'refilling' | 'leaving';
   tankerFuelTarget: FuelType | 'all';

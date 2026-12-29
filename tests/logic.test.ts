@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -2461,13 +2462,13 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
 
   // Zero Unicode emojis across all src/core/*.ts files and src/game/layout.ts
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  const coreDir = new URL('../src/core', import.meta.url).pathname;
+  const coreDir = fileURLToPath(new URL('../src/core', import.meta.url));
   for (const file of readdirSync(coreDir)) {
     if (!file.endsWith('.ts')) continue;
     const content = readFileSync(join(coreDir, file), 'utf8');
     assert.equal(emojiRegex.test(content), false, `Found Unicode emoji in src/core/${file}`);
   }
-  const layoutContent = readFileSync(new URL('../src/game/layout.ts', import.meta.url).pathname, 'utf8');
+  const layoutContent = readFileSync(new URL('../src/game/layout.ts', import.meta.url), 'utf8');
   assert.equal(emojiRegex.test(layoutContent), false, 'Found Unicode emoji in src/game/layout.ts');
 });
 
@@ -5676,5 +5677,3 @@ test('v23.0 15 new vehicles (cars, motos, heavy dump trucks), 12 matched NPCs, a
   assert.equal(getStaffTextureKey('warehouseClerk', 0, 1), 'staff_warehouse_0');
   assert.equal(getStaffTextureKey('warehouseClerk', 1, 5), 'staff_warehouse_senior_1');
 });
-
-

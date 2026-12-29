@@ -3357,6 +3357,7 @@ export function createRuntimeState(
 
   return {
     ...save,
+    layout3d:'layout3d' in save?save.layout3d:undefined,editing3d:false,
     version: SAVE_VERSION,
     stationExpansion,
     officeLevel,
@@ -3384,7 +3385,7 @@ export function createRuntimeState(
     decorations,
     ownedDecorations,
     dailyTracker: createInitialDailyTracker(),
-    motelGuestsCheckedIn: 0,
+    motelGuestsCheckedIn: Math.max(0, Math.min(12, Math.floor(Number(maybeV5.motelGuestsCheckedIn) || 0))),
     supplyTruckActive: false,
     lastDawnCheckoutDay: -1,
     lastShiftPeriod: dayTime >= 7 && dayTime < 19 ? 'day' : 'night',
@@ -3413,6 +3414,8 @@ export function createRuntimeState(
     overdriveTimerSec: 0,
     pendingDecision: null,
     nextDecisionCooldownSec: 55,
+    prepaidFuel: undefined,
+    prepaidSupplies: undefined,
     tankerActive: false,
     tankerStage: 'idle',
     tankerFuelTarget: 'all',

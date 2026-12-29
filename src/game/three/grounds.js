@@ -1,0 +1,110 @@
+import * as T from "three";
+import { colors, gate, resolve } from "./layout";
+export function grounds(scene, box, sign) {
+  const g = new T.BufferGeometry(),
+    verts = [],
+    indices = [];
+  const cells = [];
+  for (const side of [-1, 1]) {
+    const limit = side < 0 ? 52 : 42;
+    for (let x = 7; x < 56; x += 2)
+      for (let z = 1 - limit; z < limit; z += 2) {
+        const a = side * x,
+          i = verts.length / 3;
+        verts.push(
+          a - 1,
+          0.04,
+          z - 1,
+          a - 1,
+          0.04,
+          z + 1,
+          a + 1,
+          0.04,
+          z + 1,
+          a + 1,
+          0.04,
+          z - 1,
+        );
+        indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
+        cells.push(a + "," + z);
+      }
+    for (let z = -limit + 1; z < limit; z += 2) {
+      if (Math.abs(z) > limit - 6) continue;
+      box(side * 5.89, 0.11, z, 0.21, 0.22, 2, 0xe2dfce);
+    }
+    for (const entry of [true, false]) {
+      const [x, z] = gate(side, entry),
+        d = side * (entry ? 1 : -1);
+      box(x, 1.54, z + (z > 0 ? -3.4 : 3.4), 0.13, 3, 0.15, 0x273c40);
+      box(
+        x,
+        3,
+        z + (z > 0 ? -3.4 : 3.4),
+        4.9,
+        1.1,
+        0.18,
+        entry ? 0x287e63 : 0xb64834,
+      );
+      sign(x, 3, z + (z > 0 ? -3.29 : 3.51), entry ? "GİRİŞ" : "ÇIKIŞ", 4.75);
+      box(x, 0.064, z, 3.5, 0.024, 0.32, 0xfff3bf);
+      for (const h of [-1, 1])
+        box(
+          x + d * 0.97,
+          0.07,
+          z + h * 0.45,
+          1.52,
+          0.026,
+          0.29,
+          0xfff3bf,
+        ).rotation.y = d * h * 0.7;
+    }
+  }
+  g.setAttribute("position", new T.Float32BufferAttribute(verts, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  const col = new T.BufferAttribute(new Float32Array(verts.length), 3);
+  g.setAttribute("color", col);
+  const ground = new T.Mesh(
+    g,
+    new T.MeshStandardMaterial({ vertexColors: true }),
+  );
+  ground.receiveShadow = true;
+  const group = new T.Group();
+  group.add(ground);
+  scene.add(group);
+  return (paint) => {
+    const color = new T.Color();
+    cells.forEach((key, i) => {
+      const [x, z] = key.split(",").map(Number);
+      color.set(
+        colors[
+          paint[key] ??
+            (Math.abs(x) < 11 || Math.abs(z) >= (x < 0 ? 47 : 37)
+              ? "road"
+              : "concrete")
+        ],
+      );
+      for (let j = 0; j < 4; j++)
+        col.setXYZ(i * 4 + j, color.r, color.g, color.b);
+    });
+    col.needsUpdate = true;
+  };
+}
+export function attach(scene, objects) {
+  const bindings = [];
+  for (const [id, parts] of Object.entries(objects)) {
+    const root = new T.Group();
+    scene.add(root);
+    for (const obj of parts) if (obj) root.add(obj);
+    bindings.push([id, root]);
+  }
+  const move=(moves)=>{
+    for (const [id, root] of bindings) {
+      const p = resolve(moves, id),
+        [x, z] = p.point(0, 0);
+      root.position.set(x, 0, z);
+      root.rotation.y = p.angle;
+    }
+  };
+ move.roots=Object.fromEntries(bindings);return move;
+}

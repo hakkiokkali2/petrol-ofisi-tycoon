@@ -1,3 +1,5 @@
+import { editLayer } from "./editLayer";
+import "./editor.css";
 import { editor } from "./editor";
 import { resolve, transform, laneId } from "./layout";
 import { network } from "./network";
@@ -139,8 +141,10 @@ export function createView(
     let [a, b] = fingers.values();
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   };
-  let tap;
+  let tap, tools, editingFrame = false;
+  cv.onpointercancel = () => { tap = null; tools?.cancelDrag(); };
   cv.onpointerup = (e) => {
+    if (fleet.state.editing3d) { tap = null; tools.up(e); return; }
     if (
       tap &&
       Math.hypot(tap.clientX - e.clientX, tap.clientY - e.clientY) < 8
@@ -272,11 +276,18 @@ export function createView(
     tap = null;
   };
   cv.onpointerdown = (e) => {
+    if (fleet.state.editing3d) {
+      if (fingers.size) tools.cancelDrag();
+      else tools.down(e);
+    }
     tap = fingers.size ? null : e;
     cv.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, e);
   };
-  cv.onlostpointercapture = (e) => fingers.delete(e.pointerId);
+  cv.onlostpointercapture = (e) => {
+    fingers.delete(e.pointerId);
+    if (!fingers.size && fleet.state.editing3d) tools.cancelDrag();
+  };
   cv.onpointermove = (e) => {
     let prev = fingers.get(e.pointerId);
     if (!prev) return;
@@ -291,6 +302,7 @@ export function createView(
       );
       return;
     }
+    if (fleet.state.editing3d && tools.move(e)) return;
     translate(
       prev.clientX - e.clientX,
       prev.clientY - e.clientY,
@@ -306,9 +318,34 @@ export function createView(
   let signature = "",
     map = "",
     check = 0;
+  function zoomFrame(dt, reduced) {
+    if (zoom !== goal) {
+      const previous = zoom;
+      zoom =
+        reduced || Math.abs(goal - zoom) < 0.003
+          ? goal
+          : goal + (zoom - goal) * Math.exp(-dt * 12);
+      translate(
+        anchor.x,
+        anchor.y,
+        ((2 * cam.right) / (cv.clientWidth || 1)) * (1 - previous / zoom),
+      );
+      camera();
+    }
+  }
   function update(dt, dark, employees, state) {
     if (contextLost) return;
     const reduced = motion.matches || state.settings.reduceMotion;
+    if (state.editing3d) {
+      if (!editingFrame && net) {
+        draw(live, op, employees, visits, guests, net, 0, reduced, activeQuality, cam.right);
+        editingFrame = true;
+      }
+      zoomFrame(dt, reduced);
+      if (dirty) { r.render(scene, cam); dirty = false; }
+      return;
+    }
+    editingFrame = false;
     check -= dt;
     if (check <= 0) {
       check = 0.2;
@@ -398,19 +435,7 @@ export function createView(
       dirty = true;
     }
     if (rain(dt, raining && !reduced, activeQuality)) dirty = true;
-    if (zoom !== goal) {
-      const previous = zoom;
-      zoom =
-        reduced || Math.abs(goal - zoom) < 0.003
-          ? goal
-          : goal + (zoom - goal) * Math.exp(-dt * 12);
-      translate(
-        anchor.x,
-        anchor.y,
-        ((2 * cam.right) / (cv.clientWidth || 1)) * (1 - previous / zoom),
-      );
-      camera();
-    }
+    zoomFrame(dt, reduced);
     if (state.started || dirty) {
       draw(
         live,
@@ -433,8 +458,16 @@ export function createView(
     }
   }
   return {
-    edit: (fn) => editor(host, fleet.state, fleet.bus, fn),
+    edit(fn) {
+      const layer = editLayer({
+        scene, move, paint, fixed, labels, cam, cv, state: fleet.state, renderer: r,
+        invalidate() { dirty = true; check = 0; },
+      });
+      tools = editor(host, fleet.state, fleet.bus, fn, layer);
+      return tools.open;
+    },
     update,
+    refreshLayout() { check = 0; },
     reset(all = true, near = false) {
       check = 0;
       overview = all;
@@ -463,6 +496,10 @@ export function createView(
     },
     magnify,
     diagnostics: () => ({
+      groundProjection: [ [0,0], [1,0], [0,1] ].map(([x,z]) => {
+        const point = new T.Vector3(x, .04, z).project(cam);
+        return [(1+point.x)/2, (1-point.y)/2];
+      }),
       timing: timings(),
       contextLost,
       parts: live.counts(),

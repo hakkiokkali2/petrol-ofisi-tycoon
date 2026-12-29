@@ -1,3 +1,4 @@
+import {normalizeLayout} from '../game/three/layout';
 import {
   AD_BUDGET_TIERS,
   BRAND_COLOR_IDS,
@@ -800,6 +801,20 @@ export const MIGRATIONS: Record<number, MigrationFn> = {
 };
 
 export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
+  // V6 has no in-flight vehicles. Project already paid loads into the snapshot
+  // without changing the live simulation or charging again when it resumes.
+  if (state.prepaidFuel || state.prepaidSupplies) {
+    const fuels = { ...state.fuels };
+    const supplies = { ...state.supplies };
+    for (const key of ['benzin', 'dizel', 'lpg'] as const) {
+      fuels[key] += state.prepaidFuel?.[key] ?? 0;
+    }
+    for (const key of ['marketStock', 'cafeStock', 'dinerStock'] as const) {
+      supplies[key] += state.prepaidSupplies?.[key] ?? 0;
+    }
+    const stats = { ...state.stats, tankersCalled: state.stats.tankersCalled + Number(!!state.prepaidFuel) };
+    state = { ...state, fuels, supplies, stats };
+  }
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);
   const investments = normalizeInvestments(state.investments);
   const rearFacilities = normalizeRearFacilities(state.rearFacilities);
@@ -896,6 +911,8 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     eastWingUnlocked: Boolean(state.eastWingUnlocked) || anyHospitalityBuilt,
     hospitality,
     supplies: normalizeSupplies(state.supplies),
+    layout3d: normalizeLayout(state.pending3d??state.layout3d),
+    motelGuestsCheckedIn: clampInt(state.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),
     lastDailyReport: normalizeDailyZReport(state.lastDailyReport),
@@ -1126,6 +1143,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     eastWingUnlocked,
     hospitality,
     supplies: normalizeSupplies(record.supplies),
+    layout3d: normalizeLayout(record.layout3d),
+    motelGuestsCheckedIn: clampInt(record.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(record.staffRoster, normalizedStaff, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(record.vehicleCatalog),
     lastDailyReport: normalizeDailyZReport(record.lastDailyReport),

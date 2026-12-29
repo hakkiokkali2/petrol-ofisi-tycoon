@@ -5984,6 +5984,7 @@ export class StationScene extends Phaser.Scene {
       this.tanker.sprite.setVisible(false);
       this.tanker.headlight.setVisible(false);
     }
+    this.state.prepaidFuel = this.state.prepaidSupplies = undefined;
     this.state.tankerActive = false;
     this.state.tankerStage = 'idle';
     this.spawnTimer = 1.1;
@@ -6097,6 +6098,7 @@ export class StationScene extends Phaser.Scene {
     this.tanker.stage = 'arriving';
     this.tanker.target = target;
     this.tanker.deliveries = normalized;
+    this.state.prepaidFuel = { ...normalized };
     this.tanker.deliveredByFuel = { benzin: 0, dizel: 0, lpg: 0 };
     this.tanker.path = this.tankerEntryPath;
     this.tanker.dist = 0;
@@ -9188,6 +9190,7 @@ export class StationScene extends Phaser.Scene {
         const chunk = Math.max(0, desired - t.deliveredByFuel[ft]);
         if (chunk > 0) {
           t.deliveredByFuel[ft] += chunk;
+          if (this.state.prepaidFuel) this.state.prepaidFuel[ft] = planned - t.deliveredByFuel[ft];
           this.state.fuels[ft] = Math.min(maxCap, this.state.fuels[ft] + chunk);
         }
         if (Math.random() < 0.14) {
@@ -9201,6 +9204,7 @@ export class StationScene extends Phaser.Scene {
         t.dist = 0;
         t.waitTimer = 0;
         this.state.tankerStage = 'leaving';
+        this.state.prepaidFuel = undefined;
         this.state.stats.tankersCalled += 1;
         this.spawnFloatingText(
           L.tankerLaneX - 24,
@@ -12972,6 +12976,7 @@ export class StationScene extends Phaser.Scene {
         normalized[key] = v;
       }
     }
+    this.state.prepaidSupplies = { ...normalized };
     this.state.supplyTruckActive = true;
 
     if (this.supplyTruck) {
@@ -13121,6 +13126,7 @@ export class StationScene extends Phaser.Scene {
 
       if (truck.unloadElapsed >= truck.unloadDuration) {
         applySupplyDelivery(this.state, truck.deliveries);
+        this.state.prepaidSupplies = undefined;
         if (this.state.started) {
           soundEngine.playTruckUnload();
         }

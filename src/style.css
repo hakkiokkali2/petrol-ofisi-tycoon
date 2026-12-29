@@ -7363,3 +7363,5 @@ html[data-theme="dark"] .decor-img-wrap,
     border: 1px solid CanvasText;
   }
 }
+
+.view-switch { display:block; text-align:center; padding:10px; background:#17483d; color:white; border-radius:12px; font-weight:700; text-decoration:none; margin-bottom:8px; }

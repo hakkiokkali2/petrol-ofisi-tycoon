@@ -1733,6 +1733,7 @@ export function tryResolveCrossSellCombo(
     if (roll >= 0.25) {
       return { triggered: false, targetFacility: 'highwayCafe', amount: 0 };
     }
+    if (!consumeSupply(state, 'cafeStock', 2)) return null;
     const amount = Math.max(10, Math.round(getPedestrianShopPayout(state, 'highwayCafe') * 1.15));
     addCash(state, amount);
     recordFacilityTransaction(state, 'highwayCafe', amount, true);
@@ -1749,6 +1750,7 @@ export function tryResolveCrossSellCombo(
   if (roll >= 0.35) {
     return { triggered: false, targetFacility, amount: 0 };
   }
+  if (!consumeSupply(state, targetFacility === 'market' ? 'marketStock' : 'cafeStock', targetFacility === 'market' ? 1.8 : 2)) return null;
   const amount = Math.max(10, Math.round(getPedestrianShopPayout(state, targetFacility) * 1.15));
   addCash(state, amount);
   recordFacilityTransaction(state, targetFacility, amount, true);
@@ -2379,6 +2381,7 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.hospitality = createInitialHospitalityState();
   state.decorations = {};
   state.supplies = createInitialSupplyState();
+  state.layout3d=undefined;
   state.staffRoster = [];
   state.motelGuestsCheckedIn = 0;
   state.supplyTruckActive = false;
