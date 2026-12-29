@@ -1,3 +1,4 @@
+import { forecourtAudio, type Field } from "./forecourtAudio";
 /**
  * Soft synthesized Web Audio API sound engine following audio-design best practices:
  * - Bus routing: Master <- [SFX, UI, Ambience]
@@ -15,6 +16,8 @@ export class SoundEngine {
 
   private rainGain: GainNode | null = null;
   private nightGain: GainNode | null = null;
+  private field?: (f:Field)=>void;
+  public updateField(f:Field):void { this.field?.(f); }
   private ambienceInitialized = false;
   private unlocked = false;
 
@@ -94,6 +97,7 @@ export class SoundEngine {
       data[tailIdx] = tail * t + head * (1 - t);
     }
 
+    this.field = forecourtAudio(ctx,noiseBuffer,this.ambienceGain);
     const rainSource = ctx.createBufferSource();
     rainSource.buffer = noiseBuffer;
     rainSource.loop = true;

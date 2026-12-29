@@ -341,7 +341,6 @@ export function createStationGame(
     last = now;
     editButton.hidden = !state.started;
     editButton.disabled = false;
-    if (editButton.textContent !== "Düzenle") editButton.textContent = "Düzenle";
     if (state.editing3d) {
       view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);
       return;

@@ -295,6 +295,14 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     }
 
     b(0, 0.61, a, 0.93, 0.23, 0.05, ink);
+    if (lod === 2) {
+      b(0, 0.63, -a - 0.035, 0.49, 0.13, 0.035, white);
+      b(-0.21, 0.63, -a - 0.055, 0.065, 0.13, 0.012, 0x25588a);
+      for (const side of PAIR_SIDES) {
+        b(side * 0.967, 1.015, 0.22, 0.045, 0.055, 0.23, metal);
+        b(side * 1.005, 1.14, 0.755, 0.15, 0.092, 0.022, 0xa4bdc9);
+      }
+    }
     const frontCol = night ? headlightGlow : white;
     const rearCol = braking ? tailBrake : tailIdle;
     for (let si = 0; si < 2; si++) {

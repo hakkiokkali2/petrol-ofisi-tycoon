@@ -227,3 +227,9 @@ StaffPresence görsel geçişleri takip eder. Gerçek görev her zaman öncelikl
 - Son 60 oyun saniyesinin araç, görünür yaya ve bekleyen pompa trafiği örnekleri geçicidir. Yerleşim ağı değiştiğinde sıfırlanır. Kayıp müşteri tahmini yapılmaz.
 - Otomasyon tercihleri tarayıcıda pot.station.9f anahtarında. Standart dışı tercihlerde 3D filo siparişleri yönetir. Otomatik siparişler rezervi korur, elle sipariş aynı kalır. Yoğunluk kuralı ve ücretsiz mola isteğe bağlıdır. POT6 değişmedi.
 - Ek test: node tests/director.mjs. Otomatik sipariş rezervi ve öncelik testi npm test kapsamında.
+
+## Paket 9G — Yaşayan dünya ve atmosfer
+- Kamera merkezi ve dönüşü ayrı yumuşatılır. Ortografik görüş alanı 1280 m zemin, 600 m göz mesafesi ve 1250 m uzak düzlem ile sınırlıdır. Kamera ve düzenleme SVG düğmeleri aynı 44 px araç grubunda.
+- Pompacı yürüyüşünde adım boyu, bacak açısı, taban ve kol hareketleri eşlendi. Hizmet ücretleri ve sipariş süreleri değişmedi.
+- 3D sahne sesleri mevcut Web Audio ortam kanalına bağlıdır. Kamera panelindeki üç seviye tarayıcıda saklanır. Hava ve araç detayları mevcut çizim katmanlarını kullanır. POT6, bağımlılıklar ve kit limitleri değişmedi.
+- node tests/atmosphere.mjs dört boyutta ikonların tıklanabilirliğini ve en düşük açıdaki zemin izdüşümünü denetler. Fiziksel cihaz ve hoparlör testi yapılmadı.

@@ -9817,3 +9817,27 @@ test("Paket 9E.7-B Performance, memory & EventBus leak stress: 30x preview cache
   bus.emit("supply:delivered", { target: "marketStock" });
   assert.equal(supplySettledEvents, 5, "unsubscribed supply listener must not fire again");
 });
+
+import { fitGround, CAMERA_DISTANCE } from "../src/game/three/camera.ts";
+test("9G: camera corners stay inside terrain and clipping planes even on tall phones",()=>{
+  for (const aspect of [320/950,390/844,768/1024,1280/800,844/390])
+    for(const tilt of [.22,.42,1.38]){
+      const half=fitGround(260,aspect,Math.sin(tilt));
+      const depth=half/aspect/Math.sin(tilt);
+      assert.ok(Math.hypot(half,depth)+105<640);
+      assert.ok(depth+10<CAMERA_DISTANCE && depth+CAMERA_DISTANCE+10<1250);
+    }
+});
+test("9G: attendant shoes align with the ankles throughout the walking cycle",()=>{
+  for(const stride of [-1,-.5,0,.5,1]){
+    const parts:number[][]=[];
+    const k={at(){},tube(){},ball(){},box(...args:number[]){parts.push(args)}};
+    person(k,"attendant",0,0,0,stride,0,1,true);
+    for(const leg of parts.filter(a=>a[1]===.43)){
+      const shoe=parts.find(a=>a[0]===leg[0]&&a[1]===.085)!;
+      const ankle=leg[2]-Math.sin(leg[7])*leg[4]/2;
+      assert.ok(Math.abs(ankle-(shoe[2]-.05))<.012);
+      assert.ok(Math.abs(leg[7])<.35);
+    }
+  }
+});

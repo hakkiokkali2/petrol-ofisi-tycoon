@@ -1,3 +1,5 @@
+import { weatherDetails } from "./atmosphere.js";
+import { getCurrentSeason } from "../../core/economy";
 import { transform, laneId, slots } from "./layout";
 import * as T from "three";
 import { crew, customerPerson } from "./people.js";
@@ -248,6 +250,9 @@ export function animate() {
         ? move.transformPoint(m, id, x, z, yaw)
         : [...transform(m, id, x, z, yaw), 0];
     const hasVisualOverride = (id) => Boolean(move?.visualPoses?.has(id));
+    // Small cup bin on the pedestrian side of the first parking space.
+    const bin = s.upgrades.parkingLot && !net.pendingPlacement?.has("parkingLot")
+      ? pose("parkingLot",21.65,15.7) : null;
     const activeKeys = new Set();
     const activeCustomerIds = new Set();
     const occupiedBenchSlots = new Set();
@@ -255,7 +260,7 @@ export function animate() {
     const brandHex = BRAND_BAG_COLORS[s.brandColor] ?? 0xc23c35;
     const hasLoyalty =
       (s.loyalty?.level ?? 0) > 0 || (s.stats?.carsServed ?? 0) >= 8;
-    const season = s.season || "spring";
+    const season = getCurrentSeason(s).id;
     const weather = s.activeWeather || "clear";
 
     // Cache placed movable `park_bench` decorations only on layoutRevision / decoration change
@@ -1490,7 +1495,7 @@ export function animate() {
           item.member.isLeader &&
           item.member.ageGroup !== "child";
 
-        const micro = evaluateMicroBehavior(item.member, {
+        let micro = evaluateMicroBehavior(item.member, {
           moving: actuallyMoving,
           reduced,
           time,
@@ -1521,6 +1526,21 @@ export function animate() {
               item.member.strideAmp
             : 0;
 
+        if (bin && _carryScratch.right === "coffee_cup") {
+          const distance=Math.hypot(drawX-bin[0],drawZ-bin[1]);
+          if(!cs.discarded && distance<1.05){
+            cs.discarded=true;
+            cs.discardTime=time;
+          }
+          if(cs.discarded){
+            if(!reduced && time-cs.discardTime<.28) micro="discard";
+            else {
+              _carryScratch.right="none";
+              _carryScratch.primary=_carryScratch.left;
+              if(micro==="sip_coffee")micro="none";
+            }
+          }
+        }
         _custDrawState.y = item.y;
         _custDrawState.crouch = item.crouch;
         _custDrawState.work = item.work;
@@ -1586,6 +1606,12 @@ export function animate() {
     }
 
     if (nightFx) nightFx.endHeadlights();
+    if(bin && detail){
+      k.at(...bin);
+      k.tube(0,.5,0,.45,.84,.45,0x35574f);
+      k.tube(0,.935,0,.49,.08,.49,0x192e30);
+    }
+    if (detail) weatherDetails(k,poses,s,season,raining,time,reduced,pose,isNight);
     k.end();
   };
   render.staff = [];

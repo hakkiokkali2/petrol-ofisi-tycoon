@@ -715,7 +715,7 @@ export function createBuilding(config) {
 
     glassMat.color.copy(glassDay).lerp(glassNight, d * 0.4);
     glassMat.emissive.setHex(cool ? PALETTE.interiorCoolGlow : PALETTE.interiorWarmGlow);
-    glassMat.emissiveIntensity = 0.46 * d * scale;
+    glassMat.emissiveIntensity = (id === "highwayCafe" || id === "diner" ? 0.53 : id === "depot" ? 0.35 : 0.46) * d * scale;
 
     railMat.emissive.setHex(cool ? PALETTE.fixtureCoolGlow : PALETTE.fixtureWarmGlow);
     railMat.emissiveIntensity = 0.18 * d * scale;

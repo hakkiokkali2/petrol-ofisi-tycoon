@@ -954,6 +954,17 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9G',
+    date: '29 Aralık 2026',
+    title: 'Yaşayan dünya ve atmosfer',
+    items: [
+      'Uzaklaştırma ve alçak bakışta zemin sınırları genişletildi. Kamera ve düzenleme düğmeleri aynı sırada.',
+      'Pompacıların yürüyüşü, araçların yakın plan detayları ve otoparkta bardak toplama hareketi yenilendi.',
+      'Kamera menüsünden motor, doğa ve hizmet seslerini ayrı ayrı ayarlayabilirsin.',
+      'Yağmurda su sıçramaları ve ışık izleri, sonbaharda yapraklar, kışın egzoz buharı ve market çatısında kar eklendi.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9F',
     date: '29 Aralık 2026',
     title: 'İstasyonu izle ve yönet',

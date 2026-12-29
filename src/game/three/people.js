@@ -56,14 +56,16 @@ export function person(
 
   // Legs & arms ALWAYS animate with stride (even in distant camera / battery mode; reduced is handled by caller).
   for (const s of [-1, 1]) {
-    const legPitch = pose?.seated ? -1.25 : -stride * s * 0.49 + crouch * 0.42;
-    const legZ = pose?.seated ? 0.24 : -stride * s * 0.17 - crouch * 0.08;
-    b(s * 0.122, 0.43 - drop * 0.45, legZ, 0.194, 0.76 - drop * 0.5, 0.236, ink, legPitch);
+    const reach = !stride ? 0 : stride * s * (role === 'attendant' ? 0.255 : 0.3);
+    const lift = Math.max(0, s * (pose?.swing ?? 0)) * 0.045;
+    const legPitch = pose?.seated ? -1.25 : Math.atan2(reach, 0.73 - lift) + crouch * 0.42;
+    const legZ = pose?.seated ? 0.24 : -reach * 0.5 - crouch * 0.08;
+    b(s * 0.122, 0.43 - drop * 0.45 + lift * 0.5, legZ, 0.194, Math.hypot(0.76 - drop * 0.5 - lift, reach), 0.236, ink, legPitch);
     if (detail)
       b(
         s * 0.122,
-        0.085,
-        0.05 - stride * s * 0.34,
+        0.085 + lift,
+        0.05 - reach,
         0.205,
         0.143,
         0.36,
@@ -73,10 +75,10 @@ export function person(
     const armWave = work > 0.05 && !carryingBox ? wave * (s > 0 ? 0.38 : -0.22) : 0;
     const armPitch = carryingBox
       ? -1.16 - lean * 0.22
-      : -work * 1.08 + armWave - lean * 0.25 - stride * s * 0.44;
+      : -work * 1.08 + armWave - lean * 0.25 - stride * s * 0.29;
     const armZ = carryingBox
       ? torsoZ + 0.24
-      : torsoZ + 0.22 * work + s * stride * 0.12;
+      : torsoZ + 0.22 * work + s * stride * 0.085;
     b(
       s * 0.316,
       1.128 - drop,
@@ -95,7 +97,7 @@ export function person(
           : 0.841 - drop + work * 0.16,
         carryingBox
           ? torsoZ + 0.45
-          : torsoZ + 0.44 * work + s * stride * 0.22,
+          : torsoZ + 0.44 * work + s * stride * 0.16,
         0.144,
         0.18,
         0.146,
@@ -137,7 +139,8 @@ export function person(
   ball(0, 1.633 - drop, torsoZ * 1.1, 0.45, 0.48, 0.448, skin);
   t(0, 1.79 - drop, torsoZ * 1.1, 0.49, 0.158, 0.49, role ? c : ink);
   if (detail) {
-    b(0, 1.745 - drop, torsoZ * 1.1 + 0.19, 0.412, 0.05, 0.28, role ? c : ink);
+    const glance = pose?.glance ?? 0;
+    b(Math.sin(glance)*0.19, 1.745 - drop, torsoZ * 1.1 + Math.cos(glance)*0.19, 0.412, 0.05, 0.28, role ? c : ink, 0, glance);
     b(
       0.126,
       1.31 - drop,
@@ -314,7 +317,9 @@ export function customerPerson(
       armPitch = -0.58;
       armZ = 0.16 * hs;
     } else if (!reduced && work <= 0.05) {
-      if (!isLeft && micro === "watch") {
+      if (!isLeft && micro === "discard") {
+        armPitch=-1.1;armZ=.23*hs;
+      } else if (!isLeft && micro === "watch") {
         armPitch = -1.05;
         armZ = 0.18 * hs;
       } else if (!isLeft && micro === "phone_look") {
@@ -495,7 +500,9 @@ export function crew() {
           continue;
         }
         records.push(staffRecord(member,p,wy,null,w));
-        const stride = w.moving && !reduced ? Math.sin(w.stepDist * 5.2) : 0;
+        const phase = w.stepDist * (w.role === "attendant" ? 4.15 : 4.6);
+        const gait = w.moving && !reduced;
+        const stride = gait ? Math.sin(phase) : 0;
         const isActiveWork =
           !w.moving &&
           (w.phase === "working" || w.phase === "prepare" || w.phase === "finish");
@@ -507,6 +514,8 @@ export function crew() {
 
         person(k, w.role, wx, wz, wyaw, stride, workAmt, w.level, detail, {
           y: wy,
+          glance: !reduced && !gait && w.phase === "idle" ? 0.45*Math.sin(op.time*1.1+w.phaseOffset) : 0,
+          swing: gait ? -Math.cos(phase) : 0,
           crouch: w.crouch,
           lean: w.lean,
           tool: w.tool,

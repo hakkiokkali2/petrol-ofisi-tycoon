@@ -1207,7 +1207,7 @@ export class StaffTaskEngine {
 
       // Advance movement along current waypoint(s)
       const walkSpeed =
-        w.role === "attendant" || w.task === "security_chase" ? 3.3 : 2.3;
+        w.task === "security_chase" ? 3.3 : w.role === "attendant" ? 1.85 : 2.3;
       const wp = w.waypoints[w.waypointIndex];
       let walkingNow = false;
       if (wp) {

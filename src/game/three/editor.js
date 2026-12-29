@@ -22,8 +22,12 @@ const empty = () => ({ moves: {}, paint: {} });
 export function editor(host, s, bus, apply, layer, onConfirmBuy) {
   const open = document.createElement("button");
   open.className = "plan-open";
-  open.textContent = "Düzenle";
-  host.after(open);
+  open.title = "Düzenle";
+  open.setAttribute("aria-label", "Düzenle");
+  open.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4M13 21h8"/></svg>';
+  const tools = host.parentElement.querySelector(".scene-tools");
+  if (tools?.append) tools.append(open);
+  else host.after(open);
   const bar = document.createElement("section");
   bar.className = "build-strip";
   bar.hidden = true;

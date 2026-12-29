@@ -1,3 +1,4 @@
+import { createSoundField } from "./atmosphere.js";
 import { director } from "./director.js";
 import { frozen } from "../../core/stationPolicy";
 import { editLayer } from "./editLayer";
@@ -11,7 +12,7 @@ import {
   findUnplacedDefaultConflicts,
 } from "./layout";
 import { network, trafficLayoutKey } from "./network";
-import { nearZoom, groundShift, framing, offset } from "./camera";
+import { CAMERA_DISTANCE, fitGround, nearZoom, groundShift, framing, offset } from "./camera";
 import { createRain } from "./rain";
 import { kit } from "./kit";
 import { mapKey, landscape, slots } from "./environment";
@@ -83,7 +84,7 @@ export function createView(
   const rain = createRain(scene);
   let lastLight = "",
     raining = false;
-  const cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 300);
+  const cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 1250);
   const shift = new T.Vector3();
   let overview = false;
   let goal = 1,
@@ -100,14 +101,15 @@ export function createView(
     let w = host.clientWidth || 1,
       h = host.clientHeight || 1;
     const { width, x, z } = framing(fleet.state, w, h, overview);
-    const v = (width * h) / w / (2 * zoom);
+    const v = fitGround(width / (2 * zoom), w / h, offset.y / 90) * h / w;
     Object.assign(cam, {
       left: (-v * w) / h,
       right: (v * w) / h,
       top: v,
       bottom: -v,
     });
-    cam.position.set(x + offset.x, 1 + offset.y, z + offset.z);
+    cam.position.set(offset.x, offset.y, offset.z).setLength(CAMERA_DISTANCE);
+    cam.position.x += x; cam.position.y += 1; cam.position.z += z;
     cam.lookAt(x, 1, z);
     cam.position.add(shift);
     cam.updateProjectionMatrix();
@@ -535,6 +537,7 @@ export function createView(
     const [x, z, yaw, y] = move.transformPoint(m, "depot", lx, lz, -Math.PI / 2);
     return { x, y, z, yaw };
   }
+  const soundField=createSoundField();
   const studio = director({ host,canvas:cv,cam,renderer:r,rendererScene:scene,draw,bays,visits,op,fleet,trucks,hidden:hiddenSet,
     closeCards(){ onCustomer?.(null); onDelivery?.(null); draw.setSelectedCustomerId?.(null); },
     reset(){ camera(); }
@@ -545,6 +548,7 @@ export function createView(
     dark = studio.lighting(dark);
     if (frozen.has(state)) dt = 0;
     if (contextLost) return;
+    soundField(cameraDt,cam,draw,bays,visits,trucks,state,state.started&&!state.editing3d&&!frozen.has(state));
     const reduced = motion.matches || state.settings.reduceMotion;
     if (state.editing3d) {
       if (!editingFrame) {
@@ -891,13 +895,14 @@ export function createView(
     )
       dirty = true;
     raining = state.activeWeather === "rain";
-    countryside.update(op.time, getCurrentSeason(state).id, dark, raining, activeQuality, reduced);
+    const season=getCurrentSeason(state).id;
+    countryside.update(op.time, season, dark, raining, activeQuality, reduced);
     night = dark >= 0.5;
     const lightKey =
-      dark + ":" + raining + ":" + activeQuality + ":" + state.settings.nightLightTone;
+      season + ":" + dark + ":" + raining + ":" + activeQuality + ":" + state.settings.nightLightTone;
     if (lightKey !== lastLight) {
       lastLight = lightKey;
-      lighting(dark, activeQuality, raining, state.settings.nightLightTone);
+      lighting(dark, activeQuality, raining, state.settings.nightLightTone, season);
       dirty = true;
     }
     if (rain(dt, raining && !reduced, activeQuality)) dirty = true;

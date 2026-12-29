@@ -1,3 +1,5 @@
+import { mix } from "../../core/forecourtAudio";
+import { CAMERA_DISTANCE, fitGround } from "./camera";
 import * as T from "three";
 import { getParkingCapacity } from "../../core/config";
 import { resolve, isStructureActive, items } from "./layout";
@@ -54,7 +56,8 @@ export function director({
   ui.hidden = true;
   zone.append(ui);
   ui.innerHTML = `
-    <button class="dir-open" data-do="open">Kamera & analiz</button>
+    <div class="scene-tools"><button class="dir-open" data-do="open" title="Kamera ve analiz" aria-label="Kamera ve analiz">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3z"/><circle cx="12" cy="13" r="4"/></svg></button></div>
     <aside hidden class="dir-panel" aria-label="İstasyon merkezi">
       <header><strong>İstasyon merkezi</strong><button data-do="close" aria-label="Kapat">×</button></header>
       <nav><button data-tab9="cam">Kamera</button><button data-tab9="data">Analiz</button><button data-tab9="rules">Otomasyon</button></nav>
@@ -63,6 +66,7 @@ export function director({
         <div class="dir-grid"><button data-do="road">Yol kenarı</button><button data-do="free">Serbest bakış</button>
         <button data-do="pick">Araç seç</button><button data-do="photo">Fotoğraf</button></div>
         <label>Tesis seç<select id="dir-sites"></select></label><button data-do="site">Tesise odaklan</button>
+        <details class="sound-mix"><summary>İstasyon sesleri</summary></details>
         <p>Bir müşteriyi veya çalışanı takip etmek için bilgi kartını aç. Araç seçiminde doldurma işlemi tetiklenmez.</p>
       </div>
       <div data-pane="data" hidden>
@@ -99,6 +103,18 @@ export function director({
     heat = $("canvas"),
     form = $("form"),
     selector = $("#dir-sites");
+  for(const [id,label] of Object.entries({motor:"Motor ve fren",nature:"Doğa",service:"Pompa ve yıkama"})){
+    const row=document.createElement("label"), input=document.createElement("input");
+    input.type="range"; input.min=0; input.max=100;
+    const key="pot.sound."+id;
+    try{
+      const n=Number(localStorage.getItem(key)??55);
+      if(Number.isFinite(n))mix[id]=Math.min(100,Math.max(0,n))/100;
+    }catch{}
+    input.value=mix[id]*100;
+    input.oninput=()=>{mix[id]=Number(input.value)/100;try{localStorage.setItem(key,input.value)}catch{}};
+    row.append(label,input);$(".sound-mix").append(row);
+  }
   let pref = { ...defaults };
   try {
     pref = normalizePolicy(JSON.parse(localStorage.getItem(storageKey)));
@@ -506,20 +522,16 @@ export function director({
     const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
     const half = (width * Math.min(1, aspect * 1.3)) / 2;
     const blend = reduced ? 1 : 1 - Math.exp(-dt * 5);
-    wanted
-      .set(
-        Math.sin(angle) * Math.cos(tilt),
-        Math.sin(tilt),
-        Math.cos(angle) * Math.cos(tilt),
-      )
-      .multiplyScalar(90)
-      .add(focus);
-    cam.position.lerp(wanted, blend);
+    // Interpolate the ground target, not the distant camera eye.
+    cam.getWorldDirection(point);
+    wanted.copy(cam.position).addScaledVector(point, CAMERA_DISTANCE).lerp(focus,blend);
     cam.quaternion.slerp(
       rotation.setFromEuler(euler.set(-tilt, angle, 0, "YXZ")),
       blend,
     );
-    cam.right += (half - cam.right) * blend;
+    cam.getWorldDirection(point);
+    cam.position.copy(wanted).addScaledVector(point,-CAMERA_DISTANCE);
+    cam.right = fitGround(cam.right + (half - cam.right) * blend, aspect, -point.y);
     cam.left = -cam.right;
     cam.top = cam.right / aspect;
     cam.bottom = -cam.top;

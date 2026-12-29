@@ -102,13 +102,13 @@ export function buildWorld(r) {
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.normalBias = 0.035;
     scene.add(sun);
-    box(0, -0.28, 0, 680, 0.4, 680, 0x89bb66);
+    box(0, -0.28, 0, 1280, 0.4, 1280, 0x89bb66);
     let road = 0;
     // Highway asphalt top at y = 0.065; lane stripes at y = 0.085 (zero Z-fighting).
-    box(road, -0.01, 0, 12, 0.15, 640, 0x50545c);
+    box(road, -0.01, 0, 12, 0.15, 1280, 0x50545c);
     for (let i of [-1, 1]) {
-      box(road + i * 5.4, 0.085, 0, 0.13, 0.012, 640, white);
-      box(road + i * 0.15, 0.085, 0, 0.09, 0.012, 640, yellow);
+      box(road + i * 5.4, 0.085, 0, 0.13, 0.012, 1280, white);
+      box(road + i * 0.15, 0.085, 0, 0.09, 0.012, 1280, yellow);
     }
     for (let j = -175; j < 180; j += 5)
       for (let i of [-1, 1])
@@ -370,7 +370,7 @@ export function buildWorld(r) {
     mat.emissive.setHex(0xffffff);
     signMaterials.push(mat);
   });
-  function lighting(dark, quality, raining, tone = "warm") {
+  function lighting(dark, quality, raining, tone = "warm", season = "spring") {
     const dusk = dark * dark * (3 - 2 * dark);
     const battery = quality === "battery";
     bulbs.children[0].material = dusk > 0.45 ? evening : daylight;
@@ -378,7 +378,8 @@ export function buildWorld(r) {
     sky.color.setHex(raining ? 0xc6d5e5 : 0xfffaff).lerp(coolSky, dusk);
     sky.groundColor.setHex(0xd4dfeb).lerp(coolGround, dusk);
     sun.intensity = (2.25 - 1.89 * dusk) * (raining ? 0.48 : 1);
-    sun.color.setHex(raining ? 0xe4eaf2 : 0xffedd1).lerp(moon, dusk);
+    sun.color.setHex(raining ? 0xe4eaf2 : season === "summer" ? 0xffe2b4 : season === "winter" ? 0xecf2ff : 0xffedd1).lerp(moon, dusk);
+    if (!raining) sun.color.offsetHSL(-0.018 * Math.sin(Math.PI*dusk), 0.09 * Math.sin(Math.PI*dusk), 0);
     const limit = battery ? 0 : quality === "balanced" ? 2 : lamps.length;
     lamps.forEach(([o], i) => {
       o.visible = dusk > 0.02 && i >= lamps.length - limit;

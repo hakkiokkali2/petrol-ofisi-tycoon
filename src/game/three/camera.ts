@@ -98,3 +98,11 @@ export function framing(
 export function nearZoom(width: number, w: number, h: number) {
   return Math.min(6, Math.max(1.55, width / (w > h ? 46 : 30)));
 }
+
+// Leave headroom for a panned focus, low-angle shots and tall silhouettes.
+// A vertical orthographic half-span projects to top / sin(elevation) on land.
+export const CAMERA_DISTANCE = 600;
+export function fitGround(halfWidth:number, aspect:number, sinElevation:number) {
+  const slope = Math.max(0.01, aspect * sinElevation);
+  return Math.min(halfWidth, 490 / Math.hypot(1, 1 / slope));
+}
