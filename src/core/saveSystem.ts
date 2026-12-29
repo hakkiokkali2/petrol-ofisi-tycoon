@@ -132,6 +132,12 @@ function fnv1aHash(str: string): string {
 }
 
 function clampFinite(val: unknown, fallback: number, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+  if (val === null || val === undefined || typeof val === 'boolean') return fallback;
+  if (typeof val === 'string') {
+    if (val.trim().length === 0) return fallback;
+  } else if (typeof val !== 'number') {
+    return fallback;
+  }
   const num = typeof val === 'number' ? val : Number(val);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(max, Math.max(min, num));
@@ -396,6 +402,7 @@ function normalizeStaffRoster(
   dayTimeHours: number
 ): StaffMember[] {
   const parsed: StaffMember[] = [];
+  const seenIds = new Set<string>();
   if (Array.isArray(raw)) {
     for (const item of raw.slice(0, 80)) {
       if (!item || typeof item !== 'object') continue;
@@ -404,8 +411,11 @@ function normalizeStaffRoster(
         ? (m.role as StaffId)
         : null;
       if (!role || typeof m.id !== 'string' || !m.id.trim()) continue;
+      const id = m.id.trim().slice(0, 48);
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
       parsed.push({
-        id: m.id.trim().slice(0, 48),
+        id,
         role,
         name:
           typeof m.name === 'string' && m.name.trim().length > 0
@@ -805,14 +815,25 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
   // without changing the live simulation or charging again when it resumes.
   if (state.prepaidFuel || state.prepaidSupplies) {
     const fuels = { ...state.fuels };
-    const supplies = { ...state.supplies };
+    const supplies = state.supplies ? { ...state.supplies } : createInitialSupplyState();
+    let hasFuelDelivery = false;
     for (const key of ['benzin', 'dizel', 'lpg'] as const) {
-      fuels[key] += state.prepaidFuel?.[key] ?? 0;
+      const add = state.prepaidFuel?.[key];
+      if (typeof add === 'number' && Number.isFinite(add) && add > 0) {
+        const base = Number.isFinite(fuels[key]) ? Math.max(0, fuels[key]) : 0;
+        fuels[key] = base + add;
+        hasFuelDelivery = true;
+      }
     }
     for (const key of ['marketStock', 'cafeStock', 'dinerStock'] as const) {
-      supplies[key] += state.prepaidSupplies?.[key] ?? 0;
+      const add = state.prepaidSupplies?.[key];
+      if (typeof add === 'number' && Number.isFinite(add) && add > 0) {
+        const base = Number.isFinite(supplies[key]) ? Math.max(0, supplies[key]) : 0;
+        supplies[key] = base + add;
+      }
     }
-    const stats = { ...state.stats, tankersCalled: state.stats.tankersCalled + Number(!!state.prepaidFuel) };
+    const baseTankers = clampInt(state.stats?.tankersCalled, 0, 0, 1e9);
+    const stats = { ...state.stats, tankersCalled: baseTankers + Number(hasFuelDelivery) };
     state = { ...state, fuels, supplies, stats };
   }
   const tankCapLvl = clampInt(state.upgrades.tankCapacity, 0, 0, 8);

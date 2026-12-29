@@ -5843,3 +5843,219 @@ test('Paket 9E.7-A expandToNextBranch cleans all transient branch state while pr
   assert.equal(s.loyalty.tier, 2);
   assert.equal(s.loyalty.members, 45);
 });
+
+test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/Infinity safety, and strict zero preservation (POT6)', () => {
+  // 1) Old valid POT6 save round-trip without resetting valid fields
+  const validSave = createInitialSaveData('Eski POT6');
+  validSave.cash = 12_345;
+  validSave.upgrades.pumps = 3;
+  validSave.facilities.market = 2;
+  const pot6Code = exportSaveCode(validSave);
+  assert.ok(pot6Code.startsWith('POT6:'));
+  const impValid = importSaveCode(pot6Code);
+  assert.equal(impValid.ok, true);
+  if (impValid.ok) {
+    assert.equal(impValid.data.version, 6);
+    assert.equal(impValid.data.cash, 12_345);
+    assert.equal(impValid.data.upgrades.pumps, 3);
+    assert.equal(impValid.data.facilities.market, 2);
+  }
+
+  // 2) Missing fields in old POT6 save hydrate cleanly without throwing
+  const minimalPot6 = exportSaveCode({
+    version: 6,
+    stationName: 'Eksik Alanli',
+    cash: 777,
+  } as any);
+  const impMinimal = importSaveCode(minimalPot6);
+  assert.equal(impMinimal.ok, true);
+  if (impMinimal.ok) {
+    assert.equal(impMinimal.data.stationName, 'Eksik Alanli');
+    assert.equal(impMinimal.data.cash, 777);
+    assert.equal(impMinimal.data.upgrades.pumps, 1);
+    assert.deepEqual(impMinimal.data.supplies, { marketStock: 100, cafeStock: 100, dinerStock: 100 });
+    // 8) Missing layout3d loads cleanly as undefined
+    assert.equal(impMinimal.data.layout3d, undefined);
+  }
+
+  // 3) null / undefined / boolean / blank string / object values fall back to defaults instead of coercing to 0
+  const nullishPayload: any = createInitialSaveData('Null Koruma');
+  nullishPayload.cash = null;
+  nullishPayload.fuels = { benzin: null, dizel: undefined, lpg: '' };
+  nullishPayload.supplies = { marketStock: null, cafeStock: false, dinerStock: '   ' };
+  nullishPayload.starRating = true;
+  nullishPayload.dayTimeHours = null;
+  nullishPayload.upgrades.pumps = null;
+  const impNullish = importSaveCode(exportSaveCode(nullishPayload));
+  assert.equal(impNullish.ok, true);
+  if (impNullish.ok) {
+    const def = createInitialSaveData();
+    assert.equal(impNullish.data.cash, def.cash, 'null cash must fall back to default, not 0');
+    assert.equal(impNullish.data.fuels.benzin, def.fuels.benzin);
+    assert.equal(impNullish.data.fuels.dizel, def.fuels.dizel);
+    assert.equal(impNullish.data.fuels.lpg, def.fuels.lpg);
+    assert.equal(impNullish.data.supplies.marketStock, 100);
+    assert.equal(impNullish.data.supplies.cafeStock, 100);
+    assert.equal(impNullish.data.supplies.dinerStock, 100);
+    assert.equal(impNullish.data.starRating, def.starRating);
+    assert.equal(impNullish.data.dayTimeHours, def.dayTimeHours);
+    assert.equal(impNullish.data.upgrades.pumps, 1);
+  }
+
+  // Strict zero preservation: valid 0 values must NEVER be replaced with defaults
+  const zeroState = createRuntimeState(createInitialSaveData('Sifir Koruma'), true);
+  zeroState.cash = 0;
+  zeroState.fuels = { benzin: 0, dizel: 0, lpg: 0 };
+  zeroState.supplies = { marketStock: 0, cafeStock: 0, dinerStock: 0 };
+  zeroState.staff.attendant = 1;
+  zeroState.staff.cashier = 0;
+  zeroState.staffRoster = [
+    {
+      id: 'staff_attendant_1',
+      role: 'attendant',
+      name: 'Ali',
+      level: 1,
+      xp: 0,
+      energy: 0,
+      status: 'working',
+      shift: 'day',
+    },
+  ];
+  zeroState.dayCount = 0;
+  const zeroStorage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(zeroState), zeroStorage), true);
+  const zeroLoaded = loadGameSafe(zeroStorage);
+  assert.equal(zeroLoaded.found, true);
+  assert.equal(zeroLoaded.data.cash, 0, '0 TL cash must stay 0');
+  assert.deepEqual(zeroLoaded.data.fuels, { benzin: 0, dizel: 0, lpg: 0 });
+  assert.deepEqual(zeroLoaded.data.supplies, { marketStock: 0, cafeStock: 0, dinerStock: 0 });
+  assert.equal(zeroLoaded.data.staff.cashier, 0);
+  assert.equal(zeroLoaded.data.staffRoster[0].energy, 0, '0 staff energy must stay 0');
+  assert.equal(zeroLoaded.data.dayCount, 0);
+
+  // 4, 5, 6, 7) NaN/Infinity runtime values, negative stock & invalid capacity, invalid staff energy/duplicate IDs, invalid building levels
+  const corruptRt = createRuntimeState(createInitialSaveData('Bozuk Veri'), true);
+  corruptRt.cash = Number.NaN;
+  corruptRt.upgrades.tankCapacity = -5;
+  corruptRt.upgrades.pumps = 99;
+  corruptRt.facilities.market = -3;
+  corruptRt.facilities.highwayCafe = 99;
+  corruptRt.hospitality.diner = 50;
+  corruptRt.officeLevel = 99;
+  corruptRt.stationExpansion = 99 as any;
+  corruptRt.investments.megaReserve = 99;
+  corruptRt.rearFacilities.fuelSilo = -4;
+  corruptRt.fuels = { benzin: -50, dizel: Number.POSITIVE_INFINITY, lpg: 999_999 };
+  corruptRt.supplies = { marketStock: -30, cafeStock: Number.NaN, dinerStock: 250 };
+  corruptRt.staff.attendant = 3;
+  corruptRt.staffRoster = [
+    { id: 'dup_1', role: 'attendant', name: 'Ege', level: 99, xp: -10, energy: -40, status: 'working', shift: 'day' },
+    { id: 'dup_1', role: 'attendant', name: 'Kopya', level: 2, xp: 50, energy: 250, status: 'working', shift: 'day' },
+    { id: 'ok_2', role: 'attendant', name: 'Can', level: 0, xp: Number.NaN, energy: Number.NaN, status: 'working', shift: 'day' },
+  ];
+
+  const sanitized = extractSaveData(corruptRt);
+  assert.equal(sanitized.cash, 350);
+  assert.equal(sanitized.upgrades.tankCapacity, 0);
+  assert.equal(sanitized.upgrades.pumps, 6);
+  assert.equal(sanitized.facilities.market, 0);
+  assert.equal(sanitized.facilities.highwayCafe, 8);
+  assert.equal(sanitized.hospitality.diner, 5);
+  assert.equal(sanitized.officeLevel, 5);
+  assert.equal(sanitized.stationExpansion, 4);
+  assert.equal(sanitized.investments.megaReserve, 4);
+  assert.equal(sanitized.rearFacilities.fuelSilo, 0);
+  const expectedCap = 300 + 4 * 600; // tankCapacity=0, megaReserve=4, fuelSilo=0
+  assert.equal(sanitized.fuels.benzin, 0);
+  assert.equal(sanitized.fuels.dizel, 250);
+  assert.equal(sanitized.fuels.lpg, expectedCap);
+  assert.deepEqual(sanitized.supplies, { marketStock: 0, cafeStock: 100, dinerStock: 100 });
+  assert.equal(sanitized.staffRoster.length, 3);
+  assert.equal(new Set(sanitized.staffRoster.map((m) => m.id)).size, 3, 'duplicate roster IDs must be eliminated');
+  assert.equal(sanitized.staffRoster.find((m) => m.id === 'dup_1')?.energy, 0);
+  assert.equal(sanitized.staffRoster.find((m) => m.id === 'dup_1')?.level, 5);
+  assert.equal(sanitized.staffRoster.find((m) => m.id === 'ok_2')?.energy, 100);
+  assert.equal(sanitized.staffRoster.find((m) => m.id === 'ok_2')?.level, 1);
+
+  // 9) Save & reload mid-delivery: prepaid loads projected safely without mutating live state or leaving ghost trucks
+  const deliveryRt = createRuntimeState(createInitialSaveData('Teslimat Kaydi'), true);
+  deliveryRt.fuels = { benzin: 120, dizel: 280, lpg: 100 };
+  deliveryRt.supplies = { marketStock: 30, cafeStock: 85, dinerStock: 100 };
+  deliveryRt.tankerActive = true;
+  deliveryRt.supplyTruckActive = true;
+  deliveryRt.prepaidFuel = { benzin: 100, dizel: 200 }; // dizel clamps at 300 cap
+  deliveryRt.prepaidSupplies = { marketStock: 60, cafeStock: 50 }; // cafeStock clamps at 100
+  const tankersBefore = deliveryRt.stats.tankersCalled;
+  const delivStorage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(deliveryRt), delivStorage), true);
+  // Live runtime state untouched by snapshot projection
+  assert.equal(deliveryRt.fuels.benzin, 120);
+  assert.equal(deliveryRt.supplies.marketStock, 30);
+  const delivLoaded = loadGameSafe(delivStorage);
+  assert.equal(delivLoaded.found, true);
+  assert.equal(delivLoaded.data.fuels.benzin, 220);
+  assert.equal(delivLoaded.data.fuels.dizel, 300);
+  assert.equal(delivLoaded.data.supplies.marketStock, 90);
+  assert.equal(delivLoaded.data.supplies.cafeStock, 100);
+  assert.equal(delivLoaded.data.stats.tankersCalled, tankersBefore + 1);
+  const resumedDeliv = createRuntimeState(delivLoaded.data, true);
+  assert.equal(resumedDeliv.tankerActive, false);
+  assert.equal(resumedDeliv.supplyTruckActive, false);
+  assert.equal(resumedDeliv.prepaidFuel, undefined);
+  assert.equal(resumedDeliv.prepaidSupplies, undefined);
+
+  // Corrupted prepaidFuel (NaN/negative) must NOT corrupt valid fuels or increment tankersCalled
+  deliveryRt.prepaidFuel = { benzin: Number.NaN, dizel: -40 };
+  deliveryRt.prepaidSupplies = { marketStock: Number.NaN };
+  const badPrepaidSave = extractSaveData(deliveryRt);
+  assert.equal(badPrepaidSave.fuels.benzin, 120);
+  assert.equal(badPrepaidSave.fuels.dizel, 280);
+  assert.equal(badPrepaidSave.supplies.marketStock, 30);
+  assert.equal(badPrepaidSave.stats.tankersCalled, tankersBefore);
+
+  // 10) Save & reload during staff break preserves restingSec, fatigue, and resting roster member
+  const breakRt = createRuntimeState(createInitialSaveData('Mola Kaydi'), true);
+  breakRt.staff.attendant = 1;
+  breakRt.staffOps.fatigue = 64.5;
+  breakRt.staffOps.restingSec = 8.5;
+  breakRt.staffRoster = [
+    {
+      id: 'staff_attendant_1',
+      role: 'attendant',
+      name: 'Deniz',
+      level: 3,
+      xp: 45,
+      energy: 32,
+      status: 'resting',
+      shift: 'day',
+    },
+  ];
+  const breakStorage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(breakRt), breakStorage), true);
+  const breakLoaded = loadGameSafe(breakStorage);
+  assert.equal(breakLoaded.data.staffOps.restingSec, 8.5);
+  assert.equal(breakLoaded.data.staffOps.fatigue, 64.5);
+  assert.equal(breakLoaded.data.staffRoster[0].status, 'resting');
+  assert.equal(breakLoaded.data.staffRoster[0].energy, 32);
+
+  // 11) Save & reload with moved/rotated facilities preserves layout3d moves cleanly
+  const movedRt = createRuntimeState(createInitialSaveData('Tasinmis Tesis'), true);
+  movedRt.facilities.market = 2;
+  movedRt.layout3d = {
+    current: {
+      moves: {
+        market: [-18, -10, 1],
+        depot: [19, -24, 2],
+      },
+      paint: { '11,11': 'concrete' },
+    },
+    templates: [],
+  };
+  const movedStorage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(movedRt), movedStorage), true);
+  const movedLoaded = loadGameSafe(movedStorage);
+  assert.equal(movedLoaded.found, true);
+  assert.deepEqual(movedLoaded.data.layout3d?.current.moves.market, [-18, -10, 1]);
+  assert.deepEqual(movedLoaded.data.layout3d?.current.moves.depot, [19, -24, 2]);
+  assert.equal(movedLoaded.data.layout3d?.current.paint['11,11'], 'concrete');
+});
