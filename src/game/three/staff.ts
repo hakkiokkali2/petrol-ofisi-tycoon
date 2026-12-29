@@ -255,6 +255,7 @@ export function computeTaskPlan(
   fleet: DeliveryFleet | undefined,
   phaseOffset: number,
   idleCycleIndex: number,
+  current?: WorkerTaskState,
 ): TaskPlanSpec {
   const s = op.state;
   const i = job.slot;
@@ -810,40 +811,63 @@ export function computeTaskPlan(
           };
         }
         if (sup.subPhase === "unload_crates" || sup.subPhase === "final_crate") {
-          // Alternate cleanly between picking up a crate at supplyRearLocal and setting it down at dockStagingLocal.
-          const carryLeg =
-            sup.subPhase === "final_crate"
-              ? 1
-              : Math.floor((op.time + phaseOffset) * 0.72) % 2;
-          return carryLeg === 0
-            ? {
-                task: "clerk_unload",
-                targetId: "depot",
-                x: rearX + laneOffset,
-                z: rearZ + (i % 2 ? 0.3 : 0),
-                facing: -Math.PI / 2,
-                tool: "box",
-                priority: 95,
-                duration: 2.2,
-                workPhase: "working",
-                crouch: 0.2,
-                lean: 0.24,
-                workIntensity: 0.85,
-              }
-            : {
-                task: "clerk_rack",
-                targetId: "depot",
-                x: dockX + (i - 0.5) * 0.44,
-                z: dockZ,
-                facing: Math.PI,
-                tool: "box",
-                priority: 95,
-                duration: 2.2,
-                workPhase: "finish",
-                crouch: 0.14,
-                lean: 0.18,
-                workIntensity: 0.72,
-              };
+          const isCarryingToDock = current?.task === "clerk_rack";
+          const arrivedAtCurrent =
+            Boolean(current) &&
+            !current!.moving &&
+            current!.phase !== "walking" &&
+            current!.phase !== "returning";
+          const atTruckRear = current?.task === "clerk_unload" && arrivedAtCurrent;
+          const finishedPickup = atTruckRear && current!.elapsed >= 0.32;
+          const finishedDrop = isCarryingToDock && arrivedAtCurrent && current!.elapsed >= 0.38;
+
+          // Real delivery + task-phase driven crate cycle (zero global-clock op.time jitter):
+          // 1) Approach rear doors empty-handed (clerk_unload, walking -> tool: "none")
+          // 2) Arrived at rear doors: bend & lift crate (clerk_unload, working -> tool: "box")
+          // 3) Carry crate with both hands to dockStagingLocal (clerk_rack, walking -> tool: "box")
+          // 4) Arrived at dock: lower & release crate (clerk_rack, finish -> release after 0.38s)
+          // 5) If crates remain in unload_crates, return empty-handed to truck rear for next crate.
+          let goToDock = false;
+          if (isCarryingToDock) {
+            goToDock = sup.subPhase === "final_crate" || !finishedDrop || sup.remainingCrates <= 0;
+          } else if (sup.subPhase === "final_crate" && (atTruckRear || !current)) {
+            goToDock = true;
+          } else if (finishedPickup) {
+            goToDock = true;
+          }
+
+          if (goToDock) {
+            const crateReleased = isCarryingToDock && arrivedAtCurrent && current!.elapsed >= 0.36;
+            return {
+              task: "clerk_rack",
+              targetId: "depot",
+              x: dockX + (i - 0.5) * 0.44,
+              z: dockZ,
+              facing: Math.PI,
+              tool: crateReleased ? "none" : "box",
+              priority: 95,
+              duration: 1.6,
+              workPhase: "finish",
+              crouch: crateReleased ? 0.04 : 0.14,
+              lean: crateReleased ? 0.04 : 0.18,
+              workIntensity: crateReleased ? 0.25 : 0.72,
+            };
+          }
+
+          return {
+            task: "clerk_unload",
+            targetId: "depot",
+            x: rearX + laneOffset,
+            z: rearZ + (i % 2 ? 0.3 : 0),
+            facing: -Math.PI / 2,
+            tool: atTruckRear ? "box" : "none",
+            priority: 95,
+            duration: 1.6,
+            workPhase: "working",
+            crouch: atTruckRear ? 0.22 : 0.06,
+            lean: atTruckRear ? 0.24 : 0.06,
+            workIntensity: atTruckRear ? 0.85 : 0.3,
+          };
         }
         // close_doors: stand safely clear at dock platform while truck doors close before exit.
         return {
@@ -1075,7 +1099,7 @@ export class StaffTaskEngine {
       if (w.layoutRevision !== layoutRevision) {
         w.layoutRevision = layoutRevision;
         if (w.worldSpace && w.waypoints.length) {
-          const plan = computeTaskPlan(job, op, visits, fleet, phaseOffset, idleCycle);
+          const plan = computeTaskPlan(job, op, visits, fleet, phaseOffset, idleCycle, w);
           const [tx, tz, tyaw] = transform(moves, plan.targetId, plan.x, plan.z, plan.facing);
           w.targetId = plan.targetId;
           w.waypoints = [
@@ -1086,8 +1110,16 @@ export class StaffTaskEngine {
         }
       }
 
-      if (!isNew && shouldReplan) {
-        const plan = computeTaskPlan(job, op, visits, fleet, phaseOffset, idleCycle);
+      const clerkReadyForLegChange =
+        w.role === "warehouseClerk" &&
+        !w.moving &&
+        w.phase !== "walking" &&
+        w.phase !== "returning" &&
+        ((w.task === "clerk_unload" && (w.tool === "none" || w.elapsed >= 0.32)) ||
+          (w.task === "clerk_rack" && w.elapsed >= 0.36));
+
+      if (!isNew && (shouldReplan || clerkReadyForLegChange)) {
+        const plan = computeTaskPlan(job, op, visits, fleet, phaseOffset, idleCycle, w);
         const targetChanged =
           plan.targetId !== w.targetId ||
           plan.task !== w.task ||
@@ -1219,8 +1251,9 @@ export class StaffTaskEngine {
 
       if (!walkingNow) {
         if (w.phase === "walking") {
-          const plan = computeTaskPlan(job, op, visits, fleet, phaseOffset, idleCycle);
+          const plan = computeTaskPlan(job, op, visits, fleet, phaseOffset, idleCycle, w);
           w.phase = plan.workPhase;
+          w.tool = plan.tool;
           w.crouch = plan.crouch ?? 0;
           w.lean = plan.lean ?? 0;
           w.workIntensity = plan.workIntensity ?? 0;

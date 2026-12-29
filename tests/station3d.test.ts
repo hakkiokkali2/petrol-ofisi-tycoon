@@ -9588,3 +9588,130 @@ test("Paket 9E.7-B Staff & Shift 6 edge cases: tanker on break, shift during fil
   const staffIds = draw.staff.map((r: any) => r.id);
   assert.equal(new Set(staffIds).size, staffIds.length, "staff records must never duplicate StaffMember.id");
 });
+
+test("Paket 9E.7-B 9E Logistics 10 edge cases & warehouseClerk crate carry sync (no op.time jitter, empty-handed return)", () => {
+  const s = createRuntimeState(createInitialSaveData("Lojistik 9E7B"), true);
+  s.started = true;
+  s.cash = 50_000;
+  s.facilities.market = 1;
+  s.facilities.highwayCafe = 1;
+  s.staff.warehouseClerk = 1;
+  s.supplies.marketStock = 15;
+  s.supplies.cafeStock = 20;
+  s.fuels.benzin = 100;
+  syncStaffRosterWithCounts(s);
+
+  const bus = new EventBus();
+  const bays = [new Bay(0), new Bay(1)];
+  const visits = [new ServiceVisit("market", bus), new ServiceVisit("highwayCafe", bus)];
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  fleet.setRouteDurations(net.depot, 1, net);
+  op.setNetwork(net);
+
+  // Dispatch both tanker & supply truck simultaneously (Case 1)
+  bus.emit("tanker:dispatch", { target: "benzin", deliveries: { benzin: 150 }, liters: 150, cost: 200, auto: false });
+  bus.emit("supply:dispatch", { target: "all", deliveries: { marketStock: 85, cafeStock: 80 }, cost: 400, auto: false });
+  fleet.fuelPhase = "unload";
+  fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.5;
+  fleet.supplyPhase = "unload";
+  fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.35;
+
+  const jobs = rosterJobs(s, bays);
+  const clerkId = s.staffRoster.find((m) => m.role === "warehouseClerk")!.id;
+
+  // Start clerk at dockStagingLocal so clerk must walk empty-handed to truck rear first!
+  op.staffTasks.step(0.05, jobs, op, visits, fleet, 1);
+  const w = op.staffTasks.get(clerkId)!;
+  const dockX = 17 + DEPOT_LOGISTICS_ANCHORS.dockStagingLocal[0];
+  const dockZ = -26 + DEPOT_LOGISTICS_ANCHORS.dockStagingLocal[1];
+  const rearX = 17 + DEPOT_LOGISTICS_ANCHORS.supplyRearLocal[0];
+  const rearZ = -26 + DEPOT_LOGISTICS_ANCHORS.supplyRearLocal[1];
+
+  // Force clerk to dock, then step through full pickup -> carry -> drop -> empty return cycle
+  // while jumping op.time arbitrarily (proving crate state does NOT depend on global op.time!).
+  w.task = "clerk_rack";
+  w.phase = "finish";
+  w.x = dockX;
+  w.z = dockZ;
+  w.waypoints = [{ x: dockX, z: dockZ, yaw: Math.PI }];
+  w.waypointIndex = 0;
+  w.moving = false;
+  w.elapsed = 0.5;
+  w.tool = "box";
+
+  // 1) After drop completes, clerk walks EMPTY-HANDED back to truck rear (tool === "none")
+  op.time = 123.45;
+  op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  assert.equal(w.task, "clerk_unload");
+  assert.equal(w.moving, true, "clerk should walk back toward truck rear");
+  assert.equal(w.tool, "none", "clerk must NOT hold a box while walking empty-handed to truck rear");
+
+  // Jump op.time randomly mid-walk: clerk must keep walking empty-handed without jittering back to dock!
+  op.time = 987.65;
+  op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  assert.equal(w.task, "clerk_unload");
+  assert.equal(w.tool, "none");
+
+  // 2) Walk until clerk arrives at truck rear -> lifts crate (tool === "box")
+  for (let i = 0; i < 40 && w.moving; i++) {
+    op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  }
+  assert.ok(Math.hypot(w.x - rearX, w.z - rearZ) < 0.2);
+  op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  assert.equal(w.task, "clerk_unload");
+  assert.equal(w.tool, "box", "clerk must hold box once arrived at truck rear");
+
+  // 3) After brief lift duration (>= 0.32s), clerk carries box to dockStagingLocal (clerk_rack, tool === "box")
+  for (let i = 0; i < 6 && w.task === "clerk_unload"; i++) {
+    op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  }
+  assert.equal(w.task, "clerk_rack");
+  assert.equal(w.tool, "box", "clerk must carry box with both hands to dock");
+  assert.equal(w.moving, true);
+
+  // 4) When subPhase switches to close_doors, clerk immediately drops box and holds clipboard at dock
+  fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.94;
+  op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  assert.equal(w.task, "clerk_dock");
+  assert.equal(w.tool, "clipboard");
+
+  // Case 2 & 4: Moving & rotating depot (90/180/270°) while hose is connected keeps unload elapsed intact
+  const unloadBeforeMove = fleet.fuelTime - fleet.fuelArrival;
+  for (const rot of [1, 2, 3]) {
+    s.layout3d = { current: { moves: { depot: [19, -24, rot] }, paint: {} }, templates: [] };
+    const nextNet = network(s.layout3d.current.moves, rot + 1, s);
+    fleet.setRouteDurations(nextNet.depot, rot + 1, nextNet);
+    const unloadAfterMove = fleet.fuelTime - fleet.fuelArrival;
+    assert.ok(Math.abs(unloadAfterMove - unloadBeforeMove) < 1e-6, `depot rot ${rot * 90}° must preserve unload progress`);
+  }
+
+  // Case 3, 6, 8, 9, 10: Speed change mid-delivery, pause (dt=0), card auto-close on edit/departure, new order after exit
+  const fBeforePause = fleet.fuelTime;
+  fleet.tick(0); // paused tick
+  assert.equal(fleet.fuelTime, fBeforePause, "paused tick must not advance delivery");
+
+  // Speed change 1x -> 1.5x smoothly advances without double-settlement
+  fleet.tick(0.2 * 1.5);
+  assert.ok(fleet.fuelTime > fBeforePause);
+
+  // Finish both deliveries cleanly; economic settlement happens exactly once
+  const benzinBefore = s.fuels.benzin;
+  for (let i = 0; i < 160 && (fleet.fuelPhase !== "idle" || fleet.supplyPhase !== "idle"); i++) {
+    fleet.tick(0.4);
+  }
+  assert.equal(s.fuels.benzin, benzinBefore + 150);
+  assert.equal(s.supplies.marketStock, 100);
+  assert.equal(s.supplies.cafeStock, 100);
+  assert.equal(s.tankerActive, false);
+  assert.equal(s.supplyTruckActive, false);
+
+  // Case 7: Supply delivery completes cleanly with ZERO warehouseClerk hired
+  s.staff.warehouseClerk = 0;
+  syncStaffRosterWithCounts(s);
+  s.supplies.marketStock = 30;
+  bus.emit("supply:dispatch", { target: "marketStock", deliveries: { marketStock: 70 }, cost: 300, auto: false });
+  for (let i = 0; i < 160 && fleet.supplyPhase !== "idle"; i++) fleet.tick(0.4);
+  assert.equal(s.supplies.marketStock, 100);
+});

@@ -510,7 +510,13 @@ export function crew() {
           crouch: w.crouch,
           lean: w.lean,
           tool: w.tool,
-          lowerBox: !reduced && w.phase === "finish" ? 0.14 : 0,
+          lowerBox:
+            !reduced &&
+            w.tool === "box" &&
+            !w.moving &&
+            (w.phase === "finish" || (w.task === "clerk_unload" && w.phase === "working"))
+              ? 0.14
+              : 0,
           workWave,
         });
 
