@@ -9186,3 +9186,140 @@ test("9E.5 delivery OBB hit-test, building occlusion, read-only delivery card li
     globalThis.window = oldWin;
   }
 });
+
+
+test("9E.6 maximum stress: heavy traffic, rain, night, max staff + warehouseClerk, customer groups, and simultaneous tanker + supply unload stay well within 4-channel kit limits with zero new lights", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const s = createRuntimeState(createInitialSaveData("9E6 Stress"), true);
+    s.started = true;
+    s.stationExpansion = 4;
+    s.officeLevel = 5;
+    s.rearLandUnlocked = true;
+    s.eastWingUnlocked = true;
+    s.activeWeather = "rain";
+    s.dayTimeHours = 22.0;
+    s.upgrades.pumps = 6;
+    s.upgrades.parkingLot = 5;
+    s.upgrades.airWater = 3;
+    s.upgrades.tankCapacity = 3;
+    s.upgrades.autoTanker = 1;
+    s.investments.dualSideFueling = 1;
+    s.investments.heavyTruckBay = 1;
+    s.investments.megaReserve = 1;
+    for (const k of Object.keys(s.facilities) as Array<keyof typeof s.facilities>) s.facilities[k] = 4;
+    for (const k of Object.keys(s.hospitality) as Array<keyof typeof s.hospitality>) s.hospitality[k] = 3;
+    for (const k of Object.keys(s.rearFacilities) as Array<keyof typeof s.rearFacilities>) s.rearFacilities[k] = 3;
+    for (const k of Object.keys(s.staff) as Array<keyof typeof s.staff>) {
+      s.staff[k] = k === "attendant" ? 6 : k === "warehouseClerk" ? 2 : 1;
+    }
+    syncStaffRosterWithCounts(s);
+
+    const bus = new EventBus();
+    const bays = LANES.map((_, i) => new Bay(i));
+    const visits = ["market", "highwayCafe", "carWash", "tireService", "evCharger"].map(
+      (id) => new ServiceVisit(id as any),
+    );
+    const fleet = new DeliveryFleet(s, bus);
+    const op = new Operations(s, bus, bays);
+    const net = network({}, 1, s);
+    op.setNetwork(net as any);
+    fleet.setRouteDurations(net.depot as any, 1, net as any);
+
+    // Fill all 13 pump lanes + 6 parked family cars + simultaneous tanker & supply unload
+    for (const b of bays) {
+      b.start(s, net as any);
+      b.phase = "fill";
+      b.progress = 0.5;
+    }
+    for (let slot = 0; slot < 6; slot++) {
+      op.parked.push({
+        id: "st-pk-" + slot,
+        slot,
+        lane: slot,
+        model: "suv",
+        stage: "walkOut",
+        stageTime: 1.5,
+        time: 1.5,
+        duration: 20,
+        destination: slot % 2 ? "highwayCafe" : "market",
+        transferDuration: 4,
+        walkDuration: 6,
+        shopDuration: 2,
+        dwellDuration: 3,
+        exitDuration: 4,
+        shopped: false,
+        feePaid: false,
+        bayReleased: true,
+        walkProgress: 0.4,
+        pedestrianVisible: true,
+        pedX: 28 + slot * 0.4,
+        pedZ: 4,
+        pedYaw: 0,
+        pedStepDist: 3,
+        pedPathLength: 10,
+      });
+    }
+    bus.emit("tanker:dispatch", { target: "all", deliveries: { benzin: 80, dizel: 80, lpg: 40 }, liters: 200, cost: 200, auto: false });
+    bus.emit("supply:dispatch", { target: "all", deliveries: { marketStock: 60, cafeStock: 60, dinerStock: 60 }, cost: 300, auto: false });
+    fleet.fuelPhase = "unload";
+    fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.55;
+    fleet.supplyPhase = "unload";
+    fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.55;
+
+    const dep = createDepot(17, -26, { tankCapacity: 3, autoTanker: 1, megaReserve: true });
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), false, "high", 5.0);
+    dep.updateSupplyOperation(fleet.getSupplyUnloadVisualState());
+    dep.setStockLevel(s, "high");
+    dep.updateNightLight(0.95, { quality: "high", tone: "warm" });
+
+    // Confirm zero PointLight / SpotLight inside depot or trucks
+    let dynamicLights = 0;
+    for (const root of [dep.group, dep.fuel as any, dep.supply as any]) {
+      root.traverse((o: any) => {
+        if (o.isPointLight || o.isSpotLight) dynamicLights++;
+      });
+    }
+    assert.equal(dynamicLights, 0, "depot & delivery trucks must add zero PointLight/SpotLight");
+
+    const jobs = rosterJobs(s, bays);
+    op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+
+    const scene = new Scene();
+    const fixedKit = kit(scene, true);
+    const liveKit = kit(scene, false);
+    const nightFx = createNightEffects(scene);
+    nightFx.setAtmosphere(1.0, "high", true, "warm");
+    const dummyLabels = Object.fromEntries(Object.keys(places).map((k) => [k, { visible: false }]));
+    landscape(fixedKit, s, dummyLabels);
+
+    const draw = animate();
+    const guests = Object.fromEntries(
+      visits.map((v) => [v.id, { visible: false, position: new Vector3(), rotation: { y: 0 }, userData: {} }]),
+    );
+    draw(liveKit, op, jobs, visits, guests, net as any, 0.05, false, "high", 20, undefined, nightFx);
+
+    const fc = fixedKit.counts();
+    const lc = liveKit.counts();
+    const fixedLim = [1800, 160, 400, 320];
+    const liveLim = [3200, 320, 900, 420];
+    for (let i = 0; i < 4; i++) {
+      assert.ok(fc[i] < fixedLim[i], `fixed channel ${i} (${fc[i]}) exceeded limit ${fixedLim[i]}`);
+      assert.ok(lc[i] < liveLim[i], `live channel ${i} (${lc[i]}) exceeded limit ${liveLim[i]}`);
+    }
+
+    // Battery & reduceMotion modes run cleanly without error
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), true, "battery", 5.2);
+    dep.setStockLevel(s, "battery");
+    draw(liveKit, op, jobs, visits, guests, net as any, 0.05, true, "battery", 44, undefined, nightFx);
+
+    nightFx.dispose();
+    dep.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});

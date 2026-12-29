@@ -954,6 +954,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9E',
+    date: '29 Aralık 2026',
+    title: 'Yaşayan Lojistik ve Gerçekçi Teslimatlar',
+    items: [
+      'Yakıt tankeri artık yanaşma, servis hazırlığı, kauçuk hortum bağlantısı, yakıt aktarımı ve ayrılış aşamalarıyla çalışır; taşınmış veya döndürülmüş depoyla tam senkron kalır.',
+      'Tedarik kamyonuna dışa açılan çift arka kapı ve sipariş içeriğine göre kademeli boşalan kraft koli/palet yükleri eklendi.',
+      'Depo çalışanı (9D vardiya ve mola sistemiyle uyumlu) aktif tedarik teslimatlarında kamyon arkasından rıhtıma iki eliyle koli taşır; çalışan yokken teslimatlar sorunsuz tamamlanır.',
+      'Depo doğu yükleme rıhtımına rulo kapı, platform, çelik raflar ve gerçek ürün stokuna bağlı 4 kademeli dinamik stok görselleri eklendi.',
+      '3D sahnede yakıt tankerine veya tedarik kamyonuna dokunarak gerçek teslimat durumunu, yakıt/yük özetini, canlı ilerleme çubuğunu ve kalan süreyi salt-okunur inceleme kartından görebilirsin.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9D',
     date: '29 Aralık 2026',
     title: 'İstasyonda bir vardiya',
