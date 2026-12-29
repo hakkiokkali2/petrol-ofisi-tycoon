@@ -8364,3 +8364,29 @@ test("9B.4 route binding exception restores ownership, expenses and old network 
     assert.equal(notifications,0);
   } finally { console.error = log; }
 });
+
+import { planCountryside, createCountryside } from "../src/game/three/countryside.js";
+test("9C.1 landscape is stable, clear of lots and highway, and disposable", () => {
+  const plan = planCountryside(27);
+  assert.deepEqual(plan, planCountryside(27));
+  assert.notDeepEqual(plan, planCountryside(28));
+  const scene = new Scene();
+  const env = createCountryside(scene, plan);
+  let triangles = 0, disposed = 0;
+  env.group.traverse((m:any) => {
+    if (!m.isMesh) return;
+    m.geometry.addEventListener("dispose",()=>disposed++);
+    const p = m.geometry.attributes.position;
+    for (let i=0;i<p.count;i++) {
+      const x=Math.abs(p.getX(i)), z=Math.abs(p.getZ(i));
+      if (!(x>=8 && (x>=60 || z>=56))) assert.fail([m.name,x,z].join(" "));
+    }
+    triangles += (m.geometry.index?.count ?? p.count)/3;
+    assert.equal(m.castShadow,false);
+  });
+  assert.ok(triangles > 500 && triangles < 12000);
+  const count = env.group.children.length;
+  env.dispose();
+  assert.equal(disposed,count);
+  assert.equal(scene.children.length,0);
+});

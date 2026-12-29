@@ -1,3 +1,4 @@
+import { createCountryside } from "./countryside.js";
 import { grounds, attach } from "./grounds.js";
 import { createPavementLayer } from "./pavement.js";
 import { createNightEffects } from "./nightEffects.js";
@@ -231,6 +232,7 @@ export function buildWorld(r) {
   }
 
   batch(scene);
+  const countryside = createCountryside(scene);
 
   // Single instanced mesh for all perimeter tree canopies (enables gentle wind sway without rebuilding landscape)
   const canopyGeo = new T.ConeGeometry(0.32, 1, 7);
@@ -446,6 +448,7 @@ export function buildWorld(r) {
     pavement,
     landParcels,
     nightFx,
+    countryside,
     updateWind,
     ...plots,
   };
