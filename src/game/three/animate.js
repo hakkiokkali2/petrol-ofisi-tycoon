@@ -42,6 +42,8 @@ export function animate() {
         : [...transform(m, id, x, z, yaw), 0];
     const hasVisualOverride = (id) => Boolean(move?.visualPoses?.has(id));
     const activeKeys = new Set();
+    let visibleCustomers = 0;
+    const MAX_VISIBLE_CUSTOMERS = 16;
     k.begin();
 
     function getCar(key, token) {
@@ -153,19 +155,23 @@ export function animate() {
         py,
         p,
       );
-      if (p.pedestrianVisible && s.facilities[p.destination]) {
-        const f = clamp(p.walkProgress ?? 0),
-          cafe = p.destination === "highwayCafe";
-        const a = pose("parkingLot", x, 12),
-          end = pose(p.destination, 30, cafe ? 3 : -8);
+      if (
+        p.pedestrianVisible &&
+        s.facilities[p.destination] &&
+        visibleCustomers < MAX_VISIBLE_CUSTOMERS
+      ) {
+        visibleCustomers++;
+        const pedStride = reduced ? 0 : Math.sin((p.pedStepDist ?? 0) * 5.2);
         person(
           k,
           null,
-          a[0] + (end[0] - a[0]) * f,
-          a[1] + (end[1] - a[1]) * f,
-          Math.atan2(end[0] - a[0], end[1] - a[1]) +
-            (p.stage === "walkBack" ? pi : 0),
-          reduced ? 0 : Math.sin(time * 11),
+          p.pedX,
+          p.pedZ,
+          p.pedYaw,
+          pedStride,
+          0,
+          1,
+          detail,
         );
       }
     }
@@ -180,19 +186,25 @@ export function animate() {
         continue;
       }
       const { x, y, z } = g.position;
-      if (v.id === "market" || v.id === "highwayCafe")
-        person(
-          k,
-          null,
-          x,
-          z,
-          g.rotation.y,
-          reduced || v.phase === "service" ? 0 : Math.sin(time * 11),
-          v.phase === "service" ? 1 : 0,
-          1,
-          detail,
-        );
-      else {
+      if (v.id === "market" || v.id === "highwayCafe") {
+        if (visibleCustomers < MAX_VISIBLE_CUSTOMERS) {
+          visibleCustomers++;
+          const distStride = v.journey
+            ? Math.sin(v.journey.distance * 5.2)
+            : Math.sin(time * 11);
+          person(
+            k,
+            null,
+            x,
+            z,
+            g.rotation.y,
+            reduced || v.phase === "service" ? 0 : distStride,
+            v.phase === "service" ? 1 : 0,
+            1,
+            detail,
+          );
+        }
+      } else {
         const lift =
           v.id === "tireService" && v.phase === "service"
             ? 0.39 * Math.sin(v.progress * pi)
@@ -294,6 +306,39 @@ export function animate() {
           vy,
           v.id,
         );
+        // Real Air & Water customer exiting car, checking unit & tire, and returning to car.
+        if (
+          id === "airWater" &&
+          v.phase === "service" &&
+          v.customer?.visible &&
+          visibleCustomers < MAX_VISIBLE_CUSTOMERS
+        ) {
+          visibleCustomers++;
+          const c = v.customer;
+          const [ox, oz] = places.airWater;
+          const [cx, cz, cyaw, cy] = pose(
+            "airWater",
+            ox + c.localX,
+            oz + c.localZ,
+            c.localYaw,
+          );
+          person(
+            k,
+            null,
+            cx,
+            cz,
+            cyaw,
+            c.moving && !reduced ? Math.sin(c.stepDist * 5.2) : 0,
+            c.work,
+            1,
+            detail,
+            {
+              y: cy,
+              crouch: c.crouch,
+              workWave: c.work > 0.05 && !reduced ? Math.sin(time * 7.2) : 0,
+            },
+          );
+        }
       }
     }
 
@@ -331,7 +376,7 @@ export function animate() {
       k.tube(0, 0.083, 0, 1.9, 0.025, 1.24, 0x343345);
       k.tube(0.62, 0.09, 0.28, 1.1, 0.02, 1, 0x343345);
     }
-    staff(k, jobs, op, visits, dt, reduced, detail);
+    staff(k, jobs, op, visits, dt, reduced, detail, move);
     if (!reduced && s.started) {
       // Through-highway ambient cars move by world distance outside the camera frame.
       for (const d of [-1, 1]) {

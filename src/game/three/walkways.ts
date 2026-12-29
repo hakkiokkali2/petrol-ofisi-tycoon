@@ -1,6 +1,6 @@
 import { LANES } from "./sites";
 import type { Duty } from "./staff";
-import { connection } from "./staff";
+import { bayArrivalEta, bayRemainingDistance, connection } from "./staff";
 import type { Operations } from "./operations";
 import type { ServiceVisit } from "./services";
 
@@ -29,13 +29,18 @@ export function destination(job: Duty, op: Operations, visits: ServiceVisit[]) {
     case "attendant": {
       const home = job.island ?? i,
         p = LANES[home],
-        q = connection(lane ?? home);
-      if (lane !== undefined) {
-        const b = op.bays[lane];
-        if (b.phase === "fill" || (b.phase === "arrival" && b.progress > 0.7))
-          return point(q.x, q.z, (q.side * Math.PI) / 2, b.phase === "fill");
+        targetBay = lane !== undefined ? op.bays[lane] : undefined,
+        q = connection(lane ?? home, targetBay?.vehicleModel);
+      if (targetBay) {
+        if (
+          targetBay.phase === "fill" ||
+          (targetBay.phase === "arrival" &&
+            (bayArrivalEta(targetBay) <= 3.0 ||
+              bayRemainingDistance(targetBay) <= 12))
+        )
+          return point(q.x, q.z, (q.side * Math.PI) / 2, targetBay.phase === "fill");
       }
-      const row = Math.floor(i / s.upgrades.pumps);
+      const row = Math.floor(i / Math.max(1, s.upgrades.pumps));
       if (row >= 2) return point(21.8, 3 + i * 0.75, -1.57);
       return point(
         p.x + (row ? -0.55 : 0.55) * p.direction,
@@ -72,9 +77,11 @@ export function destination(job: Duty, op: Operations, visits: ServiceVisit[]) {
         const p = LANES[op.broken];
         return point(p.x - 0.64, p.z + 1.1, Math.PI, true);
       }
-      return op.spill && i === 0
-        ? point(13.6, 2, 0, true)
-        : point(-34, -1 + i * 0.78, -1.57);
+      if (op.spill && i === 0) return point(13.6, 2, 0, true);
+      if (s.facilities.tireService && customer("tireService")) {
+        return point(-19 - 1.48, -20 + 0.82, Math.PI / 2, true);
+      }
+      return point(-34, -1 + i * 0.78, -1.57);
     }
     case "security": {
       if (op.thief >= 0 && !i) {

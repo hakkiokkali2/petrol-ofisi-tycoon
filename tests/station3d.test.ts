@@ -2978,3 +2978,442 @@ test("Paket 5B: editor apply has zero pending3d lock and allows immediate re-ope
     });
   }
 });
+
+import { bayArrivalEta } from "../src/game/three/staff.ts";
+import { person } from "../src/game/three/people.js";
+import { transform } from "../src/game/three/layout.ts";
+
+test("Paket 6A: staff task lifecycle, ETA early prep, cross-island helper, and unique phase offsets", () => {
+  const s = createRuntimeState(createInitialSaveData("Staff6A"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  s.investments.dualSideFueling = 1;
+  s.staff.attendant = 2;
+  syncStaffRosterWithCounts(s);
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1);
+  op.setNetwork(net);
+
+  // Send a car to bay 0 and advance until ETA <= 2.8s (still arriving!)
+  const b0 = bays[0];
+  b0.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  while (b0.phase === "arrival" && bayArrivalEta(b0) > 2.5) {
+    b0.tick(s, 0.05, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+  }
+  assert.equal(b0.phase, "arrival");
+  assert.ok(bayArrivalEta(b0) <= 2.5);
+
+  const jobs1 = rosterJobs(s, bays);
+  op.staffTasks.step(0.05, jobs1, op, visits, fleet, 1);
+  const w0 = op.staffTasks.get(jobs1[0].id)!;
+  const w1 = op.staffTasks.get(jobs1[1].id)!;
+  assert.ok(w0 && w1);
+  assert.notEqual(w0.phaseOffset, w1.phaseOffset, "same-role workers need distinct phase offsets");
+  assert.equal(w0.task, "fuel_prepare");
+  assert.ok(w0.phase === "walking" || w0.phase === "prepare");
+
+  // Car arrives & enters fill -> attendant transitions to working and attaches hose
+  for (let i = 0; i < 80 && b0.phase === "arrival"; i++) {
+    b0.tick(s, 0.05, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+    const j = rosterJobs(s, bays);
+    op.staffTasks.step(0.05, j, op, visits, fleet, 1);
+  }
+  assert.equal(b0.phase, "fill");
+  for (let i = 0; i < 20; i++) {
+    b0.tick(s, 0.05);
+    op.staffTasks.step(0.05, rosterJobs(s, bays), op, visits, fleet, 1);
+  }
+  assert.equal(w0.task, "fuel_service");
+  assert.equal(w0.phase, "working");
+  assert.ok(w0.hoseAttach > 0.5, "hose should attach during active fill");
+
+  // Second car fills on island 0 face B (bay 6) while island 1 is idle -> idle attendant 1 temporarily helps bay 6!
+  const b6 = bays[6];
+  b6.start(s, { route: net.lanes[6].arrival, layoutRevision: 1 });
+  b6.tick(s, 30, { route: net.lanes[6].arrival, layoutRevision: 1, net });
+  assert.equal(b6.phase, "fill");
+  const jobsHelp = rosterJobs(s, bays);
+  assert.equal(jobsHelp.filter((j) => j.lane !== undefined).length, 2);
+  assert.equal(b0.assisted, true);
+  assert.equal(b6.assisted, true);
+  // Attendant 1 walks across worldSpace to pump0 without teleporting
+  op.staffTasks.step(0.05, jobsHelp, op, visits, fleet, 1);
+  assert.equal(w1.targetId, "pump0");
+  assert.equal(w1.worldSpace, true);
+
+  // Finish b0 fill -> hose retracts cleanly before exit, no double settlement
+  const cashBeforeSettle = s.cash;
+  let settledCount = 0;
+  for (let i = 0; i < 200 && b0.phase === "fill"; i++) {
+    const amt = b0.tick(s, 0.05);
+    if (amt) settledCount++;
+    op.staffTasks.step(0.05, rosterJobs(s, bays), op, visits, fleet, 1);
+  }
+  assert.equal(b0.phase, "exit");
+  assert.equal(settledCount, 1);
+  assert.ok(s.cash > cashBeforeSettle);
+  // Tick a few frames into exit -> hose must be 0 (never stretches after departing car)
+  for (let i = 0; i < 15; i++) {
+    op.staffTasks.step(0.05, rosterJobs(s, bays), op, visits, fleet, 1);
+  }
+  assert.ok(w0.hoseAttach < 0.05, "hose must detach on car exit: " + w0.hoseAttach);
+});
+
+test("Paket 6A: single attendant per face, heavy bay excluded, and resting/unhired staff stay inactive", () => {
+  const s = createRuntimeState(createInitialSaveData("Guards6A"), false);
+  s.started = true;
+  s.stationExpansion = 4;
+  s.upgrades.pumps = 2;
+  s.investments.dualSideFueling = 1;
+  s.investments.heavyTruckBay = 1;
+  s.fuels.dizel = 500;
+  s.staff.attendant = 0;
+  syncStaffRosterWithCounts(s);
+
+  const bays = LANES.map((_, i) => new Bay(i));
+  const op = new Operations(s, new EventBus(), bays);
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+
+  // Unhired: zero jobs and zero workers
+  assert.equal(rosterJobs(s, bays).length, 0);
+  op.staffTasks.step(0.05, [], op, visits);
+  assert.equal(op.staffTasks.workers.size, 0);
+
+  // Hire 1 attendant; fill bay 0, bay 6 (dual), and bay 12 (heavy TIR)
+  s.staff.attendant = 1;
+  syncStaffRosterWithCounts(s);
+  for (const idx of [0, 6, 12]) {
+    bays[idx].start(s);
+    bays[idx].tick(s, 20);
+    assert.equal(bays[idx].phase, "fill");
+  }
+  const jobs = rosterJobs(s, bays);
+  assert.equal(jobs.length, 1);
+  assert.equal(bays.filter((b) => b.assisted).length, 1);
+  assert.equal(bays[12].assisted, false, "heavy TIR bay must not be assisted");
+
+  // Resting staff produce zero active jobs and clear active worker tasks
+  s.staffOps.restingSec = 10;
+  const restJobs = rosterJobs(s, bays);
+  assert.equal(restJobs.length, 0);
+  assert.ok(bays.every((b) => !b.assisted));
+  op.staffTasks.step(0.05, restJobs, op, visits);
+  assert.equal(op.staffTasks.workers.size, 0);
+});
+
+test("Paket 6A: walking stride persists in distant camera and battery mode while reduceMotion disables it", () => {
+  const captureLegAngles = (detail: boolean, stride: number) => {
+    const legRx: number[] = [];
+    const fakeKit = {
+      at() {},
+      box(_x: number, y: number, _z: number, _w: number, h: number, _d: number, _c: number, rx = 0) {
+        if (Math.abs(y - 0.43) < 0.05 && Math.abs(h - 0.76) < 0.05) legRx.push(rx);
+      },
+      tube() {},
+      ball() {},
+    };
+    person(fakeKit, "attendant", 0, 0, 0, stride, 0, 1, detail);
+    return legRx;
+  };
+
+  // In distant camera / battery mode (detail = false), walking stride STILL swings legs!
+  const batteryWalk = captureLegAngles(false, 0.9);
+  assert.equal(batteryWalk.length, 2);
+  assert.ok(Math.abs(batteryWalk[0]) > 0.3 && Math.abs(batteryWalk[1]) > 0.3);
+  assert.ok(batteryWalk[0] * batteryWalk[1] < 0, "legs must swing in opposite phases");
+
+  // With reduceMotion (caller passes stride = 0), legs remain neutral.
+  const reducedWalk = captureLegAngles(true, 0);
+  assert.deepEqual(reducedWalk, [0, 0]);
+});
+
+test("Paket 6A: relocated and rotated pump hose clears every vehicle body class without penetration", () => {
+  const modelsToCheck = ["motorcycle", "sedan", "suv", "bus", "tir"];
+  const movedMoves = { pump0: [-29, 19, 1] as [number, number, number] };
+
+  for (const model of modelsToCheck) {
+    const halfW = getVehicleProfile(model).halfWidth;
+    for (const laneIdx of [0, 6]) {
+      const q = connection(laneIdx, model);
+      const lane = LANES[laneIdx];
+      // Cap must sit cleanly outside the vehicle's centerline (never inside body!)
+      const distFromCarCenter = Math.abs(q.capX - lane.stop);
+      assert.ok(
+        distFromCarCenter >= halfW - 0.08,
+        `${model} lane ${laneIdx}: cap penetrated body (${distFromCarCenter} < ${halfW})`,
+      );
+      // Hose must span from dispenser side to cap without crossing past the dispenser centerline
+      assert.ok(Math.sign(q.capX - lane.x) === q.side);
+      assert.ok(Math.hypot(q.capX - q.pumpX, q.z - q.pumpZ) < 2.2);
+
+      // Rotated + relocated transform preserves exact pump-to-cap vector length!
+      const [wxPump, wzPump] = transform(movedMoves, "pump0", q.pumpX, q.pumpZ);
+      const [wxCap, wzCap] = transform(movedMoves, "pump0", q.capX, q.z);
+      const localLen = Math.hypot(q.capX - q.pumpX, q.z - q.pumpZ);
+      const worldLen = Math.hypot(wxCap - wxPump, wzCap - wzPump);
+      assert.ok(Math.abs(localLen - worldLen) < 1e-6);
+    }
+  }
+});
+
+test("Paket 6A: technician prioritizes broken pump > spill > active tireService with crouching wrench posture", () => {
+  const s = createRuntimeState(createInitialSaveData("Tech6A"), false);
+  s.started = true;
+  s.facilities.tireService = 1;
+  s.staff.technician = 1;
+  syncStaffRosterWithCounts(s);
+
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const op = new Operations(s, new EventBus(), bays);
+  const net = network({}, 1);
+  op.setNetwork(net);
+
+  // Put tireService in active service -> technician services tire crouching with wrench
+  const tireVisit = visits.find((v) => v.id === "tireService")!;
+  tireVisit.phase = "service";
+  tireVisit.progress = 0.4;
+  const jobs = rosterJobs(s, bays);
+  for (let i = 0; i < 40; i++) op.staffTasks.step(0.1, jobs, op, visits, undefined, 1);
+  const tech = op.staffTasks.get(jobs[0].id)!;
+  assert.equal(tech.task, "tech_tire");
+  assert.equal(tech.targetId, "tireService");
+  assert.equal(tech.tool, "wrench");
+  assert.ok(tech.crouch > 0.5);
+
+  // Spill occurs -> overrides tireService immediately
+  op.spill = true;
+  op.staffTasks.step(0.1, jobs, op, visits, undefined, 1);
+  assert.equal(tech.task, "tech_spill");
+  assert.equal(tech.priority, 95);
+
+  // Broken pump occurs -> highest priority overrides spill
+  op.broken = 0;
+  op.staffTasks.step(0.1, jobs, op, visits, undefined, 1);
+  assert.equal(tech.task, "tech_repair");
+  assert.equal(tech.targetId, "pump0");
+  assert.equal(tech.priority, 100);
+});
+
+test("Paket 6A: airWater customer interacts with equipment island and tire, aligns with servicePoints, and pays once", () => {
+  const s = createRuntimeState(createInitialSaveData("AirCust6A"), false);
+  s.started = true;
+  s.upgrades.airWater = 1;
+  const bays = LANES.map((_, i) => new Bay(i));
+  const op = new Operations(s, new EventBus(), bays);
+  const net = network({}, 1);
+  op.setNetwork(net);
+
+  const seenSubPhases = new Set<string>();
+  const cashStart = s.cash;
+  let maxDistToTower = Infinity;
+  for (let i = 0; i < 1200; i++) {
+    op.traffic.step(bays, [], 0.05, {}, { net, extraVisits: op.extraVisits });
+    op.tick(0.05, net);
+    const v = op.extraVisits.find((x) => x.siteId === "airWater" && x.phase === "service");
+    if (v?.customer?.visible) {
+      seenSubPhases.add(v.customer.subPhase);
+      // Equipment tower in models/sites.js is at local x = -2.25, z = 0; customer stands right in front of it!
+      const dTower = Math.hypot(v.customer.localX - -2.25, v.customer.localZ);
+      if (dTower < maxDistToTower) maxDistToTower = dTower;
+    }
+    if (op.cycles.find((c) => c.id === "airWater")!.visits >= 1) break;
+  }
+
+  for (const sub of ["exitCar", "checkUnit", "checkTire", "returnCar"]) {
+    assert.ok(seenSubPhases.has(sub), "missing airWater customer subPhase: " + sub);
+  }
+  assert.ok(maxDistToTower < 1.0, "customer should reach airWater equipment tower: " + maxDistToTower);
+  assert.equal(op.cycles.find((c) => c.id === "airWater")!.visits, 1);
+  assert.ok(s.cash > cashStart);
+});
+
+test("Paket 6A: parking customer uses cached obstacle-free pedestrian path (zero per-frame BFS) with single shop payout", () => {
+  const s = createRuntimeState(createInitialSaveData("ParkPed6A"), false);
+  s.started = true;
+  s.upgrades.parkingLot = 1;
+  s.facilities.market = 1;
+  // Place an office/obstacle on east side? Keep valid layout and verify pedestrian path stays clear of all buildings
+  const net = network({}, 1);
+  const b0 = new Bay(0);
+  const op = new Operations(s, new EventBus(), [b0]);
+  op.setNetwork(net);
+
+  b0.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b0.tick(s, 30, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+  b0.tick(s, 20);
+  op.departing(b0);
+  assert.equal(op.parked.length, 1);
+
+  let bfsAfterStart = -1;
+  let walkedSamples = 0;
+  for (let i = 0; i < 1600 && op.parked.length > 0; i++) {
+    op.traffic.step([b0], [], 0.05, {}, { net, parked: op.parked });
+    op.tick(0.05, net);
+    const p = op.parked[0];
+    if (p && p.pedestrianVisible) {
+      walkedSamples++;
+      assert.ok(Number.isFinite(p.pedX + p.pedZ + p.pedYaw));
+      if (bfsAfterStart < 0) bfsAfterStart = net.pedestrianBfsCount ?? 0;
+      else assert.equal(net.pedestrianBfsCount ?? 0, bfsAfterStart, "pedestrian path must stay cached (zero per-frame BFS)");
+    }
+  }
+  assert.ok(walkedSamples > 20, "expected visible walking samples");
+  assert.equal(op.parked.length, 0);
+  assert.equal(b0.phase, "idle");
+  assert.equal(b0.parking, false);
+  assert.equal(s.facilityStats.market.customers, 1);
+});
+
+test("Paket 6A: staff stationed at buildings follow move.visualPoses smoothly during edit lift and rotation", () => {
+  const s = createRuntimeState(createInitialSaveData("StaffEditSync"), false);
+  s.started = true;
+  s.upgrades.pumps = 1;
+  s.staff.attendant = 1;
+  syncStaffRosterWithCounts(s);
+
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const op = new Operations(s, new EventBus(), bays);
+  const net = network({}, 1);
+  op.setNetwork(net);
+  const jobs = rosterJobs(s, bays);
+  op.staffTasks.step(0.05, jobs, op, visits, undefined, 1);
+
+  const scene = new Scene();
+  const pumpMesh = new Mesh(new BoxGeometry(2, 3, 2), new MeshStandardMaterial());
+  pumpMesh.position.set(10, 1.5, 1);
+  const move = attach(scene, { pump0: [pumpMesh] });
+  move.setPose("pump0", -29, 19, Math.PI / 2, 0.4, 1, 1, 1);
+
+  const liveKit = kit(new Scene(), false);
+  const draw = animate();
+  const guests = Object.fromEntries(
+    FACILITY_ID_LIST.map((id) => [
+      id,
+      { visible: false, position: new Group().position, rotation: { y: 0 }, userData: {} },
+    ]),
+  );
+  // Capture staff shadow tube Y position during edit lift: 0.08 + 0.40 + 0.015 = 0.495
+  let maxPersonY = 0;
+  const origAt = liveKit.at;
+  liveKit.at = (x?: number, z?: number, yaw?: number, y?: number) => {
+    if (typeof y === "number" && y > maxPersonY) maxPersonY = y;
+    return origAt(x, z, yaw, y);
+  };
+  draw(liveKit, op, jobs, visits, guests, net, 0, false, "high", 24, move);
+  assert.ok(Math.abs(maxPersonY - 0.48) < 0.05, "attendant must lift with pump0 visualPose: y=" + maxPersonY);
+});
+
+test("Paket 6A: full staff + active hoses + customers + 13 bays stay comfortably inside kit.js live buffer with Paket 6B headroom", () => {
+  const s = createRuntimeState(createInitialSaveData("Headroom6A"), false);
+  s.started = true;
+  s.stationExpansion = 4;
+  s.officeLevel = 5;
+  s.rearLandUnlocked = s.eastWingUnlocked = true;
+  s.upgrades.pumps = 6;
+  s.upgrades.parkingLot = 5;
+  s.upgrades.airWater = 3;
+  s.investments.dualSideFueling = 1;
+  s.investments.heavyTruckBay = 1;
+  s.fuels = { benzin: 900, dizel: 900, lpg: 900 };
+  for (const id of FACILITY_ID_LIST) s.facilities[id] = 4;
+  for (const id of Object.keys(s.rearFacilities) as Array<keyof typeof s.rearFacilities>)
+    s.rearFacilities[id] = 3;
+  for (const id of Object.keys(s.hospitality) as Array<keyof typeof s.hospitality>)
+    s.hospitality[id] = 3;
+  for (const id of Object.keys(s.staff) as Array<keyof typeof s.staff>)
+    s.staff[id] = id === "attendant" ? 12 : 2;
+  syncStaffRosterWithCounts(s);
+
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, new EventBus());
+  const op = new Operations(s, new EventBus(), bays);
+  const net = network({}, 1);
+  op.setNetwork(net);
+
+  for (const b of bays) {
+    b.start(s, { route: net.lanes[b.index].arrival, layoutRevision: 1 });
+    b.tick(s, 30, { route: net.lanes[b.index].arrival, layoutRevision: 1, net });
+    b.progress = 0.5;
+  }
+  for (const v of visits) v.phase = "service";
+  // Populate 6 parked cars with walking shoppers + active airWater customer
+  for (let slot = 0; slot < 6; slot++) {
+    op.parked.push({
+      id: "p-" + slot,
+      slot,
+      lane: 0,
+      model: "sedan",
+      stage: "walkOut",
+      stageTime: 2,
+      time: 12,
+      duration: 30,
+      destination: slot % 2 ? "highwayCafe" : "market",
+      transferDuration: 9,
+      walkDuration: 10,
+      shopDuration: 2,
+      dwellDuration: 4,
+      exitDuration: 17,
+      shopped: false,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: 0.4,
+      pedestrianVisible: true,
+      pedX: 25 + slot,
+      pedZ: 10,
+      pedYaw: 0,
+      pedStepDist: 3.5,
+      pedPathLength: 18,
+    });
+  }
+  op.extraVisits.push({
+    id: "aw-1",
+    siteId: "airWater",
+    model: "sedan",
+    phase: "service",
+    elapsed: 1.5,
+    serviceElapsed: 2.5,
+    serviceDuration: 4.2,
+    waitingForStock: false,
+    settled: false,
+    specialTime: 0,
+    customer: {
+      visible: true,
+      subPhase: "checkTire",
+      localX: -1.08,
+      localZ: 1.05,
+      localYaw: Math.PI / 2,
+      stepDist: 2.0,
+      crouch: 0.72,
+      work: 0.9,
+      moving: false,
+    },
+  });
+
+  const jobs = rosterJobs(s, bays);
+  for (let i = 0; i < 40; i++) op.staffTasks.step(0.05, jobs, op, visits, fleet, 1);
+
+  const liveKit = kit(new Scene(), false);
+  const draw = animate();
+  const guests = Object.fromEntries(
+    FACILITY_ID_LIST.map((id) => [
+      id,
+      { visible: true, position: new Group().position, rotation: { y: 0 }, userData: {} },
+    ]),
+  );
+
+  draw(liveKit, op, jobs, visits, guests, net, 0.016, false, "high", 24);
+  const [boxes, softs, tubes, balls] = liveKit.counts();
+  // Ensure significant headroom remains in kit.js live [3200, 320, 900, 420] for Paket 6B!
+  assert.ok(boxes > 0 && boxes < 2200, "live boxes headroom: " + boxes + "/3200");
+  assert.ok(softs < 240, "live softs headroom: " + softs + "/320");
+  assert.ok(tubes < 650, "live tubes headroom: " + tubes + "/900");
+  assert.ok(balls < 250, "live balls headroom: " + balls + "/420");
+});

@@ -1,7 +1,8 @@
 import { items, resolve, transform } from "./layout";
-import { SHOPS, PUMP_SITES } from "./sites";
+import { SHOPS, PUMP_SITES, frontage } from "./sites";
 import { Traffic, type StationNetwork } from "./traffic";
 import { settle } from "./services";
+import { StaffTaskEngine } from "./staff";
 import type { RuntimeGameState, VehicleCatalogId } from "../../core/types";
 import type { EventBus } from "../../core/eventBus";
 import type { Bay } from "./bay";
@@ -57,6 +58,18 @@ export const sites = Object.keys(places) as Site[];
 
 export type VisitPhase = "arrival" | "queued" | "service" | "exit" | "complete";
 
+export interface AirWaterCustomerState {
+  visible: boolean;
+  subPhase: "exitCar" | "checkUnit" | "checkTire" | "returnCar";
+  localX: number;
+  localZ: number;
+  localYaw: number;
+  stepDist: number;
+  crouch: number;
+  work: number;
+  moving: boolean;
+}
+
 export interface ExtraFacilityVisit {
   id: string;
   siteId: Site;
@@ -69,6 +82,7 @@ export interface ExtraFacilityVisit {
   settled: boolean;
   journey?: VehicleJourney;
   specialTime: number;
+  customer?: AirWaterCustomerState;
 }
 
 export interface SiteCycle {
@@ -114,6 +128,11 @@ export interface ParkedVehicle {
   journey?: VehicleJourney;
   walkProgress: number;
   pedestrianVisible: boolean;
+  pedX: number;
+  pedZ: number;
+  pedYaw: number;
+  pedStepDist: number;
+  pedPathLength: number;
 }
 
 export function level(s: RuntimeGameState, id: Site) {
@@ -191,6 +210,7 @@ function clock(): SiteCycle[] {
 export class Operations {
   reveal?: { x: number; z: number; y: number; until: number };
   readonly traffic = new Traffic();
+  readonly staffTasks = new StaffTaskEngine();
   parked: ParkedVehicle[] = [];
   extraVisits: ExtraFacilityVisit[] = [];
   time = 0;
@@ -217,6 +237,7 @@ export class Operations {
     this.bays = bays;
     const reset = () => {
       this.traffic.reset();
+      this.staffTasks.reset();
       this.reveal = undefined;
       this.time =
         this.buses =
@@ -264,6 +285,45 @@ export class Operations {
     bus.on("game:branchExpanded", reset);
     bus.on("supply:delivered", () => creditModel(s, bus, "supply_truck"));
   }
+  private parkingPedPath(
+    p: Pick<ParkedVehicle, "slot" | "destination">,
+    moves: Record<string, [number, number, number]>,
+  ) {
+    // Driver-side door beside the parked vehicle -> storefront entry door.
+    const slotDoor = transform(
+      moves,
+      "parkingLot",
+      23.4 + p.slot * 2.64 - 1.12,
+      16.0,
+    );
+    const [fx, fz] = frontage(p.destination);
+    const shopDoor = transform(moves, p.destination, fx, fz);
+    const fromPt: [number, number] = [slotDoor[0], slotDoor[1]];
+    const toPt: [number, number] = [shopDoor[0], shopDoor[1]];
+    if (this.net?.pedestrianPath) {
+      return this.net.pedestrianPath(
+        "park:" + p.slot + "->" + p.destination,
+        fromPt,
+        toPt,
+      );
+    }
+    const dist = Math.max(0.5, Math.hypot(toPt[0] - fromPt[0], toPt[1] - fromPt[1]));
+    return {
+      points: [fromPt, toPt] as [number, number][],
+      length: dist,
+      sample(d: number, reverse = false) {
+        const clamped = Math.max(0, Math.min(dist, d));
+        const f = reverse ? 1 - clamped / dist : clamped / dist;
+        const dx = reverse ? fromPt[0] - toPt[0] : toPt[0] - fromPt[0];
+        const dz = reverse ? fromPt[1] - toPt[1] : toPt[1] - fromPt[1];
+        return {
+          x: fromPt[0] + (toPt[0] - fromPt[0]) * f,
+          z: fromPt[1] + (toPt[1] - fromPt[1]) * f,
+          yaw: Math.atan2(dx, dz),
+        };
+      },
+    };
+  }
   setNetwork(net?: StationNetwork, movesOverride?: Record<string, [number, number, number]>) {
     if (!net || net === this.net) return;
     const hadNet = Boolean(this.net);
@@ -282,18 +342,19 @@ export class Operations {
       const pair = net.parking(p);
       p.transferDuration = routeDuration(pair.arrival, p.model, "transfer");
       p.exitDuration = routeDuration(pair.exit, p.model, "exit");
-      const lotEntry = transform(moves, "parkingLot", 23.4 + p.slot * 2.64, 12);
-      const shopDoor = transform(
-        moves,
-        p.destination,
-        30,
-        p.destination === "highwayCafe" ? 3 : -8,
-      );
-      const walkDist = Math.hypot(
-        shopDoor[0] - lotEntry[0],
-        shopDoor[1] - lotEntry[1],
-      );
-      p.walkDuration = Math.max(2.0, walkDist / 1.8);
+      const pedPath = this.parkingPedPath(p, moves);
+      p.pedPathLength = pedPath.length;
+      p.walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
+      if (p.stage === "walkOut" || p.stage === "walkBack") {
+        const reverse = p.stage === "walkBack";
+        const dist = reverse
+          ? (1 - p.walkProgress) * pedPath.length
+          : p.walkProgress * pedPath.length;
+        const pos = pedPath.sample(dist, reverse);
+        p.pedX = pos.x;
+        p.pedZ = pos.z;
+        p.pedYaw = pos.yaw;
+      }
       if (p.journey && (p.stage === "transfer" || p.stage === "exit")) {
         const curve = p.stage === "exit" ? pair.exit : pair.arrival;
         syncJourneyRoute(p.journey, curve, rev, undefined, net);
@@ -395,18 +456,8 @@ export class Operations {
           ? routeDuration(pair.exit, b.model, "exit")
           : 17.74;
         const moves = s.layout3d?.current.moves ?? {};
-        const lotEntry = transform(moves, "parkingLot", 23.4 + slot * 2.64, 12);
-        const shopDoor = transform(
-          moves,
-          destination,
-          30,
-          destination === "highwayCafe" ? 3 : -8,
-        );
-        const walkDist = Math.hypot(
-          shopDoor[0] - lotEntry[0],
-          shopDoor[1] - lotEntry[1],
-        );
-        const walkDuration = Math.max(2.0, walkDist / 1.8);
+        const pedPath = this.parkingPedPath({ slot, destination }, moves);
+        const walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
         const shopDuration = 2.0;
         const dwellDuration = Math.max(1.0, 5.0 / getValetTurnoverMultiplier(s));
         const hasShop = Boolean(s.facilities[destination]);
@@ -414,6 +465,7 @@ export class Operations {
           transferJourney.duration +
           (hasShop ? walkDuration * 2 + shopDuration : 0) +
           dwellDuration;
+        const doorStart = pedPath.sample(0, false);
 
         this.parked.push({
           id,
@@ -436,6 +488,11 @@ export class Operations {
           journey: transferJourney,
           walkProgress: 0,
           pedestrianVisible: false,
+          pedX: doorStart.x,
+          pedZ: doorStart.z,
+          pedYaw: doorStart.yaw,
+          pedStepDist: 0,
+          pedPathLength: pedPath.length,
         });
       }
     }
@@ -495,7 +552,7 @@ export class Operations {
       phase: "arrival",
       elapsed: 0,
       serviceElapsed: 0,
-      serviceDuration: 2.0,
+      serviceDuration: id === "airWater" ? 4.2 : 2.0,
       waitingForStock: false,
       settled: false,
       journey,
@@ -611,8 +668,17 @@ export class Operations {
           }
         }
       } else if (p.stage === "walkOut") {
+        const moves = s.layout3d?.current.moves ?? {};
+        const pedPath = this.parkingPedPath(p, moves);
+        p.pedPathLength = pedPath.length;
+        p.walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
         p.pedestrianVisible = true;
-        p.walkProgress = Math.min(1, p.stageTime / Math.max(0.5, p.walkDuration));
+        p.walkProgress = Math.min(1, p.stageTime / p.walkDuration);
+        p.pedStepDist += dt * 1.75;
+        const sample = pedPath.sample(p.walkProgress * pedPath.length, false);
+        p.pedX = sample.x;
+        p.pedZ = sample.z;
+        p.pedYaw = sample.yaw;
         if (p.stageTime >= p.walkDuration) {
           p.stage = "shopping";
           p.stageTime = 0;
@@ -639,11 +705,18 @@ export class Operations {
           p.walkProgress = 1;
         }
       } else if (p.stage === "walkBack") {
+        const moves = s.layout3d?.current.moves ?? {};
+        const pedPath = this.parkingPedPath(p, moves);
+        p.pedPathLength = pedPath.length;
+        p.walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
         p.pedestrianVisible = true;
-        p.walkProgress = Math.max(
-          0,
-          1 - p.stageTime / Math.max(0.5, p.walkDuration),
-        );
+        const walkedBack = Math.min(1, p.stageTime / p.walkDuration);
+        p.walkProgress = Math.max(0, 1 - walkedBack);
+        p.pedStepDist += dt * 1.75;
+        const sample = pedPath.sample(walkedBack * pedPath.length, true);
+        p.pedX = sample.x;
+        p.pedZ = sample.z;
+        p.pedYaw = sample.yaw;
         if (p.stageTime >= p.walkDuration) {
           p.stage = "parked";
           p.stageTime = 0;
@@ -779,7 +852,66 @@ export class Operations {
       if (v.phase === "service") {
         v.serviceElapsed += dt;
         if (!road) v.specialTime = 3 + Math.min(2, v.serviceElapsed);
+        // Real Air & Water customer journey aligned with models/sites.js equipment island (x = -2.25) & car stop (0, 0).
+        if (v.siteId === "airWater") {
+          const se = v.serviceElapsed;
+          const prevStep = v.customer?.stepDist ?? 0;
+          if (se < 0.9) {
+            const f = se / 0.9;
+            v.customer = {
+              visible: true,
+              subPhase: "exitCar",
+              localX: -1.05 + (-1.42 - -1.05) * f,
+              localZ: 0.25 + (0.0 - 0.25) * f,
+              localYaw: -Math.PI / 2,
+              stepDist: prevStep + dt * 1.6,
+              crouch: 0,
+              work: 0,
+              moving: true,
+            };
+          } else if (se < 2.0) {
+            v.customer = {
+              visible: true,
+              subPhase: "checkUnit",
+              localX: -1.42,
+              localZ: 0.0,
+              localYaw: -Math.PI / 2,
+              stepDist: prevStep,
+              crouch: 0,
+              work: 0.85,
+              moving: false,
+            };
+          } else if (se < 3.3) {
+            const f = Math.min(1, (se - 2.0) / 0.45);
+            const movingToTire = f < 1;
+            v.customer = {
+              visible: true,
+              subPhase: "checkTire",
+              localX: -1.42 + (-1.08 - -1.42) * f,
+              localZ: 0.0 + 1.05 * f,
+              localYaw: movingToTire ? 0.3 : Math.PI / 2,
+              stepDist: prevStep + (movingToTire ? dt * 1.7 : 0),
+              crouch: movingToTire ? 0 : 0.72,
+              work: movingToTire ? 0.25 : 0.9,
+              moving: movingToTire,
+            };
+          } else {
+            const f = Math.min(1, (se - 3.3) / 0.9);
+            v.customer = {
+              visible: true,
+              subPhase: "returnCar",
+              localX: -1.08 + (-1.05 - -1.08) * f,
+              localZ: 1.05 + (0.25 - 1.05) * f,
+              localYaw: Math.PI,
+              stepDist: prevStep + dt * 1.65,
+              crouch: 0,
+              work: 0,
+              moving: true,
+            };
+          }
+        }
         if (v.serviceElapsed >= v.serviceDuration) {
+          if (v.customer) v.customer.visible = false;
           if (!v.settled) {
             const ok = this.serve(v.siteId, v.model);
             if (!ok) {

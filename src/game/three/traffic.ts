@@ -15,6 +15,15 @@ import {
 
 export type RoutePair = { arrival: CurveLike; exit: CurveLike; walk?: boolean };
 
+export interface PedestrianPath {
+  points: [number, number][];
+  length: number;
+  sample(
+    dist: number,
+    reverse?: boolean,
+  ): { x: number; z: number; yaw: number };
+}
+
 export interface StationNetwork extends SpliceNetworkLike {
   lanes: RoutePair[];
   shops: Record<string, RoutePair>;
@@ -24,6 +33,12 @@ export interface StationNetwork extends SpliceNetworkLike {
   };
   extra: Record<string, RoutePair>;
   parking(p: { lane: number; slot: number }): RoutePair;
+  pedestrianPath?: (
+    cacheKey: string,
+    fromPt: [number, number],
+    toPt: [number, number],
+  ) => PedestrianPath;
+  readonly pedestrianBfsCount?: number;
   revision?: number;
   error?: string;
 }

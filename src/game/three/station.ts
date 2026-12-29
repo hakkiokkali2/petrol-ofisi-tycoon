@@ -136,6 +136,7 @@ export function createStationGame(
     if (!tx.ok) return;
     view.commitLayout(plan, tx.net, tx.structuralChange);
     jobs = rosterJobs(state, bays);
+    op.staffTasks.step(0, jobs, op, visits, fleet, tx.revision);
   });
   editButton.hidden = !state.started;
 
@@ -300,6 +301,7 @@ export function createStationGame(
             }
           }
           jobs = rosterJobs(state, bays);
+          op.staffTasks.step(stepDt, jobs, op, visits, fleet, rev);
           for (const b of bays) {
             if (
               b.phase === "arrival" &&
@@ -361,6 +363,7 @@ export function createStationGame(
       getDebugSnapshot: () => ({
         mode: "3d",
         jobs,
+        staffTasks: op.staffTasks.list(),
         waiting: bays.filter((b) => op.traffic.blocked(b)).length,
         parked: op.parked,
         extraVisits: op.extraVisits,

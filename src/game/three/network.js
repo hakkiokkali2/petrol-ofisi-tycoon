@@ -422,6 +422,166 @@ export function network(moves, revision = 0) {
     parkingCache.set(cacheKey, pair);
     return pair;
   }
+
+  // Cached obstacle-free pedestrian paths (built lazily once per layoutRevision, never BFS per frame).
+  const pedestrianCache = new Map();
+  let pedBfsCount = 0;
+
+  function makePedPath(pts) {
+    const clean = [];
+    for (const pt of pts) {
+      if (
+        !clean.length ||
+        Math.hypot(
+          clean[clean.length - 1][0] - pt[0],
+          clean[clean.length - 1][1] - pt[1],
+        ) > 0.05
+      ) {
+        clean.push([pt[0], pt[1]]);
+      }
+    }
+    if (clean.length < 2) {
+      const p0 = clean[0] ?? [0, 0];
+      clean.push([p0[0] + 0.01, p0[1]]);
+    }
+    const cum = new Float32Array(clean.length);
+    for (let i = 1; i < clean.length; i++) {
+      cum[i] =
+        cum[i - 1] +
+        Math.hypot(clean[i][0] - clean[i - 1][0], clean[i][1] - clean[i - 1][1]);
+    }
+    const totalLength = Math.max(0.01, cum[clean.length - 1]);
+    return {
+      points: clean,
+      length: totalLength,
+      sample(dist, reverse = false) {
+        const clamped = Math.max(0, Math.min(totalLength, dist));
+        const target = reverse ? totalLength - clamped : clamped;
+        let idx = 1;
+        while (idx < clean.length - 1 && cum[idx] < target) idx++;
+        const segLen = Math.max(1e-5, cum[idx] - cum[idx - 1]);
+        const frac = Math.max(0, Math.min(1, (target - cum[idx - 1]) / segLen));
+        const ax = clean[idx - 1][0],
+          az = clean[idx - 1][1];
+        const bx = clean[idx][0],
+          bz = clean[idx][1];
+        const dx = reverse ? ax - bx : bx - ax;
+        const dz = reverse ? az - bz : bz - az;
+        return {
+          x: ax + (bx - ax) * frac,
+          z: az + (bz - az) * frac,
+          yaw: Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : 0,
+        };
+      },
+    };
+  }
+
+  function isSegmentClear(ax, az, bx, bz) {
+    const dist = Math.hypot(bx - ax, bz - az);
+    const steps = Math.max(2, Math.ceil(dist * 2));
+    for (let i = 1; i < steps; i++) {
+      const f = i / steps;
+      const rx = Math.round(ax + (bx - ax) * f);
+      const rz = Math.round(az + (bz - az) * f);
+      if (!inBounds(rx, rz)) return false;
+      if (Math.abs(rx) >= 6 && used[index(rx, rz)]) return false;
+    }
+    return true;
+  }
+
+  function findPedCell(px, pz) {
+    const rx = Math.max(-58, Math.min(58, Math.round(px)));
+    const rz = Math.max(-53, Math.min(53, Math.round(pz)));
+    for (let rad = 0; rad <= 8; rad++) {
+      let best = -1,
+        bestD = Infinity;
+      for (let dx = -rad; dx <= rad; dx++) {
+        for (let dz = -rad; dz <= rad; dz++) {
+          if (Math.abs(dx) !== rad && Math.abs(dz) !== rad) continue;
+          const u = rx + dx,
+            v = rz + dz;
+          if (!inBounds(u, v)) continue;
+          const c = index(u, v);
+          if (used[c]) continue;
+          const d2 = (u - px) ** 2 + (v - pz) ** 2;
+          if (d2 < bestD) {
+            bestD = d2;
+            best = c;
+          }
+        }
+      }
+      if (best >= 0) return best;
+    }
+    return -1;
+  }
+
+  function pedestrianPath(cacheKey, fromPt, toPt) {
+    const cached = pedestrianCache.get(cacheKey);
+    if (cached) return cached;
+
+    const [ax, az] = fromPt;
+    const [bx, bz] = toPt;
+    if (isSegmentClear(ax, az, bx, bz)) {
+      const direct = makePedPath([
+        [ax, az],
+        [bx, bz],
+      ]);
+      pedestrianCache.set(cacheKey, direct);
+      return direct;
+    }
+
+    // One-time BFS on obstacle-free cells for this layoutRevision; result cached on network.
+    pedBfsCount++;
+    const startCell = findPedCell(ax, az);
+    const goalCell = findPedCell(bx, bz);
+    if (startCell < 0 || goalCell < 0) {
+      const fallback = makePedPath([
+        [ax, az],
+        [bx, bz],
+      ]);
+      pedestrianCache.set(cacheKey, fallback);
+      return fallback;
+    }
+
+    const prev = new Int32Array(used.length).fill(-1);
+    const q = [goalCell];
+    prev[goalCell] = goalCell;
+    const allowHighwayCross = Math.sign(ax) !== Math.sign(bx);
+    let found = startCell === goalCell;
+
+    for (let i = 0; i < q.length && !found; i++) {
+      const a = q[i];
+      for (const b of [a + 120, a - 120, a + 1, a - 1]) {
+        if (b < 0 || b >= used.length || prev[b] !== -1 || used[b]) continue;
+        const u = (b % 120) - 60,
+          v = Math.floor(b / 120) - 55;
+        if (u < -56 || u > 56 || v < -50 || v > 50) continue;
+        if (!allowHighwayCross && Math.abs(u) < 6) continue;
+        prev[b] = a;
+        if (b === startCell) {
+          found = true;
+          break;
+        }
+        q.push(b);
+      }
+    }
+
+    if (!found) {
+      const fallback = makePedPath([
+        [ax, az],
+        [bx, bz],
+      ]);
+      pedestrianCache.set(cacheKey, fallback);
+      return fallback;
+    }
+
+    const raw = traceFromCell(prev, startCell, [ax, az]);
+    raw.push([bx, bz]);
+    const built = makePedPath(smoothCorners(raw));
+    pedestrianCache.set(cacheKey, built);
+    return built;
+  }
+
   return {
     lanes,
     shops,
@@ -432,6 +592,10 @@ export function network(moves, revision = 0) {
     isClear,
     spliceArrival,
     spliceExit,
+    pedestrianPath,
+    get pedestrianBfsCount() {
+      return pedBfsCount;
+    },
     get error() {
       return error;
     },
