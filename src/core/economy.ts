@@ -3054,6 +3054,12 @@ export function triggerStaffBreak(
     spendCash(state, cost);
     state.staffOps.fatigue = 0;
     state.staffOps.restingSec = 0;
+    if (Array.isArray(state.staffRoster)) {
+      for (const member of state.staffRoster) {
+        member.energy = 100;
+        member.status = 'working';
+      }
+    }
     return {
       ok: true,
       cost,

@@ -1257,7 +1257,7 @@ export function animate() {
       }
     }
 
-    if (s.motelGuestsCheckedIn) {
+    if (s.motelGuestsCheckedIn && !net?.pendingPlacement?.has("motel")) {
       for (let i = 0; i < Math.min(3, s.motelGuestsCheckedIn); i++) {
         const [mx, mz, myaw, my] = pose("motel", 39.6, -21 + i * 3, pi * 0.5);
         drive(
@@ -1471,8 +1471,11 @@ export function animate() {
           staffWorkers.size > 0
         ) {
           for (const w of staffWorkers.values()) {
-            const sdx = w.x - drawX;
-            const sdz = w.z - drawZ;
+            const [swx, swz] = w.worldSpace
+              ? [w.x, w.z]
+              : pose(w.targetId, w.x, w.z, w.yaw);
+            const sdx = swx - drawX;
+            const sdz = swz - drawZ;
             if (sdx * sdx + sdz * sdz < 12.25) {
               nearStaff = true;
               break;

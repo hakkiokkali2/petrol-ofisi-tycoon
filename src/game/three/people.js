@@ -1,7 +1,7 @@
 import { StaffPresence } from "./staffPresence";
 import { checkVehicleYield } from "./customers.js";
 import { staffRecord } from "./staffCard";
-import { transform, EAST_WING_MIN_X, REAR_LAND_MAX_Z } from "./layout";
+import { transform, slots, EAST_WING_MIN_X, REAR_LAND_MAX_Z } from "./layout";
 import { LANES } from "./sites";
 import { connection } from "./staff";
 import { destination } from "./walkways";
@@ -462,21 +462,34 @@ export function crew() {
         const bench = rest && benches.find(b => !occupied.has(b.slotId) &&
           Math.sign(b.x) === Math.sign(prev?.x ?? ox));
         if (bench) occupied.add(bench.slotId);
-        const goal = bench ? {x:bench.x,z:bench.z,yaw:bench.r*Math.PI/2} : office;
+        let benchY = 0;
+        let goal = office;
+        if (bench) {
+          const baseSlot = slots[bench.slotId];
+          if (baseSlot) {
+            const [bx, bz, byaw, by] = poseAt(bench.slotId, baseSlot[0], baseSlot[1] + 0.14, 0);
+            goal = { x: bx, z: bz, yaw: byaw };
+            benchY = by || 0;
+          } else {
+            goal = { x: bench.x, z: bench.z, yaw: bench.r * Math.PI / 2 };
+          }
+        }
         if (prev && prev.rev !== net.revision) prev.path = undefined;
         const p = presence.step(member.id,w && {x:wx,z:wz,yaw:wyaw},rest,
           w?.phase === "idle" && !w.moving && !reduced,goal,dt,
           (a,b)=>net.pedestrianPath(null,[a.x,a.z],[b.x,b.z]),
           (x,z)=> (x<0 && z<REAR_LAND_MAX_Z && !op.state.rearLandUnlocked) ||
             (x>EAST_WING_MIN_X && !op.state.eastWingUnlocked) ||
-            checkVehicleYield(x,z,poses));
+            checkVehicleYield(x,z,poses),
+          Boolean(rest && !bench));
         p.rev = net.revision;
         if (p.mode || !w || rest) {
           if (rest && !bench && p.arrived) continue;
           const seated = Boolean(rest && bench && p.arrived);
           const stride = p.walking && !reduced ? Math.sin(p.distance*5.2) : 0;
-          person(k,member.role,p.x,p.z,p.yaw,stride,0,member.level,detail,{offDuty:true,seated});
-          records.push(staffRecord(member,p,0,seated ? "Bankta dinleniyor" :
+          const restY = seated ? benchY : 0;
+          person(k,member.role,p.x,p.z,p.yaw,stride,0,member.level,detail,{y:restY,offDuty:true,seated});
+          records.push(staffRecord(member,p,restY,seated ? "Bankta dinleniyor" :
             rest ? (bench ? "Banka gidiyor" : "Ofise gidiyor") :
             p.mode === "return" ? "Göreve dönüyor" : "Vardiya değişimi"));
           continue;

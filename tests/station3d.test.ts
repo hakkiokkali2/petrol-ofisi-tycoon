@@ -9492,3 +9492,99 @@ test("Paket 9E.7-A 3D game:branchExpanded resets fleet, operations, depot hose/d
     globalThis.document = oldDoc;
   }
 });
+
+test("Paket 9E.7-B Staff & Shift 6 edge cases: tanker on break, shift during fill/supply, bench move/rotate, and office move during rest", () => {
+  const s = createRuntimeState(createInitialSaveData("Personel 9E7B"), true);
+  s.started = true;
+  s.cash = 50_000;
+  s.upgrades.pumps = 2;
+  s.facilities.market = 1;
+  s.staff.attendant = 1;
+  s.staff.warehouseClerk = 1;
+  s.supplies.marketStock = 20;
+  s.fuels.benzin = 100;
+  s.decorations = { decor_forecourt_left: "park_bench" } as any;
+  s.staffRoster = [
+    { id: "staff_attendant_1", role: "attendant", name: "Mert", level: 2, xp: 10, energy: 80, status: "working", shift: "day" },
+    { id: "staff_warehouseClerk_1", role: "warehouseClerk", name: "Ece", level: 1, xp: 5, energy: 85, status: "working", shift: "day" },
+  ];
+
+  const bus = new EventBus();
+  const bays = [new Bay(0), new Bay(1)];
+  const visits = [new ServiceVisit("market", bus)];
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  let net = network({}, 1, s);
+  fleet.setRouteDurations(net.depot, 1, net);
+  op.setNetwork(net);
+
+  // Case 1: Tanker delivery completes normally even when staff break starts mid-delivery
+  bus.emit("tanker:dispatch", { target: "benzin", deliveries: { benzin: 120 }, liters: 120, cost: 200, auto: false });
+  s.staffOps.restingSec = 12;
+  for (let i = 0; i < 160 && fleet.fuelPhase !== "idle"; i++) fleet.tick(0.4);
+  assert.equal(s.fuels.benzin, 220, "staff break must never block or cancel tanker delivery");
+  assert.equal(fleet.fuelPhase, "idle");
+  s.staffOps.restingSec = 0;
+
+  // Case 2 & 3: Shift swap waits while attendant is actively fueling & clerk is actively unloading
+  const presence = new StaffPresence();
+  presence.begin("day");
+  const routeFn = (a: { x: number; z: number; yaw: number }, b: { x: number; z: number; yaw: number }) => ({
+    length: Math.hypot(b.x - a.x, b.z - a.z),
+    sample(d: number) {
+      const len = Math.max(1e-6, Math.hypot(b.x - a.x, b.z - a.z));
+      const f = Math.min(1, d / len);
+      return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: b.yaw };
+    },
+  });
+  // Seed active workers at work pose during day shift
+  presence.step("att-1", { x: 10, z: 0, yaw: 0 }, false, false, { x: -30, z: 5, yaw: Math.PI }, 0.1, routeFn, () => false);
+  presence.step("clk-1", { x: 25, z: -24, yaw: 0 }, false, false, { x: -30, z: 5, yaw: Math.PI }, 0.1, routeFn, () => false);
+  // Night shift starts while both are BUSY (idle=false): neither leaves active work!
+  presence.begin("night");
+  const attBusy = presence.step("att-1", { x: 10, z: 0, yaw: 0 }, false, false, { x: -30, z: 5, yaw: Math.PI }, 0.1, routeFn, () => false);
+  const clkBusy = presence.step("clk-1", { x: 25, z: -24, yaw: 0 }, false, false, { x: -30, z: 5, yaw: Math.PI }, 0.1, routeFn, () => false);
+  assert.equal(attBusy.mode, undefined, "attendant must finish active fuel fill before shift swap");
+  assert.equal(clkBusy.mode, undefined, "clerk must finish active supply unload before shift swap");
+  // Once work finishes (idle=true), shift swap begins cleanly
+  const attIdle = presence.step("att-1", { x: 10, z: 0, yaw: 0 }, false, true, { x: -30, z: 5, yaw: Math.PI }, 0.1, routeFn, () => false);
+  assert.equal(attIdle.mode, "shift");
+
+  // Case 5: Bench moved or rotated while staff is seated on it
+  const benchP = new StaffPresence();
+  benchP.begin("day");
+  // Sit on bench at (-10, 8, yaw=0)
+  let st = benchP.step("seat-1", { x: -10, z: 8, yaw: 0 }, true, true, { x: -10, z: 8, yaw: 0 }, 0.1, routeFn, () => false, false);
+  assert.equal(st.arrived, true);
+  // Rotate bench in place to yaw=Math.PI -> seated yaw updates immediately
+  st = benchP.step("seat-1", undefined, true, true, { x: -10, z: 8, yaw: Math.PI }, 0.1, routeFn, () => false, false);
+  assert.equal(st.arrived, true);
+  assert.equal(st.yaw, Math.PI, "rotated bench must update seated staff facing");
+  // Move bench to (-18, 12) -> staff stands up (arrived=false) and walks smoothly to moved bench
+  st = benchP.step("seat-1", undefined, true, true, { x: -18, z: 12, yaw: 0 }, 0.5, routeFn, () => false, false);
+  assert.equal(st.arrived, false);
+  assert.equal(st.walking, true, "moving bench while seated must make staff stand and walk cleanly to new bench");
+
+  // Case 6: Office moved while staff is already resting inside office -> stays inside moved office (no materializing in empty lot)
+  const offP = new StaffPresence();
+  offP.begin("day");
+  let offSt = offP.step("off-1", { x: -30, z: 5, yaw: Math.PI }, true, true, { x: -30, z: 5, yaw: Math.PI }, 0.1, routeFn, () => false, true);
+  assert.equal(offSt.arrived, true);
+  offSt = offP.step("off-1", undefined, true, true, { x: -22, z: 18, yaw: 0 }, 0.1, routeFn, () => false, true);
+  assert.equal(offSt.arrived, true, "staff resting inside moved office must move with the office");
+  assert.equal(offSt.x, -22);
+  assert.equal(offSt.z, 18);
+  assert.equal(offSt.walking, false);
+
+  // Also verify draw() with staff resting on bench + zero duplicate StaffMember.id
+  const scene = new Scene();
+  const liveKit = kit(scene, false);
+  const draw = animate();
+  const guests = { market: { visible: false, position: new Vector3(), rotation: { y: 0 }, userData: {} } };
+  s.staffOps.restingSec = 10;
+  const jobs = rosterJobs(s, bays);
+  op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  draw(liveKit, op, jobs, visits, guests, net as any, 0.1, false, "high", 24, undefined, undefined);
+  const staffIds = draw.staff.map((r: any) => r.id);
+  assert.equal(new Set(staffIds).size, staffIds.length, "staff records must never duplicate StaffMember.id");
+});

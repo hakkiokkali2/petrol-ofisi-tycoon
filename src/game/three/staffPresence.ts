@@ -15,7 +15,8 @@ export class StaffPresence {
     this.period = period;
   }
   step(id:string, work:Pose|undefined, rest:boolean, idle:boolean, destination:Pose,
-       dt:number, route:(a:Pose,b:Pose)=>Route, yields:(x:number,z:number)=>boolean) {
+       dt:number, route:(a:Pose,b:Pose)=>Route, yields:(x:number,z:number)=>boolean,
+       snapIfArrived = false) {
     let t = this.tracks.get(id);
     if (!t) {
       t = {...(work ?? destination), distance:0};
@@ -39,6 +40,15 @@ export class StaffPresence {
       }
     } else return t; // transient swap
     const goal = t.mode === "return" && work ? work : destination;
+    if (rest && snapIfArrived && t.arrived) {
+      // Worker is already resting inside the moved building (e.g. office): move with the building
+      // instead of materializing at the empty previous lot.
+      Object.assign(t, goal);
+      t.goal = goal;
+      t.path = undefined;
+      t.distance = 0;
+      return t;
+    }
     if (!t.path || !t.goal || Math.hypot(goal.x-t.goal.x,goal.z-t.goal.z)>0.15) {
       t.goal = goal;
       t.distance = 0;
@@ -46,6 +56,8 @@ export class StaffPresence {
       t.arrived = false;
     }
     if (Math.hypot(t.x-goal.x,t.z-goal.z)<0.01 && rest) {
+      t.yaw = goal.yaw;
+      t.goal = goal;
       t.arrived = true;
       return t;
     }

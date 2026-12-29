@@ -6154,3 +6154,33 @@ test('Paket 9E.7-A Finance & Economy consistency: solar/staff passive parity, ze
   assert.equal(buyInvestmentUpgrade(gm, 'heavyTruckBay').ok, true);
   assert.equal(isHeavyTruckBayUnlocked(gm), true);
 });
+
+test('Paket 9E.7-B Staff instant rotation restores named roster energy and working status alongside fatigue reset', () => {
+  const s = createRuntimeState(createInitialSaveData('Rotasyon 9E7B'), true);
+  s.started = true;
+  s.cash = 10_000;
+  s.staff.attendant = 2;
+  s.staff.warehouseClerk = 1;
+  syncStaffRosterWithCounts(s);
+
+  s.staffOps.fatigue = 82;
+  s.staffOps.restingSec = 7;
+  for (const m of s.staffRoster) {
+    m.energy = 14;
+    m.status = 'resting';
+  }
+
+  const res = triggerStaffBreak(s, true);
+  assert.equal(res.ok, true);
+  assert.equal(s.staffOps.fatigue, 0);
+  assert.equal(s.staffOps.restingSec, 0);
+  for (const m of s.staffRoster) {
+    assert.equal(m.energy, 100, 'instant paid rotation must restore roster member energy to 100');
+    assert.equal(m.status, 'working', 'instant paid rotation must return resting staff to working');
+  }
+
+  // Free break still triggers restingSec without clearing energy artificially
+  const free = triggerStaffBreak(s, false);
+  assert.equal(free.ok, true);
+  assert.equal(s.staffOps.restingSec, 12);
+});

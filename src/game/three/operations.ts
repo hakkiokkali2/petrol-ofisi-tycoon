@@ -358,6 +358,7 @@ export class Operations {
       p.walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
       if (p.stage === "walkOut" || p.stage === "walkBack") {
         const reverse = p.stage === "walkBack";
+        p.stageTime = (reverse ? 1 - p.walkProgress : p.walkProgress) * p.walkDuration;
         const dist = reverse
           ? (1 - p.walkProgress) * pedPath.length
           : p.walkProgress * pedPath.length;
