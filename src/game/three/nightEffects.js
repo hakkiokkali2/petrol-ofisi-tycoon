@@ -136,6 +136,7 @@ export function createNightEffects(scene) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  poolMat.userData.unlitEffect = true;
 
   const headlightMat = new T.MeshBasicMaterial({
     map: headlightTex,
@@ -149,6 +150,7 @@ export function createNightEffects(scene) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  headlightMat.userData.unlitEffect = true;
 
   const poolMesh = new T.InstancedMesh(unitPlane, poolMat, MAX_POOLS);
   poolMesh.count = 0;

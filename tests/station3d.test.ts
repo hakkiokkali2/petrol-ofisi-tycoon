@@ -3935,3 +3935,58 @@ test("Paket 6B #17: maximum stress 4-channel fixed/live buffer & instanced effec
     globalThis.document = oldDoc;
   }
 });
+
+import { buildWorld } from "../src/game/three/world.js";
+
+test("Paket 6B hotfix: buildWorld initializes cleanly with textured unlit nightEffects (no emissive crash) and runs lighting/pavement/wind", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const fakeRenderer = { shadowMap: { autoUpdate: true, needsUpdate: false } };
+    const world = buildWorld(fakeRenderer);
+    assert.ok(world.scene && world.pavement && world.nightFx && world.move);
+
+    const s = createRuntimeState(createInitialSaveData("WorldBoot6B"), false);
+    s.started = true;
+    s.upgrades.pumps = 2;
+    const net = network({}, 1);
+
+    // Exercise initial view.js boot sequence: paint, pavement, night pools, daytime + rainy night lighting, identity, wind
+    world.paint({});
+    world.pavement.rebuild(net, {}, {}, s);
+    world.nightFx.rebuildPools({}, s, "high", "warm", 1);
+    world.lighting(0, "high", false, "warm");
+    assert.equal(world.nightFx.isNight(), false);
+    assert.equal(world.nightFx.counts().lightPools, 0);
+
+    world.lighting(1, "high", true, "warm");
+    assert.equal(world.nightFx.isNight(), true);
+    assert.ok(world.nightFx.counts().lightPools > 0);
+
+    world.identity(s.stationName, s.brandColor, s.settings.nightLightTone);
+    assert.equal(world.updateWind(2.5, false, "high"), true);
+    assert.equal(world.updateWind(2.6, true, "high"), true);
+    assert.equal(world.updateWind(2.7, true, "high"), false);
+
+    // Verify no unlit effect material was mutated with emissiveMap
+    assert.equal(world.nightFx.poolMesh.material.emissiveMap, undefined);
+    assert.equal(world.nightFx.headlightMesh.material.emissiveMap, undefined);
+    assert.equal(world.nightFx.poolMesh.material.userData.unlitEffect, true);
+    assert.equal(world.nightFx.headlightMesh.material.userData.unlitEffect, true);
+
+    // Zero SpotLights anywhere in full built world
+    let spotLights = 0;
+    world.scene.traverse((o: any) => {
+      if (o.isSpotLight) spotLights++;
+    });
+    assert.equal(spotLights, 0);
+
+    world.pavement.dispose();
+    world.nightFx.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});

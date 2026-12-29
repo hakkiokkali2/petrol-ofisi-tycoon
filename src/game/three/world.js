@@ -1,4 +1,4 @@
-import { grounds, attach } from "./grounds";
+import { grounds, attach } from "./grounds.js";
 import { createPavementLayer } from "./pavement.js";
 import { createNightEffects } from "./nightEffects.js";
 import { places } from "./operations";
@@ -6,7 +6,7 @@ import { SHOPS, SERVICE_ROAD } from "./sites";
 import { getFuelRetailPrice } from "../../core/economy";
 import { FUEL_TYPES, FUEL_TYPE_LIST } from "../../core/config";
 import { getBrandColorTheme } from "../../core/config";
-import { buildPlots } from "./plots";
+import { buildPlots } from "./plots.js";
 import { createLightingHub } from "./models/shared.js";
 import { createOffice } from "./models/office.js";
 import { createPriceBoard } from "./models/priceBoard.js";
@@ -353,10 +353,19 @@ export function buildWorld(r) {
   const powers = lamps.map(([o]) => o.intensity);
   const signMaterials = [];
   scene.traverse((o) => {
-    if (!o.material?.map || o.material.userData?.managedSign) return;
-    o.material.emissiveMap = o.material.map;
-    o.material.emissive.setHex(0xffffff);
-    signMaterials.push(o.material);
+    const mat = o.material;
+    if (
+      !mat ||
+      Array.isArray(mat) ||
+      !mat.map ||
+      !mat.emissive ||
+      mat.userData?.managedSign ||
+      mat.userData?.unlitEffect
+    )
+      return;
+    mat.emissiveMap = mat.map;
+    mat.emissive.setHex(0xffffff);
+    signMaterials.push(mat);
   });
   function lighting(dark, quality, raining, tone = "warm") {
     const dusk = dark * dark * (3 - 2 * dark);

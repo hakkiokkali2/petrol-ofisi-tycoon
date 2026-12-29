@@ -23,8 +23,8 @@ export function editLayer({
   scene.add(group);
 
   const geo = new T.BufferGeometry();
-  const coords = new T.BufferAttribute(new Float32Array(28000), 3);
-  const colors = new T.BufferAttribute(new Float32Array(28000), 3);
+  const coords = new T.BufferAttribute(new Float32Array(30000), 3);
+  const colors = new T.BufferAttribute(new Float32Array(30000), 3);
   geo.setAttribute("position", coords);
   geo.setAttribute("color", colors);
   const lines = new T.LineSegments(
