@@ -238,7 +238,7 @@ export function createView(
         const custHit = hitTestCustomers(
           ray.ray,
           cam.position,
-          draw.customers,
+          draw.customers.concat(draw.staff),
           s,
           m,
           office.getMeta().height,
@@ -929,6 +929,7 @@ export function createView(
     },
     getNetwork() { return net; },
     getCustomers() { return draw.customers; },
+    getStaff() { return draw.staff; },
     setSelectedCustomerId(id) { draw.setSelectedCustomerId?.(id); },
     reset(all = true, near = false) {
       check = 0;

@@ -81,6 +81,7 @@ export function createView(
   refreshLayout(): void;
   getNetwork(): StationNetwork;
   getCustomers(): readonly CustomerRuntimeRecord[];
+  getStaff?(): readonly ReturnType<typeof import('./staffCard').staffRecord>[];
   setSelectedCustomerId(id: string | null): void;
   resetSamples(): void;
   reset(all?: boolean, near?: boolean): void;

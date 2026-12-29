@@ -190,3 +190,7 @@ Tüm `createBuilding()` kontrolcüleri şu standart arayüzü sağlar:
 - ambientTraffic.js her yönde bir dekoratif araç seçer. Şeritler ±1.26, müşteri trafiği ±4. Uçlar ±156. Ekonomi veya kayıt erişimi yoktur.
 - 73c46d6 ile sabit tohumlu dünya başlangıç karşılaştırmasında görünür geometri üçgen sayısı 31840’tan yüksek kalitede 39194’e, pil modunda 34012’ye çıktı. Kamera kırpması öncesi değerlerdir. Sabit kit [251,1,20,0], yakın canlı [1202,106,388,41], uzak [522,106,252,41].
 - 214 test ve dört tarayıcı boyutu geçti. Fiziksel cihaz FPS ölçümü ve görsel onay yapılmadı.
+
+## Paket 9D — İstasyonda bir vardiya
+StaffPresence görsel geçişleri takip eder. Gerçek görev her zaman öncelikli, acil işte dönüş anlık olabilir. Müşterilerin kullandığı banklar çalışanlara ayrılmaz. Çalışanlar aynı seçim ve kart altyapısını paylaşır. Ekonomi ve kayıt değişmedi.
+216 test, tsc, build ve 3D geçti. 390/844/768/1280 genişlikte 119/122/117/117 çizim çağrısı. Kart ve vardiya akışı elle doğrulanmadı. 9C ile birebir ekonomi karşılaştırması yapılmadı.

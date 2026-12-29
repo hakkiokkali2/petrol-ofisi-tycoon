@@ -954,6 +954,15 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9D',
+    date: '29 Aralık 2026',
+    title: 'İstasyonda bir vardiya',
+    items: [
+      '3D sahnede çalışana dokunarak görevini, seviyesini, XP ve enerjisini gör.',
+      'Molaya çıkan ekip boş banklara veya ofise yönelir. Vardiya değişiminde müsait çalışanlar ofise uğrar.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9C',
     date: '29 Aralık 2026',
     title: 'Anadolu Yolunda Bir Mola',

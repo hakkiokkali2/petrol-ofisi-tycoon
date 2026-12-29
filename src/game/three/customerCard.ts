@@ -82,6 +82,7 @@ export interface CustomerCardSnapshot {
 
 export interface CustomerCardViewBridge {
   getCustomers(): readonly CustomerRuntimeRecord[];
+  getStaff?(): readonly ReturnType<typeof import('./staffCard').staffRecord>[];
   setSelectedCustomerId(id: string | null): void;
 }
 
@@ -192,6 +193,7 @@ export function createCustomerInspectionCard(
   };
 
   function renderDom(snap: CustomerCardSnapshot) {
+    card.setAttribute("aria-label", snap.profileId === "staff" ? "Çalışan Bilgisi" : "Müşteri Bilgisi");
     const titleName =
       snap.ageGroup === "child" ? `${snap.name} (Çocuk)` : snap.name;
     if (rendered.name !== titleName) {
@@ -299,6 +301,13 @@ export function createCustomerInspectionCard(
     }
 
     // 1. Check live visible customer list by exact (id + token) match so reused slots never hijack card
+    if (selected.profileId === "staff") {
+      const live = view.getStaff?.().find(m => m.id === selected!.id);
+      if (!live) return close();
+      selected = {...selected,...live};
+      renderDom(selected);
+      return;
+    }
     const list = view.getCustomers();
     for (let i = 0; i < list.length; i++) {
       const rec = list[i];
