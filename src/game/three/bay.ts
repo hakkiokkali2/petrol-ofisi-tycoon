@@ -19,6 +19,20 @@ import {
   recordLoyaltyVisit,
 } from "../../core/economy";
 import type { RuntimeGameState } from "../../core/types";
+import {
+  createJourney,
+  nextJourneyId,
+  stepJourney,
+  syncJourneyRoute,
+  type CurveLike,
+  type VehicleJourney,
+} from "./motion.js";
+
+export interface BayTickOptions {
+  route?: CurveLike | null;
+  trafficFactor?: number;
+  layoutRevision?: number;
+}
 
 export function nextOrder(s: RuntimeGameState) {
   const { kind, fuelType } = pickFuelVehicleAndType(s);
@@ -47,9 +61,21 @@ export class Bay {
   parking = false;
   model = "sedan";
   discovery: ReturnType<typeof catalogId> = "sedan";
+  journey?: VehicleJourney;
+  txId = "";
+  private settledTxId = "";
   readonly index: number;
   constructor(index: number) {
     this.index = index;
+  }
+  get vehicleModel() {
+    return this.heavy ? "tir" : this.model;
+  }
+  get actualSpeed() {
+    return this.journey?.actualSpeed ?? 0;
+  }
+  get trafficFactor() {
+    return this.journey?.trafficFactor ?? 1;
   }
   reset() {
     this.parking = false;
@@ -58,6 +84,18 @@ export class Bay {
     this.progress = 0;
     this.order = undefined;
     this.boosted = false;
+    this.journey = undefined;
+    this.txId = "";
+    this.settledTxId = "";
+  }
+  releaseFromParking() {
+    if (!this.parking) return;
+    this.parking = false;
+    this.phase = "idle";
+    this.progress = 0;
+    this.order = undefined;
+    this.boosted = false;
+    this.journey = undefined;
   }
   get heavy() {
     return this.index === 12;
@@ -71,7 +109,7 @@ export class Bay {
       : this.pump < s.upgrades.pumps &&
           (this.index < 6 || isDualSideFuelingUnlocked(s));
   }
-  start(s: RuntimeGameState) {
+  start(s: RuntimeGameState, options?: BayTickOptions) {
     if (this.broken || this.phase !== "idle" || !this.enabled(s)) return;
     if (this.heavy && s.fuels.dizel < 80) return;
     this.order = this.heavy
@@ -102,7 +140,26 @@ export class Bay {
       this.phase = "arrival";
       this.progress = 0;
       this.boosted = false;
+      this.txId = nextJourneyId("bay" + this.index);
+      this.settledTxId = "";
+      this.journey = options?.route
+        ? createJourney({
+            id: this.txId + "-arrival",
+            model: this.vehicleModel,
+            phase: "arrival",
+            route: options.route,
+            mode: "arrival",
+            layoutRevision: options.layoutRevision ?? 0,
+            fallbackDuration: this.fallbackTravelSec(),
+          })
+        : undefined;
     }
+  }
+  private fallbackTravelSec(override?: number) {
+    return Math.max(
+      1.5,
+      override ?? (this.heavy ? 8.2 : 5 + (this.index % 2) * 0.5),
+    );
   }
   boost(s: RuntimeGameState) {
     if (
@@ -120,63 +177,117 @@ export class Bay {
     this.progress = Math.min(1, this.progress + getTapFillBoost(s));
     return { ...result, tip };
   }
-  tick(s: RuntimeGameState, dt: number, travelSec?: number) {
+  tick(
+    s: RuntimeGameState,
+    dt: number,
+    travel?: number | BayTickOptions,
+  ) {
     if (!this.order || this.phase === "idle") return;
-    const assisted = this.assisted && !this.heavy && s.staffOps.restingSec <= 0;
-    const speed =
-      this.phase === "fill"
-        ? getBaseFillRatePerSec(s, assisted) * (this.heavy ? 1.45 : 1)
-        : 1 /
-          Math.max(
-            1.5,
-            travelSec ?? (this.heavy ? 8.2 : 5 + (this.index % 2) * 0.5),
-          );
-    this.progress = Math.min(1, this.progress + dt * speed);
-    if (this.progress < 1) return;
+    // Ownership has been handed to Operations.parked; do not run a phantom road exit.
+    if (this.phase === "exit" && this.parking) {
+      this.journey = undefined;
+      return;
+    }
+    if (this.phase === "fill") {
+      this.journey = undefined;
+      const assisted =
+        this.assisted && !this.heavy && s.staffOps.restingSec <= 0;
+      const speed =
+        getBaseFillRatePerSec(s, assisted) * (this.heavy ? 1.45 : 1);
+      this.progress = Math.min(1, this.progress + dt * speed);
+      if (this.progress < 1) return;
+      this.progress = 0;
+      this.phase = "exit";
+      // Single settlement guarantee per transaction ID.
+      if (this.txId && this.settledTxId === this.txId) return;
+      this.settledTxId = this.txId || "settled";
+      const { kind, fuel, liters } = this.order;
+      const sold = Math.min(liters, Math.floor(s.fuels[fuel]));
+      if (sold < 1) return;
+      const amount = this.heavy
+        ? getHeavyTruckRevenue(s, sold)
+        : getFuelRevenueForVehicle(s, kind, fuel, sold);
+      s.fuels[fuel] -= sold;
+      addCash(s, amount);
+      s.stats.carsServed++;
+      s.stats.litersSold += sold;
+      recordDailyMetric(s, {
+        carsServed: 1,
+        litersSold: sold,
+        facilityName: this.heavy ? "Ağır Vasıta TIR" : "Akaryakıt Pompası",
+        facilityRevenue: amount,
+      });
+      adjustStarRating(s, this.heavy ? 0.04 : kind === "vip" ? 0.05 : 0.02);
+      if (kind === "vip") s.stats.vipServed++;
+      if (s.loyalty.tier > 0) recordLoyaltyVisit(s, sold);
+      if (isSpecialCustomer(kind))
+        handleSpecialCustomerServed(s, kind, this.boosted);
+      recordContractProgress(s, "cars", 1);
+      recordContractProgress(s, "liters", sold);
+      return amount;
+    }
+
+    const opts: BayTickOptions =
+      typeof travel === "number" ? {} : (travel ?? {});
+    const fallbackSec = this.fallbackTravelSec(
+      typeof travel === "number" ? travel : undefined,
+    );
+    const route = opts.route ?? null;
+    const layoutRev = opts.layoutRevision ?? 0;
+    const trafficFactor = opts.trafficFactor ?? 1;
+    const mode = this.phase === "exit" ? "exit" : "arrival";
+    const model = this.vehicleModel;
+
+    if (
+      !this.journey ||
+      this.journey.phase !== this.phase ||
+      this.journey.model !== model
+    ) {
+      this.journey = createJourney({
+        id: (this.txId || nextJourneyId("bay" + this.index)) + "-" + this.phase,
+        model,
+        phase: this.phase,
+        route,
+        mode,
+        layoutRevision: layoutRev,
+        fallbackDuration: fallbackSec,
+      });
+      if (this.progress > 0 && this.progress < 1) {
+        this.journey.progress = this.progress;
+        this.journey.elapsed = this.progress * this.journey.duration;
+      }
+    } else if (route !== this.journey.route || layoutRev !== this.journey.layoutRevision) {
+      syncJourneyRoute(this.journey, route, layoutRev, fallbackSec);
+    } else if (!route && Math.abs(this.journey.duration - fallbackSec) > 1e-6) {
+      syncJourneyRoute(this.journey, null, layoutRev, fallbackSec);
+    }
+
+    const finished = stepJourney(this.journey, dt, trafficFactor);
+    this.progress = this.journey.progress;
+    if (!finished) return;
+
     this.progress = 0;
+    this.journey = undefined;
     if (this.phase === "arrival") {
       this.phase = "fill";
       return;
     }
-    if (this.phase === "exit") {
-      this.phase = "idle";
-      this.order = undefined;
-      return;
-    }
-    this.phase = "exit";
-    // Settle once at departure. Two simultaneous orders cannot sell the same liters.
-    const { kind, fuel, liters } = this.order;
-    const sold = Math.min(liters, Math.floor(s.fuels[fuel]));
-    if (sold < 1) return;
-    const amount = this.heavy
-      ? getHeavyTruckRevenue(s, sold)
-      : getFuelRevenueForVehicle(s, kind, fuel, sold);
-    s.fuels[fuel] -= sold;
-    addCash(s, amount);
-    s.stats.carsServed++;
-    s.stats.litersSold += sold;
-    recordDailyMetric(s, {
-      carsServed: 1,
-      litersSold: sold,
-      facilityName: this.heavy ? "Ağır Vasıta TIR" : "Akaryakıt Pompası",
-      facilityRevenue: amount,
-    });
-    adjustStarRating(s, this.heavy ? 0.04 : kind === "vip" ? 0.05 : 0.02);
-    if (kind === "vip") s.stats.vipServed++;
-    if (s.loyalty.tier > 0) recordLoyaltyVisit(s, sold);
-    if (isSpecialCustomer(kind))
-      handleSpecialCustomerServed(s, kind, this.boosted);
-    recordContractProgress(s, "cars", 1);
-    recordContractProgress(s, "liters", sold);
-    return amount;
+    this.phase = "idle";
+    this.order = undefined;
+    this.parking = false;
   }
 }
 
-export function dispatchNext(s: RuntimeGameState, bays: Bay[], next: number) {
+export function dispatchNext(
+  s: RuntimeGameState,
+  bays: Bay[],
+  next: number,
+  getStartOptions?: (index: number) => BayTickOptions | undefined,
+) {
   for (let offset = 0; offset < bays.length; offset++) {
     const b = bays[(next + offset) % bays.length];
     if (b.phase !== "idle" || !b.enabled(s)) continue;
-    b.start(s);
+    b.start(s, getStartOptions?.(b.index));
     if (b.order) return b.index;
   }
   return -1;

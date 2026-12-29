@@ -15,6 +15,14 @@ import {
   recordFacilityTransaction,
   tryResolveCrossSellCombo,
 } from "../../core/economy";
+import {
+  createJourney,
+  nextJourneyId,
+  stepJourney,
+  syncJourneyRoute,
+  type CurveLike,
+  type VehicleJourney,
+} from "./motion.js";
 
 const supply = { market: "marketStock", highwayCafe: "cafeStock" } as const;
 const vehicleService = {
@@ -27,6 +35,13 @@ const counter = {
   tireService: "tiresServiced",
   evCharger: "evCharged",
 } as const;
+
+export interface ServiceTickOptions {
+  route?: CurveLike | null;
+  trafficFactor?: number;
+  layoutRevision?: number;
+  demandDt?: number;
+}
 
 // Model only active customers. The main economy tick owns passive income.
 export function settle(s: RuntimeGameState, id: FacilityId, occupied?: number) {
@@ -51,6 +66,9 @@ export class ServiceVisit {
   phase: "idle" | "arrival" | "service" | "exit" = "idle";
   progress = 0;
   model: "ev_sedan" | "ev_suv" = "ev_sedan";
+  journey?: VehicleJourney;
+  txId = "";
+  private settledTxId = "";
   private delay = 0;
   constructor(id: FacilityId) {
     this.id = id;
@@ -59,6 +77,9 @@ export class ServiceVisit {
   reset() {
     this.phase = "idle";
     this.progress = 0;
+    this.journey = undefined;
+    this.txId = "";
+    this.settledTxId = "";
     this.delay = {
       market: 1,
       highwayCafe: 4,
@@ -69,6 +90,20 @@ export class ServiceVisit {
   }
   get walking() {
     return this.id === "market" || this.id === "highwayCafe";
+  }
+  get vehicleModel() {
+    if (this.walking) return "walk";
+    return this.id === "evCharger"
+      ? this.model
+      : this.id === "carWash"
+        ? "suv"
+        : "sedan";
+  }
+  get actualSpeed() {
+    return this.journey?.actualSpeed ?? 0;
+  }
+  get trafficFactor() {
+    return this.journey?.trafficFactor ?? 1;
   }
   private interval(s: RuntimeGameState) {
     const d = getStationExpansionDef(s.stationExpansion);
@@ -86,13 +121,20 @@ export class ServiceVisit {
         (this.walking ? 1 : getFacilityServiceSpeedMultiplier(s)))
     );
   }
-  tick(s: RuntimeGameState, dt: number, travelSec?: number): number {
+  tick(
+    s: RuntimeGameState,
+    dt: number,
+    travel?: number | ServiceTickOptions,
+  ): number {
     const id = this.id;
     if (!s.facilities[id]) {
       if (this.phase !== "idle") this.reset();
       return 0;
     }
-    this.delay -= dt;
+    const opts: ServiceTickOptions =
+      typeof travel === "number" ? {} : (travel ?? {});
+    const demandDt = opts.demandDt ?? dt;
+    this.delay -= demandDt;
     if (this.phase === "idle") {
       if (
         this.delay > 0 ||
@@ -103,22 +145,78 @@ export class ServiceVisit {
       if (id === "evCharger")
         this.model = Math.random() < 0.4 ? "ev_suv" : "ev_sedan";
       this.phase = "arrival";
+      this.progress = 0;
+      this.txId = nextJourneyId("svc-" + id);
+      this.settledTxId = "";
       this.delay = this.interval(s);
+      const route = opts.route ?? null;
+      this.journey = route
+        ? createJourney({
+            id: this.txId + "-arrival",
+            model: this.vehicleModel,
+            phase: "arrival",
+            route,
+            mode: "arrival",
+            layoutRevision: opts.layoutRevision ?? 0,
+            fallbackDuration: this.walking ? 3.2 : 5.2,
+          })
+        : undefined;
       return 0;
     }
-    const seconds =
-      this.phase === "service"
-        ? this.walking
-          ? 2
-          : 5 / getFacilityServiceSpeedMultiplier(s)
-        : Math.max(1.5, travelSec ?? (this.walking ? 3.2 : 5.2));
-    this.progress = Math.min(1, this.progress + dt / seconds);
-    if (this.progress < 1) return 0;
-    this.progress = 0;
+
     if (this.phase === "service") {
+      this.journey = undefined;
+      const seconds = this.walking
+        ? 2
+        : 5 / getFacilityServiceSpeedMultiplier(s);
+      this.progress = Math.min(1, this.progress + dt / seconds);
+      if (this.progress < 1) return 0;
+      this.progress = 0;
       this.phase = "exit";
+      if (this.txId && this.settledTxId === this.txId) return 0;
+      this.settledTxId = this.txId || "settled";
       return settle(s, id);
     }
+
+    const fallbackSec = Math.max(
+      1.5,
+      typeof travel === "number" ? travel : this.walking ? 3.2 : 5.2,
+    );
+    const route = opts.route ?? null;
+    const layoutRev = opts.layoutRevision ?? 0;
+    const trafficFactor = opts.trafficFactor ?? 1;
+    const mode = this.phase === "exit" ? "exit" : "arrival";
+    const model = this.vehicleModel;
+
+    if (!this.journey || this.journey.phase !== this.phase) {
+      this.journey = createJourney({
+        id: (this.txId || nextJourneyId("svc-" + id)) + "-" + this.phase,
+        model,
+        phase: this.phase,
+        route,
+        mode,
+        layoutRevision: layoutRev,
+        fallbackDuration: fallbackSec,
+      });
+      if (this.progress > 0 && this.progress < 1) {
+        this.journey.progress = this.progress;
+        this.journey.elapsed = this.progress * this.journey.duration;
+      }
+    } else if (
+      route !== this.journey.route ||
+      layoutRev !== this.journey.layoutRevision
+    ) {
+      syncJourneyRoute(this.journey, route, layoutRev, fallbackSec);
+    } else if (!route && Math.abs(this.journey.duration - fallbackSec) > 1e-6) {
+      syncJourneyRoute(this.journey, null, layoutRev, fallbackSec);
+    }
+
+    const finished = stepJourney(this.journey, dt, trafficFactor);
+    this.progress = this.journey.progress;
+    if (!finished) return 0;
+
+    this.progress = 0;
+    this.journey = undefined;
     this.phase = this.phase === "arrival" ? "service" : "idle";
     return 0;
   }

@@ -1,8 +1,31 @@
 import type { EventBus, GameEvents } from "../../core/eventBus";
-import { applySupplyDelivery, getMaxFuelCapacity } from "../../core/economy";
-import { FUEL_TYPE_LIST } from "../../core/config";
-import type { RuntimeGameState } from "../../core/types";
-import { routeDuration, type CurveLike } from "./motion.js";
+import {
+  applySupplyDelivery,
+  getMaxFuelCapacity,
+  getSupplyOrderQuote,
+  getTankerRefillQuote,
+  getUrgentTankTarget,
+  isGodMode,
+  spendCash,
+} from "../../core/economy";
+import { FUEL_TYPE_LIST, SUPPLY_DEFS } from "../../core/config";
+import type { RuntimeGameState, SupplyId } from "../../core/types";
+import {
+  createJourney,
+  nextJourneyId,
+  routeDuration,
+  stepJourney,
+  syncJourneyRoute,
+  type CurveLike,
+  type VehicleJourney,
+} from "./motion.js";
+
+export type DepotRoutes = {
+  fuel: { arrival: CurveLike; exit: CurveLike };
+  supply: { arrival: CurveLike; exit: CurveLike };
+};
+
+export type TruckPhase = "idle" | "queued" | "arrival" | "unload" | "exit";
 
 export class DeliveryFleet {
   fuel?: GameEvents["tanker:dispatch"];
@@ -13,6 +36,16 @@ export class DeliveryFleet {
   fuelExit = 4;
   supplyArrival = 4;
   supplyExit = 4;
+  fuelPhase: TruckPhase = "idle";
+  supplyPhase: TruckPhase = "idle";
+  fuelJourney?: VehicleJourney;
+  supplyJourney?: VehicleJourney;
+  fuelTxId = "";
+  supplyTxId = "";
+  private settledFuelTxId = "";
+  private settledSupplyTxId = "";
+  private depot?: DepotRoutes;
+  private layoutRevision = 0;
   readonly unloadDuration = 3;
   readonly state: RuntimeGameState;
   readonly bus: EventBus;
@@ -21,6 +54,8 @@ export class DeliveryFleet {
     this.bus = bus;
     bus.on("tanker:dispatch", (order) => {
       this.fuel = order;
+      this.fuelTxId = nextJourneyId("tanker");
+      this.settledFuelTxId = "";
       this.fuelTime = this.supply
         ? approachOffset(
             this.supplyTime,
@@ -28,12 +63,27 @@ export class DeliveryFleet {
             this.supplyArrival + this.unloadDuration + this.supplyExit,
           )
         : 0;
+      this.fuelPhase = this.fuelTime < 0 ? "queued" : "arrival";
+      this.fuelJourney =
+        this.fuelPhase === "arrival"
+          ? createJourney({
+              id: this.fuelTxId + "-arrival",
+              model: "tanker",
+              phase: "arrival",
+              route: this.depot?.fuel.arrival ?? null,
+              mode: "arrival",
+              layoutRevision: this.layoutRevision,
+              fallbackDuration: this.fuelArrival,
+            })
+          : undefined;
       state.tankerActive = true;
       state.tankerStage = "arriving";
       state.prepaidFuel = order.deliveries;
     });
     bus.on("supply:dispatch", (order) => {
       this.supply = order;
+      this.supplyTxId = nextJourneyId("supply");
+      this.settledSupplyTxId = "";
       this.supplyTime = this.fuel
         ? approachOffset(
             this.fuelTime,
@@ -41,12 +91,29 @@ export class DeliveryFleet {
             this.fuelArrival + this.unloadDuration + this.fuelExit,
           )
         : 0;
+      this.supplyPhase = this.supplyTime < 0 ? "queued" : "arrival";
+      this.supplyJourney =
+        this.supplyPhase === "arrival"
+          ? createJourney({
+              id: this.supplyTxId + "-arrival",
+              model: "supply_truck",
+              phase: "arrival",
+              route: this.depot?.supply.arrival ?? null,
+              mode: "arrival",
+              layoutRevision: this.layoutRevision,
+              fallbackDuration: this.supplyArrival,
+            })
+          : undefined;
       state.supplyTruckActive = true;
       state.prepaidSupplies = order.deliveries;
     });
     const reset = () => {
       this.fuel = this.supply = undefined;
       this.fuelTime = this.supplyTime = 0;
+      this.fuelPhase = this.supplyPhase = "idle";
+      this.fuelJourney = this.supplyJourney = undefined;
+      this.fuelTxId = this.supplyTxId = "";
+      this.settledFuelTxId = this.settledSupplyTxId = "";
       state.prepaidFuel = state.prepaidSupplies = undefined;
       state.tankerActive = state.supplyTruckActive = false;
       state.tankerStage = "idle";
@@ -54,34 +121,166 @@ export class DeliveryFleet {
     bus.on("game:reset", reset);
     bus.on("game:branchExpanded", reset);
   }
-  setRouteDurations(depot?: {
-    fuel: { arrival: CurveLike; exit: CurveLike };
-    supply: { arrival: CurveLike; exit: CurveLike };
-  }) {
+  setRouteDurations(depot?: DepotRoutes, layoutRevision = 0) {
     if (!depot) return;
-    // Scale tanker/supply timing from true route length (heavy truck profile),
-    // while keeping total roundtrip crisp and bounded for gameplay.
-    const clampTruck = (sec: number) => Math.max(4.4, Math.min(7.2, sec * 0.55));
-    this.fuelArrival = clampTruck(
-      routeDuration(depot.fuel.arrival, "heavy", "arrival"),
+    this.depot = depot;
+    this.layoutRevision = layoutRevision;
+    // Uncompressed true travel durations from real depot curves and heavy truck profile.
+    this.fuelArrival = routeDuration(depot.fuel.arrival, "tanker", "arrival");
+    this.fuelExit = routeDuration(depot.fuel.exit, "tanker", "exit");
+    this.supplyArrival = routeDuration(
+      depot.supply.arrival,
+      "supply_truck",
+      "arrival",
     );
-    this.fuelExit = clampTruck(routeDuration(depot.fuel.exit, "heavy", "exit"));
-    this.supplyArrival = clampTruck(
-      routeDuration(depot.supply.arrival, "heavy", "arrival"),
+    this.supplyExit = routeDuration(
+      depot.supply.exit,
+      "supply_truck",
+      "exit",
     );
-    this.supplyExit = clampTruck(
-      routeDuration(depot.supply.exit, "heavy", "exit"),
-    );
+    if (this.fuelJourney) {
+      const curve =
+        this.fuelJourney.phase === "exit"
+          ? depot.fuel.exit
+          : depot.fuel.arrival;
+      syncJourneyRoute(this.fuelJourney, curve, layoutRevision);
+      this.fuelTime =
+        this.fuelJourney.phase === "exit"
+          ? this.fuelArrival + this.unloadDuration + this.fuelJourney.elapsed
+          : this.fuelJourney.elapsed;
+    }
+    if (this.supplyJourney) {
+      const curve =
+        this.supplyJourney.phase === "exit"
+          ? depot.supply.exit
+          : depot.supply.arrival;
+      syncJourneyRoute(this.supplyJourney, curve, layoutRevision);
+      this.supplyTime =
+        this.supplyJourney.phase === "exit"
+          ? this.supplyArrival + this.unloadDuration + this.supplyJourney.elapsed
+          : this.supplyJourney.elapsed;
+    }
   }
-  tick(dt: number) {
+  // Safe early auto-reorder thresholds compensate for true uncompressed truck travel times
+  // without breaking 2D game economy constants.
+  getAutoFuelThresholdRatio() {
+    const leadSec = this.fuelArrival + this.unloadDuration;
+    return Math.min(0.45, 0.28 + Math.max(0, leadSec - 10) * 0.012);
+  }
+  getAutoSupplyThreshold() {
+    const leadSec = this.supplyArrival + this.unloadDuration;
+    return Math.min(38, 25 + Math.max(0, leadSec - 10) * 0.8);
+  }
+  checkProactiveAutoReorder() {
+    const s = this.state;
+    if (s.upgrades.autoTanker > 0 && !s.tankerActive && !this.fuel) {
+      const maxCap = Math.max(1, getMaxFuelCapacity(s));
+      const threshold = this.getAutoFuelThresholdRatio();
+      const anyLow = FUEL_TYPE_LIST.some((ft) => s.fuels[ft] / maxCap < threshold);
+      if (anyLow) {
+        const target = getUrgentTankTarget(s);
+        const quote = getTankerRefillQuote(s, target);
+        if (quote.affordableLiters > 0) {
+          spendCash(s, quote.actualCost);
+          s.tankerFuelTarget = target;
+          this.bus.emit("tanker:dispatch", {
+            target,
+            deliveries: quote.deliveries,
+            liters: quote.affordableLiters,
+            cost: quote.actualCost,
+            auto: true,
+          });
+          this.bus.emit("state:changed");
+        }
+      }
+    }
+    if (
+      (s.staff?.warehouseClerk ?? 0) >= 1 &&
+      !s.supplyTruckActive &&
+      !this.supply &&
+      !isGodMode(s)
+    ) {
+      const threshold = this.getAutoSupplyThreshold();
+      const lowUnlocked: SupplyId[] = [];
+      if ((s.facilities?.market ?? 0) >= 1 && s.supplies.marketStock < threshold)
+        lowUnlocked.push("marketStock");
+      if (
+        (s.facilities?.highwayCafe ?? 0) >= 1 &&
+        s.supplies.cafeStock < threshold
+      )
+        lowUnlocked.push("cafeStock");
+      if (
+        s.eastWingUnlocked &&
+        (s.hospitality?.diner ?? 0) >= 1 &&
+        s.supplies.dinerStock < threshold
+      )
+        lowUnlocked.push("dinerStock");
+      if (lowUnlocked.length > 0) {
+        const target: SupplyId | "all" =
+          lowUnlocked.length >= 2 ? "all" : lowUnlocked[0];
+        const quote = getSupplyOrderQuote(s, target);
+        if (quote.missing > 0.01 && s.cash >= quote.cost) {
+          spendCash(s, quote.cost);
+          s.supplyTruckActive = true;
+          this.bus.emit("supply:dispatch", {
+            target,
+            deliveries: quote.deliveries,
+            cost: quote.cost,
+            auto: true,
+          });
+          const label =
+            target === "all"
+              ? "Tüm dükkanlar"
+              : SUPPLY_DEFS[target].facilityLabel;
+          this.bus.emit("toast", {
+            text: `Depo görevlisi otomatik tedarik sevk etti: ${label}`,
+            tone: "info",
+          });
+          this.bus.emit("state:changed");
+        }
+      }
+    }
+  }
+  tick(
+    dt: number,
+    factors?: { fuel?: number; supply?: number },
+  ) {
     const { state: s, bus } = this;
     if (this.fuel) {
       const unloadEnd = this.fuelArrival + this.unloadDuration;
-      const total = unloadEnd + this.fuelExit;
-      this.fuelTime += dt;
-      if (this.fuelTime >= this.fuelArrival && s.tankerStage === "arriving")
+      const fuelFactor = factors?.fuel ?? 1;
+      if (this.fuelTime < 0) {
+        this.fuelPhase = "queued";
+        this.fuelTime += dt;
+        if (this.fuelTime >= 0) {
+          const overflow = this.fuelTime;
+          this.fuelTime = 0;
+          this.fuelPhase = "arrival";
+          this.fuelJourney = createJourney({
+            id: this.fuelTxId + "-arrival",
+            model: "tanker",
+            phase: "arrival",
+            route: this.depot?.fuel.arrival ?? null,
+            mode: "arrival",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.fuelArrival,
+          });
+          if (overflow > 0) {
+            this.advanceFuel(overflow, fuelFactor);
+          }
+        }
+      } else {
+        this.advanceFuel(dt, fuelFactor);
+      }
+      if (this.fuel && this.fuelTime >= this.fuelArrival && s.tankerStage === "arriving")
         s.tankerStage = "refilling";
-      if (this.fuelTime >= unloadEnd && s.prepaidFuel) {
+      if (
+        this.fuel &&
+        this.fuelTime >= unloadEnd &&
+        s.prepaidFuel &&
+        this.settledFuelTxId !== this.fuelTxId
+      ) {
+        this.settledFuelTxId = this.fuelTxId || "settled";
         let liters = 0;
         const cap = getMaxFuelCapacity(s);
         for (const id of FUEL_TYPE_LIST) {
@@ -102,8 +301,9 @@ export class DeliveryFleet {
         });
         bus.emit("state:changed");
       }
-      if (this.fuelTime >= total) {
+      if (this.fuel && this.fuelPhase === "idle") {
         this.fuel = undefined;
+        this.fuelJourney = undefined;
         s.tankerActive = false;
         s.tankerStage = "idle";
         bus.emit("state:changed");
@@ -111,25 +311,202 @@ export class DeliveryFleet {
     }
     if (this.supply) {
       const unloadEnd = this.supplyArrival + this.unloadDuration;
-      const total = unloadEnd + this.supplyExit;
-      this.supplyTime += dt;
-      if (this.supplyTime >= unloadEnd && s.prepaidSupplies) {
+      const supplyFactor = factors?.supply ?? 1;
+      if (this.supplyTime < 0) {
+        this.supplyPhase = "queued";
+        this.supplyTime += dt;
+        if (this.supplyTime >= 0) {
+          const overflow = this.supplyTime;
+          this.supplyTime = 0;
+          this.supplyPhase = "arrival";
+          this.supplyJourney = createJourney({
+            id: this.supplyTxId + "-arrival",
+            model: "supply_truck",
+            phase: "arrival",
+            route: this.depot?.supply.arrival ?? null,
+            mode: "arrival",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.supplyArrival,
+          });
+          if (overflow > 0) {
+            this.advanceSupply(overflow, supplyFactor);
+          }
+        }
+      } else {
+        this.advanceSupply(dt, supplyFactor);
+      }
+      if (
+        this.supply &&
+        this.supplyTime >= unloadEnd &&
+        s.prepaidSupplies &&
+        this.settledSupplyTxId !== this.supplyTxId
+      ) {
+        this.settledSupplyTxId = this.supplyTxId || "settled";
         applySupplyDelivery(s, s.prepaidSupplies);
         s.prepaidSupplies = undefined;
         bus.emit("supply:delivered", { target: this.supply.target });
         bus.emit("state:changed");
       }
-      if (this.supplyTime >= total) {
+      if (this.supply && this.supplyPhase === "idle") {
         this.supply = undefined;
+        this.supplyJourney = undefined;
         s.supplyTruckActive = false;
         bus.emit("state:changed");
       }
     }
   }
+  private advanceFuel(dt: number, factor: number) {
+    let rem = dt;
+    const unloadEnd = this.fuelArrival + this.unloadDuration;
+    while (rem > 1e-9 && this.fuelPhase !== "idle") {
+      if (this.fuelPhase === "arrival") {
+        if (!this.fuelJourney || this.fuelJourney.phase !== "arrival") {
+          this.fuelJourney = createJourney({
+            id: this.fuelTxId + "-arrival",
+            model: "tanker",
+            phase: "arrival",
+            route: this.depot?.fuel.arrival ?? null,
+            mode: "arrival",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.fuelArrival,
+          });
+          this.fuelJourney.elapsed = Math.min(this.fuelArrival, this.fuelTime);
+          this.fuelJourney.progress = this.fuelJourney.elapsed / Math.max(0.25, this.fuelJourney.duration);
+        }
+        const left = Math.max(0, this.fuelJourney.duration - this.fuelJourney.elapsed);
+        const effFactor = Math.max(0, Math.min(1, factor));
+        const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
+        const done = stepJourney(this.fuelJourney, used, effFactor);
+        this.fuelTime = this.fuelJourney.elapsed;
+        rem -= used;
+        if (done) {
+          this.fuelPhase = "unload";
+          this.fuelJourney = undefined;
+          this.fuelTime = this.fuelArrival;
+        } else break;
+      } else if (this.fuelPhase === "unload") {
+        const left = Math.max(0, unloadEnd - this.fuelTime);
+        const used = Math.min(rem, left);
+        this.fuelTime += used;
+        rem -= used;
+        if (this.fuelTime >= unloadEnd - 1e-9) {
+          this.fuelTime = unloadEnd;
+          this.fuelPhase = "exit";
+          this.fuelJourney = createJourney({
+            id: this.fuelTxId + "-exit",
+            model: "tanker",
+            phase: "exit",
+            route: this.depot?.fuel.exit ?? null,
+            mode: "exit",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.fuelExit,
+          });
+        } else break;
+      } else if (this.fuelPhase === "exit") {
+        if (!this.fuelJourney || this.fuelJourney.phase !== "exit") {
+          this.fuelJourney = createJourney({
+            id: this.fuelTxId + "-exit",
+            model: "tanker",
+            phase: "exit",
+            route: this.depot?.fuel.exit ?? null,
+            mode: "exit",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.fuelExit,
+          });
+        }
+        const left = Math.max(0, this.fuelJourney.duration - this.fuelJourney.elapsed);
+        const effFactor = Math.max(0, Math.min(1, factor));
+        const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
+        const done = stepJourney(this.fuelJourney, used, effFactor);
+        this.fuelTime = unloadEnd + this.fuelJourney.elapsed;
+        rem -= used;
+        if (done) {
+          this.fuelPhase = "idle";
+          this.fuelJourney = undefined;
+        } else break;
+      } else break;
+    }
+  }
+  private advanceSupply(dt: number, factor: number) {
+    let rem = dt;
+    const unloadEnd = this.supplyArrival + this.unloadDuration;
+    while (rem > 1e-9 && this.supplyPhase !== "idle") {
+      if (this.supplyPhase === "arrival") {
+        if (!this.supplyJourney || this.supplyJourney.phase !== "arrival") {
+          this.supplyJourney = createJourney({
+            id: this.supplyTxId + "-arrival",
+            model: "supply_truck",
+            phase: "arrival",
+            route: this.depot?.supply.arrival ?? null,
+            mode: "arrival",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.supplyArrival,
+          });
+          this.supplyJourney.elapsed = Math.min(this.supplyArrival, this.supplyTime);
+          this.supplyJourney.progress = this.supplyJourney.elapsed / Math.max(0.25, this.supplyJourney.duration);
+        }
+        const left = Math.max(0, this.supplyJourney.duration - this.supplyJourney.elapsed);
+        const effFactor = Math.max(0, Math.min(1, factor));
+        const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
+        const done = stepJourney(this.supplyJourney, used, effFactor);
+        this.supplyTime = this.supplyJourney.elapsed;
+        rem -= used;
+        if (done) {
+          this.supplyPhase = "unload";
+          this.supplyJourney = undefined;
+          this.supplyTime = this.supplyArrival;
+        } else break;
+      } else if (this.supplyPhase === "unload") {
+        const left = Math.max(0, unloadEnd - this.supplyTime);
+        const used = Math.min(rem, left);
+        this.supplyTime += used;
+        rem -= used;
+        if (this.supplyTime >= unloadEnd - 1e-9) {
+          this.supplyTime = unloadEnd;
+          this.supplyPhase = "exit";
+          this.supplyJourney = createJourney({
+            id: this.supplyTxId + "-exit",
+            model: "supply_truck",
+            phase: "exit",
+            route: this.depot?.supply.exit ?? null,
+            mode: "exit",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.supplyExit,
+          });
+        } else break;
+      } else if (this.supplyPhase === "exit") {
+        if (!this.supplyJourney || this.supplyJourney.phase !== "exit") {
+          this.supplyJourney = createJourney({
+            id: this.supplyTxId + "-exit",
+            model: "supply_truck",
+            phase: "exit",
+            route: this.depot?.supply.exit ?? null,
+            mode: "exit",
+            layoutRevision: this.layoutRevision,
+            fallbackDuration: this.supplyExit,
+          });
+        }
+        const left = Math.max(0, this.supplyJourney.duration - this.supplyJourney.elapsed);
+        const effFactor = Math.max(0, Math.min(1, factor));
+        const used = effFactor > 1e-6 ? Math.min(rem, left / effFactor) : rem;
+        const done = stepJourney(this.supplyJourney, used, effFactor);
+        this.supplyTime = unloadEnd + this.supplyJourney.elapsed;
+        rem -= used;
+        if (done) {
+          this.supplyPhase = "idle";
+          this.supplyJourney = undefined;
+        } else break;
+      } else break;
+    }
+  }
 }
 
 // Reserve the shared approach while the first truck turns into its bay.
-function approachOffset(otherTime: number, arrivalSec: number, totalSec: number) {
+function approachOffset(
+  otherTime: number,
+  arrivalSec: number,
+  totalSec: number,
+) {
   return otherTime < arrivalSec
     ? otherTime - arrivalSec
     : otherTime - totalSec;

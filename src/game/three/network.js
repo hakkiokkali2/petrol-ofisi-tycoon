@@ -2,17 +2,19 @@ import * as T from "three";
 import { items, resolve, gate, slots, laneId } from "./layout";
 import { LANES, SHOPS, frontage } from "./sites";
 import { places } from "./operations";
-const path = (points) => {
+const path = (points, routeMeta) => {
   const clean = points.filter(
     ([x, z], i) =>
       !i || Math.hypot(points[i - 1][0] - x, points[i - 1][1] - z) > 0.05,
   );
-  return new T.CatmullRomCurve3(
+  const curve = new T.CatmullRomCurve3(
     clean.map(([x, z]) => new T.Vector3(x, 0, z)),
     false,
     "centripetal",
     0.5,
   );
+  if (routeMeta) curve.routeMeta = routeMeta;
+  return curve;
 };
 
 // Chamfer sharp 90-degree BFS corners so vehicles turn smoothly without cutting into parcels.
@@ -50,7 +52,7 @@ function smoothCorners(points, keep) {
   return out;
 }
 // Build four distance fields on layout change, never in the render loop.
-export function network(moves) {
+export function network(moves, revision = 0) {
   const parcels = Object.keys(items)
     .filter((id) => !slots[id] || moves[id])
     .map((id) => resolve(moves, id));
@@ -134,14 +136,39 @@ export function network(moves) {
     );
     return smoothCorners(list, g);
   }
-  function route(id, stop, before, after) {
+  function route(id, stop, before, after, kind = "extra", heavyApproach = false) {
     const p = resolve(moves, id),
+      d = Math.sign(p.x),
       at = p.point(...stop),
       enter = trail(p, p.point(...before), true),
-      leave = trail(p, p.point(...after), false);
+      leave = trail(p, p.point(...after), false),
+      entryGate = gate(d, true),
+      exitGate = gate(d, false);
+    const approachDist = heavyApproach ? 6.5 : 5.0;
+    const leaveDist = heavyApproach ? 5.2 : 4.0;
     return {
-      arrival: path([...enter.reverse(), at]),
-      exit: path([at, ...leave]),
+      arrival: path([...enter.reverse(), at], {
+        kind,
+        mode: "arrival",
+        walk: false,
+        hasHighway: true,
+        gatePoint: entryGate,
+        servicePoint: at,
+        side: d,
+        approachDist,
+        leaveDist,
+      }),
+      exit: path([at, ...leave], {
+        kind,
+        mode: "exit",
+        walk: false,
+        hasHighway: true,
+        gatePoint: exitGate,
+        servicePoint: at,
+        side: d,
+        approachDist,
+        leaveDist,
+      }),
     };
   }
   const lanes = LANES.map((l, i) => {
@@ -151,12 +178,15 @@ export function network(moves) {
       [l.stop, l.z],
       [l.stop, l.z - n * l.direction],
       [l.stop, l.z + n * l.direction],
+      "lane",
+      i === 12,
     );
   });
   const shops = {};
   for (const [id, p] of Object.entries(SHOPS)) {
     if (p.x > 0) {
-      const { point } = resolve(moves, id);
+      const resolved = resolve(moves, id);
+      const { point } = resolved;
       const a = [
         point(...frontage(id, 7)),
         point(...frontage(id, 5)),
@@ -164,20 +194,43 @@ export function network(moves) {
       ];
       shops[id] = {
         walk: true,
-        arrival: path(a),
-        exit: path(a.slice().reverse()),
+        arrival: path(a, {
+          kind: "shop",
+          mode: "arrival",
+          walk: true,
+          hasHighway: false,
+          gatePoint: null,
+          servicePoint: a[a.length - 1],
+          side: Math.sign(resolved.x),
+        }),
+        exit: path(a.slice().reverse(), {
+          kind: "shop",
+          mode: "exit",
+          walk: true,
+          hasHighway: false,
+          gatePoint: null,
+          servicePoint: a[a.length - 1],
+          side: Math.sign(resolved.x),
+        }),
       };
-    } else shops[id] = route(id, [p.x, p.z], [p.x, p.z + 7], [p.x, p.z - 7]);
+    } else
+      shops[id] = route(
+        id,
+        [p.x, p.z],
+        [p.x, p.z + 7],
+        [p.x, p.z - 7],
+        "shop",
+      );
   }
   const depot = {
-    fuel: route("depot", [14, -22.7], [8, -22.7], [28, -22.7]),
-    supply: route("depot", [22, -26.4], [8, -26.4], [29, -26.4]),
+    fuel: route("depot", [14, -22.7], [8, -22.7], [28, -22.7], "depot", true),
+    supply: route("depot", [22, -26.4], [8, -26.4], [29, -26.4], "depot", true),
   };
   const extra = {};
   for (const [id, [x, z]] of Object.entries(places)) {
     if (["helipad", "greenPark", "parkingLot"].includes(id)) continue;
     if (id === "airWater") {
-      extra[id] = route(id, [x, z], [x, z - 4.5], [x, z + 4.5]);
+      extra[id] = route(id, [x, z], [x, z - 4.5], [x, z + 4.5], "extra");
       continue;
     }
     const offset = 4.45;
@@ -188,10 +241,17 @@ export function network(moves) {
       [x, z + offset],
       [x - 2.4 * dir, z + offset + 3.8],
       [x + 2.4 * dir, z + offset + 3.8],
+      "extra",
+      id === "fuelSilo",
     );
   }
   const lot = resolve(moves, "parkingLot");
+  const lotSide = Math.sign(lot.x);
+  const parkingCache = new Map();
   function parking(p) {
+    const cacheKey = p.lane + ":" + p.slot;
+    const cached = parkingCache.get(cacheKey);
+    if (cached) return cached;
     const l = LANES[p.lane],
       home = resolve(moves, laneId(p.lane)),
       x = 23.4 + p.slot * 2.64;
@@ -204,10 +264,42 @@ export function network(moves) {
       false,
       target,
     );
-    return {
-      arrival: path([home.point(l.stop, l.z), ...link, approach, end]),
-      exit: path([end, ...trail(lot, lot.point(x, 22), false)]),
+    const pair = {
+      arrival: path([home.point(l.stop, l.z), ...link, approach, end], {
+        kind: "parking",
+        mode: "transfer",
+        walk: false,
+        hasHighway: false,
+        gatePoint: null,
+        servicePoint: end,
+        side: lotSide,
+        approachDist: 5.0,
+        leaveDist: 4.0,
+      }),
+      exit: path([end, ...trail(lot, lot.point(x, 22), false)], {
+        kind: "parking",
+        mode: "exit",
+        walk: false,
+        hasHighway: true,
+        gatePoint: gate(lotSide, false),
+        servicePoint: end,
+        side: lotSide,
+        approachDist: 5.0,
+        leaveDist: 4.0,
+      }),
     };
+    parkingCache.set(cacheKey, pair);
+    return pair;
   }
-  return { lanes, shops, depot, parking, extra, get error() { return error; } };
+  return {
+    lanes,
+    shops,
+    depot,
+    parking,
+    extra,
+    revision,
+    get error() {
+      return error;
+    },
+  };
 }

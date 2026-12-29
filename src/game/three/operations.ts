@@ -1,11 +1,19 @@
-import { items, resolve } from "./layout";
+import { items, resolve, transform } from "./layout";
 import { SHOPS, PUMP_SITES } from "./sites";
-import { Traffic } from "./traffic";
+import { Traffic, type StationNetwork } from "./traffic";
 import { settle } from "./services";
 import type { RuntimeGameState, VehicleCatalogId } from "../../core/types";
 import type { EventBus } from "../../core/eventBus";
 import type { Bay } from "./bay";
 import { creditModel } from "./catalog";
+import {
+  createJourney,
+  nextJourneyId,
+  routeDuration,
+  stepJourney,
+  syncJourneyRoute,
+  type VehicleJourney,
+} from "./motion.js";
 import {
   FUEL_THEFT_MIN_INTERVAL_SEC,
   FUEL_THEFT_MAX_INTERVAL_SEC,
@@ -44,8 +52,70 @@ export const places = {
   parkingLot: [30, 16, "Otopark"],
   airWater: [26, 30, "Hava ve Su"],
 } as const;
-type Site = keyof typeof places;
+export type Site = keyof typeof places;
 export const sites = Object.keys(places) as Site[];
+
+export type VisitPhase = "arrival" | "queued" | "service" | "exit" | "complete";
+
+export interface ExtraFacilityVisit {
+  id: string;
+  siteId: Site;
+  model: string;
+  phase: VisitPhase;
+  elapsed: number;
+  serviceElapsed: number;
+  serviceDuration: number;
+  waitingForStock: boolean;
+  settled: boolean;
+  journey?: VehicleJourney;
+  specialTime: number;
+}
+
+export interface SiteCycle {
+  id: Site;
+  time: number;
+  visits: number;
+  demanded: number;
+  accepted: number;
+  serviced: number;
+  completed: number;
+  deferred: number;
+  pendingDemand: number;
+  waitingStock: boolean;
+}
+
+export type ParkingStage =
+  | "transfer"
+  | "walkOut"
+  | "shopping"
+  | "walkBack"
+  | "parked"
+  | "exit"
+  | "complete";
+
+export interface ParkedVehicle {
+  id: string;
+  slot: number;
+  lane: number;
+  model: string;
+  stage: ParkingStage;
+  stageTime: number;
+  time: number;
+  duration: number;
+  destination: "market" | "highwayCafe";
+  transferDuration: number;
+  walkDuration: number;
+  shopDuration: number;
+  dwellDuration: number;
+  exitDuration: number;
+  shopped: boolean;
+  feePaid: boolean;
+  bayReleased: boolean;
+  journey?: VehicleJourney;
+  walkProgress: number;
+  pedestrianVisible: boolean;
+}
+
 export function level(s: RuntimeGameState, id: Site) {
   switch (id) {
     case "parkingLot":
@@ -59,6 +129,7 @@ export function level(s: RuntimeGameState, id: Site) {
       return s.rearLandUnlocked ? s.rearFacilities[id] : 0;
   }
 }
+
 const interval: Record<Site, number> = {
   fuelSilo: 11,
   driverRest: 10,
@@ -70,27 +141,67 @@ const interval: Record<Site, number> = {
   parkingLot: 28,
   airWater: 13,
 };
-function clock() {
-  return sites.map((id, i) => ({ id, time: -i * 0.75, visits: 0 }));
+
+const MAX_ACTIVE_PER_ROAD_SITE = 8;
+const MAX_ACTIVE_GLOBAL_ROAD_EXTRA = 42;
+const MAX_PENDING_DEMAND_PER_SITE = 6;
+
+function isRoadSite(id: Site) {
+  return id !== "helipad" && id !== "greenPark" && id !== "parkingLot";
 }
+
+function modelForExtraSite(s: RuntimeGameState, id: Site): string {
+  switch (id) {
+    case "fuelSilo":
+      return "supply_truck";
+    case "driverRest":
+      return "van";
+    case "detailGarage":
+      return "supercar";
+    case "motel":
+      return "camper";
+    case "airWater":
+      return "sedan";
+    case "diner":
+      return s.activeEvent?.id === "biker_convoy" ? "motorcycle" : "beetle";
+    case "helipad":
+      return "helicopter";
+    case "greenPark":
+      return "walk";
+    default:
+      return "sedan";
+  }
+}
+
+function clock(): SiteCycle[] {
+  return sites.map((id, i) => ({
+    id,
+    time: -i * 0.75,
+    visits: 0,
+    demanded: 0,
+    accepted: 0,
+    serviced: 0,
+    completed: 0,
+    deferred: 0,
+    pendingDemand: 0,
+    waitingStock: false,
+  }));
+}
+
 export class Operations {
   reveal?: { x: number; z: number; y: number; until: number };
   readonly traffic = new Traffic();
-  parked: {
-    slot: number;
-    lane: number;
-    model: string;
-    time: number;
-    duration: number;
-    destination: "market" | "highwayCafe";
-  }[] = [];
+  parked: ParkedVehicle[] = [];
+  extraVisits: ExtraFacilityVisit[] = [];
   time = 0;
   buses = 0;
   broken = -1;
   repairProgress = 0;
   spill = false;
   thief = -1;
-  cycles = clock();
+  cycles: SiteCycle[] = clock();
+  private net?: StationNetwork;
+  private spawnCursor = 0;
   private faultAt = 51;
   private spillAt = 38;
   private theftAt = FUEL_THEFT_MIN_INTERVAL_SEC;
@@ -117,6 +228,7 @@ export class Operations {
       this.broken = this.thief = -1;
       this.spill = false;
       this.parked = [];
+      this.extraVisits = [];
       this.cycles = clock();
       this.faultAt = 51;
       this.spillAt = 38;
@@ -151,6 +263,27 @@ export class Operations {
     bus.on("game:reset", reset);
     bus.on("game:branchExpanded", reset);
     bus.on("supply:delivered", () => creditModel(s, bus, "supply_truck"));
+  }
+  setNetwork(net?: StationNetwork) {
+    if (!net || net === this.net) return;
+    this.net = net;
+    const rev = net.revision ?? 0;
+    for (const v of this.extraVisits) {
+      if (!v.journey) continue;
+      const pair = net.extra[v.siteId];
+      if (!pair) continue;
+      const curve = v.phase === "exit" ? pair.exit : pair.arrival;
+      syncJourneyRoute(v.journey, curve, rev);
+    }
+    for (const p of this.parked) {
+      const pair = net.parking(p);
+      p.transferDuration = routeDuration(pair.arrival, p.model, "transfer");
+      p.exitDuration = routeDuration(pair.exit, p.model, "exit");
+      if (p.journey) {
+        const curve = p.stage === "exit" ? pair.exit : pair.arrival;
+        syncJourneyRoute(p.journey, curve, rev);
+      }
+    }
   }
   notify(text: string, warn = false) {
     this.bus.emit("toast", { text, tone: warn ? "warn" : "success" });
@@ -215,27 +348,79 @@ export class Operations {
       !this.bays.some(
         (other) =>
           other !== b &&
+          !other.parking &&
           [0, 1, 6, 7].includes(other.index) &&
           other.phase === "exit" &&
           other.progress < 0.67,
       ) &&
-      !this.parked.some((p) => p.time < 5)
+      !this.parked.some((p) => p.stage === "transfer" && p.stageTime < 4)
     ) {
       const slot = [0, 1, 2, 3, 4, 5]
         .slice(0, 1 + s.upgrades.parkingLot)
         .find((j) => !this.parked.some((p) => p.slot === j));
       if (slot !== undefined) {
         b.parking = true;
+        b.journey = undefined;
+        const destination: "market" | "highwayCafe" =
+          s.facilities.highwayCafe && (!s.facilities.market || slot % 2)
+            ? "highwayCafe"
+            : "market";
+        const id = nextJourneyId("park");
+        const pair = this.net?.parking({ lane: b.index, slot });
+        const transferJourney = createJourney({
+          id: id + "-transfer",
+          model: b.model,
+          phase: "transfer",
+          route: pair?.arrival ?? null,
+          mode: "transfer",
+          layoutRevision: this.net?.revision ?? 0,
+          fallbackDuration: 9.28,
+        });
+        const exitDuration = pair
+          ? routeDuration(pair.exit, b.model, "exit")
+          : 17.74;
+        const moves = s.layout3d?.current.moves ?? {};
+        const lotEntry = transform(moves, "parkingLot", 23.4 + slot * 2.64, 12);
+        const shopDoor = transform(
+          moves,
+          destination,
+          30,
+          destination === "highwayCafe" ? 3 : -8,
+        );
+        const walkDist = Math.hypot(
+          shopDoor[0] - lotEntry[0],
+          shopDoor[1] - lotEntry[1],
+        );
+        const walkDuration = Math.max(2.0, walkDist / 1.8);
+        const shopDuration = 2.0;
+        const dwellDuration = Math.max(1.0, 5.0 / getValetTurnoverMultiplier(s));
+        const hasShop = Boolean(s.facilities[destination]);
+        const preExitDuration =
+          transferJourney.duration +
+          (hasShop ? walkDuration * 2 + shopDuration : 0) +
+          dwellDuration;
+
         this.parked.push({
+          id,
           lane: b.index,
           slot,
           model: b.model,
+          stage: "transfer",
+          stageTime: 0,
           time: 0,
-          duration: Math.max(16, 28 / getValetTurnoverMultiplier(s)),
-          destination:
-            s.facilities.highwayCafe && (!s.facilities.market || slot % 2)
-              ? "highwayCafe"
-              : "market",
+          duration: preExitDuration,
+          destination,
+          transferDuration: transferJourney.duration,
+          walkDuration,
+          shopDuration,
+          dwellDuration,
+          exitDuration,
+          shopped: false,
+          feePaid: false,
+          bayReleased: false,
+          journey: transferJourney,
+          walkProgress: 0,
+          pedestrianVisible: false,
         });
       }
     }
@@ -247,7 +432,64 @@ export class Operations {
     this.bus.emit("security:theftCaught", { amount, autoCaught });
     this.notify("Araç durduruldu");
   }
-  tick(dt: number) {
+  private siteInterval(id: Site, lv: number) {
+    let seconds = Math.max(8, interval[id] - (lv - 1) * 0.65);
+    if (id === "helipad") seconds = Math.max(24, 36 - (lv - 1) * 4.5);
+    if (id === "diner" && this.state.activeEvent?.id === "biker_convoy")
+      seconds *= 0.85;
+    return seconds;
+  }
+  private canSpawnExtra(id: Site) {
+    const perSite = this.extraVisits.filter((v) => v.siteId === id).length;
+    if (!isRoadSite(id)) return perSite < 2;
+    if (perSite >= MAX_ACTIVE_PER_ROAD_SITE) return false;
+    // Do not pile up extra cars at diner while stock is completely empty.
+    if (
+      id === "diner" &&
+      isSupplyEmpty(this.state, "dinerStock") &&
+      perSite >= 1
+    ) {
+      return false;
+    }
+    const globalRoad = this.extraVisits.filter((v) =>
+      isRoadSite(v.siteId),
+    ).length;
+    return globalRoad < MAX_ACTIVE_GLOBAL_ROAD_EXTRA;
+  }
+  private spawnExtraVisit(c: SiteCycle) {
+    const id = c.id;
+    const model = modelForExtraSite(this.state, id);
+    const visitId = nextJourneyId("extra-" + id);
+    const road = isRoadSite(id);
+    const route = road ? (this.net?.extra[id]?.arrival ?? null) : null;
+    const journey = road
+      ? createJourney({
+          id: visitId + "-arrival",
+          model,
+          phase: "arrival",
+          route,
+          mode: "arrival",
+          layoutRevision: this.net?.revision ?? 0,
+          fallbackDuration: 3,
+        })
+      : undefined;
+    this.extraVisits.push({
+      id: visitId,
+      siteId: id,
+      model,
+      phase: "arrival",
+      elapsed: 0,
+      serviceElapsed: 0,
+      serviceDuration: 2.0,
+      waitingForStock: false,
+      settled: false,
+      journey,
+      specialTime: 0,
+    });
+    c.accepted++;
+  }
+  tick(dt: number, net?: StationNetwork, pauseDemand = false) {
+    if (net) this.setNetwork(net);
     const s = this.state;
     this.time += dt;
     if (this.reveal && this.time >= this.reveal.until) this.reveal = undefined;
@@ -312,54 +554,320 @@ export class Operations {
           this.clean();
       }
     }
-    let leaving = this.parked.some((p) => p.time >= p.duration);
+
+    // --- Parking Lot explicit multi-stage state machine ---
+    let lotExitReserved = this.parked.some(
+      (p) => p.stage === "exit" && (p.journey?.distance ?? 0) < 12,
+    );
     for (const p of this.parked) {
-      // Exits share the bend before the access road. Reserve it through the last axle.
-      if (p.time < p.duration && p.time + dt >= p.duration) {
-        if (leaving) continue;
-        leaving = true;
-      }
-      if (p.time === 0 && this.traffic.blocked(this.bays[p.lane])) continue;
-      const prev = p.time;
       p.time += dt;
-      if (prev < 10 && p.time >= 10 && s.facilities[p.destination]) {
-        const amount = settle(s, p.destination, this.parked.length);
-        if (amount)
-          this.bus.emit("facility:serviceComplete", {
-            facility: p.destination,
-            amount,
+      p.stageTime += dt;
+
+      if (p.stage === "transfer") {
+        if (!p.journey) {
+          const pair = this.net?.parking(p);
+          p.journey = createJourney({
+            id: p.id + "-transfer",
+            model: p.model,
+            phase: "transfer",
+            route: pair?.arrival ?? null,
+            mode: "transfer",
+            layoutRevision: this.net?.revision ?? 0,
+            fallbackDuration: p.transferDuration,
           });
-      }
-      if (prev < p.duration && p.time >= p.duration) {
-        addCash(s, getParkingFee(s));
-        this.bus.emit("state:changed");
+        }
+        const factor = this.traffic.speedFactor(p);
+        const done = stepJourney(p.journey, dt, factor);
+        if (done) {
+          if (!p.bayReleased) {
+            this.bays[p.lane]?.releaseFromParking();
+            p.bayReleased = true;
+          }
+          p.journey = undefined;
+          p.stageTime = 0;
+          if (s.facilities[p.destination]) {
+            p.stage = "walkOut";
+            p.pedestrianVisible = true;
+            p.walkProgress = 0;
+          } else {
+            p.stage = "parked";
+            p.pedestrianVisible = false;
+            p.walkProgress = 0;
+          }
+        }
+      } else if (p.stage === "walkOut") {
+        p.pedestrianVisible = true;
+        p.walkProgress = Math.min(1, p.stageTime / Math.max(0.5, p.walkDuration));
+        if (p.stageTime >= p.walkDuration) {
+          p.stage = "shopping";
+          p.stageTime = 0;
+          p.pedestrianVisible = false;
+          p.walkProgress = 1;
+        }
+      } else if (p.stage === "shopping") {
+        p.pedestrianVisible = false;
+        p.walkProgress = 1;
+        if (p.stageTime >= p.shopDuration) {
+          if (!p.shopped && s.facilities[p.destination]) {
+            p.shopped = true;
+            const amount = settle(s, p.destination, this.parked.length);
+            if (amount) {
+              this.bus.emit("facility:serviceComplete", {
+                facility: p.destination,
+                amount,
+              });
+            }
+          }
+          p.stage = "walkBack";
+          p.stageTime = 0;
+          p.pedestrianVisible = true;
+          p.walkProgress = 1;
+        }
+      } else if (p.stage === "walkBack") {
+        p.pedestrianVisible = true;
+        p.walkProgress = Math.max(
+          0,
+          1 - p.stageTime / Math.max(0.5, p.walkDuration),
+        );
+        if (p.stageTime >= p.walkDuration) {
+          p.stage = "parked";
+          p.stageTime = 0;
+          p.pedestrianVisible = false;
+          p.walkProgress = 0;
+        }
+      } else if (p.stage === "parked") {
+        p.pedestrianVisible = false;
+        if (p.stageTime >= p.dwellDuration) {
+          if (lotExitReserved) continue;
+          lotExitReserved = true;
+          if (!p.feePaid) {
+            p.feePaid = true;
+            addCash(s, getParkingFee(s));
+            this.bus.emit("state:changed");
+          }
+          const pair = this.net?.parking(p);
+          p.journey = createJourney({
+            id: p.id + "-exit",
+            model: p.model,
+            phase: "exit",
+            route: pair?.exit ?? null,
+            mode: "exit",
+            layoutRevision: this.net?.revision ?? 0,
+            fallbackDuration: p.exitDuration,
+          });
+          p.exitDuration = p.journey.duration;
+          p.stage = "exit";
+          p.stageTime = 0;
+        }
+      } else if (p.stage === "exit") {
+        if (!p.journey) {
+          const pair = this.net?.parking(p);
+          p.journey = createJourney({
+            id: p.id + "-exit",
+            model: p.model,
+            phase: "exit",
+            route: pair?.exit ?? null,
+            mode: "exit",
+            layoutRevision: this.net?.revision ?? 0,
+            fallbackDuration: p.exitDuration,
+          });
+        }
+        const factor = this.traffic.speedFactor(p);
+        const done = stepJourney(p.journey, dt, factor);
+        if (done) {
+          p.stage = "complete";
+          p.journey = undefined;
+        }
       }
     }
-    if (this.parked.length)
-      this.parked = this.parked.filter((p) => p.time < p.duration + 4);
+    if (this.parked.length) {
+      this.parked = this.parked.filter((p) => p.stage !== "complete");
+    }
+
+    // --- Extra Facilities: step existing active visits FIRST, then spawn new demand ---
+    // Stepping before spawning ensures traffic.step evaluates every new vehicle at progress=0
+    // before it ever moves into the road (prevents spawn overlap & teleportation).
+    const cycleBySite = new Map<Site, SiteCycle>();
     for (const c of this.cycles) {
+      cycleBySite.set(c.id, c);
       if (c.id === "parkingLot") continue;
-      const id = c.id,
-        lv = level(s, id);
-      if (!lv) continue;
-      const prev = c.time;
-      c.time += dt;
-      if (prev < 5 && c.time >= 5) {
-        if (id === "diner" && isSupplyEmpty(s, "dinerStock")) {
-          c.time = 4.99;
+      if (!level(s, c.id)) {
+        c.waitingStock = false;
+        c.pendingDemand = 0;
+        this.extraVisits = this.extraVisits.filter((v) => v.siteId !== c.id);
+      }
+    }
+
+    // Step all active extra facility visits through arrival -> queued -> service -> exit -> complete.
+    const inServiceBySite = new Set<Site>();
+    for (const v of this.extraVisits) {
+      if (v.phase === "service") inServiceBySite.add(v.siteId);
+    }
+
+    for (const v of this.extraVisits) {
+      const c = cycleBySite.get(v.siteId)!;
+      const road = isRoadSite(v.siteId);
+      v.elapsed += dt;
+
+      if (v.phase === "arrival") {
+        if (road) {
+          if (!v.journey) {
+            v.journey = createJourney({
+              id: v.id + "-arrival",
+              model: v.model,
+              phase: "arrival",
+              route: this.net?.extra[v.siteId]?.arrival ?? null,
+              mode: "arrival",
+              layoutRevision: this.net?.revision ?? 0,
+              fallbackDuration: 3,
+            });
+          }
+          if (v.journey.elapsed <= 0 && this.traffic.blocked(v)) {
+            v.journey.trafficFactor = 0;
+            v.journey.actualSpeed = 0;
+            continue;
+          }
+          const factor = this.traffic.speedFactor(v);
+          const done = stepJourney(v.journey, dt, factor);
+          if (done) {
+            v.journey.actualSpeed = 0;
+            v.phase = "queued";
+            v.elapsed = 0;
+          }
+        } else {
+          v.specialTime += dt;
+          if (v.specialTime >= 3) {
+            v.specialTime = 3;
+            v.phase = "queued";
+            v.elapsed = 0;
+          }
+        }
+      }
+
+      if (v.phase === "queued") {
+        if (inServiceBySite.has(v.siteId)) continue;
+        if (v.siteId === "diner" && isSupplyEmpty(s, "dinerStock")) {
+          v.waitingForStock = true;
+          c.waitingStock = true;
           continue;
         }
-        this.serve(id);
-        c.visits++;
+        v.waitingForStock = false;
+        c.waitingStock = false;
+        v.phase = "service";
+        v.elapsed = 0;
+        v.serviceElapsed = 0;
+        inServiceBySite.add(v.siteId);
+        c.serviced++;
+        continue;
       }
-      let seconds = Math.max(8, interval[id] - (lv - 1) * 0.65);
-      if (id === "helipad") seconds = Math.max(24, 36 - (lv - 1) * 4.5);
-      if (id === "diner" && s.activeEvent?.id === "biker_convoy")
-        seconds *= 0.85;
-      if (c.time >= seconds) c.time -= seconds;
+
+      if (v.phase === "service") {
+        v.serviceElapsed += dt;
+        if (!road) v.specialTime = 3 + Math.min(2, v.serviceElapsed);
+        if (v.serviceElapsed >= v.serviceDuration) {
+          if (!v.settled) {
+            const ok = this.serve(v.siteId, v.model);
+            if (!ok) {
+              // Diner stock ran out during service: hold explicitly in queued stock-wait state.
+              v.phase = "queued";
+              v.waitingForStock = true;
+              c.waitingStock = true;
+              inServiceBySite.delete(v.siteId);
+              continue;
+            }
+            v.settled = true;
+            c.visits++;
+          }
+          inServiceBySite.delete(v.siteId);
+          v.phase = "exit";
+          v.elapsed = 0;
+          if (road) {
+            v.journey = createJourney({
+              id: v.id + "-exit",
+              model: v.model,
+              phase: "exit",
+              route: this.net?.extra[v.siteId]?.exit ?? null,
+              mode: "exit",
+              layoutRevision: this.net?.revision ?? 0,
+              fallbackDuration: 3,
+            });
+          } else {
+            v.specialTime = 5;
+          }
+        }
+      } else if (v.phase === "exit") {
+        if (road) {
+          if (!v.journey) {
+            v.journey = createJourney({
+              id: v.id + "-exit",
+              model: v.model,
+              phase: "exit",
+              route: this.net?.extra[v.siteId]?.exit ?? null,
+              mode: "exit",
+              layoutRevision: this.net?.revision ?? 0,
+              fallbackDuration: 3,
+            });
+          }
+          const factor = this.traffic.speedFactor(v);
+          const done = stepJourney(v.journey, dt, factor);
+          if (done) {
+            v.phase = "complete";
+            v.journey = undefined;
+            c.completed++;
+          }
+        } else {
+          v.specialTime += dt;
+          if (v.specialTime >= 8) {
+            v.phase = "complete";
+            c.completed++;
+          }
+        }
+      }
+    }
+
+    if (this.extraVisits.length) {
+      this.extraVisits = this.extraVisits.filter((v) => v.phase !== "complete");
+    }
+
+    // Decoupled demand generation with round-robin fairness so no site starves another.
+    if (!pauseDemand) {
+      const n = this.cycles.length;
+      const start = this.spawnCursor % n;
+      this.spawnCursor = (this.spawnCursor + 1) % n;
+      for (let offset = 0; offset < n; offset++) {
+        const c = this.cycles[(start + offset) % n];
+        if (c.id === "parkingLot") continue;
+        const lv = level(s, c.id);
+        if (!lv) continue;
+        c.time += dt;
+        const seconds = this.siteInterval(c.id, lv);
+        while (c.time >= 0) {
+          c.time -= seconds;
+          c.demanded++;
+          if (this.canSpawnExtra(c.id)) {
+            this.spawnExtraVisit(c);
+          } else {
+            c.deferred++;
+            c.pendingDemand = Math.min(
+              MAX_PENDING_DEMAND_PER_SITE,
+              c.pendingDemand + 1,
+            );
+          }
+        }
+        while (c.pendingDemand > 0 && this.canSpawnExtra(c.id)) {
+          c.pendingDemand--;
+          this.spawnExtraVisit(c);
+        }
+      }
+    }
+
+    for (const c of this.cycles) {
+      c.waitingStock = this.extraVisits.some(
+        (v) => v.siteId === c.id && v.waitingForStock,
+      );
     }
   }
-  private serve(id: Site) {
+  private serve(id: Site, fixedModel?: string): boolean {
     const s = this.state;
     let amount = 0,
       model: VehicleCatalogId | undefined;
@@ -372,9 +880,14 @@ export class Operations {
         model = "camper";
         break;
       case "diner":
-        if (!consumeSupply(s, "dinerStock", 2.5)) return;
+        if (!consumeSupply(s, "dinerStock", 2.5)) return false;
         amount = getDinerOrderPayout(s);
-        model = s.activeEvent?.id === "biker_convoy" ? "motorcycle" : "beetle";
+        model =
+          fixedModel === "motorcycle" || fixedModel === "beetle"
+            ? fixedModel
+            : s.activeEvent?.id === "biker_convoy"
+              ? "motorcycle"
+              : "beetle";
         break;
       case "helipad":
         amount = getHelipadVipPayout(s);
@@ -385,7 +898,7 @@ export class Operations {
         adjustStarRating(s, 0.015);
         break;
       case "parkingLot":
-        return;
+        return false;
       default:
         amount = getRearFacilityServiceReward(s, id);
     }
@@ -399,5 +912,6 @@ export class Operations {
       });
     }
     this.bus.emit("state:changed");
+    return true;
   }
 }

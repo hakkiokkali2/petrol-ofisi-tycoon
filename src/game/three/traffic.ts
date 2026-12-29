@@ -2,44 +2,74 @@ import { laneId, resolve, type Moves } from "./layout";
 import type { Bay } from "./bay";
 import type { ServiceVisit } from "./services";
 import type { DeliveryFleet } from "./delivery";
+import type { ExtraFacilityVisit, ParkedVehicle } from "./operations";
 import { LANES } from "./sites";
 import {
+  compileRoute,
   getVehicleProfile,
   sampleSpeedProfile,
   type CurveLike,
+  type MotionMode,
 } from "./motion.js";
 
-type Customer = Bay | ServiceVisit;
+export type RoutePair = { arrival: CurveLike; exit: CurveLike; walk?: boolean };
+
+export interface StationNetwork {
+  lanes: RoutePair[];
+  shops: Record<string, RoutePair>;
+  depot: {
+    fuel: RoutePair;
+    supply: RoutePair;
+  };
+  extra: Record<string, RoutePair>;
+  parking(p: { lane: number; slot: number }): RoutePair;
+  revision?: number;
+  error?: string;
+}
+
+export type TrafficActorRef =
+  | Bay
+  | ServiceVisit
+  | ExtraFacilityVisit
+  | ParkedVehicle
+  | "fuel"
+  | "supply";
+
+type LegacyCustomer = Bay | ServiceVisit;
 
 export interface TrafficContext {
-  net?: {
-    lanes: { arrival: CurveLike; exit: CurveLike }[];
-    shops: Record<
-      string,
-      { arrival: CurveLike; exit: CurveLike; walk?: boolean }
-    >;
-    depot: {
-      fuel: { arrival: CurveLike; exit: CurveLike };
-      supply: { arrival: CurveLike; exit: CurveLike };
-    };
-  };
+  net?: StationNetwork;
   fleet?: DeliveryFleet;
+  extraVisits?: ExtraFacilityVisit[];
+  parked?: ParkedVehicle[];
 }
 
 interface Actor {
-  ref: Customer | "fuel" | "supply";
+  ref: TrafficActorRef;
+  isTruck: boolean;
+  isStationary: boolean;
+  siteKey: string;
   x: number;
   z: number;
   fx: number;
   fz: number;
+  dist: number;
+  length: number;
+  progress: number;
+  gateKey: string;
+  gateS: number;
+  side: number;
+  mode: MotionMode;
   halfLength: number;
   halfWidth: number;
   followGap: number;
   priority: number;
+  fifoRank: number;
 }
 
-// Road segments ordered in the direction of travel, including the turn pockets.
-function corridor(c: Customer, m?: Moves) {
+// Legacy corridor reservations (used only by isolated tests that call traffic.step without a network).
+function legacyCorridor(c: LegacyCustomer, m?: Moves) {
+  if ("parking" in c && c.parking) return 0;
   if (c.phase !== "arrival" && c.phase !== "exit") return 0;
   if (m) {
     if ("id" in c && c.walking) return 0;
@@ -56,7 +86,7 @@ function corridor(c: Customer, m?: Moves) {
   return p.direction === 1 ? mask : mask << 3;
 }
 
-function modelFor(c: Customer): string {
+function modelForCustomer(c: LegacyCustomer): string {
   if ("id" in c) {
     if (c.walking) return "walk";
     return c.id === "evCharger"
@@ -69,25 +99,41 @@ function modelFor(c: Customer): string {
 }
 
 export class Traffic {
-  private waiting = new Set<Customer>();
-  private queue: Customer[] = [];
-  private factors = new WeakMap<Customer, number>();
+  private waiting = new Set<TrafficActorRef>();
+  private queue: LegacyCustomer[] = [];
+  private factors = new Map<TrafficActorRef, number>();
+  private fifoRanks = new Map<TrafficActorRef, { phase: string; rank: number }>();
+  private stallTimers = new Map<TrafficActorRef, number>();
+  private gateHolders = new Map<string, TrafficActorRef>();
+  private nextRank = 1;
 
   reset() {
     this.waiting.clear();
     this.queue = [];
-    this.factors = new WeakMap();
+    this.factors.clear();
+    this.fifoRanks.clear();
+    this.stallTimers.clear();
+    this.gateHolders.clear();
+    this.nextRank = 1;
   }
 
-  blocked(c: Customer) {
+  blocked(c: TrafficActorRef) {
     return this.waiting.has(c);
   }
 
-  // Smooth [0, 1] spacing speed multiplier so vehicles brake gently behind traffic
-  // instead of snapping to zero or oscillating in queues.
-  speedFactor(c: Customer) {
+  // Smooth [0, 1] spacing speed multiplier so vehicles brake and resume gently
+  // without snapping 0 -> 1 or oscillating in queues.
+  speedFactor(c: TrafficActorRef) {
     if (this.waiting.has(c)) return 0;
     return this.factors.get(c) ?? 1;
+  }
+
+  private rankFor(ref: TrafficActorRef, phaseKey: string) {
+    const existing = this.fifoRanks.get(ref);
+    if (existing && existing.phase === phaseKey) return existing.rank;
+    const rank = this.nextRank++;
+    this.fifoRanks.set(ref, { phase: phaseKey, rank });
+    return rank;
   }
 
   step(
@@ -97,132 +143,443 @@ export class Traffic {
     m?: Moves,
     context?: TrafficContext,
   ) {
-    this.waiting.clear();
-    for (const c of [...bays, ...visits])
-      if (corridor(c, m) && !this.queue.includes(c)) this.queue.push(c);
-    this.queue = this.queue.filter((c) => corridor(c, m));
+    const net = context?.net;
 
-    let used = 0;
-    for (const c of this.queue) {
-      const mask = corridor(c, m);
-      if (used & mask) this.waiting.add(c);
-      used |= mask;
+    // Fallback path for legacy isolated tests without a live route network.
+    if (!net) {
+      this.waiting.clear();
+      for (const c of [...bays, ...visits])
+        if (legacyCorridor(c, m) && !this.queue.includes(c)) this.queue.push(c);
+      this.queue = this.queue.filter((c) => legacyCorridor(c, m));
+
+      let used = 0;
+      for (const c of this.queue) {
+        const mask = legacyCorridor(c, m);
+        if (used & mask) this.waiting.add(c);
+        used |= mask;
+      }
+      return;
     }
 
-    // Physical separation & following-distance modulation when live routes are available.
-    const net = context?.net;
-    if (!net) return;
-
+    const stepDt = Math.max(0.001, Math.min(0.25, dt || 0.016));
     const actors: Actor[] = [];
-    const sample = { x: 0, z: 0, yaw: 0 };
+    const activeRefs = new Set<TrafficActorRef>();
+    const sample = { x: 0, z: 0, yaw: 0, distance: 0 };
 
-    const pushCustomer = (c: Customer, orderIndex: number) => {
-      if (c.phase !== "arrival" && c.phase !== "exit") return;
-      if ("id" in c && c.walking) return;
-      // Waiting at origin before spawning does not occupy road space.
-      if (c.phase === "arrival" && c.progress <= 0 && this.waiting.has(c)) return;
-      const pair = "id" in c ? net.shops[c.id] : net.lanes[c.index];
-      const curve = pair?.[c.phase];
-      if (!curve) return;
-      const model = modelFor(c);
+    const pushActor = (params: {
+      ref: TrafficActorRef;
+      curve: CurveLike;
+      progress: number;
+      model: string;
+      mode: MotionMode;
+      phaseKey: string;
+      tier: number;
+      isTruck?: boolean;
+      isStationary?: boolean;
+      siteKey?: string;
+    }) => {
+      const {
+        ref,
+        curve,
+        progress,
+        model,
+        mode,
+        phaseKey,
+        tier,
+        isTruck = false,
+        isStationary = false,
+        siteKey = "",
+      } = params;
+      const clampedP = Math.max(0, Math.min(1, progress));
+      const compiled = compileRoute(curve);
       const prof = getVehicleProfile(model);
-      sampleSpeedProfile(curve, c.progress, model, c.phase, sample);
-      // Exits clear bays first; further-along vehicles have priority to prevent deadlock.
-      const priority =
-        (c.phase === "exit" ? 200 : 100) +
-        c.progress * 50 -
-        orderIndex * 0.05;
+      sampleSpeedProfile(curve, clampedP, model, mode, sample);
+      const rank = this.rankFor(ref, phaseKey);
+      const stall = this.stallTimers.get(ref) ?? 0;
+      const stallBoost =
+        !isStationary && stall > 6 ? Math.min(120, (stall - 6) * 24) : 0;
+      const gateKey =
+        compiled.gateS >= 0 && mode !== "transfer"
+          ? (compiled.side >= 0 ? "E:" : "W:") +
+            (mode === "arrival" ? "in" : "out")
+          : "";
+      const priority = tier + clampedP * 80 + stallBoost - rank * 1e-4;
+
+      activeRefs.add(ref);
       actors.push({
-        ref: c,
+        ref,
+        isTruck,
+        isStationary,
+        siteKey,
         x: sample.x,
         z: sample.z,
         fx: Math.sin(sample.yaw),
         fz: Math.cos(sample.yaw),
+        dist: sample.distance,
+        length: compiled.length,
+        progress: clampedP,
+        gateKey,
+        gateS: compiled.gateS,
+        side: compiled.side,
+        mode,
         halfLength: prof.halfLength,
         halfWidth: prof.halfWidth,
         followGap: prof.followGap,
         priority,
+        fifoRank: rank,
       });
     };
 
-    bays.forEach((b, i) => pushCustomer(b, i));
-    visits.forEach((v, i) => pushCustomer(v, bays.length + i));
+    // 1. Pump lanes (skip bay while physical vehicle ownership is with Operations.parked)
+    for (const b of bays) {
+      if (b.parking) continue;
+      if (b.phase !== "arrival" && b.phase !== "exit") continue;
+      const curve = b.journey?.route ?? net.lanes[b.index]?.[b.phase];
+      if (!curve) continue;
+      const progress =
+        b.journey && Math.abs(b.journey.progress - b.progress) < 1e-4
+          ? b.journey.progress
+          : b.progress;
+      pushActor({
+        ref: b,
+        curve,
+        progress,
+        model: modelForCustomer(b),
+        mode: b.phase,
+        phaseKey: "bay:" + b.txId + ":" + b.phase,
+        tier: b.phase === "exit" ? 300 : 150,
+        siteKey: "lane:" + b.index,
+      });
+    }
 
-    // Include active fuel tanker & supply truck as high-priority physical obstacles.
-    const fleet = context?.fleet;
-    if (fleet) {
-      const trucks: Array<
-        ["fuel" | "supply", boolean, number, number, number, number]
-      > = [
-        [
-          "fuel",
-          Boolean(fleet.fuel) && fleet.fuelTime >= 0,
-          fleet.fuelTime,
-          fleet.fuelArrival,
-          fleet.unloadDuration,
-          fleet.fuelExit,
-        ],
-        [
-          "supply",
-          Boolean(fleet.supply) && fleet.supplyTime >= 0,
-          fleet.supplyTime,
-          fleet.supplyArrival,
-          fleet.unloadDuration,
-          fleet.supplyExit,
-        ],
-      ];
-      const heavy = getVehicleProfile("heavy");
-      for (const [key, active, sec, arr, unload, ex] of trucks) {
-        if (!active) continue;
-        const pair = net.depot[key];
-        const unloadEnd = arr + unload;
-        const curve = sec < unloadEnd ? pair.arrival : pair.exit;
-        const t =
-          sec < arr
-            ? sec / arr
-            : sec < unloadEnd
-              ? 1
-              : Math.min(1, (sec - unloadEnd) / ex);
-        const mode = sec < unloadEnd ? "arrival" : "exit";
-        sampleSpeedProfile(curve, t, "heavy", mode, sample);
-        actors.push({
-          ref: key,
-          x: sample.x,
-          z: sample.z,
-          fx: Math.sin(sample.yaw),
-          fz: Math.cos(sample.yaw),
-          halfLength: heavy.halfLength,
-          halfWidth: heavy.halfWidth,
-          followGap: heavy.followGap,
-          priority: 400,
+    // 2. Drive-in commercial services (carWash, tireService, evCharger)
+    for (const v of visits) {
+      if (v.walking) continue;
+      if (v.phase !== "arrival" && v.phase !== "exit") continue;
+      const curve = v.journey?.route ?? net.shops[v.id]?.[v.phase];
+      if (!curve) continue;
+      const progress =
+        v.journey && Math.abs(v.journey.progress - v.progress) < 1e-4
+          ? v.journey.progress
+          : v.progress;
+      pushActor({
+        ref: v,
+        curve,
+        progress,
+        model: modelForCustomer(v),
+        mode: v.phase,
+        phaseKey: "svc:" + v.txId + ":" + v.phase,
+        tier: v.phase === "exit" ? 300 : 150,
+        siteKey: "shop:" + v.id,
+      });
+    }
+
+    // 3. Extra road facilities (airWater, fuelSilo, driverRest, detailGarage, motel, diner)
+    if (context.extraVisits) {
+      for (const v of context.extraVisits) {
+        const pair = net.extra[v.siteId];
+        if (!pair) continue;
+        if (v.phase === "arrival" || v.phase === "exit") {
+          const curve = v.journey?.route ?? pair[v.phase];
+          if (!curve) continue;
+          const progress = v.journey ? v.journey.progress : 0;
+          pushActor({
+            ref: v,
+            curve,
+            progress,
+            model: v.model,
+            mode: v.phase,
+            phaseKey: "extra:" + v.id + ":" + v.phase,
+            tier: v.phase === "exit" ? 300 : 150,
+            siteKey: "extra:" + v.siteId,
+          });
+        } else if (v.phase === "service" || v.phase === "queued") {
+          // Stationary vehicle at service pad ensures trailing customers queue physically behind it.
+          pushActor({
+            ref: v,
+            curve: pair.arrival,
+            progress: 1,
+            model: v.model,
+            mode: "arrival",
+            phaseKey: "extra:" + v.id + ":pad",
+            tier: 700,
+            isStationary: true,
+            siteKey: "extra:" + v.siteId,
+          });
+        }
+      }
+    }
+
+    // 4. Parking lot transfer & exit vehicles
+    if (context.parked) {
+      for (const p of context.parked) {
+        if (p.stage !== "transfer" && p.stage !== "exit") continue;
+        const pair = net.parking(p);
+        const mode: MotionMode = p.stage === "transfer" ? "transfer" : "exit";
+        const curve =
+          p.journey?.route ?? (p.stage === "transfer" ? pair.arrival : pair.exit);
+        if (!curve) continue;
+        const progress = p.journey ? p.journey.progress : 0;
+        pushActor({
+          ref: p,
+          curve,
+          progress,
+          model: p.model,
+          mode,
+          phaseKey: "park:" + p.id + ":" + p.stage,
+          tier: p.stage === "exit" ? 310 : 250,
+          siteKey: "park:" + p.slot,
         });
       }
     }
 
-    const stepDt = Math.max(0.001, Math.min(0.25, dt || 0.016));
+    // 5. Delivery fleet trucks (fuel tanker & supply truck)
+    const fleet = context.fleet;
+    if (fleet) {
+      const trucks: Array<{
+        key: "fuel" | "supply";
+        active: boolean;
+        sec: number;
+        arr: number;
+        unload: number;
+        ex: number;
+        model: string;
+        txId: string;
+        journey?: { route: CurveLike | null; progress: number; phase: string };
+      }> = [
+        {
+          key: "fuel",
+          active: Boolean(fleet.fuel) && fleet.fuelTime >= 0,
+          sec: fleet.fuelTime,
+          arr: fleet.fuelArrival,
+          unload: fleet.unloadDuration,
+          ex: fleet.fuelExit,
+          model: "tanker",
+          txId: fleet.fuelTxId,
+          journey: fleet.fuelJourney,
+        },
+        {
+          key: "supply",
+          active: Boolean(fleet.supply) && fleet.supplyTime >= 0,
+          sec: fleet.supplyTime,
+          arr: fleet.supplyArrival,
+          unload: fleet.unloadDuration,
+          ex: fleet.supplyExit,
+          model: "supply_truck",
+          txId: fleet.supplyTxId,
+          journey: fleet.supplyJourney,
+        },
+      ];
+      for (const tr of trucks) {
+        if (!tr.active) continue;
+        const pair = net.depot[tr.key];
+        const unloadEnd = tr.arr + tr.unload;
+        const unloading = tr.sec >= tr.arr && tr.sec < unloadEnd;
+        const exiting = tr.sec >= unloadEnd;
+        const mode: MotionMode = exiting ? "exit" : "arrival";
+        const curve =
+          tr.journey?.route ?? (exiting ? pair.exit : pair.arrival);
+        const timeProgress = exiting
+          ? Math.min(1, Math.max(0, (tr.sec - unloadEnd) / Math.max(0.25, tr.ex)))
+          : Math.min(1, Math.max(0, tr.sec / Math.max(0.25, tr.arr)));
+        const progress = unloading
+          ? 1
+          : tr.journey && Math.abs(tr.journey.progress - timeProgress) < 1e-4
+            ? tr.journey.progress
+            : timeProgress;
+        pushActor({
+          ref: tr.key,
+          curve,
+          progress,
+          model: tr.model,
+          mode,
+          phaseKey: "depot:" + tr.txId + ":" + (unloading ? "unload" : mode),
+          tier: unloading ? 700 : 500,
+          isTruck: true,
+          isStationary: unloading,
+          siteKey: "depot:" + tr.key,
+        });
+      }
+    }
+
+    // Prune stale Weak-like maps for vehicles no longer active
+    for (const ref of this.factors.keys()) {
+      if (!activeRefs.has(ref)) this.factors.delete(ref);
+    }
+    for (const ref of this.fifoRanks.keys()) {
+      if (!activeRefs.has(ref)) this.fifoRanks.delete(ref);
+    }
+    for (const ref of this.stallTimers.keys()) {
+      if (!activeRefs.has(ref)) this.stallTimers.delete(ref);
+    }
+
+    // 6. Off-camera spawn clearance with strict FIFO fairness (prevents smaller cars cutting ahead of trucks).
+    this.waiting.clear();
+    const unspawnedBySide = new Map<number, Actor[]>();
     for (const a of actors) {
-      if (typeof a.ref === "string") continue;
-      let target = 1;
+      if (a.isStationary || a.isTruck) continue;
+      if (a.mode === "arrival" && a.progress <= 0.001) {
+        const list = unspawnedBySide.get(a.side) ?? [];
+        list.push(a);
+        unspawnedBySide.set(a.side, list);
+      }
+    }
+    for (const [, list] of unspawnedBySide) {
+      list.sort((a, b) => a.fifoRank - b.fifoRank);
+      const head = list[0];
+      let headBlocked = false;
       for (const b of actors) {
-        if (a === b) continue;
-        // Only yield to strictly higher-priority traffic ahead/crossing.
-        if (b.priority <= a.priority) continue;
+        if (b === head) continue;
+        if (b.mode === "arrival" && b.progress <= 0.001 && !b.isTruck) continue;
+        const d = Math.hypot(b.x - head.x, b.z - head.z);
+        const minClear = head.halfLength + b.halfLength + head.followGap + 1.6;
+        if (d < minClear) {
+          headBlocked = true;
+          break;
+        }
+      }
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i];
+        if (i === 0 && !headBlocked) continue;
+        this.waiting.add(a.ref);
+        this.factors.set(a.ref, 0);
+      }
+    }
+
+    // 7. Physical gate conflict-zone reservation (rear-axle clearance for merging approaches).
+    const gateCandidates = new Map<string, Actor[]>();
+    for (const a of actors) {
+      if (a.isStationary || !a.gateKey || this.waiting.has(a.ref)) continue;
+      const enterWindow = a.gateS - (a.halfLength + 5.2);
+      const rearCleared = a.gateS + a.halfLength + 1.4;
+      if (a.dist >= enterWindow && a.dist <= rearCleared) {
+        const list = gateCandidates.get(a.gateKey) ?? [];
+        list.push(a);
+        gateCandidates.set(a.gateKey, list);
+      }
+    }
+    const activeGateHolders = new Map<string, Actor>();
+    for (const [gateKey, list] of gateCandidates) {
+      const prevHolderRef = this.gateHolders.get(gateKey);
+      let holder = list.find(
+        (a) =>
+          a.ref === prevHolderRef &&
+          a.dist >= a.gateS - (a.halfLength + 1.6) &&
+          a.dist <= a.gateS + a.halfLength + 1.4,
+      );
+      if (!holder) {
+        const inside = list.filter(
+          (a) => a.dist >= a.gateS - (a.halfLength + 1.2),
+        );
+        const pool = inside.length ? inside : list;
+        pool.sort((a, b) => {
+          const distDiff = (a.gateS - a.dist) - (b.gateS - b.dist);
+          if (Math.abs(distDiff) > 1.0) return distDiff;
+          return b.priority - a.priority;
+        });
+        holder = pool[0];
+      }
+      if (holder) {
+        activeGateHolders.set(gateKey, holder);
+        this.gateHolders.set(gateKey, holder.ref);
+      }
+    }
+    for (const gateKey of this.gateHolders.keys()) {
+      if (!activeGateHolders.has(gateKey)) this.gateHolders.delete(gateKey);
+    }
+
+    // 8. Compute smooth speedFactor per moving vehicle from gate reservation + physical spacing + crossings.
+    for (const a of actors) {
+      if (a.isStationary || this.waiting.has(a.ref)) continue;
+
+      let target = 1;
+      let blockedByStationarySameSite = false;
+
+      // 8a. Physical gate hold line for merging approaches (same-lane convoy relies on physical following distance).
+      if (a.gateKey) {
+        const holder = activeGateHolders.get(a.gateKey);
+        if (holder && holder !== a) {
+          const headingDot = a.fx * holder.fx + a.fz * holder.fz;
+          const isMerging = a.mode === "exit" || headingDot < 0.85;
+          if (isMerging) {
+            const holdLine = a.gateS - (a.halfLength + 1.4);
+            if (a.dist < holdLine + 0.4) {
+              const gap = holdLine - a.dist;
+              if (gap <= 0.3) {
+                target = 0;
+              } else if (gap < 4.2) {
+                const gateFactor = (gap - 0.3) / 3.9;
+                if (gateFactor < target) target = gateFactor;
+              }
+            }
+          }
+        }
+      }
+
+      // 8b. Physical following distance & crossing priority against all other spawned actors.
+      for (const b of actors) {
+        if (b === a) continue;
+        if (this.waiting.has(b.ref)) continue;
 
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const forward = dx * a.fx + dz * a.fz;
-        if (forward <= 0.2) continue;
+        if (forward < -0.15) continue;
+        // If two actors are nearly coincident, strict priority lets the higher-priority one pull away.
+        if (forward <= 0.25 && b.priority <= a.priority) continue;
 
         const lateral = Math.abs(dx * a.fz - dz * a.fx);
         const headingDot = a.fx * b.fx + a.fz * b.fz;
+
+        if (b.isStationary) {
+          const sameSite = Boolean(a.siteKey && a.siteKey === b.siteKey);
+          const tightWidth = a.halfWidth + b.halfWidth + 0.15;
+          if (!sameSite && lateral > tightWidth) continue;
+          const stopDist = a.halfLength + b.halfLength + a.followGap * 0.75;
+          const slowDist = stopDist + 4.2;
+          if (forward <= stopDist) {
+            target = 0;
+            if (sameSite) blockedByStationarySameSite = true;
+            break;
+          }
+          if (forward < slowDist) {
+            const ratio = (forward - stopDist) / (slowDist - stopDist);
+            if (ratio < target) target = ratio;
+          }
+          continue;
+        }
+
+        const sameDirection = headingDot > 0.65;
+        const opposing = headingDot < -0.65;
+
+        // Station yard aisles visually allow two-way passing along the BFS centerline:
+        // opposing vehicles slow gently when passing closely instead of deadlocking head-on.
+        if (opposing) {
+          if (lateral <= a.halfWidth + b.halfWidth + 0.35 && forward < a.halfLength + b.halfLength + 4.0) {
+            target = Math.min(target, 0.58);
+          }
+          continue;
+        }
+
+        // For crossing/merging paths, strict total-order priority prevents mutual deadlock.
+        // If a transitive deadlock occurs (e.g. a->b same-direction, b->c crossing, c->a crossing),
+        // the longer-stalled higher-priority actor clears the junction cautiously.
+        if (!sameDirection) {
+          if (b.priority <= a.priority) continue;
+          const aStall = this.stallTimers.get(a.ref) ?? 0;
+          const bStall = this.stallTimers.get(b.ref) ?? 0;
+          if (aStall > 4.0 && bStall > 2.0) continue;
+        }
+
         const projectedBHalfLen =
           Math.abs(headingDot) * b.halfLength +
           Math.sqrt(Math.max(0, 1 - headingDot * headingDot)) * b.halfWidth;
-        const corridorWidth = a.halfWidth + b.halfWidth + 0.75;
+        const corridorWidth =
+          a.halfWidth + b.halfWidth + (sameDirection ? 0.5 : 0.75);
         if (lateral > corridorWidth) continue;
 
         const stopDist = a.halfLength + projectedBHalfLen + a.followGap;
-        const slowDist = stopDist + 5.2;
+        const slowDist = stopDist + 4.2;
         if (forward <= stopDist) {
           target = 0;
           break;
@@ -234,13 +591,22 @@ export class Traffic {
       }
 
       const prev = this.factors.get(a.ref) ?? 1;
-      // Asymmetric damping (faster braking, smooth acceleration) prevents queue jitter.
-      const rate = target < prev ? 4.2 : 1.8;
+      // Asymmetric damping: responsive braking, smooth acceleration — prevents 0->1 jumps & oscillation.
+      const rate = target < prev ? 3.8 : 1.6;
+      const maxStep = rate * stepDt;
       const next =
-        Math.abs(target - prev) < 0.02
+        Math.abs(target - prev) <= maxStep
           ? target
-          : prev + Math.sign(target - prev) * Math.min(Math.abs(target - prev), rate * stepDt);
-      this.factors.set(a.ref, Math.max(0, Math.min(1, next)));
+          : prev + Math.sign(target - prev) * maxStep;
+      const clampedNext = Math.max(0, Math.min(1, next));
+      this.factors.set(a.ref, clampedNext);
+
+      const prevStall = this.stallTimers.get(a.ref) ?? 0;
+      if (clampedNext < 0.08 && !blockedByStationarySameSite) {
+        this.stallTimers.set(a.ref, prevStall + stepDt);
+      } else {
+        this.stallTimers.set(a.ref, Math.max(0, prevStall - stepDt * 2));
+      }
     }
   }
 }

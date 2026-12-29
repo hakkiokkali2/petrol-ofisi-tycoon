@@ -555,19 +555,44 @@ test("fuel parking has one owner, charges once and releases after shopping", () 
   const s = createRuntimeState(createInitialSaveData("lot"), false);
   s.upgrades.parkingLot = 1;
   s.facilities.market = 1;
+  const net = network({}, 1);
   const b = new Bay(0),
     op = new Operations(s, new EventBus(), [b]);
-  b.start(s);
-  b.tick(s, 8);
-  b.tick(s, 10);
+  op.setNetwork(net);
+  b.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b.tick(s, 30, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b.tick(s, 20);
   op.departing(b);
   assert.equal(op.parked.length, 1);
   assert.equal(op.parked[0].model, b.model);
+  assert.equal(op.parked[0].stage, "transfer");
+  const expectedTransfer = routeDuration(
+    net.parking({ lane: 0, slot: 0 }).arrival,
+    b.model,
+    "transfer",
+  );
+  const expectedExit = routeDuration(
+    net.parking({ lane: 0, slot: 0 }).exit,
+    b.model,
+    "exit",
+  );
+  assert.ok(Math.abs(op.parked[0].transferDuration - expectedTransfer) < 1e-6);
+  assert.ok(Math.abs(op.parked[0].exitDuration - expectedExit) < 1e-6);
   const before = s.cash;
-  for (let i = 0; i < 35; i++) op.tick(1);
+  const seenStages = new Set<string>([op.parked[0].stage]);
+  for (let i = 0; i < 1600 && op.parked.length > 0; i++) {
+    op.traffic.step([b], [], 0.05, {}, { net, parked: op.parked });
+    op.tick(0.05, net);
+    if (op.parked[0]) seenStages.add(op.parked[0].stage);
+  }
+  for (const stage of ["transfer", "walkOut", "shopping", "walkBack", "parked", "exit"]) {
+    assert.ok(seenStages.has(stage), "missing parking stage " + stage);
+  }
   assert.ok(s.cash > before);
   assert.equal(s.facilityStats.market.customers, 1);
   assert.equal(op.parked.length, 0);
+  assert.equal(b.phase, "idle");
+  assert.equal(b.parking, false);
 });
 
 import { Traffic } from "../src/game/three/traffic.ts";
@@ -1841,4 +1866,385 @@ test("catalogue frames real standalone facilities and decor without changing sav
     assert.equal(market().opts.level,8);
     assert.notEqual(first.cacheKey,market().cacheKey);
   } finally { globalThis.document = oldDoc; }
+});
+
+import {
+  compileRoute,
+  createJourney,
+  stepJourney,
+} from "../src/game/three/motion.js";
+import { getSpawnIntervalSec } from "../src/core/economy.ts";
+import { FACILITY_ID_LIST } from "../src/core/config.ts";
+
+test("Paket 5A: airWater and all extra facility routes use true routeDuration and bounded speeds", () => {
+  const net = network({}, 1);
+  const expectedModels: Record<string, string> = {
+    fuelSilo: "supply_truck",
+    driverRest: "van",
+    detailGarage: "supercar",
+    motel: "camper",
+    diner: "beetle",
+    airWater: "sedan",
+  };
+
+  // airWater arrival is ~138 m and must take real kinematic time (> 22s), never 3s.
+  const airArr = compileSpeedProfile(net.extra.airWater.arrival, "sedan", "arrival");
+  const airExit = compileSpeedProfile(net.extra.airWater.exit, "sedan", "exit");
+  assert.ok(airArr.length > 130 && airArr.totalTime > 22, "airWater arrival " + airArr.totalTime);
+  assert.ok(airExit.length > 45 && airExit.totalTime > 8, "airWater exit " + airExit.totalTime);
+
+  const compact = getVehicleProfile("sedan");
+  const heavy = getVehicleProfile("tir");
+  assert.ok(compact.highwaySpeed >= 13 && compact.highwaySpeed <= 15.5);
+  assert.ok(compact.yardSpeed >= 4.5 && compact.yardSpeed <= 5.5);
+  assert.ok(compact.approachSpeed >= 1.5 && compact.approachSpeed <= 2.5);
+  assert.ok(heavy.highwaySpeed < compact.highwaySpeed);
+  assert.ok(heavy.yardSpeed < compact.yardSpeed);
+  assert.ok(heavy.approachSpeed <= compact.approachSpeed);
+
+  // Every extra facility arrival & exit matches routeDuration and obeys zone/approach speed limits.
+  for (const [id, model] of Object.entries(expectedModels)) {
+    const pair = net.extra[id];
+    const prof = getVehicleProfile(model);
+    const arrDur = routeDuration(pair.arrival, model, "arrival");
+    const exitDur = routeDuration(pair.exit, model, "exit");
+    assert.ok(arrDur > 15, id + " arrival too fast: " + arrDur);
+    assert.ok(exitDur > 8, id + " exit too fast: " + exitDur);
+    const arrEnd = sampleSpeedProfile(pair.arrival, 1, model, "arrival");
+    const exStart = sampleSpeedProfile(pair.exit, 0, model, "exit");
+    assert.equal(arrEnd.speed, 0);
+    assert.equal(exStart.speed, 0);
+    for (let i = 0; i <= 50; i++) {
+      const sArr = sampleSpeedProfile(pair.arrival, i / 50, model, "arrival");
+      const sEx = sampleSpeedProfile(pair.exit, i / 50, model, "exit");
+      assert.ok(Number.isFinite(sArr.x + sArr.z + sArr.yaw + sArr.speed));
+      assert.ok(Number.isFinite(sEx.x + sEx.z + sEx.yaw + sEx.speed));
+      assert.ok(sArr.speed <= prof.highwaySpeed + 0.05);
+      assert.ok(sEx.speed <= prof.highwaySpeed + 0.05);
+    }
+  }
+
+  // Delivery trucks use true uncompressed route durations (no 4.4-7.2s clamping).
+  const s = createRuntimeState(createInitialSaveData("FleetDur"), false);
+  const fleet = new DeliveryFleet(s, new EventBus());
+  fleet.setRouteDurations(net.depot, 1);
+  assert.ok(Math.abs(fleet.fuelArrival - routeDuration(net.depot.fuel.arrival, "tanker", "arrival")) < 1e-6);
+  assert.ok(Math.abs(fleet.fuelExit - routeDuration(net.depot.fuel.exit, "tanker", "exit")) < 1e-6);
+  assert.ok(Math.abs(fleet.supplyArrival - routeDuration(net.depot.supply.arrival, "supply_truck", "arrival")) < 1e-6);
+  assert.ok(Math.abs(fleet.supplyExit - routeDuration(net.depot.supply.exit, "supply_truck", "exit")) < 1e-6);
+  assert.ok(fleet.fuelArrival > 10 && fleet.fuelExit > 25);
+});
+
+test("Paket 5A: long relocated routes, transfer endpoints, and sampleSpeedProfile ds/dt consistency", () => {
+  const relocated = network({
+    airWater: [-45, -30, 0],
+    pump0: [-43, 31, 0],
+    parkingLot: [-39, 19, 0],
+  }, 2);
+  assert.equal(relocated.error, "");
+  assert.equal(relocated.revision, 2);
+
+  // Parking transfer never enters highway zone even when relocated, and stops at both ends.
+  const pk = relocated.parking({ lane: 2, slot: 0 });
+  const pkCompiled = compileRoute(pk.arrival);
+  assert.equal(pkCompiled.hasHighway, false);
+  assert.equal(sampleSpeedProfile(pk.arrival, 0, "sedan", "transfer").speed, 0);
+  assert.equal(sampleSpeedProfile(pk.arrival, 1, "sedan", "transfer").speed, 0);
+  const pkMax = Math.max(
+    ...Array.from({ length: 40 }, (_, i) =>
+      sampleSpeedProfile(pk.arrival, i / 40, "sedan", "transfer").speed,
+    ),
+  );
+  assert.ok(pkMax <= getVehicleProfile("sedan").yardSpeed + 0.05);
+
+  // Verify ds/dt matches theoretical sample.speed smoothly across takeoff, cruise, and stop.
+  for (const [curve, mode] of [
+    [relocated.lanes[0].arrival, "arrival"],
+    [relocated.lanes[0].exit, "exit"],
+    [pk.arrival, "transfer"],
+  ] as const) {
+    const dur = routeDuration(curve, "sedan", mode);
+    const eps = 0.002;
+    for (const frac of [0.005, 0.02, 0.25, 0.5, 0.98, 0.995]) {
+      const a = sampleSpeedProfile(curve, Math.max(0, frac - eps), "sedan", mode);
+      const mid = sampleSpeedProfile(curve, frac, "sedan", mode);
+      const b = sampleSpeedProfile(curve, Math.min(1, frac + eps), "sedan", mode);
+      const dt = (Math.min(1, frac + eps) - Math.max(0, frac - eps)) * dur;
+      const numericSpeed = (b.distance - a.distance) / dt;
+      assert.ok(
+        Math.abs(numericSpeed - mid.speed) < 0.35,
+        mode + " at " + frac + ": numeric=" + numericSpeed.toFixed(2) + " profile=" + mid.speed.toFixed(2),
+      );
+    }
+  }
+});
+
+test("Paket 5A: 30, 60, and 120 Hz step consistency and fixed vehicle model across events", () => {
+  const net = network({}, 1);
+  const runAtHz = (hz: number) => {
+    const dt = 1 / hz;
+    const j = createJourney({
+      id: "hz-" + hz,
+      model: "sedan",
+      phase: "arrival",
+      route: net.extra.airWater.arrival,
+      mode: "arrival",
+      layoutRevision: 1,
+    });
+    const steps = Math.round(15 * hz);
+    for (let i = 0; i < steps; i++) stepJourney(j, dt, 1);
+    return { dist: j.distance, x: j.x, z: j.z, speed: j.actualSpeed };
+  };
+  const r30 = runAtHz(30);
+  const r60 = runAtHz(60);
+  const r120 = runAtHz(120);
+  assert.ok(Math.abs(r30.dist - r60.dist) < 0.02);
+  assert.ok(Math.abs(r60.dist - r120.dist) < 0.02);
+  assert.ok(Math.hypot(r30.x - r120.x, r30.z - r120.z) < 0.02);
+
+  // Mid-journey event change must not mutate an active diner vehicle's locked model,
+  // and empty dinerStock must hold in explicit waitingForStock phase (no c.time = 4.99 hack).
+  const s = createRuntimeState(createInitialSaveData("EventLock"), false);
+  s.eastWingUnlocked = true;
+  s.hospitality.diner = 1;
+  s.supplies.dinerStock = 0;
+  s.activeEvent = { id: "biker_convoy", label: "Motor Konvoyu", remainingSec: 60 };
+  const op = new Operations(s, new EventBus(), [new Bay(0)]);
+  op.setNetwork(net);
+  for (let i = 0; i < 100; i++) op.tick(0.05, net);
+  const visit = op.extraVisits.find((v) => v.siteId === "diner");
+  assert.ok(visit, "diner visit should spawn");
+  assert.equal(visit!.model, "motorcycle");
+  s.activeEvent = null;
+  // Advance until the motorcycle reaches the diner and waits explicitly for stock.
+  for (let i = 0; i < 700; i++) op.tick(0.05, net);
+  assert.equal(visit!.model, "motorcycle");
+  assert.equal(visit!.phase, "queued");
+  assert.equal(visit!.waitingForStock, true);
+  assert.equal(visit!.settled, false);
+  // Replenishing stock releases the explicit wait and settles exactly once.
+  const cashBefore = s.cash;
+  s.supplies.dinerStock = 10;
+  for (let i = 0; i < 80; i++) op.tick(0.05, net);
+  assert.equal(visit!.waitingForStock, false);
+  assert.equal(visit!.settled, true);
+  assert.equal(s.supplies.dinerStock, 7.5);
+  assert.ok(s.cash > cashBefore);
+});
+
+test("Paket 5A: smooth trafficFactor braking/resume without 0->1 jumps and zero ghost parking obstacles", () => {
+  const s = createRuntimeState(createInitialSaveData("SmoothTraffic"), false);
+  s.upgrades.pumps = 2;
+  s.upgrades.parkingLot = 2;
+  const net = network({}, 1);
+  const a = new Bay(0),
+    b = new Bay(1);
+  a.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b.start(s, { route: net.lanes[1].arrival, layoutRevision: 1 });
+  a.progress = 0.28;
+  b.progress = 0.22;
+
+  const traffic = new Traffic();
+  let prev = 1;
+  // Brake smoothly behind bay 0
+  for (let i = 0; i < 15; i++) {
+    traffic.step([a, b], [], 0.05, {}, { net });
+    const f = traffic.speedFactor(b);
+    assert.ok(Math.abs(f - prev) <= 0.25, "braking jump " + prev + " -> " + f);
+    prev = f;
+  }
+  assert.ok(prev < 0.2, "expected trailing car to brake near stop: " + prev);
+
+  // Move lead car far away; trailing car must resume smoothly (no 0 -> 1 snap in one tick).
+  a.phase = "fill";
+  traffic.step([a, b], [], 0.05, {}, { net });
+  const afterOneTick = traffic.speedFactor(b);
+  assert.ok(afterOneTick > prev && afterOneTick < 0.4, "resumed too abruptly: " + afterOneTick);
+  assert.ok(afterOneTick - prev <= 0.12);
+
+  // Bay handed to parking must not create a phantom obstacle on lanes[0].exit.
+  const b0 = new Bay(0),
+    b1 = new Bay(1);
+  const op = new Operations(s, new EventBus(), [b0, b1]);
+  op.setNetwork(net);
+  b0.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b0.tick(s, 30, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  b0.tick(s, 20);
+  op.departing(b0);
+  assert.equal(b0.parking, true);
+  assert.equal(op.parkingExit(b0), true);
+  assert.equal(op.parked.length, 1);
+  // Ticking b0 while parked must NOT spawn a road journey on lanes[0].exit.
+  b0.tick(s, 5, { route: net.lanes[0].exit, layoutRevision: 1 });
+  assert.equal(b0.journey, undefined);
+  assert.equal(op.parkingExit(b0), true);
+});
+
+test("Paket 5A: 13-lane rush hour + all extra facilities + deliveries run deadlock-free with stable economy and kit budget", () => {
+  const mulberry32 = (seed: number) => {
+    let a = seed;
+    return () => {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+  const savedRandom = Math.random;
+  Math.random = mulberry32(1337);
+  try {
+    const s = createRuntimeState(createInitialSaveData("Paket5ASim"), false);
+    s.started = true;
+    s.cash = 500000;
+    s.stationExpansion = 4;
+    s.officeLevel = 5;
+    s.rearLandUnlocked = true;
+    s.eastWingUnlocked = true;
+    s.upgrades.pumps = 6;
+    s.upgrades.tankCapacity = 3;
+    s.upgrades.autoTanker = 2;
+    s.upgrades.parkingLot = 3;
+    s.upgrades.airWater = 2;
+    s.investments.dualSideFueling = 1;
+    s.investments.heavyTruckBay = 1;
+    s.fuels = { benzin: 900, dizel: 900, lpg: 900 };
+    for (const id of FACILITY_ID_LIST) s.facilities[id] = 2;
+    for (const id of Object.keys(s.rearFacilities) as Array<keyof typeof s.rearFacilities>)
+      s.rearFacilities[id] = 2;
+    for (const id of Object.keys(s.hospitality) as Array<keyof typeof s.hospitality>)
+      s.hospitality[id] = 2;
+    s.staff.attendant = 6;
+    s.staff.warehouseClerk = 1;
+    s.staff.valet = 1;
+    syncStaffRosterWithCounts(s);
+
+    const bus = new EventBus();
+    const bays = LANES.map((_, i) => new Bay(i));
+    const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+    const fleet = new DeliveryFleet(s, bus);
+    const op = new Operations(s, bus, bays);
+    const net = network({}, 1);
+    op.setNetwork(net);
+    fleet.setRouteDurations(net.depot, 1);
+
+    const liveKit = kit(new Scene(), false);
+    const draw = animate();
+    const guests = Object.fromEntries(
+      FACILITY_ID_LIST.map((id) => [
+        id,
+        { visible: true, position: { x: 0, z: 0 }, rotation: { y: 0 } },
+      ]),
+    );
+
+    const servedLanes = new Set<number>();
+    let timer = 0,
+      next = 0;
+    let warmupCycles: Record<string, number> = {};
+    let warmupCash = 0;
+    let minFuel = Infinity,
+      minSupply = Infinity;
+
+    const dt = 0.05;
+    for (let step = 0; step < 4800; step++) {
+      // 240s total (60s warmup + 180s steady state)
+      if (step === 1200) {
+        warmupCash = s.cash;
+        warmupCycles = Object.fromEntries(op.cycles.map((c) => [c.id, c.visits]));
+      }
+      const ctx = {
+        net,
+        fleet,
+        extraVisits: op.extraVisits,
+        parked: op.parked,
+      };
+      op.traffic.step(bays, visits, dt, {}, ctx);
+      fleet.tick(dt, {
+        fuel: op.traffic.speedFactor("fuel"),
+        supply: op.traffic.speedFactor("supply"),
+      });
+      fleet.checkProactiveAutoReorder();
+
+      timer -= dt;
+      if (timer <= 0) {
+        const sent = dispatchNext(s, bays, next, (idx) => ({
+          route: net.lanes[idx].arrival,
+          layoutRevision: 1,
+        }));
+        if (sent >= 0) next = (sent + 1) % bays.length;
+        timer = sent < 0 ? 0.4 : Math.max(2, getSpawnIntervalSec(s));
+      }
+      op.tick(dt, net);
+      for (const v of visits) {
+        if (v.phase === "arrival" && v.progress <= 0 && op.traffic.blocked(v))
+          continue;
+        const phase =
+          v.phase === "arrival" || v.phase === "exit" ? v.phase : undefined;
+        v.tick(s, dt, {
+          route: phase ? net.shops[v.id][phase] : undefined,
+          trafficFactor: phase && !v.walking ? op.traffic.speedFactor(v) : 1,
+          layoutRevision: 1,
+          demandDt: dt,
+        });
+      }
+      const jobs = rosterJobs(s, bays);
+      for (const b of bays) {
+        if (b.phase === "arrival" && b.progress <= 0 && op.traffic.blocked(b))
+          continue;
+        const phase =
+          b.phase === "arrival" || b.phase === "exit" ? b.phase : undefined;
+        const amount = b.tick(s, dt, {
+          route: phase ? net.lanes[b.index][phase] : undefined,
+          trafficFactor: phase ? op.traffic.speedFactor(b) : 1,
+          layoutRevision: 1,
+        });
+        if (amount && b.order) {
+          servedLanes.add(b.index);
+          op.departing(b);
+        }
+      }
+
+      minFuel = Math.min(minFuel, s.fuels.benzin, s.fuels.dizel, s.fuels.lpg);
+      minSupply = Math.min(
+        minSupply,
+        s.supplies.marketStock,
+        s.supplies.cafeStock,
+        s.supplies.dinerStock,
+      );
+
+      // Finite state invariant on all active journeys + kit live buffer check
+      if (step % 40 === 0) {
+        for (const v of op.extraVisits) {
+          if (v.journey) {
+            assert.ok(
+              Number.isFinite(
+                v.journey.x + v.journey.z + v.journey.actualSpeed + v.journey.distance,
+              ),
+              "NaN in extraVisit journey " + v.id,
+            );
+          }
+        }
+        draw(liveKit, op, jobs, visits, guests, net, dt, false, "high", 24);
+        const cnt = liveKit.counts();
+        assert.ok(cnt[0] < 3200 && cnt[1] < 320 && cnt[2] < 900 && cnt[3] < 420);
+      }
+    }
+
+    // All 13 fuel lanes served at least one vehicle (no permanent queue stall / deadlock).
+    assert.equal(servedLanes.size, 13, "all 13 lanes must serve cars");
+    // Every active extra facility completed steady-state settlements after warmup.
+    for (const c of op.cycles) {
+      if (c.id === "parkingLot") continue;
+      const steadyVisits = c.visits - (warmupCycles[c.id] ?? 0);
+      assert.ok(steadyVisits >= 3, c.id + " stalled in steady state: " + steadyVisits);
+      assert.ok(c.demanded >= c.accepted, c.id + " accepted cannot exceed demanded");
+    }
+    // Zero fuel/supply stock-out thanks to proactive auto-reorder under true truck travel times.
+    assert.ok(minFuel > 50, "fuel stock-out risk: minFuel=" + minFuel);
+    assert.ok(minSupply > 10, "supply stock-out risk: minSupply=" + minSupply);
+    assert.ok(Number.isFinite(s.cash) && s.cash > warmupCash);
+    assert.ok(s.stats.tankersCalled >= 1);
+  } finally {
+    Math.random = savedRandom;
+  }
 });

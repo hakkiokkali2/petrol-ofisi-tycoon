@@ -1,91 +1,103 @@
-// Distance-based (m/s) vehicle kinematics, curvature-aware speed profiles,
-// and arc-length route sampling for smooth, realistic station traffic.
+// Distance-based (m/s) vehicle kinematics, metadata & curvature-aware speed profiles,
+// arc-length route sampling, and shared VehicleJourney state for unified station traffic.
 
 export const VEHICLE_PROFILES = {
   compact: {
     key: "compact",
-    highwaySpeed: 15.5,
-    yardSpeed: 7.0,
-    turnSpeed: 4.3,
-    minTurnSpeed: 2.6,
-    accel: 5.4,
-    brake: 6.8,
-    lateralAccel: 4.2,
-    turnRate: 5.8,
+    highwaySpeed: 14.8,
+    yardSpeed: 5.2,
+    gateSpeed: 4.1,
+    approachSpeed: 2.1,
+    turnSpeed: 3.6,
+    minTurnSpeed: 2.1,
+    accel: 4.6,
+    brake: 6.0,
+    lateralAccel: 3.6,
+    turnRate: 5.5,
     halfLength: 2.25,
     halfWidth: 1.0,
-    followGap: 2.8,
+    followGap: 2.2,
     lookAhead: 1.15,
   },
   bike: {
     key: "bike",
-    highwaySpeed: 16.5,
-    yardSpeed: 7.6,
-    turnSpeed: 4.9,
-    minTurnSpeed: 3.0,
-    accel: 6.5,
-    brake: 7.8,
-    lateralAccel: 5.2,
-    turnRate: 7.2,
+    highwaySpeed: 15.4,
+    yardSpeed: 5.5,
+    gateSpeed: 4.4,
+    approachSpeed: 2.3,
+    turnSpeed: 4.0,
+    minTurnSpeed: 2.3,
+    accel: 5.6,
+    brake: 6.8,
+    lateralAccel: 4.2,
+    turnRate: 6.8,
     halfLength: 1.25,
     halfWidth: 0.62,
-    followGap: 2.2,
+    followGap: 1.8,
     lookAhead: 0.9,
   },
   utility: {
     key: "utility",
-    highwaySpeed: 14.0,
-    yardSpeed: 6.2,
-    turnSpeed: 3.8,
-    minTurnSpeed: 2.3,
-    accel: 4.4,
-    brake: 5.8,
-    lateralAccel: 3.5,
-    turnRate: 4.6,
+    highwaySpeed: 13.6,
+    yardSpeed: 4.8,
+    gateSpeed: 3.7,
+    approachSpeed: 1.95,
+    turnSpeed: 3.3,
+    minTurnSpeed: 1.95,
+    accel: 3.8,
+    brake: 5.2,
+    lateralAccel: 3.1,
+    turnRate: 4.4,
     halfLength: 2.55,
     halfWidth: 1.05,
-    followGap: 3.2,
+    followGap: 2.5,
     lookAhead: 1.35,
   },
   bus: {
     key: "bus",
-    highwaySpeed: 12.6,
-    yardSpeed: 5.3,
-    turnSpeed: 3.2,
-    minTurnSpeed: 2.0,
-    accel: 3.2,
-    brake: 4.6,
-    lateralAccel: 2.8,
-    turnRate: 3.5,
+    highwaySpeed: 11.8,
+    yardSpeed: 4.1,
+    gateSpeed: 3.1,
+    approachSpeed: 1.7,
+    turnSpeed: 2.8,
+    minTurnSpeed: 1.7,
+    accel: 2.6,
+    brake: 4.0,
+    lateralAccel: 2.4,
+    turnRate: 3.3,
     halfLength: 2.85,
     halfWidth: 1.12,
-    followGap: 3.8,
+    followGap: 2.9,
     lookAhead: 1.65,
   },
   heavy: {
     key: "heavy",
-    highwaySpeed: 11.4,
-    yardSpeed: 4.5,
-    turnSpeed: 2.7,
-    minTurnSpeed: 1.75,
-    accel: 2.3,
-    brake: 3.6,
-    lateralAccel: 2.2,
-    turnRate: 2.7,
+    highwaySpeed: 10.5,
+    yardSpeed: 3.6,
+    gateSpeed: 2.7,
+    approachSpeed: 1.5,
+    turnSpeed: 2.4,
+    minTurnSpeed: 1.5,
+    accel: 2.0,
+    brake: 3.2,
+    lateralAccel: 2.0,
+    turnRate: 2.6,
     halfLength: 3.65,
     halfWidth: 1.22,
-    followGap: 4.6,
+    followGap: 3.2,
     lookAhead: 2.0,
   },
   walk: {
     key: "walk",
-    highwaySpeed: 2.1,
-    yardSpeed: 1.9,
-    turnSpeed: 1.7,
-    minTurnSpeed: 1.4,
-    accel: 3.8,
-    brake: 4.8,
-    lateralAccel: 4.5,
+    highwaySpeed: 2.0,
+    yardSpeed: 1.8,
+    gateSpeed: 1.8,
+    approachSpeed: 1.5,
+    turnSpeed: 1.6,
+    minTurnSpeed: 1.3,
+    accel: 3.6,
+    brake: 4.5,
+    lateralAccel: 4.2,
     turnRate: 8.5,
     halfLength: 0.4,
     halfWidth: 0.4,
@@ -157,8 +169,9 @@ export function compileRoute(curve) {
   let cached = routeCache.get(curve);
   if (cached) return cached;
 
+  const meta = curve.routeMeta || null;
   const length = Math.max(0.01, curve.getLength());
-  const count = Math.max(12, Math.min(260, Math.ceil(length / 0.65) + 1));
+  const count = Math.max(16, Math.min(480, Math.ceil(length / 0.5) + 1));
   const ds = length / (count - 1);
 
   const s = new Float32Array(count);
@@ -174,8 +187,79 @@ export function compileRoute(curve) {
     s[i] = i * ds;
     x[i] = pt.x;
     z[i] = pt.z;
-    const ax = Math.abs(pt.x);
-    zone[i] = ax < 5.6 ? 2 : ax <= 9.6 ? 1 : 0;
+  }
+
+  let gateIdx = -1;
+  let gateS = -1;
+  let gateX = 0;
+  let gateZ = 0;
+  let side = 0;
+
+  const hasHighway = meta
+    ? meta.hasHighway !== false && !meta.walk
+    : Math.abs(x[0]) < 5.6 || Math.abs(x[count - 1]) < 5.6;
+
+  if (hasHighway) {
+    if (meta && Array.isArray(meta.gatePoint)) {
+      gateX = meta.gatePoint[0];
+      gateZ = meta.gatePoint[1];
+      side = meta.side || Math.sign(gateX);
+      let bestDist = Infinity;
+      for (let i = 0; i < count; i++) {
+        const d2 = (x[i] - gateX) ** 2 + (z[i] - gateZ) ** 2;
+        if (d2 < bestDist) {
+          bestDist = d2;
+          gateIdx = i;
+        }
+      }
+      gateS = gateIdx >= 0 ? s[gateIdx] : -1;
+    } else {
+      // Fallback: locate where the curve crosses the |x| = 7.6 gate line.
+      let bestCross = Infinity;
+      for (let i = 0; i < count; i++) {
+        const diff = Math.abs(Math.abs(x[i]) - 7.6);
+        if (diff < bestCross) {
+          bestCross = diff;
+          gateIdx = i;
+        }
+      }
+      if (gateIdx >= 0 && bestCross < 2.6) {
+        gateS = s[gateIdx];
+        gateX = x[gateIdx];
+        gateZ = z[gateIdx];
+        side = Math.sign(x[gateIdx]) || Math.sign(x[count - 1] || x[0]);
+      } else {
+        gateIdx = -1;
+      }
+    }
+
+    const highwayAtStart =
+      meta?.mode === "arrival"
+        ? true
+        : meta?.mode === "exit"
+          ? false
+          : Math.abs(x[0]) < Math.abs(x[count - 1]);
+
+    for (let i = 0; i < count; i++) {
+      const ax = Math.abs(x[i]);
+      if (gateIdx >= 0) {
+        const dg = Math.abs(s[i] - gateS);
+        const onHighwaySide = highwayAtStart ? i < gateIdx : i > gateIdx;
+        if (onHighwaySide && ax < 6.4 && dg > 3.0) {
+          zone[i] = 2;
+        } else if (dg <= 4.5 || (onHighwaySide && ax <= 9.2)) {
+          zone[i] = 1;
+        } else {
+          zone[i] = 0;
+        }
+      } else {
+        zone[i] = ax < 5.6 ? 2 : ax <= 9.6 ? 1 : 0;
+      }
+    }
+  } else {
+    // Pure yard/walk/transfer route: never treat as highway or gate.
+    zone.fill(0);
+    side = meta?.side || Math.sign(x[count - 1] || x[0]);
   }
 
   for (let i = 0; i < count; i++) {
@@ -183,7 +267,8 @@ export function compileRoute(curve) {
     const i1 = Math.min(count - 1, i + 1);
     const dx = x[i1] - x[i0];
     const dz = z[i1] - z[i0];
-    yaw[i] = Math.hypot(dx, dz) > 1e-5 ? Math.atan2(dx, dz) : i > 0 ? yaw[i - 1] : 0;
+    yaw[i] =
+      Math.hypot(dx, dz) > 1e-5 ? Math.atan2(dx, dz) : i > 0 ? yaw[i - 1] : 0;
   }
 
   // Smooth curvature estimate over a ~2-sample window so discrete vertices do not spike.
@@ -206,30 +291,74 @@ export function compileRoute(curve) {
     yaw,
     curvature,
     zone,
+    meta,
+    hasHighway,
+    gateS,
+    gateX,
+    gateZ,
+    side,
     profiles: new Map(),
   };
   routeCache.set(curve, cached);
   return cached;
 }
 
-export function compileSpeedProfile(curve, modelOrKey = "compact", mode = "arrival") {
+export function compileSpeedProfile(
+  curve,
+  modelOrKey = "compact",
+  mode = "arrival",
+) {
   const data = compileRoute(curve);
   const profile = getVehicleProfile(modelOrKey);
   const cacheKey = profile.key + ":" + mode;
   const existing = data.profiles.get(cacheKey);
   if (existing) return existing;
 
-  const { count, ds, curvature, zone } = data;
+  const { count, ds, s, length, curvature, zone, meta } = data;
   const speed = new Float32Array(count);
+  const isWalk = profile.key === "walk" || Boolean(meta?.walk);
+  const approachDist =
+    meta?.approachDist ?? (profile.key === "heavy" ? 6.5 : 5.0);
+  const leaveDist = meta?.leaveDist ?? (profile.key === "heavy" ? 5.0 : 4.0);
 
-  // 1. Local speed ceiling from road zone + curve radius.
+  // 1. Local speed ceiling from route metadata zones, remaining service distance, and curvature.
   for (let i = 0; i < count; i++) {
     let limit =
       zone[i] === 2
         ? profile.highwaySpeed
         : zone[i] === 1
-          ? Math.min(profile.yardSpeed, profile.turnSpeed * 1.32)
+          ? profile.gateSpeed
           : profile.yardSpeed;
+
+    if (!isWalk) {
+      if (mode === "arrival" || mode === "transfer") {
+        const distToEnd = length - s[i];
+        if (distToEnd < approachDist) {
+          const blend = Math.max(
+            0,
+            Math.min(1, (distToEnd - approachDist * 0.4) / (approachDist * 0.6)),
+          );
+          const approachLimit =
+            profile.approachSpeed +
+            (profile.yardSpeed - profile.approachSpeed) * blend;
+          if (approachLimit < limit) limit = approachLimit;
+        }
+      }
+      if (mode === "exit" || mode === "transfer") {
+        const distFromStart = s[i];
+        if (distFromStart < leaveDist) {
+          const blend = Math.max(
+            0,
+            Math.min(1, (distFromStart - leaveDist * 0.35) / (leaveDist * 0.65)),
+          );
+          const leaveLimit =
+            profile.approachSpeed +
+            (profile.yardSpeed - profile.approachSpeed) * blend;
+          if (leaveLimit < limit) limit = leaveLimit;
+        }
+      }
+    }
+
     const k = curvature[i];
     if (k > 0.015) {
       const curveLimit = Math.sqrt(profile.lateralAccel / k);
@@ -262,11 +391,11 @@ export function compileSpeedProfile(curve, modelOrKey = "compact", mode = "arriv
     if (speed[i] > maxBrakable) speed[i] = maxBrakable;
   }
 
-  // 5. Integrate exact travel time along arc length.
+  // 5. Integrate exact travel time along arc length (constant acceleration per segment).
   const times = new Float32Array(count);
   times[0] = 0;
   for (let i = 1; i < count; i++) {
-    const avg = Math.max(0.45, 0.5 * (speed[i - 1] + speed[i]));
+    const avg = Math.max(0.15, 0.5 * (speed[i - 1] + speed[i]));
     times[i] = times[i - 1] + ds / avg;
   }
 
@@ -317,7 +446,9 @@ export function sampleRouteAtDistance(data, dist, lookAhead = 1.1, out = {}) {
   const dx = fx - bx;
   const dz = fz - bz;
   const heading =
-    Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : lerpAngle(yaw[i0], yaw[i0 + 1], frac);
+    Math.hypot(dx, dz) > 1e-4
+      ? Math.atan2(dx, dz)
+      : lerpAngle(yaw[i0], yaw[i0 + 1], frac);
 
   out.x = px;
   out.z = pz;
@@ -350,11 +481,131 @@ export function sampleSpeedProfile(
 
   const span = Math.max(1e-6, times[hi] - times[lo]);
   const frac = Math.max(0, Math.min(1, (targetTime - times[lo]) / span));
-  const dist = data.s[lo] + (data.s[hi] - data.s[lo]) * frac;
+  const v0 = speed[lo];
+  const v1 = speed[hi];
+  const sumV = v0 + v1;
+  // Exact constant-acceleration displacement ensures ds/dt === out.speed at takeoff & stop.
+  const weight =
+    sumV > 1e-4 ? (2 * v0 * frac + (v1 - v0) * frac * frac) / sumV : frac;
+  const dist = data.s[lo] + (data.s[hi] - data.s[lo]) * weight;
 
   sampleRouteAtDistance(data, dist, profile.lookAhead, out);
-  out.speed = speed[lo] + (speed[hi] - speed[lo]) * frac;
+  out.speed = v0 + (v1 - v0) * frac;
+  out.zone = data.zone[lo];
   out.totalTime = totalTime;
   out.totalLength = data.length;
   return out;
+}
+
+let nextJourneySeq = 1;
+export function nextJourneyId(prefix = "veh") {
+  return prefix + "-" + nextJourneySeq++;
+}
+
+const _jSample = {};
+
+export function createJourney({
+  id = nextJourneyId(),
+  model = "sedan",
+  phase = "arrival",
+  route = null,
+  mode = "arrival",
+  layoutRevision = 0,
+  fallbackDuration = 5,
+} = {}) {
+  const duration = route
+    ? routeDuration(route, model, mode)
+    : Math.max(0.25, fallbackDuration);
+  const journey = {
+    id,
+    model,
+    phase,
+    route,
+    mode,
+    elapsed: 0,
+    duration,
+    distance: 0,
+    progress: 0,
+    profileSpeed: 0,
+    actualSpeed: 0,
+    trafficFactor: 1,
+    layoutRevision,
+    x: 0,
+    z: 0,
+    yaw: 0,
+  };
+  if (route) {
+    sampleSpeedProfile(route, 0, model, mode, _jSample);
+    journey.distance = _jSample.distance;
+    journey.profileSpeed = _jSample.speed;
+    journey.actualSpeed = _jSample.speed;
+    journey.x = _jSample.x;
+    journey.z = _jSample.z;
+    journey.yaw = _jSample.yaw;
+  }
+  return journey;
+}
+
+export function syncJourneyRoute(
+  journey,
+  route,
+  layoutRevision = journey.layoutRevision,
+  fallbackDuration = journey.duration,
+) {
+  if (!journey) return journey;
+  if (journey.route === route && journey.layoutRevision === layoutRevision) {
+    return journey;
+  }
+  const prevProgress = Math.max(0, Math.min(1, journey.progress));
+  journey.route = route || null;
+  journey.layoutRevision = layoutRevision;
+  journey.duration = route
+    ? routeDuration(route, journey.model, journey.mode)
+    : Math.max(0.25, fallbackDuration || 5);
+  journey.elapsed = prevProgress * journey.duration;
+  journey.progress = prevProgress;
+  if (route) {
+    sampleSpeedProfile(
+      route,
+      journey.progress,
+      journey.model,
+      journey.mode,
+      _jSample,
+    );
+    journey.distance = _jSample.distance;
+    journey.profileSpeed = _jSample.speed;
+    journey.actualSpeed = _jSample.speed * journey.trafficFactor;
+    journey.x = _jSample.x;
+    journey.z = _jSample.z;
+    journey.yaw = _jSample.yaw;
+  }
+  return journey;
+}
+
+export function stepJourney(journey, dt, trafficFactor = 1) {
+  const tf = Math.max(0, Math.min(1, Number.isFinite(trafficFactor) ? trafficFactor : 1));
+  const stepDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
+  journey.trafficFactor = tf;
+  const dur = Math.max(0.25, journey.duration);
+  journey.elapsed = Math.min(dur, journey.elapsed + stepDt * tf);
+  journey.progress = Math.max(0, Math.min(1, journey.elapsed / dur));
+  if (journey.route) {
+    sampleSpeedProfile(
+      journey.route,
+      journey.progress,
+      journey.model,
+      journey.mode,
+      _jSample,
+    );
+    journey.distance = _jSample.distance;
+    journey.profileSpeed = _jSample.speed;
+    journey.actualSpeed = _jSample.speed * tf;
+    journey.x = _jSample.x;
+    journey.z = _jSample.z;
+    journey.yaw = _jSample.yaw;
+  } else {
+    journey.profileSpeed = 0;
+    journey.actualSpeed = 0;
+  }
+  return journey.elapsed >= dur - 1e-9;
 }

@@ -322,7 +322,13 @@ export function createView(
     e.preventDefault();
     magnify(e.deltaY > 0 ? 0.88 : 1.14, e.clientX, e.clientY);
   };
-  let net, customerRoutes, depot;
+  let layoutRevision = 1;
+  const initialMoves = fleet.state.layout3d?.current.moves ?? {};
+  let net = network(initialMoves, layoutRevision);
+  let customerRoutes = net.shops;
+  let depot = net.depot;
+  fleet.setRouteDurations(depot, layoutRevision);
+  op.setNetwork(net);
   let signature = "",
     map = "",
     check = 0;
@@ -364,10 +370,12 @@ export function createView(
         const m = current?.moves ?? {};
         move(m);
         paint(current?.paint ?? {});
-        net = network(m);
+        layoutRevision++;
+        net = network(m, layoutRevision);
         customerRoutes = net.shops;
         depot = net.depot;
-        fleet.setRouteDurations(depot);
+        fleet.setRouteDurations(depot, layoutRevision);
+        op.setNetwork(net);
         landscape(fixed, state, labels);
         camera();
         r.shadowMap.needsUpdate = true;
@@ -497,7 +505,8 @@ export function createView(
         fleet.unloadDuration,
         fleet.fuelExit,
         simDt,
-        "heavy",
+        "tanker",
+        fleet.fuelJourney,
       )
     )
       dirty = true;
@@ -512,6 +521,7 @@ export function createView(
         fleet.supplyExit,
         simDt,
         "supply_truck",
+        fleet.supplyJourney,
       )
     )
       dirty = true;
