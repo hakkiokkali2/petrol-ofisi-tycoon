@@ -8390,3 +8390,26 @@ test("9C.1 landscape is stable, clear of lots and highway, and disposable", () =
   assert.equal(disposed,count);
   assert.equal(scene.children.length,0);
 });
+
+import { sampleRoadTraffic } from "../src/game/three/ambientTraffic.js";
+test("9C.2 independent traffic repeats deterministically without visible model swaps",()=>{
+  const out=[{},{}], prev:any[] = [], seen = new Set();
+  for(let t=0;t<=600;t+=0.25){
+    sampleRoadTraffic(t,out);
+    for(const [i,v] of (out as any[]).entries()){
+      const p=prev[i];
+      if(p && p.token!==v.token){
+        assert.notEqual(p.model,v.model);
+        assert.ok(Math.abs(p.z)>140 && Math.abs(v.z)>140);
+      } else if(p) assert.ok((v.z-p.z)*v.direction>0);
+      assert.ok(Math.abs(v.z)<=156);
+      prev[i]={...v};
+      seen.add(v.model);
+    }
+  }
+  assert.ok(seen.size>=9);
+  for(const hz of [20,60,120]){
+    for(let i=0;i<=600*hz;i+=hz) sampleRoadTraffic(i/hz,out);
+    assert.deepEqual(out,prev);
+  }
+});

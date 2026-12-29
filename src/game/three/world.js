@@ -102,15 +102,15 @@ export function buildWorld(r) {
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.normalBias = 0.035;
     scene.add(sun);
-    box(0, -0.28, 0, 400, 0.4, 400, 0x89bb66);
+    box(0, -0.28, 0, 680, 0.4, 680, 0x89bb66);
     let road = 0;
     // Highway asphalt top at y = 0.065; lane stripes at y = 0.085 (zero Z-fighting).
-    box(road, -0.01, 0, 12, 0.15, 240, 0x50545c);
+    box(road, -0.01, 0, 12, 0.15, 640, 0x50545c);
     for (let i of [-1, 1]) {
-      box(road + i * 5.4, 0.085, 0, 0.13, 0.012, 240, white);
-      box(road + i * 0.15, 0.085, 0, 0.09, 0.012, 240, yellow);
+      box(road + i * 5.4, 0.085, 0, 0.13, 0.012, 640, white);
+      box(road + i * 0.15, 0.085, 0, 0.09, 0.012, 640, yellow);
     }
-    for (let j = -80; j < 80; j += 5)
+    for (let j = -175; j < 180; j += 5)
       for (let i of [-1, 1])
         box(road + i * 2.51, 0.085, j, 0.1, 0.012, 2.4, white);
 
@@ -186,7 +186,7 @@ export function buildWorld(r) {
         continue;
       if (
         parent === scene &&
-        (Math.abs(o.position.x) > 68 || Math.abs(o.position.z) > 64)
+        (Math.abs(o.position.x) > 68 || (Math.abs(o.position.z) > 64 && Math.abs(o.position.x) > 6))
       ) {
         parent.remove(o);
         continue;
@@ -194,6 +194,7 @@ export function buildWorld(r) {
       let key =
         parent !== scene
           ? "car"
+          : Math.abs(o.position.x) <= 6 ? "station"
           : Math.abs(o.position.x) > 24 || Math.abs(o.position.z) > 22
             ? "outer" +
               Math.floor(o.position.x / 44) +

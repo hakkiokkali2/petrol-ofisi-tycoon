@@ -193,7 +193,10 @@ function makeCustomerRecord() {
   };
 }
 
+import { sampleRoadTraffic } from "./ambientTraffic.js";
+
 export function animate() {
+  const roadCars = [{}, {}];
   const staff = crew(),
     poses = new Map(),
     customerAnim = new Map(),
@@ -1303,17 +1306,17 @@ export function animate() {
     }
     staff(k, jobs, op, visits, dt, reduced, detail, move);
     if (!reduced && s.started) {
-      // Through-highway ambient cars move by world distance outside the camera frame.
-      for (const d of [-1, 1]) {
-        const z = d * (((time * 13.5 + (d > 0 ? 0 : 62)) % 136) - 68);
+      sampleRoadTraffic(time, roadCars);
+      for (const car of roadCars) {
+        const d = car.direction;
         drive(
           "road" + d,
-          d > 0 ? "taxi" : "van",
-          d * 1.14,
-          z,
+          car.model,
+          d * 1.26,
+          car.z,
           d > 0 ? 0 : pi,
           0.075,
-          undefined,
+          car.token,
           null,
           true,
           0,
