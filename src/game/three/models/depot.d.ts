@@ -18,6 +18,15 @@ export interface DepotLogisticsAnchors {
 
 export const DEPOT_LOGISTICS_ANCHORS: DepotLogisticsAnchors;
 
+export interface DepotStockTierInfo {
+  tier: 0 | 1 | 2 | 3;
+  ratio: number;
+  percent: number;
+  activeKeys: string[];
+}
+
+export function computeDepotStockTier(state: unknown): DepotStockTierInfo;
+
 export interface DepotController extends BuildingController {
   apron: unknown;
   fuel: unknown;
@@ -34,6 +43,15 @@ export interface DepotController extends BuildingController {
     segmentCount(): number;
     dispose(): void;
   };
+  stockVisuals: {
+    mesh: unknown;
+    setStockLevel(state: unknown, quality?: string): boolean;
+    setStaging(supplyVisual: SupplyUnloadVisualState | null): boolean;
+    getTier(): number;
+    getRebuildCount(): number;
+    getInstanceCount(): number;
+    dispose(): void;
+  };
   getLogisticsAnchors(): DepotLogisticsAnchors;
   updateFuelOperation(
     fuelVisual: TankerUnloadVisualState | null,
@@ -42,6 +60,7 @@ export interface DepotController extends BuildingController {
     time?: number,
   ): boolean;
   updateSupplyOperation(supplyVisual: SupplyUnloadVisualState | null): boolean;
+  setStockLevel(state: unknown, quality?: string): boolean;
   setUpgrades(next?: {
     tankCapacity?: number;
     autoTanker?: number;

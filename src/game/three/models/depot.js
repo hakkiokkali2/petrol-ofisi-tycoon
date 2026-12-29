@@ -104,8 +104,33 @@ function buildDepotTier(b, ctx, upgRef) {
     b.cyl(bx, GROUND_Y + 0.44, -1.65, 0.08, 0.085, 0.78, PALETTE.warmBrass, 8);
   }
 
-  // 4. Supply unloading dock & pallet rack on east side (north of supply bay)
-  b.soft(7.2, GROUND_Y + 0.85, -4.4, 5.2, 1.65, 3.2, PALETTE.concreteLight);
+  // 4. Supply unloading dock, roll-up loading door, platform & steel stock racks on east side
+  // Stays strictly inside existing east dock obstacle footprint (x in [4.5..9.9], z in [-6.05..-1.35])
+  // so vehicle & pedestrian clearance stays 100% preserved and fuel tanks stay strictly separate on west side.
+  b.soft(7.2, GROUND_Y + 0.92, -4.4, 5.2, 1.78, 3.2, PALETTE.concreteLight);
+  // Roll-up supply loading door on south face of dock building (z = -2.79)
+  b.box(7.2, GROUND_Y + 1.02, -2.79, 2.58, 1.44, 0.08, PALETTE.anthracite);
+  b.box(7.2, GROUND_Y + 1.02, -2.76, 2.34, 1.28, 0.06, PALETTE.slate);
+  for (let slat = 0; slat < 4; slat++) {
+    b.box(7.2, GROUND_Y + 0.56 + slat * 0.28, -2.73, 2.28, 0.03, 0.02, PALETTE.steel);
+  }
+  // Rubber dock bumpers flanking the loading door
+  for (const bx of [5.72, 8.68]) {
+    b.box(bx, GROUND_Y + 0.54, -2.74, 0.16, 0.36, 0.14, RUBBER_DARK);
+  }
+  // Compact concrete loading platform apron & safety floor line (y = 0.085)
+  b.box(7.2, GROUND_Y + 0.11, -2.4, 4.9, 0.22, 0.78, PALETTE.concreteDark);
+  b.box(7.2, 0.085, -1.94, 5.0, 0.01, 0.12, SAFETY_AMBER);
+  // Industrial metal shelving frames flanking the dock platform (under canopy, clear of supply bay)
+  for (const rx of [5.25, 9.15]) {
+    for (const dx of [-0.46, 0.46]) {
+      for (const dz of [-0.3, 0.3]) {
+        b.box(rx + dx, GROUND_Y + 1.02, -2.4 + dz, 0.06, 1.62, 0.06, PALETTE.anthracite);
+      }
+    }
+    b.box(rx, GROUND_Y + 0.96, -2.4, 0.98, 0.05, 0.66, PALETTE.steel);
+    b.box(rx, GROUND_Y + 1.62, -2.4, 0.98, 0.05, 0.66, PALETTE.steel);
+  }
   b.canopy(7.2, GROUND_Y + 2.42, -2.8, 5.4, 1.65, {
     thickness: 0.18,
     color: PALETTE.anthracite,
@@ -672,6 +697,210 @@ function createDepotFuelHose(parentGroup, pool) {
   };
 }
 
+// Computes 4-tier visual product stock fullness strictly from real supply stocks
+// (never mixes fuel tank levels with product depot shelves).
+// Tier 0: 0-20% (almost empty) | Tier 1: 21-45% (low) | Tier 2: 46-75% (normal) | Tier 3: 76-100% (full).
+export function computeDepotStockTier(state) {
+  const sup = state?.supplies;
+  if (!sup) {
+    return { tier: 3, ratio: 1, percent: 100, activeKeys: ["marketStock"] };
+  }
+  const activeKeys = [];
+  if ((state.facilities?.market ?? 0) >= 1) activeKeys.push("marketStock");
+  if ((state.facilities?.highwayCafe ?? 0) >= 1) activeKeys.push("cafeStock");
+  if (state.eastWingUnlocked && (state.hospitality?.diner ?? 0) >= 1) {
+    activeKeys.push("dinerStock");
+  }
+  const keys = activeKeys.length > 0 ? activeKeys : ["marketStock"];
+  let sum = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const val = Number(sup[keys[i]]);
+    sum += Number.isFinite(val) ? Math.max(0, Math.min(100, val)) : 100;
+  }
+  const percent = sum / keys.length;
+  const tier = percent <= 20 ? 0 : percent <= 45 ? 1 : percent <= 75 ? 2 : 3;
+  return {
+    tier,
+    ratio: percent / 100,
+    percent,
+    activeKeys: keys,
+  };
+}
+
+// Single shared InstancedMesh mounted on depot.group for both:
+// - 4-tier persistent depot shelf & pallet stock visuals (rebuilt ONLY on tier/ownership change), and
+// - temporary dock staging crates unloaded during an active 9E.2 supply delivery (cleared on departure).
+const MAX_DEPOT_STOCK_INSTANCES = 26;
+const _stM = new T.Matrix4();
+const _stP = new T.Vector3();
+const _stQ = new T.Quaternion();
+const _stS = new T.Vector3();
+const _stC = new T.Color();
+
+const STOCK_PALLET_COLOR = 0x946c44;
+const STOCK_COLORS_BY_SUPPLY = {
+  marketStock: 0xc99f6d,
+  cafeStock: 0xa67c52,
+  dinerStock: 0xb87654,
+};
+
+function createDepotStockVisuals(parentGroup, pool) {
+  const mat = pool.material(
+    "depot:stockCrates",
+    () => new T.MeshStandardMaterial({ roughness: 0.85, metalness: 0.03 }),
+  );
+  const mesh = new T.InstancedMesh(pool.unitBox(), mat, MAX_DEPOT_STOCK_INSTANCES);
+  mesh.name = "depot_stock_visuals";
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  parentGroup.add(mesh);
+
+  let currentTier = -1;
+  let lastStockSig = "";
+  let lastStagingSig = "";
+  let activeKeys = ["marketStock"];
+  let currentQuality = "high";
+  let stagingDelivered = 0;
+  let stagingTypes = [];
+  let rebuildCount = 0;
+
+  // Shelf & pallet slot presets (strictly inside depot east dock racks/platform, y >= GROUND_Y + 0.22)
+  // Shelf base y: lower platform top = 0.26, mid rack = 1.025, upper rack = 1.685
+  const RACK_SLOTS = [
+    // Tier 1 (low stock): lower shelves + 1 crate
+    [5.05, GROUND_Y + 0.44, -2.4, 0.44, 0.36, 0.44, 0],
+    [5.48, GROUND_Y + 0.44, -2.4, 0.38, 0.32, 0.42, 1],
+    [9.15, GROUND_Y + 0.44, -2.4, 0.46, 0.36, 0.44, 2],
+    // Tier 2 (normal stock): mid shelves filled cleanly
+    [5.05, GROUND_Y + 1.18, -2.4, 0.44, 0.38, 0.44, 1],
+    [5.48, GROUND_Y + 1.16, -2.4, 0.38, 0.34, 0.42, 0],
+    [8.95, GROUND_Y + 1.18, -2.4, 0.42, 0.38, 0.44, 0],
+    [9.38, GROUND_Y + 1.16, -2.4, 0.38, 0.34, 0.42, 2],
+    [6.35, GROUND_Y + 0.46, -2.42, 0.44, 0.34, 0.42, 0],
+    // Tier 3 (full stock): upper shelves + second dock pallet stack
+    [5.05, GROUND_Y + 1.84, -2.4, 0.42, 0.36, 0.42, 2],
+    [5.48, GROUND_Y + 1.82, -2.4, 0.36, 0.32, 0.4, 0],
+    [8.95, GROUND_Y + 1.84, -2.4, 0.42, 0.36, 0.42, 1],
+    [9.38, GROUND_Y + 1.82, -2.4, 0.36, 0.32, 0.4, 0],
+    [6.35, GROUND_Y + 0.78, -2.42, 0.38, 0.3, 0.38, 1],
+    [8.05, GROUND_Y + 0.46, -2.42, 0.44, 0.34, 0.42, 2],
+  ];
+
+  // Temporary dock staging crate slots for active 9E.2 unloading (on platform center front)
+  const STAGING_SLOTS = [
+    [6.85, GROUND_Y + 0.45, -2.26, 0.38, 0.32, 0.38],
+    [7.28, GROUND_Y + 0.45, -2.26, 0.38, 0.32, 0.38],
+    [7.68, GROUND_Y + 0.45, -2.26, 0.36, 0.32, 0.36],
+    [6.95, GROUND_Y + 0.77, -2.26, 0.34, 0.3, 0.34],
+    [7.36, GROUND_Y + 0.77, -2.26, 0.34, 0.3, 0.34],
+    [7.16, GROUND_Y + 1.07, -2.26, 0.32, 0.28, 0.32],
+  ];
+
+  function rebuildInstances() {
+    rebuildCount++;
+    let n = 0;
+    const q = normalizeQuality(currentQuality);
+
+    // Base wooden pallets on loading platform (always 1 pallet even when almost empty, 2 at tier >= 2)
+    const palletCount = currentTier >= 2 ? 2 : 1;
+    for (let i = 0; i < palletCount && n < MAX_DEPOT_STOCK_INSTANCES; i++) {
+      const px = i === 0 ? 6.35 : 8.05;
+      _stP.set(px, GROUND_Y + 0.255, -2.42);
+      _stS.set(0.84, 0.07, 0.62);
+      _stM.compose(_stP, _stQ, _stS);
+      mesh.setMatrixAt(n, _stM);
+      mesh.setColorAt(n, _stC.setHex(STOCK_PALLET_COLOR));
+      n++;
+    }
+
+    // Tiered shelf/pallet crates: Tier 0 => 0 crates, Tier 1 => 3, Tier 2 => 8, Tier 3 => 14 (capped in low quality)
+    const tierCrateLimit =
+      currentTier <= 0 ? 0 : currentTier === 1 ? 3 : currentTier === 2 ? 8 : RACK_SLOTS.length;
+    const limit = q === "low" ? Math.min(tierCrateLimit, 8) : tierCrateLimit;
+
+    for (let i = 0; i < limit && n < MAX_DEPOT_STOCK_INSTANCES; i++) {
+      const [cx, cy, cz, sx, sy, sz, colorIdx] = RACK_SLOTS[i];
+      const supplyKey = activeKeys[colorIdx % activeKeys.length] || "marketStock";
+      _stP.set(cx, cy, cz);
+      _stS.set(sx, sy, sz);
+      _stM.compose(_stP, _stQ, _stS);
+      mesh.setMatrixAt(n, _stM);
+      mesh.setColorAt(n, _stC.setHex(STOCK_COLORS_BY_SUPPLY[supplyKey] ?? 0xc99f6d));
+      n++;
+    }
+
+    // Temporary unloaded crates resting neatly on platform during active 9E.2 supply unload
+    if (stagingDelivered > 0) {
+      if (n < MAX_DEPOT_STOCK_INSTANCES) {
+        _stP.set(7.25, GROUND_Y + 0.255, -2.26);
+        _stS.set(1.22, 0.07, 0.48);
+        _stM.compose(_stP, _stQ, _stS);
+        mesh.setMatrixAt(n, _stM);
+        mesh.setColorAt(n, _stC.setHex(STOCK_PALLET_COLOR));
+        n++;
+      }
+      const stCount = Math.min(stagingDelivered, STAGING_SLOTS.length);
+      for (let i = 0; i < stCount && n < MAX_DEPOT_STOCK_INSTANCES; i++) {
+        const [cx, cy, cz, sx, sy, sz] = STAGING_SLOTS[i];
+        const key = stagingTypes[i] || activeKeys[0] || "marketStock";
+        _stP.set(cx, cy, cz);
+        _stS.set(sx, sy, sz);
+        _stM.compose(_stP, _stQ, _stS);
+        mesh.setMatrixAt(n, _stM);
+        mesh.setColorAt(n, _stC.setHex(STOCK_COLORS_BY_SUPPLY[key] ?? 0xc99f6d));
+        n++;
+      }
+    }
+
+    mesh.count = n;
+    mesh.visible = n > 0;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  // Initialize default full tier (tier 3) for standalone previews & initial frame
+  currentTier = 3;
+  lastStockSig = "3|marketStock|high";
+  rebuildInstances();
+
+  return {
+    mesh,
+    setStockLevel(state, quality = currentQuality) {
+      const info = computeDepotStockTier(state);
+      const q = normalizeQuality(quality);
+      const sig = info.tier + "|" + info.activeKeys.join(",") + "|" + q;
+      if (sig === lastStockSig) return false;
+      lastStockSig = sig;
+      currentTier = info.tier;
+      activeKeys = info.activeKeys;
+      currentQuality = q;
+      rebuildInstances();
+      return true;
+    },
+    setStaging(supplyVisual) {
+      const active = Boolean(supplyVisual && supplyVisual.active);
+      const delivered = active ? Math.max(0, Math.min(6, supplyVisual.deliveredCrates || 0)) : 0;
+      const types = active && Array.isArray(supplyVisual.crateTypes) ? supplyVisual.crateTypes : [];
+      const sig = delivered + "|" + (delivered > 0 ? types.join(",") : "");
+      if (sig === lastStagingSig) return false;
+      lastStagingSig = sig;
+      stagingDelivered = delivered;
+      stagingTypes = types;
+      rebuildInstances();
+      return true;
+    },
+    getTier: () => currentTier,
+    getRebuildCount: () => rebuildCount,
+    getInstanceCount: () => mesh.count,
+    dispose() {
+      parentGroup.remove(mesh);
+    },
+  };
+}
+
 export function createDepot(originX = 17, originZ = -26, options = {}) {
   const pool = options.pool ?? getSharedPool();
   let upg = {
@@ -702,6 +931,7 @@ export function createDepot(originX = 17, originZ = -26, options = {}) {
   const fuel = createDeliveryVehicle(true, pool);
   const supply = createDeliveryVehicle(false, pool);
   const fuelHose = createDepotFuelHose(controller.group, pool);
+  const stockVisuals = createDepotStockVisuals(controller.group, pool);
   let sig = JSON.stringify(upg);
 
   return {
@@ -710,6 +940,7 @@ export function createDepot(originX = 17, originZ = -26, options = {}) {
     fuel,
     supply,
     fuelHose,
+    stockVisuals,
     getLogisticsAnchors() {
       return DEPOT_LOGISTICS_ANCHORS;
     },
@@ -717,10 +948,16 @@ export function createDepot(originX = 17, originZ = -26, options = {}) {
       return fuelHose.update(fuelVisual, reduced, quality, time);
     },
     updateSupplyOperation(supplyVisual) {
-      return Boolean(supply.userData.supplyCargo?.update(supplyVisual));
+      const a = Boolean(supply.userData.supplyCargo?.update(supplyVisual));
+      const b = stockVisuals.setStaging(supplyVisual);
+      return a || b;
+    },
+    setStockLevel(state, quality = controller.getQuality()) {
+      return stockVisuals.setStockLevel(state, quality);
     },
     dispose() {
       fuelHose.dispose();
+      stockVisuals.dispose();
       controller.dispose();
       disposeObject(fuel);
       disposeObject(supply);

@@ -8751,3 +8751,127 @@ test("9E.2 supply truck keeps doors closed while moving, animates doors & deplet
     globalThis.document = oldDoc;
   }
 });
+
+
+import { computeDepotStockTier } from "../src/game/three/models/depot.js";
+test("9E.4 depot 4-tier stock visuals update only on tier changes, stay separate from fuel, follow depot moves/visualPoses, survive POT6 reload cleanly, and respect pause/speed & kit limits", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const s = createRuntimeState(createInitialSaveData("9E4 Depot"), true);
+    s.facilities.market = 1;
+    s.facilities.highwayCafe = 1;
+    const dep = createDepot(17, -26);
+
+    // Tier 3 (76-100%) -> Full
+    s.supplies.marketStock = 95;
+    s.supplies.cafeStock = 90;
+    assert.equal(computeDepotStockTier(s).tier, 3);
+    dep.setStockLevel(s, "high");
+    const r0 = dep.stockVisuals.getRebuildCount();
+    const countFull = dep.stockVisuals.getInstanceCount();
+
+    // Small stock fluctuation inside Tier 3 (85% / 80%) must NOT rebuild instances
+    s.supplies.marketStock = 85;
+    s.supplies.cafeStock = 80;
+    assert.equal(dep.setStockLevel(s, "high"), false);
+    assert.equal(dep.stockVisuals.getRebuildCount(), r0);
+
+    // Fuel level drop must NEVER affect product depot stock tier
+    s.fuels.benzin = 0;
+    s.fuels.dizel = 0;
+    s.fuels.lpg = 0;
+    assert.equal(computeDepotStockTier(s).tier, 3);
+    assert.equal(dep.setStockLevel(s, "high"), false);
+
+    // Tier 2 (46-75%) -> Normal
+    s.supplies.marketStock = 60;
+    s.supplies.cafeStock = 60;
+    assert.equal(computeDepotStockTier(s).tier, 2);
+    assert.equal(dep.setStockLevel(s, "high"), true);
+    const countNormal = dep.stockVisuals.getInstanceCount();
+    assert.ok(countNormal < countFull);
+
+    // Tier 1 (21-45%) -> Low
+    s.supplies.marketStock = 30;
+    s.supplies.cafeStock = 35;
+    assert.equal(computeDepotStockTier(s).tier, 1);
+    assert.equal(dep.setStockLevel(s, "high"), true);
+    const countLow = dep.stockVisuals.getInstanceCount();
+    assert.ok(countLow < countNormal);
+
+    // Tier 0 (0-20%) -> Almost empty (only base wooden pallet remains)
+    s.supplies.marketStock = 10;
+    s.supplies.cafeStock = 12;
+    assert.equal(computeDepotStockTier(s).tier, 0);
+    assert.equal(dep.setStockLevel(s, "high"), true);
+    const countEmpty = dep.stockVisuals.getInstanceCount();
+    assert.ok(countEmpty < countLow && countEmpty >= 1);
+
+    // Depot move + 0/90/180/270 rotation + move.visualPoses carry stock visuals identically with depot.group
+    assert.equal((dep.stockVisuals.mesh as any).parent, dep.group);
+    const scene = new Scene();
+    const move = attach(scene, { depot: [dep.group] });
+    for (const r of [0, 1, 2, 3]) {
+      move({ depot: [21, -22, r] });
+      dep.group.updateMatrixWorld(true);
+      const rootW = new Vector3();
+      const stockW = new Vector3();
+      dep.group.getWorldPosition(rootW);
+      (dep.stockVisuals.mesh as any).getWorldPosition(stockW);
+      assert.ok(stockW.distanceTo(rootW) < 1e-6);
+    }
+    move.setPose("depot", 24, -20, Math.PI / 2, 1.25);
+    dep.group.updateMatrixWorld(true);
+    const liftStockW = new Vector3();
+    (dep.stockVisuals.mesh as any).getWorldPosition(liftStockW);
+    assert.ok(Math.abs(liftStockW.y - 1.25) < 1e-5, "stock visuals must follow depot visualPoses lift");
+
+    // POT6 save/load leaves zero ghost hose or staging crates after reload
+    const bus = new EventBus();
+    const fleet = new DeliveryFleet(s, bus);
+    const net = network({}, 1, s);
+    fleet.setRouteDurations(net.depot as any, 1, net as any);
+    bus.emit("tanker:dispatch", { target: "benzin", deliveries: { benzin: 50 }, liters: 50, cost: 50, auto: false });
+    bus.emit("supply:dispatch", { target: "marketStock", deliveries: { marketStock: 50 }, cost: 50, auto: false });
+    for (let i = 0; i < 600 && fleet.fuelPhase === "arrival"; i++) fleet.tick(0.05);
+    fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.5;
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), false, "high", 1.0);
+    assert.equal(dep.fuelHose.isVisible(), true);
+
+    const saved = extractSaveData(s);
+    assert.equal(saved.version, 6);
+    const reloaded = createRuntimeState(saved, true);
+    const reloadBus = new EventBus();
+    const reloadFleet = new DeliveryFleet(reloaded, reloadBus);
+    dep.updateFuelOperation(reloadFleet.getFuelUnloadVisualState(), false, "high", 0);
+    dep.updateSupplyOperation(reloadFleet.getSupplyUnloadVisualState());
+    assert.equal(dep.fuelHose.isVisible(), false, "no ghost hose after POT6 reload");
+    assert.equal((dep.supply as any).userData.supplyCargo.getDoorAngle(), 0, "no open doors after POT6 reload");
+
+    // Pause (dt = 0) freezes unload progression; higher gameSpeed scales cleanly
+    const speedBus = new EventBus();
+    const speedFleet = new DeliveryFleet(reloaded, speedBus);
+    speedFleet.setRouteDurations(net.depot as any, 1, net as any);
+    speedBus.emit("tanker:dispatch", { target: "benzin", deliveries: { benzin: 40 }, liters: 40, cost: 40, auto: false });
+    for (let i = 0; i < 600 && speedFleet.fuelPhase === "arrival"; i++) speedFleet.tick(0.05);
+    const tBeforePause = speedFleet.fuelTime;
+    speedFleet.tick(0); // paused
+    assert.equal(speedFleet.fuelTime, tBeforePause);
+    speedFleet.tick(0.2 * 1.5); // 1.5x gameSpeed
+    assert.ok(Math.abs(speedFleet.fuelTime - (tBeforePause + 0.3)) < 1e-6);
+
+    // Kit 4-channel budgets remain strictly unchanged & unexceeded
+    const fixKit = kit(scene, true);
+    const liveKit = kit(scene, false);
+    assert.deepEqual(fixKit.counts(), [0, 0, 0, 0]);
+    assert.deepEqual(liveKit.counts(), [0, 0, 0, 0]);
+
+    dep.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});

@@ -687,6 +687,13 @@ export function createView(
       })
     )
       facilityChanged = true;
+    if (
+      depotBuilding.setStockLevel?.(
+        state,
+        activeQuality || state.settings.quality,
+      )
+    )
+      dirty = true;
     if (facilityChanged) {
       r.shadowMap.needsUpdate = true;
       dirty = true;
