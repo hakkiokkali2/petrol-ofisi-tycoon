@@ -954,6 +954,16 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: 'Paket 9E.8',
+    date: '29 Aralık 2026',
+    title: 'Saha büyütme ve teslimat güvenliği',
+    items: [
+      'Klasik görünümde saha büyütüldüğünde yoldaki yakıt ve ürün siparişlerinin kalan miktarı stoklara aktarılır.',
+      'Onay ve kayıt yükleme pencereleri açıkken klasik sahnedeki etkileşimler engellenir.',
+      '3D yerleşimde çakışma nedeniyle gizlenen tesislerin ışıkları, zemin işaretleri ve bina ayrıntıları da gizlenir.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9E.7',
     date: '29 Aralık 2026',
     title: 'Sistem Sağlamlaştırma ve Hata Düzeltmeleri',

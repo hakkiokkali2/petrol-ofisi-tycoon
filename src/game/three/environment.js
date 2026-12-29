@@ -1,4 +1,4 @@
-import { transform, ownershipSignature } from "./layout";
+import { transform, ownershipSignature, findUnplacedDefaultConflicts } from "./layout";
 import { marketMeta } from "./market.js";
 import { officeMeta } from "./models/office.js";
 import { getActiveFestivalTheme, getCurrentSeason } from "../../core/economy";
@@ -143,8 +143,10 @@ export function mapKey(s) {
     getActiveFestivalTheme(s),
   ]);
 }
-export function landscape(k, s, labels, selected, tint) {
+export function landscape(k, s, labels, selected, tint, opts) {
   k.begin();
+  // Editor drafts use their own layout rather than the committed visibility set.
+  const excluded = opts?.excludeIds ?? new Set(findUnplacedDefaultConflicts(s, s.layout3d?.current.moves));
   const { box: b, tube: t, ball, soft: r, at } = k,
     brand = getBrandColorTheme(s.brandColor).primaryNum;
   const season = getCurrentSeason(s),
@@ -172,7 +174,7 @@ export function landscape(k, s, labels, selected, tint) {
     const l = level(s, id),
       [x, z] = places[id];
     labels[id].visible = false;
-    if (!l) continue;
+    if (!l || excluded.has(id)) continue;
     anchor(id, x, z);
     // All 9 outlying sites (motel, diner, rear facilities, helipad, parkingLot, airWater)
     // now use dedicated modular 3D models via models/ + attach() + lightingHub.
@@ -193,7 +195,7 @@ export function landscape(k, s, labels, selected, tint) {
   }
   for (const [id, p] of Object.entries(SHOPS)) {
     const lv = s.facilities[id];
-    if (!lv) continue;
+    if (!lv || excluded.has(id)) continue;
     const cafe = id === "highwayCafe",
       shop = cafe || id === "market",
       mk = id === "market" ? marketMeta(lv) : null;
@@ -219,7 +221,7 @@ export function landscape(k, s, labels, selected, tint) {
   }
   at();
   for (const [j, p] of PUMP_SITES.entries())
-    if (j < u.pumps) {
+    if (j < u.pumps && !excluded.has("pump" + j)) {
       anchor("pump" + j);
       if (s.staff.security) {
         b(p.x, 2.57, p.z, 0.32, 0.34, 0.69, ink, 0.45);
@@ -261,7 +263,7 @@ export function landscape(k, s, labels, selected, tint) {
     b(30 + mk.vipX, mk.roofY + 1.66, -12 + mk.vipZ, 3.75, 0.19, 3.68, gold);
   }
   anchor("parkingLot");
-  if (v.corporateFleet && u.parkingLot)
+  if (v.corporateFleet && u.parkingLot && !excluded.has("parkingLot"))
     for (let i = 0; i < 3; i++) b(24 + i * 2.6, 0.1, 12, 2, 0.05, 0.54, brand);
   anchor("board");
   if (s.staff.ledSign) {

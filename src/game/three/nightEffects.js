@@ -188,7 +188,7 @@ export function createNightEffects(scene) {
     return cool ? TONE_COOL_NEUTRAL : TONE_NEUTRAL_WHITE;
   }
 
-  function rebuildPools(moves = {}, state = null, quality = currentQuality, tone = currentTone, revision = 0) {
+  function rebuildPools(moves = {}, state = null, quality = currentQuality, tone = currentTone, revision = 0, opts = undefined) {
     const q = quality || "high";
     const t = tone || "warm";
     const sig =
@@ -200,7 +200,7 @@ export function createNightEffects(scene) {
       "|" +
       JSON.stringify(moves) +
       "|" +
-      ownershipSignature(state);
+      ownershipSignature(state, opts);
 
     if (sig === poolSig) return false;
     poolSig = sig;
@@ -230,45 +230,45 @@ export function createNightEffects(scene) {
     // Priority 1: Active fuel pumps, TIR bay, Market entrance
     for (let j = 0; j < 6; j++) {
       const id = "pump" + j;
-      if (state && !isStructureActive(state, id)) continue;
+      if (state && !isStructureActive(state, id, opts)) continue;
       if (!state && j >= 1) continue;
       const base = resolve({}, id);
       addPool(id, base.x, base.z, 9.6, 11.4, "warmWhite", 1);
     }
-    if (state && isStructureActive(state, "freight")) {
+    if (state && isStructureActive(state, "freight", opts)) {
       addPool("freight", -12, 19, 11.5, 13.4, "warmWhite", 1);
     }
-    if (!state || isStructureActive(state, "market")) {
+    if (!state || isStructureActive(state, "market", opts)) {
       addPool("market", 30, -7.2, 15.2, 9.4, "warmWhite", 1);
     }
 
     // Priority 2: Cafe, Parking entries, Air & Water, Service bays, Depot
-    if (!state || isStructureActive(state, "highwayCafe")) {
+    if (!state || isStructureActive(state, "highwayCafe", opts)) {
       addPool("highwayCafe", 30.2, 3, 9.4, 9.6, "warmCream", 2);
     }
-    if (!state || isStructureActive(state, "parkingLot")) {
+    if (!state || isStructureActive(state, "parkingLot", opts)) {
       addPool("parkingLot", 25.5, 11.2, 8.6, 7.2, "neutral", 2);
       addPool("parkingLot", 34.5, 11.2, 8.6, 7.2, "neutral", 2);
     }
-    if (!state || isStructureActive(state, "airWater")) {
+    if (!state || isStructureActive(state, "airWater", opts)) {
       addPool("airWater", places.airWater[0], places.airWater[1], 8.6, 8.6, "neutral", 2);
     }
     for (const id of ["carWash", "tireService", "evCharger"]) {
-      if (state && !isStructureActive(state, id)) continue;
+      if (state && !isStructureActive(state, id, opts)) continue;
       addPool(id, SHOPS[id].x, SHOPS[id].z + 2.2, 7.8, 10.2, "neutral", 2);
     }
     addPool("depot", 17, -23.5, 17.0, 11.5, "neutral", 2);
 
     // Priority 3 (high quality): Motel, Diner, Office, Rear facilities
-    if (!state || isStructureActive(state, "motel")) {
+    if (!state || isStructureActive(state, "motel", opts)) {
       addPool("motel", places.motel[0] - 3.2, places.motel[1], 11.2, 12.2, "warmCream", 3);
     }
-    if (!state || isStructureActive(state, "diner")) {
+    if (!state || isStructureActive(state, "diner", opts)) {
       addPool("diner", places.diner[0] - 3.2, places.diner[1], 9.8, 10.4, "warmCream", 3);
     }
     addPool("office", -26.5, 2, 8.8, 8.2, "warmWhite", 3);
     for (const id of ["driverRest", "detailGarage", "fuelSilo"]) {
-      if (state && !isStructureActive(state, id)) continue;
+      if (state && !isStructureActive(state, id, opts)) continue;
       addPool(id, places[id][0], places[id][1] + 2.4, 9.2, 8.4, "neutral", 3);
     }
 

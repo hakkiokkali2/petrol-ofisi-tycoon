@@ -430,6 +430,8 @@ export function createView(
   let layoutRevision = 1;
   const initialMoves = fleet.state.layout3d?.current.moves ?? {};
   const initialConflicts = findUnplacedDefaultConflicts(fleet.state, initialMoves);
+  const hiddenSet = new Set(initialConflicts);
+  const visualOwnership = { excludeIds: hiddenSet };
   const initialNetOpts = initialConflicts.length ? { excludeIds: initialConflicts } : undefined;
   let lastTrafficKey = trafficLayoutKey(initialMoves, fleet.state, initialNetOpts);
   let net = network(initialMoves, layoutRevision, fleet.state, initialNetOpts);
@@ -445,6 +447,7 @@ export function createView(
     initialMoves,
     fleet.state.layout3d?.current.paint ?? {},
     fleet.state,
+    visualOwnership,
   );
   nightFx.rebuildPools(
     initialMoves,
@@ -452,10 +455,10 @@ export function createView(
     fleet.state.settings.quality,
     fleet.state.settings.nightLightTone,
     layoutRevision,
+    visualOwnership,
   );
   let map = "", check = 0;
   // Refresh only on mapKey changes, explicit layout commits and reloads.
-  const hiddenSet = new Set(initialConflicts);
   function refreshConflicts(moves) {
     hiddenSet.clear();
     for (const id of findUnplacedDefaultConflicts(fleet.state, moves)) hiddenSet.add(id);
@@ -657,15 +660,16 @@ export function createView(
           for (const bay of bays) bay.transitionToNetwork(net);
           for (const visit of visits) visit.transitionToNetwork(net);
         }
-        pavement.rebuild(net, m, current?.paint ?? {}, state);
+        pavement.rebuild(net, m, current?.paint ?? {}, state, visualOwnership);
         nightFx.rebuildPools(
           m,
           state,
           activeQuality || state.settings.quality,
           state.settings.nightLightTone,
           layoutRevision,
+          visualOwnership,
         );
-        landscape(fixed, state, labels);
+        landscape(fixed, state, labels, undefined, undefined, visualOwnership);
         camera();
         r.shadowMap.needsUpdate = true;
       }
@@ -688,6 +692,7 @@ export function createView(
         activeQuality || state.settings.quality,
         state.settings.nightLightTone,
         layoutRevision,
+        visualOwnership,
       );
       branding = nameKey;
       dirty = true;
@@ -713,6 +718,7 @@ export function createView(
         activeQuality,
         state.settings.nightLightTone,
         layoutRevision,
+        visualOwnership,
       );
 
       size();
@@ -960,15 +966,16 @@ export function createView(
       syncStructureVisibility(fleet.state);
       paint(plan.current.paint ?? {}, fleet.state);
       landParcels.sync(fleet.state);
-      pavement.rebuild(net, m, plan.current.paint ?? {}, fleet.state);
+      pavement.rebuild(net, m, plan.current.paint ?? {}, fleet.state, visualOwnership);
       nightFx.rebuildPools(
         m,
         fleet.state,
         activeQuality || fleet.state.settings.quality,
         fleet.state.settings.nightLightTone,
         layoutRevision,
+        visualOwnership,
       );
-      landscape(fixed, fleet.state, labels);
+      landscape(fixed, fleet.state, labels, undefined, undefined, visualOwnership);
       map = mapKey(fleet.state);
       check = 0.2;
       camera();
@@ -994,15 +1001,16 @@ export function createView(
       move(m);
       paint(current?.paint ?? {}, fleet.state);
       landParcels.sync(fleet.state);
-      pavement.rebuild(net, m, current?.paint ?? {}, fleet.state);
+      pavement.rebuild(net, m, current?.paint ?? {}, fleet.state, visualOwnership);
       nightFx.rebuildPools(
         m,
         fleet.state,
         activeQuality || fleet.state.settings.quality,
         fleet.state.settings.nightLightTone,
         layoutRevision,
+        visualOwnership,
       );
-      landscape(fixed, fleet.state, labels);
+      landscape(fixed, fleet.state, labels, undefined, undefined, visualOwnership);
       map = mapKey(fleet.state);
       check = 0.2;
       camera();

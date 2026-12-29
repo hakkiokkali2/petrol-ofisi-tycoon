@@ -3486,6 +3486,31 @@ test("Paket 6B #10: night light pools and headlight cones are invisible (0 parts
   nightFx.dispose();
 });
 
+test("9E.8 hidden service bays lose night pools and markings until restored", () => {
+  const s = createRuntimeState(createInitialSaveData("Hidden"), false);
+  s.facilities.carWash = 1;
+  const scene = new Scene();
+  const pavement = createPavementLayer(scene);
+  const lights = createNightEffects(scene);
+  const net = network({}, 1, s);
+  function measure(excludeIds: Set<string>) {
+    const opts = { excludeIds };
+    pavement.rebuild(net, {}, {}, s, opts);
+    lights.rebuildPools({}, s, "high", "warm", 1, opts);
+    return { markings: pavement.stats().markings, pools: lights.poolMesh.count };
+  }
+  try {
+    const full = measure(new Set());
+    const hidden = measure(new Set(["carWash"]));
+    assert.ok(hidden.pools < full.pools);
+    assert.ok(hidden.markings < full.markings);
+    assert.deepEqual(measure(new Set()), full);
+  } finally {
+    lights.dispose();
+    pavement.dispose();
+  }
+});
+
 test("Paket 6B #11: zero new PointLight/SpotLight in pavement, nightEffects, and world/plots (roof ban intact)", () => {
   const scene = new Scene();
   const pavement = createPavementLayer(scene);

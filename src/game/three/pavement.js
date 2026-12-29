@@ -103,12 +103,12 @@ function keyOf(cx, cz) {
   return cx + "," + cz;
 }
 
-function buildBuildingMasks(moves, state) {
+function buildBuildingMasks(moves, state, opts) {
   const masks = [];
 
   for (const id of Object.keys(items)) {
     if (slots[id]) continue;
-    if (state && !isStructureActive(state, id)) continue;
+    if (state && !isStructureActive(state, id, opts)) continue;
     if (id.startsWith("pump")) {
       // Only mask the central island concrete plinth; let asphalt flow along both pump faces.
       const p = resolve(moves, id);
@@ -214,7 +214,7 @@ export function createPavementLayer(scene) {
     if (prev) prev.dispose();
   }
 
-  function rebuild(net, moves = {}, paint = {}, state = null) {
+  function rebuild(net, moves = {}, paint = {}, state = null, opts = undefined) {
     const rev = net?.revision ?? 0;
     const movesKey = net?.topologyKey ?? JSON.stringify(moves || {});
     const sig =
@@ -224,7 +224,7 @@ export function createPavementLayer(scene) {
       "|" +
       JSON.stringify(paint || {}) +
       "|" +
-      ownershipSignature(state) +
+      ownershipSignature(state, opts) +
       "|" +
       Number(Boolean(state?.rearLandUnlocked)) +
       ":" +
@@ -234,7 +234,7 @@ export function createPavementLayer(scene) {
     lastSig = sig;
     rebuildCount++;
 
-    const masks = buildBuildingMasks(moves, state);
+    const masks = buildBuildingMasks(moves, state, opts);
     const lockedRects = getLockedLandRects(state);
     const painted = paint || {};
     // Partition owned station forecourts at actual rectangle edges. Owned yard
@@ -336,7 +336,7 @@ export function createPavementLayer(scene) {
     // 5. Car Wash drainage grate & low-contrast wet floor trace (y = 0.078)
     const wetBucket = createBucket();
     wetBucket.painted = overlapsPaint;
-    if (!state || isStructureActive(state, "carWash")) {
+    if (!state || isStructureActive(state, "carWash", opts)) {
       const [wx, wz, wyaw] = transform(
         moves,
         "carWash",
@@ -386,7 +386,7 @@ export function createPavementLayer(scene) {
     for (let i = 0; i < LANES.length; i++) {
       const pid = laneId(i);
       const active =
-        (!state || isStructureActive(state, pid)) &&
+        (!state || isStructureActive(state, pid, opts)) &&
         (i < 6 || i === 12 || dual);
       if (!active) continue;
       const l = LANES[i];
@@ -414,10 +414,10 @@ export function createPavementLayer(scene) {
 
     // 6b. Pedestrian crosswalks in front of Market & Highway Cafe
     const zebraSpots = [];
-    if (!state || isStructureActive(state, "market")) {
+    if (!state || isStructureActive(state, "market", opts)) {
       zebraSpots.push({ id: "market", u: 30, v: -5.4, yaw: 0, bars: 5 });
     }
-    if (!state || isStructureActive(state, "highwayCafe")) {
+    if (!state || isStructureActive(state, "highwayCafe", opts)) {
       zebraSpots.push({
         id: "highwayCafe",
         u: 28.2,
@@ -449,7 +449,7 @@ export function createPavementLayer(scene) {
     }
 
     // 6c. Service bay boundary lines (airWater & unlocked drive-in shops)
-    if (!state || isStructureActive(state, "airWater")) {
+    if (!state || isStructureActive(state, "airWater", opts)) {
       const [ox, oz] = places.airWater;
       const [ax, az, ayaw] = transform(moves, "airWater", ox, oz, 0);
       const sc = snapCell(ax, az);
@@ -468,7 +468,7 @@ export function createPavementLayer(scene) {
       }
     }
     for (const id of ["carWash", "tireService", "evCharger"]) {
-      if (state && !isStructureActive(state, id)) continue;
+      if (state && !isStructureActive(state, id, opts)) continue;
       const site = SHOPS[id];
       const [ex, ez, eyaw] = transform(moves, id, site.x, site.z + 5.65, 0);
       const sc = snapCell(ex, ez);
