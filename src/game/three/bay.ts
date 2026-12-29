@@ -120,13 +120,17 @@ export class Bay {
     this.progress = Math.min(1, this.progress + getTapFillBoost(s));
     return { ...result, tip };
   }
-  tick(s: RuntimeGameState, dt: number) {
+  tick(s: RuntimeGameState, dt: number, travelSec?: number) {
     if (!this.order || this.phase === "idle") return;
     const assisted = this.assisted && !this.heavy && s.staffOps.restingSec <= 0;
     const speed =
       this.phase === "fill"
         ? getBaseFillRatePerSec(s, assisted) * (this.heavy ? 1.45 : 1)
-        : 1 / (this.heavy ? 7 : 4 + (this.index % 2));
+        : 1 /
+          Math.max(
+            1.5,
+            travelSec ?? (this.heavy ? 8.2 : 5 + (this.index % 2) * 0.5),
+          );
     this.progress = Math.min(1, this.progress + dt * speed);
     if (this.progress < 1) return;
     this.progress = 0;

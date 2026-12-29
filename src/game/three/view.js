@@ -359,6 +359,7 @@ export function createView(
         net = network(m);
         customerRoutes = net.shops;
         depot = net.depot;
+        fleet.setRouteDurations(depot);
         landscape(fixed, state, labels);
         camera();
         r.shadowMap.needsUpdate = true;
@@ -416,13 +417,44 @@ export function createView(
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
-    if (moveTruck(trucks.fuel, depot.fuel, fleet.fuel, fleet.fuelTime))
+    const simDt = dt * state.settings.gameSpeed;
+    if (
+      moveTruck(
+        trucks.fuel,
+        depot.fuel,
+        fleet.fuel,
+        fleet.fuelTime,
+        fleet.fuelArrival,
+        fleet.unloadDuration,
+        fleet.fuelExit,
+        simDt,
+        "heavy",
+      )
+    )
       dirty = true;
-    if (moveTruck(trucks.supply, depot.supply, fleet.supply, fleet.supplyTime))
+    if (
+      moveTruck(
+        trucks.supply,
+        depot.supply,
+        fleet.supply,
+        fleet.supplyTime,
+        fleet.supplyArrival,
+        fleet.unloadDuration,
+        fleet.supplyExit,
+        simDt,
+        "supply_truck",
+      )
+    )
       dirty = true;
     for (const visit of visits) {
       if (
-        updateGuest(guests[visit.id], visit, customerRoutes[visit.id], reduced)
+        updateGuest(
+          guests[visit.id],
+          visit,
+          customerRoutes[visit.id],
+          reduced,
+          simDt,
+        )
       )
         dirty = true;
     }
@@ -468,6 +500,7 @@ export function createView(
     },
     update,
     refreshLayout() { check = 0; },
+    getNetwork() { return net; },
     reset(all = true, near = false) {
       check = 0;
       overview = all;

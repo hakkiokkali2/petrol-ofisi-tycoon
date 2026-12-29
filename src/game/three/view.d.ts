@@ -24,6 +24,7 @@ export function createView(
   ): void;
   frameMs(fps: string): number;
   refreshLayout(): void;
+  getNetwork(): import("./traffic").TrafficContext["net"];
   resetSamples(): void;
   reset(all?: boolean, near?: boolean): void;
   magnify(f: number): void;

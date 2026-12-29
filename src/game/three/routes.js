@@ -1,4 +1,9 @@
 import { DEPOT_SHIFT, SERVICE_ROAD, frontage } from "./sites";
+import {
+  dampAngle,
+  getVehicleProfile,
+  sampleSpeedProfile,
+} from "./motion.js";
 import * as T from "three";
 import { LANES, SHOPS } from "./sites";
 function path(points) {
@@ -90,27 +95,68 @@ export function createCustomerRoutes() {
   return result;
 }
 
-export function moveAlong(obj, route, t, departing = false) {
-  const u = departing ? t * t * (1.5 - 0.5 * t) : t * (1.5 - 0.5 * t * t);
-  const v = route
-    .getPointAt(Math.min(1, u + 0.021))
-    .sub(route.getPointAt(Math.max(0, u - 0.021)));
-  obj.position.copy(route.getPointAt(u));
-  obj.rotation.y = Math.atan2(v.x, v.z);
+const _sample = {};
+
+export function moveAlong(obj, route, t, departing = false, options) {
+  const mode = options?.mode ?? (departing ? "exit" : "arrival");
+  const model = options?.model ?? "compact";
+  sampleSpeedProfile(route, t, model, mode, _sample);
+  obj.position.set(_sample.x, 0, _sample.z);
+
+  const dt = options?.dt;
+  const smooth = options?.smooth !== false;
+  if (
+    smooth &&
+    dt > 0 &&
+    obj.userData &&
+    obj.userData._route === route &&
+    Number.isFinite(obj.userData._yaw)
+  ) {
+    const profile = getVehicleProfile(model);
+    obj.rotation.y = dampAngle(
+      obj.userData._yaw,
+      _sample.yaw,
+      profile.turnRate * 1.4,
+      dt,
+    );
+  } else {
+    obj.rotation.y = _sample.yaw;
+  }
+
+  if (obj.userData) {
+    obj.userData._route = route;
+    obj.userData._yaw = obj.rotation.y;
+    obj.userData._speed = _sample.speed;
+  }
+  return _sample;
 }
 
-export function updateGuest(guest, visit, routes, reduced) {
+export function updateGuest(guest, visit, routes, reduced, dt = 0) {
   const visible = visit.phase !== "idle";
   const change =
     guest.visible !== visible || guest.userData.phase !== visit.phase;
   guest.visible = visible;
   guest.userData.phase = visit.phase;
-  if (!visible) return change;
-  if (visit.phase === "service") {
-    if (change) moveAlong(guest, routes.arrival, 1);
+  if (!visible) {
+    guest.userData._route = null;
     return change;
   }
-  moveAlong(guest, routes[visit.phase], visit.progress, visit.phase === "exit");
+  const model = routes.walk
+    ? "walk"
+    : visit.id === "evCharger"
+      ? visit.model
+      : visit.id === "carWash"
+        ? "suv"
+        : "sedan";
+  if (visit.phase === "service") {
+    if (change)
+      moveAlong(guest, routes.arrival, 1, false, { model, smooth: false });
+    return change;
+  }
+  moveAlong(guest, routes[visit.phase], visit.progress, visit.phase === "exit", {
+    model,
+    dt,
+  });
   if (routes.walk && !reduced)
     guest.position.y = 0.04 * Math.abs(Math.sin(visit.progress * 10 * Math.PI));
   return true;
@@ -161,20 +207,40 @@ export function depotRoutes() {
     },
   };
 }
-export function moveTruck(truck, routes, order, seconds) {
+export function moveTruck(
+  truck,
+  routes,
+  order,
+  seconds,
+  arrivalSec = 4,
+  unloadSec = 3,
+  exitSec = 4,
+  dt = 0,
+  model = "heavy",
+) {
   const visible = Boolean(order) && seconds >= 0;
   const changed = truck.visible !== visible;
   truck.visible = visible;
   if (!visible) {
     truck.userData.parked = false;
+    truck.userData._route = null;
     return changed;
   }
-  if (seconds < 4) moveAlong(truck, routes.arrival, seconds / 4);
-  else if (seconds < 7) {
+  const unloadEnd = arrivalSec + unloadSec;
+  if (seconds < arrivalSec)
+    moveAlong(truck, routes.arrival, seconds / arrivalSec, false, {
+      model,
+      dt,
+    });
+  else if (seconds < unloadEnd) {
     if (truck.userData.parked) return false;
-    moveAlong(truck, routes.arrival, 1);
-  } else moveAlong(truck, routes.exit, (seconds - 7) / 4, true);
-  truck.userData.parked = seconds >= 4 && seconds < 7;
+    moveAlong(truck, routes.arrival, 1, false, { model, smooth: false });
+  } else
+    moveAlong(truck, routes.exit, (seconds - unloadEnd) / exitSec, true, {
+      model,
+      dt,
+    });
+  truck.userData.parked = seconds >= arrivalSec && seconds < unloadEnd;
   return true;
 }
 

@@ -14,6 +14,7 @@ import { ServiceVisit } from "./services";
 import { LANES, SHOPS } from "./sites";
 import { FACILITY_ID_LIST, FUEL_TYPE_LIST } from "../../core/config";
 import { Bay, dispatchNext } from "./bay";
+import { routeDuration } from "./motion.js";
 import { createView } from "./view.js";
 import "./station.css";
 
@@ -217,59 +218,104 @@ export function createStationGame(
     if (editButton.textContent !== label) editButton.textContent = label;
     if (state.started) {
       const simDt = dt * state.settings.gameSpeed;
-      fleet.tick(simDt);
-      timer -= simDt;
-      if (!pending && timer <= 0) {
-        const sent = dispatchNext(state, bays, next);
-        if (sent >= 0) {
-          const b = bays[sent];
-          if (op.buses > 0 && !b.heavy && b.order) {
-            b.order.kind = "bus";
-            b.model = "bus";
-            b.discovery = "van";
-            b.order.liters = 80;
-            op.buses--;
+      // Sub-step simulation when frame drops occur so speeds & collision gaps stay consistent.
+      const subSteps = Math.max(1, Math.ceil(simDt / 0.05));
+      const stepDt = simDt / subSteps;
+      const moves = state.layout3d?.current.moves ?? {};
+      const net = view.getNetwork();
+      const trafficCtx = net ? { net, fleet } : undefined;
+      for (let step = 0; step < subSteps; step++) {
+        fleet.tick(stepDt);
+        timer -= stepDt;
+        if (!pending && timer <= 0) {
+          const sent = dispatchNext(state, bays, next);
+          if (sent >= 0) {
+            const b = bays[sent];
+            if (op.buses > 0 && !b.heavy && b.order) {
+              b.order.kind = "bus";
+              b.model = "bus";
+              b.discovery = "van";
+              b.order.liters = 80;
+              op.buses--;
+            }
+            next = (sent + 1) % bays.length;
           }
-          next = (sent + 1) % bays.length;
+          timer = sent < 0 ? 0.4 : Math.max(2, getSpawnIntervalSec(state));
         }
-        timer = sent < 0 ? 0.4 : Math.max(2, getSpawnIntervalSec(state));
-      }
-      op.traffic.step(bays, visits, simDt, state.layout3d?.current.moves ?? {});
-      op.tick(simDt);
-      for (const visit of visits) {
-        if ((pending && visit.phase === "idle") || op.traffic.blocked(visit))
-          continue;
-        const amount = visit.tick(state, simDt);
-        if (amount) {
-          if (visit.id === "evCharger") creditModel(state, bus, visit.model);
-          bus.emit("facility:serviceComplete", { facility: visit.id, amount });
-          bus.emit("toast", {
-            text: SHOPS[visit.id].label + " · +" + formatTL(amount),
-            tone: "success",
-          });
-          bus.emit("state:changed");
+        op.traffic.step(bays, visits, stepDt, moves, trafficCtx);
+        op.tick(stepDt);
+        for (const visit of visits) {
+          if (pending && visit.phase === "idle") continue;
+          if (
+            visit.phase === "arrival" &&
+            visit.progress <= 0 &&
+            op.traffic.blocked(visit)
+          )
+            continue;
+          const phase =
+            visit.phase === "arrival" || visit.phase === "exit"
+              ? visit.phase
+              : undefined;
+          const factor = phase ? op.traffic.speedFactor(visit) : 1;
+          const vModel = visit.walking
+            ? "walk"
+            : visit.id === "evCharger"
+              ? visit.model
+              : visit.id === "carWash"
+                ? "suv"
+                : "sedan";
+          const travelSec =
+            phase && net?.shops[visit.id]
+              ? routeDuration(net.shops[visit.id][phase], vModel, phase)
+              : undefined;
+          const amount = visit.tick(state, stepDt * factor, travelSec);
+          if (amount) {
+            if (visit.id === "evCharger") creditModel(state, bus, visit.model);
+            bus.emit("facility:serviceComplete", { facility: visit.id, amount });
+            bus.emit("toast", {
+              text: SHOPS[visit.id].label + " · +" + formatTL(amount),
+              tone: "success",
+            });
+            bus.emit("state:changed");
+          }
         }
-      }
-      jobs = rosterJobs(state, bays);
-      for (const b of bays) {
-        if (op.traffic.blocked(b)) continue;
-        const amount = b.tick(state, simDt);
-        if (amount && b.order) {
-          creditModel(state, bus, b.discovery);
-          op.departing(b);
-        }
-        if (amount) {
-          soundEngine.playCashRegister(b.heavy || b.order?.kind === "vip");
-          bus.emit("toast", {
-            text:
-              (b.heavy ? "TIR" : "Pompa " + (b.pump + 1)) +
-              " · +" +
-              formatTL(amount),
-            tone: "success",
-          });
-          if (!state.settings.ftueCompleted && state.settings.ftueStep === 0)
-            bus.emit("ftue:advance", { step: 1, completed: false });
-          bus.emit("state:changed");
+        jobs = rosterJobs(state, bays);
+        for (const b of bays) {
+          if (
+            b.phase === "arrival" &&
+            b.progress <= 0 &&
+            op.traffic.blocked(b)
+          )
+            continue;
+          const phase =
+            b.phase === "arrival" || b.phase === "exit" ? b.phase : undefined;
+          const factor = phase ? op.traffic.speedFactor(b) : 1;
+          const travelSec =
+            phase && net?.lanes[b.index]
+              ? routeDuration(
+                  net.lanes[b.index][phase],
+                  b.heavy ? "tir" : b.model,
+                  phase,
+                )
+              : undefined;
+          const amount = b.tick(state, stepDt * factor, travelSec);
+          if (amount && b.order) {
+            creditModel(state, bus, b.discovery);
+            op.departing(b);
+          }
+          if (amount) {
+            soundEngine.playCashRegister(b.heavy || b.order?.kind === "vip");
+            bus.emit("toast", {
+              text:
+                (b.heavy ? "TIR" : "Pompa " + (b.pump + 1)) +
+                " · +" +
+                formatTL(amount),
+              tone: "success",
+            });
+            if (!state.settings.ftueCompleted && state.settings.ftueStep === 0)
+              bus.emit("ftue:advance", { step: 1, completed: false });
+            bus.emit("state:changed");
+          }
         }
       }
     }

@@ -7,12 +7,29 @@ import { LANES } from "./sites";
 import { moveAlong } from "./routes";
 const clamp = (x) => Math.min(1, Math.max(0, x));
 const lotX = (p) => 23.4 + p.slot * 2.64;
+
+function makeMover() {
+  return {
+    position: new T.Vector3(),
+    rotation: { y: 0 },
+    userData: {},
+  };
+}
+
 export function animate() {
   const staff = crew(),
-    poses = new Map(),
-    paths = new WeakMap(),
-    dummy = new T.Object3D();
+    poses = new Map();
+  let paths = new WeakMap(),
+    lastNet = null;
+
   return (k, op, jobs, visits, guests, net, dt, reduced, quality, width) => {
+    // Clear cached routes & poses cleanly whenever the station layout changes.
+    if (net !== lastNet) {
+      lastNet = net;
+      paths = new WeakMap();
+      poses.clear();
+    }
+
     const s = op.state,
       time = op.time,
       detail = width < 36 && quality !== "battery",
@@ -21,41 +38,65 @@ export function animate() {
       routes = net.lanes;
     const pose = (id, x, z, yaw = 0) => transform(m, id, x, z, yaw);
     k.begin();
-    function drive(key, id, x, z, yaw, y = 0.067) {
-      const car = poses.get(key) ?? {};
-      poses.set(key, car);
+
+    function getCar(key, token) {
+      let car = poses.get(key);
+      if (!car || (token !== undefined && car.token !== token)) {
+        car = { mover: makeMover(), token };
+        poses.set(key, car);
+      }
+      return car;
+    }
+
+    function drive(key, id, x, z, yaw, y = 0.067, token) {
+      const car = getCar(key, token);
       vehiclePose(car, x, z);
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y);
     }
+
     for (const b of op.bays) {
       if (
         b.phase === "idle" ||
-        (b.phase === "arrival" && op.traffic.blocked(b))
-      )
+        (b.phase === "arrival" && b.progress <= 0.001 && op.traffic.blocked(b))
+      ) {
+        if (b.phase === "idle") poses.delete(b.index);
         continue;
+      }
       const l = LANES[b.index];
       if (op.parkingExit(b)) continue;
-      if (b.phase === "fill")
-        drive(
-          b.index,
-          b.heavy ? "tir" : b.model,
-          ...pose(laneId(b.index), l.stop, l.z, l.direction < 0 ? pi : 0),
+      const modelId = b.heavy ? "tir" : b.model;
+      const token = b.order;
+      if (b.phase === "fill") {
+        const [fx, fz, fyaw] = pose(
+          laneId(b.index),
+          l.stop,
+          l.z,
+          l.direction < 0 ? pi : 0,
         );
-      else {
+        const car = getCar(b.index, token);
+        car.mover.position.set(fx, 0, fz);
+        car.mover.rotation.y = fyaw;
+        car.mover.userData._yaw = fyaw;
+        car.mover.userData._route = null;
+        drive(b.index, modelId, fx, fz, fyaw, 0.067, token);
+      } else {
+        const car = getCar(b.index, token);
         moveAlong(
-          dummy,
+          car.mover,
           routes[b.index][b.phase],
           b.progress,
           b.phase === "exit",
+          { model: modelId, dt },
         );
-        const { x, z } = dummy.position;
-        drive(b.index, b.heavy ? "tir" : b.model, x, z, dummy.rotation.y);
+        const { x, z } = car.mover.position;
+        drive(b.index, modelId, x, z, car.mover.rotation.y, 0.067, token);
         if (op.thief === b.index) {
           k.at(x, z);
           k.ball(0, 3.3, 0, 0.85, 0.85, 0.85, 0xea432b);
         }
       }
     }
+
     for (const p of op.parked) {
       const x = lotX(p);
       let route = paths.get(p);
@@ -63,16 +104,30 @@ export function animate() {
         route = net.parking(p);
         paths.set(p, route);
       }
+      const key = "park" + p.slot;
+      const car = getCar(key, p);
       if (p.time <= p.duration)
-        moveAlong(dummy, route.arrival, clamp(p.time / 5));
-      else moveAlong(dummy, route.exit, clamp((p.time - p.duration) / 4), true);
+        moveAlong(car.mover, route.arrival, clamp(p.time / 5), false, {
+          model: p.model,
+          mode: "transfer",
+          dt,
+        });
+      else
+        moveAlong(
+          car.mover,
+          route.exit,
+          clamp((p.time - p.duration) / 4),
+          true,
+          { model: p.model, mode: "exit", dt },
+        );
       drive(
-        "park" + p.slot,
+        key,
         p.model,
-        dummy.position.x,
-        dummy.position.z,
-        dummy.rotation.y,
+        car.mover.position.x,
+        car.mover.position.z,
+        car.mover.rotation.y,
         0.125,
+        p,
       );
       if (p.time > 5 && p.time < 15 && s.facilities[p.destination]) {
         const f = 1 - Math.abs(p.time - 10) / 5,
@@ -89,10 +144,16 @@ export function animate() {
         );
       }
     }
+
     for (const v of visits) {
       const g = guests[v.id];
-      if (!g.visible || (v.phase === "arrival" && op.traffic.blocked(v)))
+      if (
+        !g.visible ||
+        (v.phase === "arrival" && v.progress <= 0.001 && op.traffic.blocked(v))
+      ) {
+        if (!g.visible) poses.delete(v.id);
         continue;
+      }
       const { x, z } = g.position;
       if (v.id === "market" || v.id === "highwayCafe")
         person(
@@ -139,9 +200,13 @@ export function animate() {
         }
       }
     }
+
     for (const c of op.cycles) {
       const { id, time: t } = c;
-      if (!level(s, id) || t < 0 || t >= 8 || id === "parkingLot") continue;
+      if (!level(s, id) || t < 0 || t >= 8 || id === "parkingLot") {
+        poses.delete("cycle:" + id);
+        continue;
+      }
       const [x, z] = pose(id, ...places[id].slice(0, 2)),
         travel = clamp((3 - t) / 3) + clamp((t - 5) / 3);
       if (id === "helipad") {
@@ -175,22 +240,28 @@ export function animate() {
           diner: s.activeEvent?.id === "biker_convoy" ? "motorcycle" : "beetle",
         }[id];
         const path = net.extra[id];
+        const key = "cycle:" + id;
+        const car = getCar(key, c.visits);
+        const departing = t > 5;
         moveAlong(
-          dummy,
-          t > 5 ? path.exit : path.arrival,
-          t > 5 ? travel : 1 - travel,
-          t > 5,
+          car.mover,
+          departing ? path.exit : path.arrival,
+          departing ? travel : 1 - travel,
+          departing,
+          { model, dt },
         );
         drive(
-          id,
+          key,
           model,
-          dummy.position.x,
-          dummy.position.z,
-          dummy.rotation.y,
+          car.mover.position.x,
+          car.mover.position.z,
+          car.mover.rotation.y,
           0.13,
+          c.visits,
         );
       }
     }
+
     if (s.motelGuestsCheckedIn) {
       for (let i = 0; i < Math.min(3, s.motelGuestsCheckedIn); i++)
         drive(
@@ -228,8 +299,9 @@ export function animate() {
     }
     staff(k, jobs, op, visits, dt, reduced, detail);
     if (!reduced && s.started) {
+      // Through-highway ambient cars spawn/despawn outside the camera frame.
       for (const d of [-1, 1]) {
-        const z = d * (((time * 8 + (d > 0 ? 0 : 48)) % 106) - 53);
+        const z = d * (((time * 13.5 + (d > 0 ? 0 : 62)) % 136) - 68);
         drive("road" + d, d > 0 ? "taxi" : "van", d * 1.14, z, d > 0 ? 0 : pi);
       }
     }

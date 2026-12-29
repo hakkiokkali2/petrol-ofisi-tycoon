@@ -1105,3 +1105,226 @@ test("inline tools block invalid drops, undo, cancel and submit only the confirm
     globals.forEach((key,i)=>{if(old[i]===undefined)delete globalThis[key];else globalThis[key]=old[i]});
   }
 });
+
+import {
+  compileSpeedProfile,
+  getVehicleProfile,
+  normalizeAngle,
+  routeDuration,
+  sampleSpeedProfile,
+} from "../src/game/three/motion.js";
+import {
+  AssetPool,
+  createBuilding,
+  createLightingHub,
+  normalizeQuality,
+} from "../src/game/three/models/shared.js";
+
+test("distance-based speed profiles differentiate compact vs heavy vehicles and bound speeds", () => {
+  const net = network({});
+  const lane = net.lanes[0];
+  const sedanArr = compileSpeedProfile(lane.arrival, "sedan", "arrival");
+  const tirArr = compileSpeedProfile(lane.arrival, "tir", "arrival");
+  const sedanExit = compileSpeedProfile(lane.exit, "sedan", "exit");
+
+  // Heavy TIR moves slower, brakes earlier and takes longer than a sedan on the same route.
+  assert.ok(tirArr.totalTime > sedanArr.totalTime);
+  assert.ok(getVehicleProfile("tir").yardSpeed < getVehicleProfile("sedan").yardSpeed);
+  assert.ok(getVehicleProfile("tir").accel < getVehicleProfile("sedan").accel);
+
+  // Arrival slows from highway cruise to a complete stop at the pump.
+  const startArr = sampleSpeedProfile(lane.arrival, 0, "sedan", "arrival");
+  const endArr = sampleSpeedProfile(lane.arrival, 1, "sedan", "arrival");
+  assert.ok(startArr.speed > getVehicleProfile("sedan").yardSpeed);
+  assert.equal(endArr.speed, 0);
+
+  // Exit accelerates from rest up to highway speed.
+  const startEx = sampleSpeedProfile(lane.exit, 0, "sedan", "exit");
+  const endEx = sampleSpeedProfile(lane.exit, 1, "sedan", "exit");
+  assert.equal(startEx.speed, 0);
+  assert.ok(endEx.speed > getVehicleProfile("sedan").yardSpeed);
+
+  // No speed spikes above highwaySpeed even on long relocated routes.
+  const farNet = network({ pump0: [-43, 31, 0] });
+  const farCurve = farNet.lanes[0].arrival;
+  const farDur = routeDuration(farCurve, "sedan", "arrival");
+  assert.ok(farDur > sedanArr.totalTime);
+  const maxAllowed = getVehicleProfile("sedan").highwaySpeed + 0.05;
+  for (let i = 0; i <= 40; i++) {
+    const s = sampleSpeedProfile(farCurve, i / 40, "sedan", "arrival");
+    assert.ok(s.speed <= maxAllowed, "speed spike " + s.speed);
+  }
+  assert.ok(sedanExit.totalTime > 2);
+});
+
+test("extra facility routes avoid 180-degree in-place spins and extend past camera frame", () => {
+  const net = network({});
+  for (const [id, pair] of Object.entries(net.extra)) {
+    const arrEnd = sampleSpeedProfile(pair.arrival, 0.98, "sedan", "arrival");
+    const exStart = sampleSpeedProfile(pair.exit, 0.02, "sedan", "exit");
+    const turn = Math.abs(normalizeAngle(exStart.yaw - arrEnd.yaw));
+    assert.ok(
+      turn < Math.PI * 0.75,
+      id + " spins sharply (" + turn.toFixed(2) + " rad)",
+    );
+  }
+  // Highway approach/exit extends past ±58 so cars do not pop in/out mid-frame.
+  const startPt = net.lanes[0].arrival.getPointAt(0);
+  const endPt = net.lanes[0].exit.getPointAt(1);
+  assert.ok(Math.abs(startPt.z) >= 60 && Math.abs(endPt.z) >= 60);
+});
+
+test("physical spacing modulates trailing vehicle speed behind tankers without teleporting", () => {
+  const s = createRuntimeState(createInitialSaveData("Spacing"), false);
+  s.upgrades.pumps = 2;
+  const bus = new EventBus();
+  const fleet = new DeliveryFleet(s, bus);
+  const net = network({});
+  fleet.setRouteDurations(net.depot);
+  assert.ok(fleet.fuelArrival >= 4.4 && fleet.fuelExit >= 4.4);
+
+  const a = new Bay(0),
+    b = new Bay(1);
+  a.start(s);
+  b.start(s);
+  assert.equal(a.phase, "arrival");
+  assert.equal(b.phase, "arrival");
+  // Place bay 1 behind bay 0 on the shared east approach; bay 1 yields smoothly.
+  a.progress = 0.28;
+  b.progress = 0.22;
+  const traffic = new Traffic();
+  for (let i = 0; i < 8; i++) traffic.step([a, b], [], 0.1, {}, { net, fleet });
+  assert.ok(traffic.speedFactor(a) > traffic.speedFactor(b) || traffic.blocked(b));
+
+  // Active fuel tanker on the east approach makes a trailing pump car brake smoothly.
+  bus.emit("tanker:dispatch", {
+    target: "benzin",
+    deliveries: { benzin: 40 },
+    liters: 40,
+    cost: 20,
+    auto: false,
+  });
+  fleet.fuelTime = fleet.fuelArrival * 0.35;
+  a.progress = 0.22;
+  const t2 = new Traffic();
+  for (let i = 0; i < 8; i++) t2.step([a], [], 0.1, {}, { net, fleet });
+  assert.ok(t2.speedFactor(a) < 1, "expected trailing car to yield to tanker");
+});
+
+test("shared 3D modeling infrastructure caches assets, disposes old levels, handles night/quality and edit tint", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const pool = new AssetPool();
+    const g1 = pool.unitBox();
+    const g2 = pool.unitBox();
+    assert.equal(g1, g2);
+    assert.equal(pool.sharedSolidMaterial(), pool.sharedSolidMaterial());
+    assert.equal(normalizeQuality("battery"), "low");
+    assert.equal(normalizeQuality("balanced"), "medium");
+    assert.equal(normalizeQuality("high"), "high");
+
+    const disposedGeos: unknown[] = [];
+    const buildDemo = (levelNum: number) => (b: any) => {
+      const baseY = b.plinth(8 + levelNum, 6, 0.2);
+      b.soft(0, baseY + 1.5, 0, 7 + levelNum, 3, 5, 0xf7f2e8);
+      b.door(0, baseY, 2.5);
+      b.windowFront(-2.2, baseY + 1.5, 2.5, 1.8, 1.4);
+      b.windowSide(-(3.5 + levelNum * 0.5), baseY + 1.5, 0, 2.2, 1.4, -1);
+      b.curtainWall(2.2, baseY + 0.5, 2.5, 2.0, 2.0);
+      b.canopy(0, baseY + 2.7, 2.5, 3.2, 1.0, {
+        woodSoffit: true,
+        brandStripe: true,
+        underLight: true,
+      });
+      const roofY = b.roofTrim(0, baseY + 3.0, 0, 7.4 + levelNum, 5.4);
+      b.hvacUnit(-2, roofY, -1);
+      b.column(-3, baseY, 3, 2.6, 0.14);
+      b.railing(-3, 3.1, 3, 3.1, roofY);
+      b.planter(3.5, baseY, 2.8);
+      b.lightFixture(-1.3, baseY + 2.0, 2.5, "sconce");
+      b.lightFixture(3.2, baseY, 3.4, "bollard");
+      b.signBoard({
+        text: "TEST " + levelNum,
+        x: 0,
+        y: roofY + 0.4,
+        z: 2.8,
+        w: 3.6,
+        h: 0.6,
+      });
+      return { meta: { roofY, height: roofY + 0.8 } };
+    };
+
+    const building = createBuilding({
+      id: "demo",
+      standalone: true,
+      footprint: { w: 10, d: 8 },
+      entry: [0, 3.2],
+      servicePoints: [[0, 3.2]],
+      tiers: [buildDemo(1), buildDemo(2)],
+      pool,
+    });
+
+    // Standalone builds centered at local origin with zero PointLights.
+    const grp = building.group as any;
+    assert.deepEqual(grp.position.toArray(), [0, 0, 0]);
+    let pointLights = 0;
+    grp.traverse((o: any) => {
+      if (o.isPointLight) pointLights++;
+      if (o.isMesh && o.geometry && !o.geometry.userData?.sharedPool) {
+        const orig = o.geometry.dispose.bind(o.geometry);
+        o.geometry.dispose = () => {
+          disposedGeos.push(o.geometry);
+          orig();
+        };
+      }
+    });
+    assert.equal(pointLights, 0);
+
+    // Daytime has zero emissive; night raises controlled emissive via central hub.
+    const hub = createLightingHub();
+    hub.register(building);
+    assert.equal(hub.count(), 1);
+    hub.updateNightLight(0, "high", "warm");
+    grp.traverse((o: any) => {
+      if (o.isMesh && o.material?.emissiveIntensity !== undefined) {
+        assert.equal(o.material.emissiveIntensity, 0);
+      }
+    });
+    hub.updateNightLight(0.9, "high", "warm");
+    let litCount = 0;
+    grp.traverse((o: any) => {
+      if (o.isMesh && (o.material?.emissiveIntensity ?? 0) > 0) litCount++;
+    });
+    assert.ok(litCount > 0);
+
+    // Level upgrade disposes old unique geometries cleanly.
+    assert.equal(building.setLevel(2), true);
+    assert.equal(building.getLevel(), 2);
+    assert.ok(disposedGeos.length > 0);
+
+    // Quality tier switch updates geometry cleanly.
+    assert.equal(building.setQuality("low"), true);
+    assert.equal(building.getQuality(), "low");
+
+    // Edit-mode attach & tintGroup work and restore materials cleanly.
+    const move = attach(new Scene(), { market: [grp] });
+    const originals = new Map();
+    grp.traverseVisible((o: any) => {
+      if (o.isMesh) originals.set(o, o.material);
+    });
+    const restore = tintGroup(move.roots.market, 0x18ce81);
+    for (const [o, m] of originals) assert.notEqual(o.material, m);
+    restore();
+    for (const [o, m] of originals) assert.equal(o.material, m);
+
+    hub.unregister(building);
+    building.dispose();
+    pool.disposeAll();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});

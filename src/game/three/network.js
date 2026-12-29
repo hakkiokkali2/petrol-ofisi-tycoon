@@ -2,17 +2,53 @@ import * as T from "three";
 import { items, resolve, gate, slots, laneId } from "./layout";
 import { LANES, SHOPS, frontage } from "./sites";
 import { places } from "./operations";
-const path = (points) =>
-  new T.CatmullRomCurve3(
-    points
-      .filter(
-        ([x, z], i) => !i || points[i - 1][0] !== x || points[i - 1][1] !== z,
-      )
-      .map(([x, z]) => new T.Vector3(x, 0, z)),
-    false,
-    "catmullrom",
-    0.23,
+const path = (points) => {
+  const clean = points.filter(
+    ([x, z], i) =>
+      !i || Math.hypot(points[i - 1][0] - x, points[i - 1][1] - z) > 0.05,
   );
+  return new T.CatmullRomCurve3(
+    clean.map(([x, z]) => new T.Vector3(x, 0, z)),
+    false,
+    "centripetal",
+    0.5,
+  );
+};
+
+// Chamfer sharp 90-degree BFS corners so vehicles turn smoothly without cutting into parcels.
+function smoothCorners(points, keep) {
+  if (points.length < 3) return points;
+  const out = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = points[i - 1],
+      b = points[i],
+      c = points[i + 1];
+    if (keep && b[0] === keep[0] && b[1] === keep[1]) {
+      out.push(b);
+      continue;
+    }
+    const abx = b[0] - a[0],
+      abz = b[1] - a[1];
+    const bcx = c[0] - b[0],
+      bcz = c[1] - b[1];
+    const lab = Math.hypot(abx, abz),
+      lbc = Math.hypot(bcx, bcz);
+    if (lab > 0.1 && lbc > 0.1) {
+      const dot = (abx * bcx + abz * bcz) / (lab * lbc);
+      if (dot < 0.35 && lab >= 2.8 && lbc >= 2.8) {
+        const cut = Math.min(1.35, lab * 0.32, lbc * 0.32);
+        out.push(
+          [b[0] - (abx / lab) * cut, b[1] - (abz / lab) * cut],
+          [b[0] + (bcx / lbc) * cut, b[1] + (bcz / lbc) * cut],
+        );
+        continue;
+      }
+    }
+    out.push(b);
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
 // Build four distance fields on layout change, never in the render loop.
 export function network(moves) {
   const parcels = Object.keys(items)
@@ -90,13 +126,13 @@ export function network(moves) {
       last = next;
       a = prev[a];
     }
-    if (goal) return list;
+    if (goal) return smoothCorners(list);
     const g = gate(d, entry);
     list.push(
       [4 * d, g[1] + (entry ? -2 : 2) * d],
-      [4 * d, g[1] + (entry ? -14 : 14) * d],
+      [4 * d, g[1] + (entry ? -22 : 22) * d],
     );
-    return list;
+    return smoothCorners(list, g);
   }
   function route(id, stop, before, after) {
     const p = resolve(moves, id),
@@ -140,12 +176,18 @@ export function network(moves) {
   const extra = {};
   for (const [id, [x, z]] of Object.entries(places)) {
     if (["helipad", "greenPark", "parkingLot"].includes(id)) continue;
-    const offset = id === "airWater" ? 0 : 4.45;
+    if (id === "airWater") {
+      extra[id] = route(id, [x, z], [x, z - 4.5], [x, z + 4.5]);
+      continue;
+    }
+    const offset = 4.45;
+    // Drive-through arc across the frontage prevents 180-degree in-place spins.
+    const dir = x < 0 ? 1 : -1;
     extra[id] = route(
       id,
       [x, z + offset],
-      [x, z + offset + 4],
-      [x, z + offset + 4],
+      [x - 2.4 * dir, z + offset + 3.8],
+      [x + 2.4 * dir, z + offset + 3.8],
     );
   }
   const lot = resolve(moves, "parkingLot");

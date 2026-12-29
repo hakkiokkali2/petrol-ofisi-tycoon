@@ -86,7 +86,7 @@ export class ServiceVisit {
         (this.walking ? 1 : getFacilityServiceSpeedMultiplier(s)))
     );
   }
-  tick(s: RuntimeGameState, dt: number): number {
+  tick(s: RuntimeGameState, dt: number, travelSec?: number): number {
     const id = this.id;
     if (!s.facilities[id]) {
       if (this.phase !== "idle") this.reset();
@@ -111,9 +111,7 @@ export class ServiceVisit {
         ? this.walking
           ? 2
           : 5 / getFacilityServiceSpeedMultiplier(s)
-        : this.walking
-          ? 3
-          : 4;
+        : Math.max(1.5, travelSec ?? (this.walking ? 3.2 : 5.2));
     this.progress = Math.min(1, this.progress + dt / seconds);
     if (this.progress < 1) return 0;
     this.progress = 0;
