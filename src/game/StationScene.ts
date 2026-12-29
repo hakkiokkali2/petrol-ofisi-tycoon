@@ -1206,15 +1206,15 @@ export class StationScene extends Phaser.Scene {
   private isAnyModalOpen(): boolean {
     const ids = [
       'management-modal',
-      'menu-modal',
-      'confirm-modal',
-      'import-modal',
+      'confirm-dialog',
+      'import-dialog',
       'start-overlay',
       'z-report-overlay',
     ];
     for (const id of ids) {
       const el = document.getElementById(id);
       if (!el || el.hidden) continue;
+      if (el instanceof HTMLDialogElement && !el.open) continue;
       const cs = window.getComputedStyle(el);
       if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.pointerEvents !== 'none') {
         this.lastModalOpenMs = performance.now();
@@ -1705,8 +1705,43 @@ export class StationScene extends Phaser.Scene {
     }
   }
 
+  // Rebuilding the same station retires both trucks. A partially unloaded
+  // tanker keeps only its undelivered balance in prepaidFuel.
+  private settleExpansionDeliveries(): void {
+    const s = this.state;
+    const fuel = s.prepaidFuel;
+    const supplies = s.prepaidSupplies;
+    s.prepaidFuel = s.prepaidSupplies = undefined;
+    if (fuel) {
+      const cap = getMaxFuelCapacity(s);
+      let delivered = 0;
+      for (const id of FUEL_TYPE_LIST) {
+        const amount = fuel[id] ?? 0;
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+        s.fuels[id] = Math.min(cap, s.fuels[id] + amount);
+        delivered += amount;
+      }
+      if (delivered > 0) {
+        s.stats.tankersCalled++;
+        this.bus.emit('tanker:refillComplete', {
+          target: this.tanker.target,
+          liters: this.tanker.litersToDeliver,
+        });
+      }
+    }
+    if (supplies) {
+      applySupplyDelivery(s, supplies);
+      const target = this.pendingSupplyDispatch?.target ?? this.supplyTruck?.target;
+      if (target) {
+        this.handleCatalogVisit('supply_truck', this.layout.worldW / 2, this.layout.worldH / 2);
+        this.bus.emit('supply:delivered', { target });
+      }
+    }
+  }
+
   private handleStationExpanded(): void {
     const def = getStationExpansionDef(this.state.stationExpansion);
+    this.settleExpansionDeliveries();
     this.clearTransientEntities();
     this.buildLayoutWorld(true);
     this.applyActiveBiome();
@@ -4847,7 +4882,7 @@ export class StationScene extends Phaser.Scene {
         .setDepth(34);
       this.tirBayShortcutZone.on('pointerdown', () => {
         soundEngine.unlock();
-        if (!this.state.started) return;
+          if (!this.canInteractWithWorld()) return;
         const tirCar = this.vehicles.find((v) => v.isTirBay && v.stage === 'fueling');
         if (tirCar) {
           this.tapFuelingVehicle(tirCar);
