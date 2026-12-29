@@ -31,6 +31,11 @@ import type {
 import type { Bay } from "./bay";
 import type { DeliveryFleet } from "./delivery";
 import {
+  BUILD_HALF_LENGTH,
+  EAST_WING_MIN_X,
+  REAR_LAND_MAX_Z,
+  ROAD_HALF_WIDTH,
+  WORLD_OUTER_X,
   findUnplacedDefaultConflicts,
   isStructureActive,
   isStructureOwned,
@@ -405,7 +410,7 @@ export function formatPlacementError(
   // Defensive check if state was mutated externally after validation
   if (move && !state.eastWingUnlocked) {
     const p = resolve({ [structureId]: move }, structureId);
-    if (p.x + p.w > 38) return "Önce Doğu Kanadı'nı satın almalısın.";
+    if (p.x + p.w > EAST_WING_MIN_X) return "Önce Doğu Kanadı'nı satın almalısın.";
   }
   return "";
 }
@@ -440,8 +445,8 @@ export function findInitialPlacement(
   const origX = spec[1];
   const origZ = spec[2];
   const origSide = Math.sign(origX) || 1;
-  const maxEastX = state.eastWingUnlocked ? 56 : 38;
-  const minWestZ = state.rearLandUnlocked ? -48 : -34;
+  const maxEastX = state.eastWingUnlocked ? WORLD_OUTER_X : EAST_WING_MIN_X;
+  const minWestZ = state.rearLandUnlocked ? -BUILD_HALF_LENGTH : REAR_LAND_MAX_Z;
 
   const candidates: Array<{
     move: [number, number, number];
@@ -472,10 +477,10 @@ export function findInitialPlacement(
       }
     };
 
-    // East unlocked yard
-    collectSide(6, maxEastX, -38, 38, 1);
-    // West unlocked yard
-    collectSide(-56, -6, minWestZ, 48, -1);
+    // East unlocked yard (symmetric Z = [-48, +48])
+    collectSide(ROAD_HALF_WIDTH, maxEastX, -BUILD_HALF_LENGTH, BUILD_HALF_LENGTH, 1);
+    // West unlocked yard (Z = [minWestZ, +48])
+    collectSide(-WORLD_OUTER_X, -ROAD_HALF_WIDTH, minWestZ, BUILD_HALF_LENGTH, -1);
   }
 
   candidates.sort((a, b) => a.score - b.score);

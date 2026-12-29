@@ -1,4 +1,7 @@
 import {
+  BUILD_HALF_LENGTH,
+  ROAD_HALF_WIDTH,
+  WORLD_OUTER_X,
   items,
   slots,
   resolve,
@@ -212,7 +215,11 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     if (!pos) return;
     if (brush) {
       const { x, z } = pos;
-      if (Math.abs(x) < 6 || Math.abs(x) >= 56 || Math.abs(z) >= (x < 0 ? 48 : 38))
+      if (
+        Math.abs(x) < ROAD_HALF_WIDTH ||
+        Math.abs(x) >= WORLD_OUTER_X ||
+        Math.abs(z) >= BUILD_HALF_LENGTH
+      )
         return;
       const key = Math.floor(x / 2) * 2 + 1 + "," + (Math.floor(z / 2) * 2 + 1);
       if (draft.paint[key] === brush) return;

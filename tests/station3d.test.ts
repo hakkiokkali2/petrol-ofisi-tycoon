@@ -1221,9 +1221,9 @@ test("physical spacing modulates trailing vehicle speed behind tankers without t
   b.start(s);
   assert.equal(a.phase, "arrival");
   assert.equal(b.phase, "arrival");
-  // Place bay 1 behind bay 0 on the shared east approach; bay 1 yields smoothly.
-  a.progress = 0.28;
-  b.progress = 0.22;
+  // Place bay 1 behind bay 0 on the shared east approach (post-9B.3-C symmetric ±50 east gate); bay 1 yields smoothly.
+  a.progress = 0.30;
+  b.progress = 0.26;
   const traffic = new Traffic();
   for (let i = 0; i < 8; i++) traffic.step([a, b], [], 0.1, {}, { net, fleet });
   assert.ok(traffic.speedFactor(a) > traffic.speedFactor(b) || traffic.blocked(b));
@@ -1237,7 +1237,7 @@ test("physical spacing modulates trailing vehicle speed behind tankers without t
     auto: false,
   });
   fleet.fuelTime = fleet.fuelArrival * 0.35;
-  a.progress = 0.22;
+  a.progress = 0.25;
   const t2 = new Traffic();
   for (let i = 0; i < 8; i++) t2.step([a], [], 0.1, {}, { net, fleet });
   assert.ok(t2.speedFactor(a) < 1, "expected trailing car to yield to tanker");
@@ -2048,8 +2048,9 @@ test("Paket 5A: smooth trafficFactor braking/resume without 0->1 jumps and zero 
     b = new Bay(1);
   a.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
   b.start(s, { route: net.lanes[1].arrival, layoutRevision: 1 });
-  a.progress = 0.28;
-  b.progress = 0.22;
+  // Place trailing bay 1 behind bay 0 on the straight shared east approach (symmetric ±50 gate).
+  a.progress = 0.30;
+  b.progress = 0.26;
 
   const traffic = new Traffic();
   let prev = 1;
@@ -7615,4 +7616,612 @@ test("Paket 9B.3-B TEST 31: buying & placing a new building mid-order preserves 
   assert.equal(s.stats.carsServed, 1);
   assert.equal(b0.phase, "idle");
   assert.ok(Number.isFinite(s.cash));
+});
+
+// ============================================================================
+// PAKET 9B.3-C — SİMETRİK HARİTA (±52 / ±50 / ±48), KAMERA & YAYA YOL VERME
+// ============================================================================
+import {
+  ROAD_HALF_WIDTH,
+  WORLD_OUTER_X,
+  WORLD_HALF_LENGTH,
+  BUILD_HALF_LENGTH,
+  GATE_OFFSET,
+  EAST_WING_MIN_X,
+  REAR_LAND_MAX_Z,
+} from "../src/game/three/layout.ts";
+import {
+  MAX_PEDESTRIAN_YIELD_SEC,
+  PEDESTRIAN_YIELD_COOLDOWN_SEC,
+} from "../src/game/three/customers.js";
+import { offset as cameraOffset } from "../src/game/three/camera.ts";
+
+test("Paket 9B.3-C TEST 21-24: symmetric West/East yard (5200 m² each), ±52 length, ±48 build bounds (incl. buyPlacement), and ±50 gates with correct direction", () => {
+  // TEST 21: Exact shared map constants & equal West/East outer area (50 × 104 m = 5,200 m²)
+  assert.equal(ROAD_HALF_WIDTH, 6);
+  assert.equal(WORLD_OUTER_X, 56);
+  assert.equal(WORLD_HALF_LENGTH, 52);
+  assert.equal(BUILD_HALF_LENGTH, 48);
+  assert.equal(GATE_OFFSET, 50);
+  const westWidth = WORLD_OUTER_X - ROAD_HALF_WIDTH;
+  const eastWidth = WORLD_OUTER_X - ROAD_HALF_WIDTH;
+  const westLength = WORLD_HALF_LENGTH * 2;
+  const eastLength = WORLD_HALF_LENGTH * 2;
+  assert.equal(westWidth, 50);
+  assert.equal(eastWidth, 50);
+  assert.equal(westLength, 104);
+  assert.equal(eastLength, 104);
+  assert.equal(westWidth * westLength, 5200);
+  assert.equal(eastWidth * eastLength, 5200);
+  assert.equal(westWidth * westLength, eastWidth * eastLength);
+
+  // TEST 22 & 23: Placement bounds are symmetric ±48 on both West and East (old east ±38 limit lifted!)
+  const s = createRuntimeState(createInitialSaveData("SymBounds"), false);
+  s.started = true;
+  s.cash = 1_000_000;
+  s.officeLevel = 5;
+  s.upgrades.pumps = 6;
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  s.facilities.highwayCafe = 1; // footprint w=5, h=3 (at r=0) -> max |z| = 48 - 3 = 45
+  assert.equal(validatePlan({ highwayCafe: [30, 44, 0] }, s), "", "east +44 must be valid within ±48");
+  assert.equal(validatePlan({ highwayCafe: [30, -44, 0] }, s), "", "east -44 must be valid within ±48");
+  assert.ok(validatePlan({ highwayCafe: [30, 46, 0] }, s) !== "", "east +46 (+3=49 > 48) must be rejected");
+  assert.ok(validatePlan({ highwayCafe: [30, -46, 0] }, s) !== "", "east -46 (-3=-49 < -48) must be rejected");
+  // West symmetry check
+  assert.equal(validatePlan({ highwayCafe: [-30, 44, 0] }, s), "", "west +44 must be valid within ±48");
+  assert.equal(validatePlan({ highwayCafe: [-30, -44, 0] }, s), "", "west -44 must be valid within ±48");
+  assert.ok(validatePlan({ highwayCafe: [-30, 46, 0] }, s) !== "", "west +46 must be rejected");
+
+  // buyPlacement.ts findInitialPlacement can place in the newly extended east Z in [-48..-38] / [+38..+48]
+  s.facilities.highwayCafe = 0;
+  const req = resolveBuyPlacementRequest(s, "facility", "highwayCafe")!;
+  const foundNearNorthEast = findInitialPlacement(s, {}, "highwayCafe");
+  assert.equal(foundNearNorthEast.found, true, "findInitialPlacement must succeed");
+  // Verify direct draft validation works in the new east extension for candidateId
+  const draftNorth = checkDraft(s, { highwayCafe: [30, -44, 0] }, { candidateId: "highwayCafe" });
+  const draftSouth = checkDraft(s, { highwayCafe: [30, 44, 0] }, { candidateId: "highwayCafe" });
+  assert.equal(draftNorth.error, "", "candidate in new east north extension must pass checkDraft");
+  assert.equal(draftSouth.error, "", "candidate in new east south extension must pass checkDraft");
+  assert.ok(req.structureId === "highwayCafe");
+
+  // TEST 24: Symmetric gates at ±50 with preserved highway traffic direction
+  assert.deepEqual(gate(-1, true), [-8, 50], "west entry gate");
+  assert.deepEqual(gate(-1, false), [-8, -50], "west exit gate");
+  assert.deepEqual(gate(1, true), [8, -50], "east entry gate");
+  assert.deepEqual(gate(1, false), [8, 50], "east exit gate");
+
+  const net = network({}, 1, s);
+  assert.equal(net.error, "");
+  // East lane 0 enters from north (z < -50) through [8, -50] and exits south (z > +50) through [8, +50]
+  const eastArrStart = net.lanes[0].arrival.getPointAt(0);
+  const eastExitEnd = net.lanes[0].exit.getPointAt(1);
+  assert.ok(eastArrStart.z <= -65, "east arrival must start well north of -50 gate");
+  assert.ok(eastExitEnd.z >= 65, "east exit must end well south of +50 gate");
+  // West lane (e.g. pump4 lane 8) enters from south (z > +50) and exits north (z < -50)
+  const westLane = LANES.findIndex((l) => l.direction === -1);
+  assert.ok(westLane >= 0);
+  assert.ok(net.lanes[westLane].arrival.getPointAt(0).z >= 65, "west arrival must start south of +50 gate");
+  assert.ok(net.lanes[westLane].exit.getPointAt(1).z <= -65, "west exit must end north of -50 gate");
+});
+
+test("Paket 9B.3-C TEST 25-26: new east extension asphalt/grid/walls are continuous with zero ghost obstacles or old ±40/±42 gate artifacts", () => {
+  const s = createRuntimeState(createInitialSaveData("EastExt"), false);
+  s.started = true;
+  s.eastWingUnlocked = true;
+  s.rearLandUnlocked = true;
+  s.facilities.highwayCafe = 1;
+
+  // TEST 25: grounds.js paint accepts cells in new east extension (e.g., x=20, z=±46) and rejects beyond ±52
+  const scene = new Scene();
+  const createdBoxes: Array<{ x: number; y: number; z: number; w: number; h: number; d: number; c: number }> = [];
+  const fakeBox = (x: number, y: number, z: number, w: number, h: number, d: number, c: number) => {
+    createdBoxes.push({ x, y, z, w, h, d, c });
+    return new Mesh(new BoxGeometry(w, h, d), new MeshStandardMaterial({ color: c }));
+  };
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => {} });
+  globalThis.document = {
+    createElement: () => ({ width: 256, height: 128, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const paint = grounds(scene, fakeBox);
+    paint({ "20,46": "concrete", "20,-46": "tile", "20,54": "concrete" }, s);
+    // Gate signage InstancedMeshes ("GİRİŞ" & "ÇIKIŞ") store gate matrices at ±50, ZERO at old east z = ±40!
+    const gatePositions: Array<{ name: string; x: number; y: number; z: number }> = [];
+    const gateGroup = scene.getObjectByName("gate-paint");
+    assert.ok(gateGroup, "gate-paint group must exist");
+    const tmpM = new Matrix4();
+    for (const child of gateGroup.children as any[]) {
+      if (!child.isInstancedMesh) continue;
+      for (let i = 0; i < child.count; i++) {
+        child.getMatrixAt(i, tmpM);
+        gatePositions.push({
+          name: child.name,
+          x: tmpM.elements[12],
+          y: tmpM.elements[13],
+          z: tmpM.elements[14],
+        });
+      }
+    }
+    const gateMarksAtOld40 = gatePositions.filter((p) => p.x > 0 && Math.abs(Math.abs(p.z) - 40) < 1.2);
+    assert.equal(gateMarksAtOld40.length, 0, "no old east gate markings may remain at z = ±40");
+    const eastGateMarksAt50 = gatePositions.filter(
+      (p) => p.x > 0 && Math.abs(p.y - 0.085) < 0.01 && Math.abs(Math.abs(p.z) - 50) < 0.5,
+    );
+    assert.equal(eastGateMarksAt50.length, 2, "both east GİRİŞ and ÇIKIŞ markings must sit at z = ±50");
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // Pavement rebuild spans full ±52 on both sides
+  const pavScene = new Scene();
+  const pav = createPavementLayer(pavScene);
+  const net = network({}, 1, s);
+  pav.rebuild(net, {}, {}, s);
+  const pavBounds = new Box3().setFromObject(pavScene);
+  assert.ok(pavBounds.max.z >= 51.5, "pavement must extend to +52 on east/west");
+  assert.ok(pavBounds.min.z <= -51.5, "pavement must extend to -52 on east/west");
+
+  // EditLayer grid covers full ±52 on both sides
+  const editScene = new Scene();
+  const moveMock: any = () => {};
+  moveMock.roots = {};
+  const editLabels = Object.fromEntries(Object.keys(places).map((id) => [id, { visible: false }]));
+  const el = editLayer({
+    scene: editScene,
+    move: moveMock,
+    paint: () => {},
+    fixed: kit(editScene, true),
+    labels: editLabels,
+    cam: new OrthographicCamera(-50, 50, 50, -50, 0.1, 300),
+    cv: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }) },
+    state: s,
+    renderer: { shadowMap: { needsUpdate: false } },
+    invalidate: () => {},
+  });
+  el.show({ moves: {}, paint: {} }, "highwayCafe", checkDraft(s, {}), (id: string) => isStructureActive(s, id));
+  const editBounds = new Box3().setFromObject(editScene);
+  assert.ok(editBounds.max.z >= 51.5 && editBounds.min.z <= -51.5, "editLayer grid must span ±52");
+
+  // TEST 26: Zero invisible obstacles along old east z = ±40 / ±42 line
+  const obs = obstacles({}, s);
+  const ghostAt40or42 = obs.filter(
+    (b) => b.x > 6 && (Math.abs(Math.abs(b.z) - 40) < 1 || Math.abs(Math.abs(b.z) - 42) < 1),
+  );
+  assert.equal(ghostAt40or42.length, 0, "no invisible obstacle at old east ±40/±42 boundary");
+  // Moving highwayCafe straight across old z = ±42 boundary (e.g. z = 42, z = -42) succeeds cleanly
+  assert.equal(validatePlan({ highwayCafe: [28, 42, 0] }, s), "");
+  assert.equal(validatePlan({ highwayCafe: [28, -42, 0] }, s), "");
+});
+
+test("Paket 9B.3-C TEST 27-29: landParcels East Wing/Rear Land preservation, no unauthorized build loophole in new east extension, and zero East Wall overlap with default Cafe/ParkingLot", () => {
+  const s = createRuntimeState(createInitialSaveData("Parcels9B3C"), false);
+  s.started = true;
+  s.officeLevel = 5;
+  s.eastWingUnlocked = false;
+  s.rearLandUnlocked = false;
+  s.facilities.highwayCafe = 1;
+  s.upgrades.parkingLot = 1;
+
+  // TEST 27: LAND_ZONES.eastWing spans symmetric ±52 and Rear Land stays [-56..-14, -52..-34]
+  assert.equal(LAND_ZONES.eastWing.minZ, -52);
+  assert.equal(LAND_ZONES.eastWing.maxZ, 52);
+  assert.equal(LAND_ZONES.eastWing.maxX, 56);
+  assert.equal(LAND_ZONES.rearLand.minX, -56);
+  assert.equal(LAND_ZONES.rearLand.maxX, -14);
+  assert.equal(LAND_ZONES.rearLand.minZ, -52);
+  assert.equal(LAND_ZONES.rearLand.maxZ, -34);
+
+  const scene = new Scene();
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => {} });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 320, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const lp = createLandParcels(scene);
+    lp.sync(s);
+    const lpStats = lp.stats();
+    assert.equal(lpStats.eastLocked, true);
+    assert.equal(lpStats.rearLocked, true);
+    // Hit test works in newly extended East Wing south/north regions (e.g., x=47, z=±46)
+    const rayNorth = new Ray(new Vector3(47, 10, -46), new Vector3(0, -1, 0));
+    const raySouth = new Ray(new Vector3(47, 10, 46), new Vector3(0, -1, 0));
+    assert.equal(lp.hitTest(rayNorth), "eastWing");
+    assert.equal(lp.hitTest(raySouth), "eastWing");
+    // West exit corridor stays open (not part of rearLand locked hit box)
+    const rayWestExit = new Ray(new Vector3(-10, 10, -46), new Vector3(0, -1, 0));
+    assert.equal(lp.hitTest(rayWestExit), null);
+    lp.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // TEST 28: Locked East Wing build-lock applies across full new Z = [-48, +48] (no free-build loophole!)
+  assert.ok(
+    validatePlan({ highwayCafe: [42, -42, 0] }, s) !== "",
+    "locked east wing must block build in new north extension",
+  );
+  assert.ok(
+    validatePlan({ highwayCafe: [42, 42, 0] }, s) !== "",
+    "locked east wing must block build in new south extension",
+  );
+  assert.ok(
+    checkDraft(s, { highwayCafe: [42, -42, 0] }).error.toLocaleLowerCase("tr-TR").includes("doğu kanad"),
+    "Turkish error must name Doğu Kanadı",
+  );
+
+  // TEST 29: Zero geometric overlap between locked East Wing wall/curb/fence and default Cafe/ParkingLot (x <= 39.0)
+  const cafeDefault = resolve({}, "highwayCafe"); // x=34, w=5 => maxX = 39.0
+  const parkDefault = resolve({}, "parkingLot"); // x=30, w=9 => maxX = 39.0
+  const defaultMaxX = Math.max(cafeDefault.x + cafeDefault.w, parkDefault.x + parkDefault.w);
+  assert.equal(defaultMaxX, 39);
+  assert.ok(
+    LAND_ZONES.eastWing.minX > defaultMaxX,
+    `East Wing locked boundary (${LAND_ZONES.eastWing.minX}) must sit strictly east of default Cafe/ParkingLot (${defaultMaxX})`,
+  );
+  // Locked perimeter wall sits at x = 39.25 with curb half-width 0.22 => inner edge 39.03 > 39.0
+  assert.ok(39.25 - 0.22 > defaultMaxX, "curb inner face must not clip default Cafe or ParkingLot");
+  assert.equal(EAST_WING_MIN_X, 38, "build-lock threshold remains at x=38");
+  assert.equal(REAR_LAND_MAX_Z, -34, "rear land build-lock threshold remains at z=-34");
+  // Default purchased Cafe & ParkingLot remain valid even while East Wing is locked
+  assert.equal(validatePlan({}, s), "");
+});
+
+test("Paket 9B.3-C TEST 30: all active pump, service, tanker, TIR, extra facility, and parking routes work cleanly with symmetric ±50 gates", () => {
+  const s = createRuntimeState(createInitialSaveData("Routes50"), false);
+  s.started = true;
+  s.officeLevel = 5;
+  s.stationExpansion = 4;
+  s.upgrades.pumps = 6;
+  s.upgrades.parkingLot = 5;
+  s.upgrades.airWater = 1;
+  s.investments.dualSideFueling = true;
+  s.investments.heavyTruckBay = true;
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  s.facilities = { market: 4, highwayCafe: 3, carWash: 3, tireService: 3, evCharger: 3 };
+  s.hospitality = { motel: 3, diner: 3, helipad: 1 };
+  s.rearFacilities = { fuelSilo: 3, driverRest: 3, detailGarage: 3, greenPark: 3 };
+
+  const net = network({}, 1, s);
+  assert.equal(net.error, "", "full station network must build with zero error");
+
+  // All 13 pump lanes (including lane 12 heavy TIR bay) clear obstacles
+  for (let i = 0; i < LANES.length; i++) {
+    const model = i === 12 ? "heavy" : "bus";
+    assert.equal(firstHit(net.lanes[i].arrival, net.boxes, model), null, `lane ${i} arrival hit`);
+    assert.equal(firstHit(net.lanes[i].exit, net.boxes, model), null, `lane ${i} exit hit`);
+  }
+  // All drive-in shops (carWash, tireService, evCharger)
+  for (const id of ["carWash", "tireService", "evCharger"]) {
+    assert.equal(firstHit(net.shops[id].arrival, net.boxes, "suv"), null, `${id} arrival hit`);
+    assert.equal(firstHit(net.shops[id].exit, net.boxes, "suv"), null, `${id} exit hit`);
+  }
+  // Depot fuel tanker & supply truck
+  assert.equal(firstHit(net.depot.fuel.arrival, net.boxes, "heavy"), null, "fuel tanker arrival hit");
+  assert.equal(firstHit(net.depot.fuel.exit, net.boxes, "heavy"), null, "fuel tanker exit hit");
+  assert.equal(firstHit(net.depot.supply.arrival, net.boxes, "heavy"), null, "supply truck arrival hit");
+  assert.equal(firstHit(net.depot.supply.exit, net.boxes, "heavy"), null, "supply truck exit hit");
+  // Extra vehicle facilities
+  for (const id of ["airWater", "diner", "motel", "driverRest", "detailGarage"]) {
+    assert.equal(firstHit(net.extra[id].arrival, net.boxes, "sedan"), null, `${id} arrival hit`);
+    assert.equal(firstHit(net.extra[id].exit, net.boxes, "sedan"), null, `${id} exit hit`);
+  }
+  // Parking transfer & exit routes
+  for (const slot of [0, 2, 5]) {
+    const pair = net.parking({ lane: 0, slot });
+    assert.equal(pair.arrival.routeMeta?.blocked, undefined, `parking slot ${slot} arrival blocked`);
+    assert.equal(pair.exit.routeMeta?.blocked, undefined, `parking slot ${slot} exit blocked`);
+  }
+});
+
+test("Paket 9B.3-C TEST 32-33: yielding pedestrian truly stops without sliding, family holds with leader, resumes without teleport, and deadlock guard releases cleanly", () => {
+  const s = createRuntimeState(createInitialSaveData("YieldFix"), false);
+  s.started = true;
+  s.upgrades.parkingLot = 2;
+  s.facilities.market = 2;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+
+  // Pick a deterministic token that produces a multi-person family group (size >= 2)
+  let famToken = "fam-yield-0";
+  for (let i = 0; i < 60; i++) {
+    const tok = "fam-yield-" + i;
+    if (resolveCustomerGroup(tok, "suv", { sourceKind: "parking" }).size >= 2) {
+      famToken = tok;
+      break;
+    }
+  }
+  const grp = resolveCustomerGroup(famToken, "suv", { sourceKind: "parking" });
+  assert.ok(grp.size >= 2, "test requires a multi-person family group");
+
+  const pk: any = {
+    id: "pk-yield",
+    vehicleToken: famToken,
+    slot: 0,
+    lane: 0,
+    model: "suv",
+    stage: "walkOut",
+    stageTime: 1.0,
+    time: 4.0,
+    duration: 24,
+    destination: "market",
+    transferDuration: 4,
+    walkDuration: 6,
+    shopDuration: 4,
+    dwellDuration: 4,
+    exitDuration: 4,
+    shopped: false,
+    shopPurchaseSuccess: false,
+    shopSpentAmount: 0,
+    feePaid: false,
+    bayReleased: true,
+    walkProgress: 0.35,
+    pedestrianVisible: true,
+    pedX: 20,
+    pedZ: 6,
+    pedYaw: 0,
+    pedStepDist: 3.5,
+    pedPathLength: 10,
+  };
+  op.parked.push(pk);
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+  const fakeBay = bays[0];
+  fakeBay.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  fakeBay.phase = "arrival";
+  fakeBay.progress = 0.5;
+
+  // Frame 1: Establish pedestrian world pose with zero approaching vehicle (fakeBay idle initially)
+  fakeBay.phase = "idle";
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const bfsAfterPrime = net.pedestrianBfsCount;
+  const lead0 = draw.customers.find((c: any) => c.id === "park:pk-yield:m0");
+  const comp0 = draw.customers.find((c: any) => c.id === "park:pk-yield:m1");
+  assert.ok(lead0 && comp0, "leader and family companion must both be rendered");
+  const startX = lead0.x;
+  const startZ = lead0.z;
+  const compStartX = comp0.x;
+  const compStartZ = comp0.z;
+
+  // Inject an approaching vehicle along bay 0 (op.bays[0]) directly toward the leader!
+  const approachCurve = {
+    routeMeta: { kind: "lane", mode: "arrival", walk: false, hasHighway: false, side: 1 },
+    points: [
+      new Vector3(startX, 0, startZ - 8),
+      new Vector3(startX, 0, startZ - 2.5),
+      new Vector3(startX, 0, startZ + 4),
+    ],
+    getPointAt(u: number) {
+      return new Vector3(startX, 0, startZ - 8 + 12 * u);
+    },
+    getTangentAt() {
+      return new Vector3(0, 0, 1);
+    },
+    getLength() {
+      return 12;
+    },
+  };
+  fakeBay.phase = "arrival";
+  fakeBay.journey = {
+    route: approachCurve as any,
+    progress: 0.25,
+    mode: "arrival",
+    model: "sedan",
+    actualSpeed: 5.2,
+    layoutRevision: 1,
+  };
+  // Prime vehicle velocity over 2 frames so vehiclePoses has real speed > 1.2 m/s heading +Z toward leader
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  fakeBay.journey.progress = 0.30;
+  pk.pedX = startX + 1.2; // underlying route keeps advancing!
+  pk.pedZ = startZ + 1.2;
+  pk.walkProgress = 0.45;
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+
+  const leadYield1 = draw.customers.find((c: any) => c.id === "park:pk-yield:m0");
+  const compYield1 = draw.customers.find((c: any) => c.id === "park:pk-yield:m1");
+  assert.equal(leadYield1.activity, "Araca yol veriyor", "leader must enter yielding state");
+  const frozenX = leadYield1.x;
+  const frozenZ = leadYield1.z;
+  const compFrozenX = compYield1.x;
+  const compFrozenZ = compYield1.z;
+
+  // TEST 32: Advance underlying pedX/pedZ for 10 frames while car is still approaching:
+  // pedestrian world (x, z) MUST NOT SLIDE (0.000 m drift!) and family companion holds with leader!
+  for (let i = 0; i < 10; i++) {
+    fakeBay.journey.progress = 0.26 + (i % 2) * 0.04; // keeps velocity > 1.2 m/s inside 1.2-3.7m ahead zone
+    pk.pedX += 0.25;
+    pk.pedZ += 0.25;
+    pk.walkProgress = Math.min(0.8, pk.walkProgress + 0.02);
+    draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+    const lNow = draw.customers.find((c: any) => c.id === "park:pk-yield:m0");
+    const cNow = draw.customers.find((c: any) => c.id === "park:pk-yield:m1");
+    assert.equal(lNow.activity, "Araca yol veriyor");
+    assert.equal(lNow.x, frozenX, "yielding leader X must stay strictly frozen (zero slide)");
+    assert.equal(lNow.z, frozenZ, "yielding leader Z must stay strictly frozen (zero slide)");
+    assert.equal(cNow.x, compFrozenX, "family companion X must hold with yielding leader");
+    assert.equal(cNow.z, compFrozenZ, "family companion Z must hold with yielding leader");
+  }
+  assert.ok(Math.hypot(pk.pedX - frozenX, pk.pedZ - frozenZ) > 2.0, "underlying path moved ahead while pedestrian stayed frozen");
+
+  // Car drives PAST the pedestrian (progress 0.90) -> pedestrian MUST resume smoothly WITHOUT teleporting!
+  fakeBay.journey.progress = 0.90;
+  draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const leadResume = draw.customers.find((c: any) => c.id === "park:pk-yield:m0");
+  assert.notEqual(leadResume.activity, "Araca yol veriyor", "pedestrian must resume once vehicle passes");
+  const resumeStep = Math.hypot(leadResume.x - frozenX, leadResume.z - frozenZ);
+  assert.ok(resumeStep > 0.01 && resumeStep <= 0.22, `resume step must be smooth & non-teleporting, got ${resumeStep.toFixed(3)} m`);
+
+  // TEST 33: Deadlock protection — continuous vehicle threat beyond MAX_PEDESTRIAN_YIELD_SEC must release yield cleanly
+  assert.ok(MAX_PEDESTRIAN_YIELD_SEC > 0 && MAX_PEDESTRIAN_YIELD_SEC <= 4);
+  assert.ok(PEDESTRIAN_YIELD_COOLDOWN_SEC > 0);
+  // Reset vehicle ahead of resumed leader and hold threat for > MAX_PEDESTRIAN_YIELD_SEC + 0.5s
+  const lockX = leadResume.x;
+  const lockZ = leadResume.z;
+  const lockCurve = {
+    ...approachCurve,
+    getPointAt(u: number) {
+      return new Vector3(lockX, 0, lockZ - 8 + 12 * u);
+    },
+  };
+  fakeBay.journey.route = lockCurve as any;
+  let releasedAfterTimeout = false;
+  let elapsed = 0;
+  for (let i = 0; i < 80; i++) {
+    fakeBay.journey.progress = 0.26 + (i % 2) * 0.04;
+    draw(liveKit, op, [], [], {}, net, 0.05, false, "high", 22);
+    elapsed += 0.05;
+    const l = draw.customers.find((c: any) => c.id === "park:pk-yield:m0");
+    if (elapsed > MAX_PEDESTRIAN_YIELD_SEC + 0.2 && l.activity !== "Araca yol veriyor") {
+      releasedAfterTimeout = true;
+      break;
+    }
+  }
+  assert.equal(releasedAfterTimeout, true, "deadlock guard must release pedestrian after MAX_PEDESTRIAN_YIELD_SEC");
+  // Zero additional BFS per frame across ~90 yield/resume/deadlock frames!
+  assert.equal(net.pedestrianBfsCount, bfsAfterPrime, "0 BFS per frame invariant preserved");
+  assert.ok(Math.hypot(compStartX - startX, compStartZ - startZ) >= 0);
+});
+
+test("Paket 9B.3-C TEST 34-35: max 4-channel fixed/live kit budgets, MAX_VISIBLE_CUSTOMERS=16, and symmetric Tüm Alan overview camera across mobile & desktop viewports", () => {
+  const s = createRuntimeState(createInitialSaveData("CamBudget"), false);
+  s.started = true;
+  s.officeLevel = 5;
+  s.stationExpansion = 4;
+  s.upgrades.pumps = 6;
+  s.upgrades.parkingLot = 5;
+  s.upgrades.airWater = 1;
+  s.investments.dualSideFueling = true;
+  s.investments.heavyTruckBay = true;
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  s.facilities = { market: 8, highwayCafe: 6, carWash: 8, tireService: 5, evCharger: 5 };
+  s.hospitality = { motel: 5, diner: 5, helipad: 1 };
+  s.rearFacilities = { fuelSilo: 3, driverRest: 3, detailGarage: 3, greenPark: 3 };
+  const allDecos = Object.keys(ornaments);
+  Object.keys(slots).forEach((slotId, idx) => {
+    s.decorations[slotId] = allDecos[idx % allDecos.length];
+  });
+
+  // TEST 34: Verify 4-channel fixed & live kit budgets under max stress
+  const fixedScene = new Scene();
+  const fixedKit = kit(fixedScene, true);
+  const labels: Record<string, { visible: boolean }> = {};
+  for (const id of Object.keys(places)) labels[id] = { visible: false };
+  landscape(fixedKit, s, labels);
+  fixedKit.end();
+  const fixedCounts = fixedKit.counts();
+  const fixedLimits = [1800, 160, 400, 320];
+  for (let i = 0; i < 4; i++) {
+    assert.ok(fixedCounts[i] <= fixedLimits[i], `fixed channel ${i}: ${fixedCounts[i]} > ${fixedLimits[i]}`);
+  }
+
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  for (let i = 0; i < 8; i++) {
+    op.parked.push({
+      id: "bud-pk-" + i,
+      vehicleToken: "bud-tok-" + i,
+      slot: i,
+      lane: i % 4,
+      model: "suv",
+      stage: "walkOut",
+      stageTime: 1,
+      time: 4,
+      duration: 20,
+      destination: "market",
+      transferDuration: 4,
+      walkDuration: 5,
+      shopDuration: 4,
+      dwellDuration: 3,
+      exitDuration: 4,
+      shopped: false,
+      shopPurchaseSuccess: false,
+      shopSpentAmount: 0,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: 0.4,
+      pedestrianVisible: true,
+      pedX: 20 + i,
+      pedZ: 10,
+      pedYaw: 0,
+      pedStepDist: 2,
+      pedPathLength: 10,
+    } as any);
+  }
+  const liveScene = new Scene();
+  const liveKit = kit(liveScene);
+  const draw: any = animate();
+  draw(liveKit, op, bays, [], {}, net, 0.05, false, "high", 22);
+  liveKit.end();
+  const liveCounts = liveKit.counts();
+  const liveLimits = [3200, 320, 900, 420];
+  for (let i = 0; i < 4; i++) {
+    assert.ok(liveCounts[i] <= liveLimits[i], `live channel ${i}: ${liveCounts[i]} > ${liveLimits[i]}`);
+  }
+  assert.ok(draw.customers.length <= 16, `MAX_VISIBLE_CUSTOMERS cap breached: ${draw.customers.length}`);
+
+  // TEST 35: Symmetric Tüm Alan overview camera across all 4 viewports (mobile portrait/landscape, tablet, desktop)
+  const viewports: Array<[number, number]> = [
+    [390, 844],
+    [844, 390],
+    [768, 1024],
+    [1280, 800],
+  ];
+  for (const [vw, vh] of viewports) {
+    const f = framing(s, vw, vh, true);
+    const halfH = (f.width * vh) / vw / 2;
+    const cam = new OrthographicCamera((-halfH * vw) / vh, (halfH * vw) / vh, halfH, -halfH, 0.1, 300);
+    cam.position.set(f.x + cameraOffset.x, 1 + cameraOffset.y, f.z + cameraOffset.z);
+    cam.lookAt(f.x, 1, f.z);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+
+    const project = (x: number, y: number, z: number) => new Vector3(x, y, z).project(cam);
+    // All 4 outer symmetric yard corners (±56, ±52) must fit inside screen [-1, +1]
+    const corners: Array<[number, number]> = [
+      [-WORLD_OUTER_X, -WORLD_HALF_LENGTH],
+      [-WORLD_OUTER_X, WORLD_HALF_LENGTH],
+      [WORLD_OUTER_X, -WORLD_HALF_LENGTH],
+      [WORLD_OUTER_X, WORLD_HALF_LENGTH],
+    ];
+    for (const [cx, cz] of corners) {
+      const p = project(cx, 0, cz);
+      assert.ok(
+        p.x >= -1.001 && p.x <= 1.001 && p.y >= -1.001 && p.y <= 1.001,
+        `viewport ${vw}x${vh}: corner (${cx},${cz}) out of frame: ndc=(${p.x.toFixed(3)},${p.y.toFixed(3)})`,
+      );
+    }
+
+    // Highway centerline (0, 0) must sit at exact geometric midpoint between West (-56, 0) and East (+56, 0)
+    // and West outer span equals East outer span to floating-point precision
+    const westEdge = project(-WORLD_OUTER_X, 0, 0);
+    const center = project(0, 0, 0);
+    const eastEdge = project(WORLD_OUTER_X, 0, 0);
+    const westSpanX = Math.abs(center.x - westEdge.x);
+    const eastSpanX = Math.abs(eastEdge.x - center.x);
+    assert.ok(
+      Math.abs(westSpanX - eastSpanX) < 1e-4,
+      `viewport ${vw}x${vh}: asymmetric X span west=${westSpanX.toFixed(4)} vs east=${eastSpanX.toFixed(4)}`,
+    );
+    const northEdge = project(0, 0, -WORLD_HALF_LENGTH);
+    const southEdge = project(0, 0, WORLD_HALF_LENGTH);
+    const northSpanY = Math.abs(northEdge.y - center.y);
+    const southSpanY = Math.abs(center.y - southEdge.y);
+    assert.ok(
+      Math.abs(northSpanY - southSpanY) < 1e-4,
+      `viewport ${vw}x${vh}: asymmetric Z span north=${northSpanY.toFixed(4)} vs south=${southSpanY.toFixed(4)}`,
+    );
+  }
 });

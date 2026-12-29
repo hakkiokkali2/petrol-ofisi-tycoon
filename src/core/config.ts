@@ -954,6 +954,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9B.3',
+    date: '29 Aralık 2026',
+    title: 'Merkezi Sahiplik, Satın Alırken Konum Seçme, Simetrik İstasyon Haritası & Yaya Yol Verme',
+    items: [
+      'Satın alınmamış binaların görünmez alan, parsel, servis yolu, çarpışma kutusu ve duvar engeli rezervasyonları kaldırıldı; tüm 3D sistemler tek merkezi sahiplik ve aktiflik kontrolüne bağlandı.',
+      'Yeni yapılar ilk kez satın alınırken 3D haritada gerçek boyutlu yarı saydam hayalet önizleme ile konum seçme, 90° döndürme, akıllı ilk boş hücre önerisi ve atomik tek-seferli satın alma akışı eklendi; 2D görünümde dolu varsayılan slota alınan yapılar için ücretsiz güvenli yerleşim desteği eklendi.',
+      'Doğu ve Batı istasyon sahaları ana yol (X = 0) ekseninde tam simetrik hale getirildi (her iki tarafta 50 x 104 m = 5.200 m², Z = [-52, +52], yapı sınırı ±48 ve kapılar ±50); Doğu Kanadı duvar/çit geometrisi varsayılan Kafe ve Otopark yapılarıyla çakışmayacak biçimde hizalandı.',
+      'Tüm Alan (overview) kamerası yeni simetrik ±52 sınırlara göre ana yol merkezinde her iki tarafı eşit ölçekle kadrajlayacak biçimde hizalandı.',
+      '3D yayaların araç yaklaşırken kaymadan gerçek dünya konumunda durup yol vermesi, aile üyelerinin liderle uyumlu beklemesi ve araç geçince ışınlanmadan yumuşakça yürümeye devam etmesi sağlandı.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9B',
     date: '29 Aralık 2026',
     title: '3D Yaşayan Müşteriler, Aile Grupları ve Müşteri İnceleme Kartı',

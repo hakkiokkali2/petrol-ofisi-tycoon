@@ -1,4 +1,4 @@
-import { resolve } from "./layout";
+import { WORLD_HALF_LENGTH, WORLD_OUTER_X, resolve } from "./layout";
 import { sites, level, places } from "./operations";
 import { PUMP_SITES, SHOPS } from "./sites";
 import type { RuntimeGameState } from "../../core/types";
@@ -47,40 +47,38 @@ export function framing(
         );
       }
   }
-  include(13.5, 1, 18, 16, 5);
-  include(0, 0, 10, 24, 1);
-  for (const [j, p] of PUMP_SITES.entries())
-    if (overview || s.upgrades.pumps > j) include(p.x, p.z, 7, 10, 3);
-  if (overview || s.investments.heavyTruckBay) include(-12, 19, 14, 16, 4);
-  for (const [id, site] of Object.entries(SHOPS)) {
-    if (
-      id !== "market" &&
-      !overview &&
-      !s.facilities[id as keyof typeof s.facilities]
-    )
-      continue;
-    const cafe = id === "highwayCafe";
-    include(
-      site.x,
-      site.z,
-      cafe ? 7 : site.width,
-      cafe ? site.width : 7,
-      site.height + 0.5,
-    );
-  }
-  for (const id of sites)
-    if (level(s, id)) {
-      const [x, z] = places[id];
-      include(x, z, id === "parkingLot" ? 18 : 10, 12, id === "motel" ? 14 : 6);
-    }
-  const m = s.layout3d?.current.moves ?? {};
-  for (const id of new Set(["office", ...Object.keys(m)])) {
-    const p = resolve(m, id);
-    include(p.x, p.z, p.w * 2, p.h * 2, id === "motel" ? 14 : 8);
-  }
   if (overview) {
-    include(-9, 0, 9, 105, 4);
-    include(9, 0, 9, 85, 4);
+    // Symmetric overview around highway centerline (X = 0): fits full West [-56..-6, ±52]
+    // and East [+6..+56, ±52] boundaries at identical scale on mobile and desktop.
+    include(0, 0, WORLD_OUTER_X * 2, WORLD_HALF_LENGTH * 2, 12);
+  } else {
+    include(13.5, 1, 18, 16, 5);
+    include(0, 0, 10, 24, 1);
+    for (const [j, p] of PUMP_SITES.entries())
+      if (s.upgrades.pumps > j) include(p.x, p.z, 7, 10, 3);
+    if (s.investments.heavyTruckBay) include(-12, 19, 14, 16, 4);
+    for (const [id, site] of Object.entries(SHOPS)) {
+      if (id !== "market" && !s.facilities[id as keyof typeof s.facilities])
+        continue;
+      const cafe = id === "highwayCafe";
+      include(
+        site.x,
+        site.z,
+        cafe ? 7 : site.width,
+        cafe ? site.width : 7,
+        site.height + 0.5,
+      );
+    }
+    for (const id of sites)
+      if (level(s, id)) {
+        const [x, z] = places[id];
+        include(x, z, id === "parkingLot" ? 18 : 10, 12, id === "motel" ? 14 : 6);
+      }
+    const m = s.layout3d?.current.moves ?? {};
+    for (const id of new Set(["office", ...Object.keys(m)])) {
+      const p = resolve(m, id);
+      include(p.x, p.z, p.w * 2, p.h * 2, id === "motel" ? 14 : 8);
+    }
   }
   const left = Math.min(70, w * 0.17),
     right = 12,

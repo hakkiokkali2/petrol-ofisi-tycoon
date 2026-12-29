@@ -19,6 +19,15 @@ export {
 export type Moves = Record<string, [number, number, number]>;
 export type Blueprint = { moves: Moves; paint: Record<string, string> };
 export type Layout = { current: Blueprint; templates: Blueprint[] };
+
+// Paket 9B.3-C — Symmetric East/West Station Map Constants (50 × 104 m = 5,200 m² per side)
+export const ROAD_HALF_WIDTH = 6;
+export const WORLD_OUTER_X = 56;
+export const WORLD_HALF_LENGTH = 52;
+export const BUILD_HALF_LENGTH = 48;
+export const GATE_OFFSET = 50;
+export const EAST_WING_MIN_X = 38;
+export const REAR_LAND_MAX_Z = -34;
 export const items: Record<string, [string, number, number, number, number]> = {
   pump0: ["Pompa 1", 10, 1, 3, 5],
   pump1: ["Pompa 2", 17, 1, 3, 5],
@@ -71,7 +80,7 @@ export const colors: Record<string, string> = {
   grass: "#91b66c",
 };
 export function gate(side: number, entry: boolean) {
-  return [side * 8, (entry ? -1 : 1) * side * (side < 0 ? 50 : 40)];
+  return [side * 8, (entry ? -1 : 1) * side * GATE_OFFSET];
 }
 export function resolve(m: Moves, id: string) {
   const [name, a, b, w, h] = items[id],
@@ -106,9 +115,9 @@ function isValidMoveTuple(p: unknown): p is [number, number, number] {
 
 function isWithinWorldBounds(p: ReturnType<typeof resolve>): boolean {
   return !(
-    Math.abs(p.x) - p.w < 6 ||
-    Math.abs(p.x) + p.w > 56 ||
-    Math.abs(p.z) + p.h > (p.x < 0 ? 48 : 38)
+    Math.abs(p.x) - p.w < ROAD_HALF_WIDTH ||
+    Math.abs(p.x) + p.w > WORLD_OUTER_X ||
+    Math.abs(p.z) + p.h > BUILD_HALF_LENGTH
   );
 }
 
@@ -151,9 +160,10 @@ export function validatePlan(
     const moved = Boolean(m[p.id]);
     const isCandidate = hasOwnershipOverride(p.id, opts);
     if ((moved || isCandidate) && s) {
-      if (p.x < 0 && p.z - p.h < -34 && !s.rearLandUnlocked)
+      if (p.x < 0 && p.z - p.h < REAR_LAND_MAX_Z && !s.rearLandUnlocked)
         return "Önce arka araziyi aç";
-      if (p.x + p.w > 38 && !s.eastWingUnlocked) return "Önce doğu kanadını aç";
+      if (p.x + p.w > EAST_WING_MIN_X && !s.eastWingUnlocked)
+        return "Önce doğu kanadını aç";
     }
     if ((moved || isCandidate) && !isWithinWorldBounds(p))
       return p.name + " yol veya arazi sınırında";

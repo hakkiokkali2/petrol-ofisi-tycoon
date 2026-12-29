@@ -1,5 +1,13 @@
 import * as T from "three";
-import { colors, gate, items, resolve, transform } from "./layout";
+import {
+  WORLD_HALF_LENGTH,
+  WORLD_OUTER_X,
+  colors,
+  gate,
+  items,
+  resolve,
+  transform,
+} from "./layout";
 import { isInLockedLand } from "./landParcels.js";
 export function grounds(scene, box) {
   const g = new T.BufferGeometry(),
@@ -7,8 +15,8 @@ export function grounds(scene, box) {
     indices = [];
   const cells = [];
   for (const side of [-1, 1]) {
-    const limit = side < 0 ? 52 : 42;
-    for (let x = 7; x < 56; x += 2)
+    const limit = WORLD_HALF_LENGTH;
+    for (let x = 7; x < WORLD_OUTER_X; x += 2)
       for (let z = 1 - limit; z < limit; z += 2) {
         const a = side * x,
           i = verts.length / 3;

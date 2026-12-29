@@ -1,5 +1,8 @@
 import * as T from "three";
 import {
+  ROAD_HALF_WIDTH,
+  WORLD_HALF_LENGTH,
+  WORLD_OUTER_X,
   items,
   laneId,
   resolve,
@@ -10,7 +13,7 @@ import {
 } from "./layout";
 import { LANES, SHOPS } from "./sites";
 import { places } from "./operations";
-import { getLockedLandRects } from "./landParcels.js";
+import { LAND_ZONES, getLockedLandRects } from "./landParcels.js";
 
 // ============================================================================
 // Network-Driven Ground Corridors, Concrete Aprons, Pedestrian Plazas & Markings
@@ -81,13 +84,17 @@ function buildGeometry(bucket) {
 
 function snapCell(wx, wz) {
   const ax = Math.abs(wx);
-  if (ax < 6 || ax > 56) return null;
+  if (ax < ROAD_HALF_WIDTH || ax > WORLD_OUTER_X) return null;
   const side = wx < 0 ? -1 : 1;
-  const limit = side < 0 ? 52 : 42;
+  const limit = WORLD_HALF_LENGTH;
   if (Math.abs(wz) > limit) return null;
-  const cx = side * (2 * Math.floor((ax - 6) / 2) + 7);
+  const cx = side * (2 * Math.floor((ax - ROAD_HALF_WIDTH) / 2) + ROAD_HALF_WIDTH + 1);
   const cz = 2 * Math.floor((wz + limit) / 2) + 1 - limit;
-  if (Math.abs(cx) < 7 || Math.abs(cx) > 55 || Math.abs(cz) > limit - 1)
+  if (
+    Math.abs(cx) < ROAD_HALF_WIDTH + 1 ||
+    Math.abs(cx) > WORLD_OUTER_X - 1 ||
+    Math.abs(cz) > limit - 1
+  )
     return null;
   return [cx, cz];
 }
@@ -256,11 +263,15 @@ export function createPavementLayer(scene) {
     });
     asphaltArea = 0;
     for (const side of [-1, 1]) {
-      const limit = side < 0 ? 52 : 42;
+      const limit = WORLD_HALF_LENGTH;
       const local = aprons.filter((q) => q.x * side > 0);
       const localLocked = lockedRects.filter((q) => q.x * side > 0);
       const edge =
-        side < 0 ? 56 : state && !state.eastWingUnlocked ? 38 : 56;
+        side < 0
+          ? WORLD_OUTER_X
+          : state && !state.eastWingUnlocked
+            ? LAND_ZONES.eastWing.minX
+            : WORLD_OUTER_X;
       const rects = [...local, ...holes, ...masks, ...localLocked].filter(
         (q) => q.x * side > 0,
       );
@@ -274,7 +285,12 @@ export function createPavementLayer(scene) {
               .filter((v) => v > min && v < max),
           ]),
         ].sort((a, b) => a - b);
-      const xs = cuts("x", "w", side < 0 ? -edge : 6, side < 0 ? -6 : edge);
+      const xs = cuts(
+        "x",
+        "w",
+        side < 0 ? -edge : ROAD_HALF_WIDTH,
+        side < 0 ? -ROAD_HALF_WIDTH : edge,
+      );
       const zs = cuts("z", "h", -limit, limit);
       for (let i = 1; i < xs.length; i++) {
         const x = (xs[i - 1] + xs[i]) / 2,

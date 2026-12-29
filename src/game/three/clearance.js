@@ -1,4 +1,10 @@
-import { items, slots, resolve, isStructureActive } from "./layout";
+import {
+  GATE_OFFSET,
+  items,
+  slots,
+  resolve,
+  isStructureActive,
+} from "./layout";
 import {
   compileRoute,
   sampleRouteAtDistance,
@@ -199,7 +205,7 @@ export function planner(boxes) {
       cl = l + 0.25;
     const side = Math.sign(goal[0]);
     if (!side) return null;
-    const limit = side < 0 ? 50 : 40;
+    const limit = GATE_OFFSET;
     const gx = goal[0],
       gz = goal[1];
     const isBus = model === "bus";

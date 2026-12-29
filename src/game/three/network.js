@@ -2,6 +2,8 @@ import { obstacles, firstHit, contact, planner } from "./clearance.js";
 import * as T from "three";
 import { getVehicleProfile } from "./motion.js";
 import {
+  GATE_OFFSET,
+  WORLD_OUTER_X,
   items,
   resolve,
   gate,
@@ -178,7 +180,7 @@ export function network(moves, revision = 0, state, opts) {
     const goal = tail.shift();
     if (!goal || !tail.length) return null;
     const endYaw = Math.atan2(tail[0][0] - goal[0], tail[0][1] - goal[1]);
-    const limit = side < 0 ? 50 : 40;
+    const limit = GATE_OFFSET;
     // Vehicle still on the highway approaching the entry gate: enter cleanly through gate.
     if (Math.abs(x) < 7 || Math.abs(z) > limit) {
       const g = gate(side, true);
@@ -680,7 +682,13 @@ export function network(moves, revision = 0, state, opts) {
         if (b < 0 || b >= used.length || prev[b] !== -1 || used[b]) continue;
         const u = (b % 120) - 60,
           v = Math.floor(b / 120) - 55;
-        if (u < -56 || u > 56 || v < -50 || v > 50) continue;
+        if (
+          u < -WORLD_OUTER_X ||
+          u > WORLD_OUTER_X ||
+          v < -GATE_OFFSET ||
+          v > GATE_OFFSET
+        )
+          continue;
         if (!allowHighwayCross && Math.abs(u) < 6) continue;
         prev[b] = a;
         if (b === startCell) {

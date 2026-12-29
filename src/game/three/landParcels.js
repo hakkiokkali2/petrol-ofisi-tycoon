@@ -8,13 +8,20 @@ import {
 import { isGodMode } from "../../core/economy";
 import { formatTL } from "../../core/format";
 import { GROUND_Y, PALETTE } from "./models/shared.js";
+import {
+  REAR_LAND_MAX_Z,
+  WORLD_HALF_LENGTH,
+  WORLD_OUTER_X,
+} from "./layout";
 
 // ============================================================================
-// Paket 8 — Owned Station Perimeter Wall & Fenced For-Sale Land Parcels
+// Paket 8 & Paket 9B.3-C — Owned Station Perimeter Wall & Fenced For-Sale Parcels
 // - Rear Land (west-north): x in [-56, -14], z in [-52, -34]
 //     Leaves x in [-14, -6], z in [-52, -34] 100% open & paved for west exit
 //     gate (-8, -50) so no vehicle ever clips the property fence.
-// - East Wing (east): x in [38, 56], z in [-42, +42]
+// - East Wing (east): x in [39.2, 56], z in [-52, +52] (symmetric with West ±52;
+//     wall at x=39.25 and fence at x=39.65 sit cleanly clear of default Cafe &
+//     ParkingLot x<=39.0 while layout build-lock stays at EAST_WING_MIN_X = 38).
 // - Zero PointLight / SpotLight, zero kit.js pressure, strict GPU dispose().
 // - Strict Y-layer discipline:
 //     0.040 : base ground (grounds.js)
@@ -25,10 +32,10 @@ import { GROUND_Y, PALETTE } from "./models/shared.js";
 export const LAND_ZONES = Object.freeze({
   rearLand: Object.freeze({
     id: "rearLand",
-    minX: -56,
+    minX: -WORLD_OUTER_X,
     maxX: -14,
-    minZ: -52,
-    maxZ: -34,
+    minZ: -WORLD_HALF_LENGTH,
+    maxZ: REAR_LAND_MAX_Z,
     cost: REAR_LAND_COST,
     requiredOffice: REAR_LAND_REQUIRED_OFFICE,
     title: "ARKA ARAZİ",
@@ -39,14 +46,14 @@ export const LAND_ZONES = Object.freeze({
   }),
   eastWing: Object.freeze({
     id: "eastWing",
-    minX: 38,
-    maxX: 56,
-    minZ: -42,
-    maxZ: 42,
+    minX: 39.2,
+    maxX: WORLD_OUTER_X,
+    minZ: -WORLD_HALF_LENGTH,
+    maxZ: WORLD_HALF_LENGTH,
     cost: EAST_WING_UNLOCK_COST,
     requiredOffice: EAST_WING_REQUIRED_OFFICE_LEVEL,
     title: "DOĞU KANADI",
-    billboardPos: [47, 0],
+    billboardPos: [47.5, 0],
     billboardYaw: -0.62,
     billboardSize: [6.4, 3.6],
     gateEdge: "west",
@@ -175,8 +182,8 @@ function addWallSpan(bucket, x1, z1, x2, z2) {
   // Clean pale stone coping cap
   addBox(bucket, cx, GROUND_Y + 0.79, cz, 0.34, 0.08, len + 0.08, PALETTE.plaster, 0, ry, 0);
 
-  // Architectural square pillars at corners and every ~7.5 m
-  const count = Math.max(1, Math.round(len / 7.5));
+  // Architectural square pillars at corners and every ~9 m (lean merged geometry across 104 m spans)
+  const count = Math.max(1, Math.round(len / 9.0));
   for (let i = 0; i <= count; i++) {
     const f = i / count;
     const px = x1 + dx * f;
@@ -188,30 +195,32 @@ function addWallSpan(bucket, x1, z1, x2, z2) {
 
 function buildPerimeterGeometry(rearUnlocked, eastUnlocked) {
   const b = createBucket();
+  const outerZ = WORLD_HALF_LENGTH + 0.25; // ±52.25 symmetric on west & east
+  const outerX = WORLD_OUTER_X + 0.25;     // ±56.25
 
   // ---- WEST SIDE OWNED BOUNDARY ----
-  const westNorthZ = rearUnlocked ? -52.25 : -33.85;
+  const westNorthZ = rearUnlocked ? -outerZ : REAR_LAND_MAX_Z + 0.15;
   // South border (clear of west entry gate at [-8, +50])
-  addWallSpan(b, -56.25, 52.25, -11.5, 52.25);
+  addWallSpan(b, -outerX, outerZ, -11.5, outerZ);
   // Outer west border
-  addWallSpan(b, -56.25, westNorthZ, -56.25, 52.25);
+  addWallSpan(b, -outerX, westNorthZ, -outerX, outerZ);
   if (rearUnlocked) {
     // Full north border (clear of west exit gate at [-8, -50])
-    addWallSpan(b, -56.25, -52.25, -11.5, -52.25);
+    addWallSpan(b, -outerX, -outerZ, -11.5, -outerZ);
   } else {
     // Separates owned west yard from locked Rear Land while keeping west exit corridor [-14..-6] open
-    addWallSpan(b, -56.25, -33.85, -14.15, -33.85);
-    addWallSpan(b, -14.15, -52.25, -14.15, -33.85);
+    addWallSpan(b, -outerX, westNorthZ, -14.15, westNorthZ);
+    addWallSpan(b, -14.15, -outerZ, -14.15, westNorthZ);
   }
 
-  // ---- EAST SIDE OWNED BOUNDARY ----
-  const eastMaxX = eastUnlocked ? 56.25 : 38.15;
-  // North border (clear of east entry gate at [+8, -40])
-  addWallSpan(b, 11.5, -42.25, eastMaxX, -42.25);
-  // South border (clear of east exit gate at [+8, +40])
-  addWallSpan(b, 11.5, 42.25, eastMaxX, 42.25);
+  // ---- EAST SIDE OWNED BOUNDARY (symmetric Z = ±52.25; locked wall at 39.25 clears Cafe/ParkingLot x<=39) ----
+  const eastMaxX = eastUnlocked ? outerX : LAND_ZONES.eastWing.minX + 0.05;
+  // North border (clear of east entry gate at [+8, -50])
+  addWallSpan(b, 11.5, -outerZ, eastMaxX, -outerZ);
+  // South border (clear of east exit gate at [+8, +50])
+  addWallSpan(b, 11.5, outerZ, eastMaxX, outerZ);
   // Outer east border
-  addWallSpan(b, eastMaxX, -42.25, eastMaxX, 42.25);
+  addWallSpan(b, eastMaxX, -outerZ, eastMaxX, outerZ);
 
   return buildBucketGeo(b);
 }
@@ -254,8 +263,8 @@ function addFenceSpan(bucket, x1, z1, x2, z2, hasGate = false) {
     addBox(bucket, cx, GROUND_Y + 0.84, cz, 0.045, 0.045, slen, COL_WIRE, 0, ry, 0);
     addBox(bucket, cx, GROUND_Y + 0.3, cz, 0.045, 0.045, slen, COL_WIRE, 0, ry, 0);
 
-    // Posts every ~3.5 m + stylized chain-link diagonal wire braces per bay
-    const bays = Math.max(1, Math.round(slen / 3.5));
+    // Posts every ~4.5 m + subtle vertical pickets (lean merged geometry on 104 m spans)
+    const bays = Math.max(1, Math.round(slen / 4.5));
     const bayLen = slen / bays;
     for (let i = 0; i <= bays; i++) {
       const s = s0 + i * bayLen;

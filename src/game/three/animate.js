@@ -15,6 +15,8 @@ import {
   stepVehicleDynamics,
 } from "./vehicleDynamics.js";
 import {
+  MAX_PEDESTRIAN_YIELD_SEC,
+  PEDESTRIAN_YIELD_COOLDOWN_SEC,
   checkVehicleYield,
   evaluateMicroBehavior,
   findPlacedBenches,
@@ -195,6 +197,7 @@ export function animate() {
   const staff = crew(),
     poses = new Map(),
     customerAnim = new Map(),
+    yieldingGroups = new Set(),
     recordPool = Array.from({ length: MAX_VISIBLE_CUSTOMERS }, makeCustomerRecord),
     activeCustomerRecords = [];
   let paths = new WeakMap(),
@@ -1320,6 +1323,11 @@ export function animate() {
       }
     }
 
+    // Prune stale vehicle poses BEFORE customer yield checks so departed vehicles never trigger a 1-frame ghost yield.
+    for (const key of poses.keys()) {
+      if (!activeKeys.has(key)) poses.delete(key);
+    }
+
     // Render prioritized living customers up to strict MAX_VISIBLE_CUSTOMERS = 16 cap
     // (deterministic order: priority 1 leaders -> priority 2 selected -> priority 3 companions).
     activeCustomerRecords.length = 0;
@@ -1342,6 +1350,7 @@ export function animate() {
 
       const drawLimit = Math.min(custCount, MAX_VISIBLE_CUSTOMERS);
       const staffWorkers = op.staffTasks?.workers;
+      yieldingGroups.clear();
 
       for (let i = 0; i < drawLimit; i++) {
         const item = _custSorted[i];
@@ -1355,6 +1364,8 @@ export function animate() {
             lastLayoutRev: layoutRevision,
             benchSlotId: item.benchSlotId,
             benchRev: item.benchSlotId ? layoutRevision : -1,
+            yieldElapsed: 0,
+            yieldCooldown: 0,
             init: false,
           };
           customerAnim.set(item.id, cs);
@@ -1371,35 +1382,82 @@ export function animate() {
           cs.benchRev = -1;
         }
 
-        const yielding =
-          item.moving &&
-          !item.benchSlotId &&
-          checkVehicleYield(item.x, item.z, poses);
+        if (cs.yieldCooldown > 0 && stepDt > 0) {
+          cs.yieldCooldown = Math.max(0, cs.yieldCooldown - stepDt);
+        }
 
-        const dx = item.x - cs.x;
-        const dz = item.z - cs.z;
-        const moveDist = Math.hypot(dx, dz);
-        const actuallyMoving =
-          item.moving &&
-          !yielding &&
+        const checkX = cs.init && !layoutJumped ? cs.x : item.x;
+        const checkZ = cs.init && !layoutJumped ? cs.z : item.z;
+        const leaderYielding =
+          !item.member.isLeader && yieldingGroups.has(item.group.groupId);
+        let yielding =
           !item.benchSlotId &&
           !layoutJumped &&
-          stepDt > 0 &&
-          moveDist > 0.0005 &&
-          moveDist < 3.5;
+          cs.yieldCooldown <= 0 &&
+          (leaderYielding ||
+            (item.moving && checkVehicleYield(checkX, checkZ, poses)));
 
-        if (actuallyMoving) {
-          cs.stepDist += moveDist;
-          const dirYaw = Math.atan2(dx, dz);
-          cs.yaw = dampAngle(cs.yaw, dirYaw, 10.5, stepDt);
-        } else if (!cs.init || layoutJumped || item.benchSlotId) {
-          cs.yaw = item.yaw;
-        } else if (stepDt > 0) {
-          cs.yaw = dampAngle(cs.yaw, item.yaw, 9.0, stepDt);
+        if (yielding) {
+          if (stepDt > 0) cs.yieldElapsed += stepDt;
+          if (cs.yieldElapsed >= MAX_PEDESTRIAN_YIELD_SEC) {
+            // Deadlock protection: release yield cleanly after max wait with cooldown.
+            yielding = false;
+            cs.yieldElapsed = 0;
+            cs.yieldCooldown = PEDESTRIAN_YIELD_COOLDOWN_SEC;
+          } else if (item.member.isLeader) {
+            yieldingGroups.add(item.group.groupId);
+          }
+        } else {
+          cs.yieldElapsed = 0;
         }
-        cs.x = item.x;
-        cs.z = item.z;
+
+        let actuallyMoving = false;
+        if (!cs.init || layoutJumped || item.benchSlotId) {
+          cs.x = item.x;
+          cs.z = item.z;
+          cs.yaw = item.yaw;
+        } else if (yielding) {
+          // Hold actual world position strictly fixed while yielding to approaching vehicle.
+          if (stepDt > 0) {
+            cs.yaw = dampAngle(cs.yaw, item.yaw, 7.0, stepDt);
+          }
+        } else {
+          const dx = item.x - cs.x;
+          const dz = item.z - cs.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 12) {
+            // Discontinuous phase/spawn teleport: snap cleanly without runaway stride.
+            cs.x = item.x;
+            cs.z = item.z;
+            cs.yaw = item.yaw;
+          } else if (stepDt > 0 && dist > 0.0005) {
+            // Smooth bounded walk/catch-up after yielding (zero forward teleport jump).
+            const maxStep = Math.max(0.04, stepDt * 2.55);
+            const step = Math.min(dist, maxStep);
+            if (step >= dist - 1e-5) {
+              cs.x = item.x;
+              cs.z = item.z;
+            } else {
+              const frac = step / dist;
+              cs.x += dx * frac;
+              cs.z += dz * frac;
+            }
+            if (item.moving || dist > 0.04) {
+              actuallyMoving = true;
+              cs.stepDist += step;
+              const dirYaw = Math.atan2(dx, dz);
+              cs.yaw = dampAngle(cs.yaw, dirYaw, 10.5, stepDt);
+            } else {
+              cs.yaw = dampAngle(cs.yaw, item.yaw, 9.0, stepDt);
+            }
+          } else if (stepDt > 0) {
+            cs.yaw = dampAngle(cs.yaw, item.yaw, 9.0, stepDt);
+          }
+        }
         cs.init = true;
+
+        const drawX = cs.x;
+        const drawZ = cs.z;
 
         let nearStaff = false;
         if (
@@ -1410,8 +1468,8 @@ export function animate() {
           staffWorkers.size > 0
         ) {
           for (const w of staffWorkers.values()) {
-            const sdx = w.x - item.x;
-            const sdz = w.z - item.z;
+            const sdx = w.x - drawX;
+            const sdz = w.z - drawZ;
             if (sdx * sdx + sdz * sdz < 12.25) {
               nearStaff = true;
               break;
@@ -1470,8 +1528,8 @@ export function animate() {
 
         customerPerson(
           k,
-          item.x,
-          item.z,
+          drawX,
+          drawZ,
           cs.yaw,
           stride,
           lod,
@@ -1507,19 +1565,16 @@ export function animate() {
         rec.rightItem = _carryScratch.right;
         rec.micro = micro;
         rec.benchSlotId = item.benchSlotId;
-        rec.x = item.x;
+        rec.x = drawX;
         rec.y = item.y;
-        rec.z = item.z;
+        rec.z = drawZ;
         rec.yaw = cs.yaw;
         rec.height = item.member.height;
         activeCustomerRecords.push(rec);
       }
     }
 
-    // Prune stale pose & customer runtime entries for actors that left the scene (zero leaks).
-    for (const key of poses.keys()) {
-      if (!activeKeys.has(key)) poses.delete(key);
-    }
+    // Prune stale customer runtime entries for actors that left the scene (zero leaks).
     for (const cid of customerAnim.keys()) {
       if (!activeCustomerIds.has(cid)) customerAnim.delete(cid);
     }

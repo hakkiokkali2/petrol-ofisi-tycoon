@@ -624,6 +624,11 @@ export function findPlacedBenches(state, moves) {
   return result;
 }
 
+// Deadlock-safe yield timeout & release cooldown (vehicles always have priority,
+// so pedestrians never stall indefinitely against a slow/stopped vehicle).
+export const MAX_PEDESTRIAN_YIELD_SEC = 2.8;
+export const PEDESTRIAN_YIELD_COOLDOWN_SEC = 1.2;
+
 // Lightweight pedestrian safety yield: checks if a moving vehicle is approaching directly
 // across the pedestrian's path within 3.6m without touching traffic.ts or economy timers.
 export function checkVehicleYield(px, pz, vehiclePoses) {

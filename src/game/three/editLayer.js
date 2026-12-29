@@ -1,5 +1,16 @@
 import * as T from "three";
-import { items, resolve, slots, gate } from "./layout";
+import {
+  BUILD_HALF_LENGTH,
+  EAST_WING_MIN_X,
+  REAR_LAND_MAX_Z,
+  ROAD_HALF_WIDTH,
+  WORLD_HALF_LENGTH,
+  WORLD_OUTER_X,
+  items,
+  resolve,
+  slots,
+  gate,
+} from "./layout";
 import { landscape } from "./environment.js";
 import { tintGroup, ghostGroup } from "./placement.js";
 import { normalizeAngle } from "./motion.js";
@@ -125,25 +136,35 @@ export function editLayer({
 
   function grid() {
     n = 0;
+    const max = WORLD_HALF_LENGTH;
+    const limit = BUILD_HALF_LENGTH;
     for (const d of [-1, 1]) {
-      const max = d < 0 ? 52 : 42;
-      for (let x = 6; x <= 56; x += 2) line(d * x, -max, d * x, max, 0x728583, 0.105);
+      for (let x = ROAD_HALF_WIDTH; x <= WORLD_OUTER_X; x += 2)
+        line(d * x, -max, d * x, max, 0x728583, 0.105);
       for (let z = -max; z <= max; z += 2)
-        line(6 * d, z, 56 * d, z, 0x728583, 0.105);
+        line(ROAD_HALF_WIDTH * d, z, WORLD_OUTER_X * d, z, 0x728583, 0.105);
     }
     for (const d of [-1, 1]) {
-      const limit = d < 0 ? 48 : 38;
       for (const side of [-1, 1])
-        line(6 * d, limit * side, 56 * d, limit * side, 0xf6af52, 0.135);
+        line(
+          ROAD_HALF_WIDTH * d,
+          limit * side,
+          WORLD_OUTER_X * d,
+          limit * side,
+          0xf6af52,
+          0.135,
+        );
       for (const entry of [false, true]) {
         const [x, z] = gate(d, entry);
         outline({ x, z, w: 2, h: 2 }, entry ? 0x16cf86 : 0xff9030, 0, 0.135);
       }
     }
     if (!state.eastWingUnlocked)
-      for (let x = 38; x <= 56; x += 2) line(x, -38, x, 38, 0xba6656, 0.11);
+      for (let x = EAST_WING_MIN_X; x <= WORLD_OUTER_X; x += 2)
+        line(x, -limit, x, limit, 0xba6656, 0.11);
     if (!state.rearLandUnlocked)
-      for (let z = -48; z <= -34; z += 2) line(-56, z, -6, z, 0xba6656, 0.11);
+      for (let z = -limit; z <= REAR_LAND_MAX_Z; z += 2)
+        line(-WORLD_OUTER_X, z, -ROAD_HALF_WIDTH, z, 0xba6656, 0.11);
     gridCount = n;
     gridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}`;
   }
