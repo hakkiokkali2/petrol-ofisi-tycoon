@@ -118,6 +118,7 @@ try {
   for (const [width, height] of [
     [390, 844],
     [844, 390],
+    [768, 1024],
     [1280, 800],
   ]) {
     await page.setViewportSize({ width, height });
@@ -144,6 +145,7 @@ try {
         () => window.__POT_DEBUG__.getSceneSnapshot().drawCalls,
       ),
       "draw calls",
+      await page.evaluate(() => window.__POT_DEBUG__.getSceneSnapshot().triangles), "triangles",
     );
   }
   await page.waitForFunction(

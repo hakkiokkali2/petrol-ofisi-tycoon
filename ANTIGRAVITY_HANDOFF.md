@@ -183,3 +183,10 @@ Tüm `createBuilding()` kontrolcüleri şu standart arayüzü sağlar:
 - `parkingWarning` otoparkla aynı tarafta erişilebilir normal pompa olup olmadığını kontrol eder. Düzenleme, şablon ve ilk inşaat için kullanıcı onayı gerekir. Yol kapatma hataları hâlâ kesin engeldir.
 - `commitBuyPlacementTransaction` bekleyen 2D konumlarını güncel sahiplikten hesaplar. Ücretli ve ücretsiz yerleştirmeler aynı son ağ doğrulamasını kullanır. `applyLayoutTransaction` kontrolleri tamamladıktan sonra satın alma fonksiyonunu çalıştırır. Ağ bağlanamazsa ekonomik alanlar ve eski düzen geri yüklenir. Yeni bir satın alma yan etkisi eklenirse geri alınan alanları da güncelleyin.
 - `view.js` bekleyen yapı kümesini harita imzası değiştiğinde, düzen uygulanırken ve yeniden yüklenirken günceller. Ağdaki `pendingPlacement` kümesi görünmeyen ek tesislerin talep almasını engeller.
+
+## 9C — Anadolu Yolunda Bir Mola
+
+- countryside.js sahne grubu world.js içindeki batch işleminden sonra eklenir. view.js mevcut mevsimi, gece oranını, yağışı, simülasyon zamanını ve kaliteyi iletir. dispose yalnızca gruba ait kaynakları temizler.
+- ambientTraffic.js her yönde bir dekoratif araç seçer. Şeritler ±1.26, müşteri trafiği ±4. Uçlar ±156. Ekonomi veya kayıt erişimi yoktur.
+- 73c46d6 ile sabit tohumlu dünya başlangıç karşılaştırmasında görünür geometri üçgen sayısı 31840’tan yüksek kalitede 39194’e, pil modunda 34012’ye çıktı. Kamera kırpması öncesi değerlerdir. Sabit kit [251,1,20,0], yakın canlı [1202,106,388,41], uzak [522,106,252,41].
+- 214 test ve dört tarayıcı boyutu geçti. Fiziksel cihaz FPS ölçümü ve görsel onay yapılmadı.

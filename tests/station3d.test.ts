@@ -8432,3 +8432,20 @@ test("9C.3 seasons, dusk, rain and motion preferences update the same landscape"
   assert.equal(get("village-and-woods").visible,false);
   env.dispose();
 });
+
+test("9C.4 scenery stays within tier budgets and reuses resources across weather changes",()=>{
+  const env = createCountryside(new Scene());
+  const meshes = env.group.children as any[];
+  const resources = meshes.map(m=>[m.geometry.uuid,m.material.uuid]);
+  for(let i=0;i<24;i++){
+    const battery = i%2===0;
+    env.update(i,"autumn",i/24,i%3===0,battery?"battery":"high",false);
+    const visible = meshes.filter(m=>m.visible);
+    const triangles = visible.reduce((sum,m)=>sum+(m.geometry.index?.count ?? m.geometry.attributes.position.count)/3,0);
+    assert.ok(visible.length <= (battery ? 3 : 8));
+    // Reserve space for extended lane markings in the existing station batch.
+    assert.ok(triangles + 1100 <= (battery ? 4000 : 12000));
+    assert.deepEqual(meshes.map(m=>[m.geometry.uuid,m.material.uuid]),resources);
+  }
+  env.dispose();
+});

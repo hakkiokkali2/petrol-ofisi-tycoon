@@ -954,6 +954,16 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9C',
+    date: '29 Aralık 2026',
+    title: 'Anadolu Yolunda Bir Mola',
+    items: [
+      'İstasyonun çevresine kiremit çatılı köy evleri, tarlalar, kavaklar ve ormanlık tepeler eklendi.',
+      'Tarlalar mevsime göre renk değiştiriyor. Yağmurdan sonra yol kenarları yavaşça kuruyor, akşamları köyün pencereleri aydınlanıyor.',
+      'Otoyolda karavanlardan otobüslere kadar farklı araçlar geçiyor. Yüksek kalitede tarlaların üzerinde kuşlar ve bulut gölgesi görülebiliyor.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9B.4',
     date: '29 Aralık 2026',
     title: 'Otopark erişimi ve güvenli inşaat',
