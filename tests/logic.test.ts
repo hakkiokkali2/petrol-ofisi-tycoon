@@ -6210,11 +6210,13 @@ test("9I.1 architecture is optional, bounded, isolated and POT6 safe",()=>{
   const base=createInitialSaveData("Ege");
   const s=createRuntimeState(base,true);
   assert.equal(styleFor(s.architecture,"market"),"classic");
-  s.architecture=normalizeArchitecture({version:1,style:"aegean",overrides:{board:"classic",market:"broken",other:"aegean"},presets:Array(9).fill({name:" Sahil ",style:"aegean"})});
+  s.architecture=normalizeArchitecture({version:1,style:"aegean",emblem:"road",overrides:{board:"classic",market:"broken",other:"aegean"},presets:Array(9).fill({name:" Sahil ",style:"aegean"})});
   const save=extractSaveData(s);
   const result=importSaveCode(exportSaveCode(save));
   assert.ok(result.ok);
   const loaded=createRuntimeState(result.data,true);
+  assert.equal(loaded.architecture?.emblem,"road");
+  assert.equal(normalizeArchitecture({version:1,emblem:"unknown"}).emblem,undefined);
   assert.equal(styleFor(loaded.architecture,"pump0"),"aegean");
   assert.equal(styleFor(loaded.architecture,"board"),"classic");
   assert.deepEqual(loaded.architecture?.overrides,{board:"classic"});

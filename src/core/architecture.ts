@@ -2,7 +2,17 @@ export const styles = { classic: "Klasik", aegean: "Ege" } as const;
 export type Style = keyof typeof styles;
 export const prototypeIds = ["pump0", "market", "board"] as const;
 export type PrototypeId = (typeof prototypeIds)[number];
-type Design = { style: Style; overrides: Partial<Record<PrototypeId, Style>> };
+export const parts = {
+  pump0: ["cap", "soffit"],
+  market: ["entrance", "awning"],
+  board: ["plinth", "crown"],
+} as const;
+type Emblem = "drop" | "road" | "mountain";
+type Design = {
+  emblem?: Emblem;
+  style: Style;
+  overrides: Partial<Record<PrototypeId, Style>>;
+};
 export type Architecture = Design & {
   version: 1;
   presets: (Design & { name: string })[];
@@ -18,7 +28,14 @@ function design(raw: unknown): Design {
     const value = data?.overrides?.[id];
     if (valid(value)) overrides[id] = value;
   }
-  return { style: valid(data?.style) ? data.style : "classic", overrides };
+  const emblem = data?.emblem;
+  return {
+    ...(emblem === "drop" || emblem === "road" || emblem === "mountain"
+      ? { emblem }
+      : {}),
+    style: valid(data?.style) ? data.style : "classic",
+    overrides,
+  };
 }
 
 export function normalizeArchitecture(raw: unknown): Architecture {
@@ -36,5 +53,9 @@ export function normalizeArchitecture(raw: unknown): Architecture {
 }
 
 export function styleFor(data: Design | undefined, id: PrototypeId): Style {
-  return data?.overrides[id] ?? data?.style ?? "classic";
+  return valid(data?.overrides?.[id])
+    ? data.overrides[id]
+    : valid(data?.style)
+      ? data.style
+      : "classic";
 }

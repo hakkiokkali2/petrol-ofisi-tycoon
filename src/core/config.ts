@@ -955,6 +955,15 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9I.1',
+    date: '29 Aralık 2026',
+    title: 'İstasyon mimarisi • Ege',
+    items: [
+      'Kalem simgesinden Görünüm’e gir. Pompa 1, market ve fiyat toteminde Klasik ile Ege’yi aynı açıdan karşılaştır.',
+      'Işığı ve kamerayı değiştirebilirsin. Oyun deneme boyunca durur. Uygula seçimini ücretsiz kaydeder.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9G',
     date: '29 Aralık 2026',
     title: 'Yaşayan dünya ve atmosfer',

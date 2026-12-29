@@ -447,6 +447,7 @@ export function buildWorld(r) {
     lighting,
     identity,
     priceBoard,
+    board,
     office,
     lightingHub,
     pavement,

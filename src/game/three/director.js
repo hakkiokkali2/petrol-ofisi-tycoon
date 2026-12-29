@@ -1,3 +1,5 @@
+import { normalizeArchitecture, styles, prototypeIds } from "../../core/architecture";
+import { extractSaveData, saveGameAtomic } from "../../core/saveSystem";
 import { mix } from "../../core/forecourtAudio";
 import { CAMERA_DISTANCE, fitGround } from "./camera";
 import * as T from "three";
@@ -88,6 +90,14 @@ export function director({
         <output></output>
       </form>
     </aside>
+    <section class="appearance" hidden aria-label="Mimari görünüm">
+      <select aria-label="Yapıya odaklan"></select>
+      <div role="group" aria-label="İstasyon stili">
+        ${Object.entries(styles).map(([id, label]) => '<button data-style="'+id+'">'+label+'</button>').join("")}
+      </div>
+      <button data-do="apply-style">Uygula</button>
+      <small aria-live="polite"></small>
+    </section>
     <div class="dir-strip" hidden><span></span><div class="dir-tools">
       <button data-do="left" aria-label="Sola dön">↶</button><button data-do="right" aria-label="Sağa dön">↷</button>
       <button data-do="up" aria-label="Yüksel">↑</button><button data-do="down" aria-label="Alçal">↓</button>
@@ -178,13 +188,50 @@ export function director({
         !id.startsWith("pump"),
     );
   }
+  const appearance = $(".appearance");
+  const sites = $(".appearance select");
+  let draft;
+  function chooseSite() {
+    const id = sites.value;
+    target = { kind: "site", id };
+    angle = resolve(state.layout3d?.current.moves ?? {}, id).angle + (id === "board" ? 0 : -0.32);
+    tilt = id === "board" ? 0.24 : 0.39;
+    width = id === "pump0" ? 5.8 : id === "market" ? 18 : 10;
+  }
+  sites.onchange = chooseSite;
+  function showStyle() {
+    for (const b of appearance.querySelectorAll("[data-style]"))
+      b.setAttribute("aria-pressed", String(draft.style === b.dataset.style));
+    $(".appearance small").removeAttribute("data-error");
+    $(".appearance small").textContent = "Pompa 1 · Market · Fiyat totemi — ücretsiz önizleme";
+  }
+  host.addEventListener("station-appearance", () => {
+    const ids = prototypeIds.filter(id => isStructureActive(state, id) && !hidden.has(id));
+    if (!ids.length || state.editing3d || !state.started) return;
+    start("appearance");
+    ui.hidden = appearance.hidden = false;
+    frozen.add(state);
+    draft = normalizeArchitecture(state.architecture);
+    sites.replaceChildren(...ids.map(id => new Option(id === "board" ? "Fiyat totemi" : items[id][0], id)));
+    chooseSite();
+    showStyle();
+  });
+  function leave() {
+    if (draft && draft.style !== normalizeArchitecture(state.architecture).style &&
+        !window.confirm("Görünüm değişikliğinden vazgeçilsin mi?")) return;
+    end();
+  }
   function end() {
+    draft = undefined;
+    appearance.hidden = true;
     const restore = !!mode;
     mode = "";
     light = 0;
     target = selected = null;
     panel.hidden = strip.hidden = carCard.hidden = heat.hidden = true;
     $(".dir-open").hidden = false;
+    $(".plan-open")?.removeAttribute("hidden");
+    $('[data-do="stop"]').textContent = "Çık";
     zone.classList.remove("dir-focus");
     frozen.delete(state);
     if (restore) reset();
@@ -218,16 +265,19 @@ export function director({
     }
     strip.hidden = false;
     $(".dir-open").hidden = true;
+    $(".plan-open")?.setAttribute("hidden", "");
+    if (next === "appearance") $('[data-do="stop"]').textContent = "Vazgeç";
     zone.classList.add("dir-focus");
     $(".dir-tools").hidden = ["heat", "pick", "cinema"].includes(next);
     $('[data-do="save"]').hidden = $('[data-do="pause"]').hidden =
       next !== "photo";
-    $('[data-do="light"]').hidden = next !== "photo";
+    $('[data-do="light"]').hidden = next !== "photo" && next !== "appearance";
     $('[data-do="light"]').textContent = "Işık: Canlı";
     $('[data-do="pause"]').textContent = "Durdur";
     heat.hidden = next !== "heat";
     if (next === "heat") paint();
     $("span").textContent = {
+      appearance: "",
       cinema: "Sinematik tur",
       road: "Yol kenarı",
       free: "Serbest bakış",
@@ -520,7 +570,10 @@ export function director({
     }
     if (target) focus.set(p?.x ?? 0, 1.3, p?.z ?? 0);
     const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
-    const half = (width * Math.min(1, aspect * 1.3)) / 2;
+    if (draft) focus.y = target.id === "board" ? 3.6 : target.id === "market" ? 2.4 : 1.3;
+    const half = draft
+      ? width * Math.max(1, aspect * (target.id === "market" ? 0.64 : 1.14)) / 2
+      : (width * Math.min(1, aspect * 1.3)) / 2;
     const blend = reduced ? 1 : 1 - Math.exp(-dt * 5);
     // Interpolate the ground target, not the distant camera eye.
     cam.getWorldDirection(point);
@@ -549,6 +602,27 @@ export function director({
       return;
     }
     const cmd = btn.dataset.do;
+    if (draft && btn.dataset.style) {
+      draft.style = btn.dataset.style;
+      showStyle();
+      return;
+    }
+    if (draft && cmd === "apply-style") {
+      const architecture = normalizeArchitecture(draft);
+      let saved = false;
+      try {
+        saved = saveGameAtomic({ ...extractSaveData(state), architecture });
+      } catch { /* Storage may be disabled. Keep the draft for retry. */ }
+      if (!saved) {
+        $(".appearance small").setAttribute("data-error", "");
+        $(".appearance small").textContent = "Kaydedilemedi. Alan açıp tekrar dene.";
+        return;
+      }
+      state.architecture = architecture;
+      end();
+      fleet.bus.emit("state:changed");
+      return;
+    }
     if (cmd === "open") {
       closeCards();
       panel.hidden = !panel.hidden;
@@ -560,7 +634,7 @@ export function director({
     else if (cmd === "follow" && selected) start(cmd, selected);
     else if (["cinema", "road", "free", "photo", "heat", "pick"].includes(cmd))
       start(cmd);
-    else if (["stop", "close", "dismiss"].includes(cmd)) end();
+    else if (["stop", "close", "dismiss"].includes(cmd)) leave();
     else if (cmd === "light") {
       light = (light + 1) % 4;
       btn.textContent = "Işık: " + ["Canlı", "Gündüz", "Akşam", "Gece"][light];
@@ -587,11 +661,11 @@ export function director({
         1.38,
       );
     else if (cmd === "in" || cmd === "out")
-      width = T.MathUtils.clamp(width * (cmd === "in" ? 0.8 : 1.25), 10, 155);
+      width = T.MathUtils.clamp(width * (cmd === "in" ? 0.8 : 1.25), draft ? 3 : 10, 155);
   };
   $('[data-tab9="cam"]').click();
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && (mode || !panel.hidden)) end();
+    if (e.key === "Escape" && (mode || !panel.hidden)) leave();
   });
   for (const event of ["game:reset", "game:branchExpanded"])
     fleet.bus.on(event, () => {
@@ -607,6 +681,7 @@ export function director({
     lighting(actual) {
       return [actual, 0, 0.55, 1][light];
     },
+    get architecture() { return draft ?? state.architecture; },
     get mode() {
       return mode;
     },
@@ -624,7 +699,7 @@ export function director({
       }
     },
     zoom(f) {
-      width = T.MathUtils.clamp(width / f, 10, 155);
+      width = T.MathUtils.clamp(width / f, draft ? 3 : 10, 155);
     },
   };
 }

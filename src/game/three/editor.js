@@ -37,6 +37,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
  <button data-brush="">Taşı</button><button data-brush="concrete">Beton</button><button data-brush="road">Asfalt</button><button data-brush="brick">Taş</button><button data-brush="grass">Çim</button>
  <span></span><button data-action="save">Şablon kaydet</button><button data-action="reset">İlk düzen</button></div>
  <div><select aria-label="Yapı seç"></select><button data-action="turn">↻ 90°</button><button data-action="undo">Geri al</button>
+ <button data-action="appearance">Görünüm</button>
  <button data-action="more" aria-expanded="false">Zemin / Plan</button>
  <button data-action="cancel">Vazgeç</button><button data-action="apply">Uygula</button></div>`;
   const placeBar = document.createElement("section");
@@ -445,6 +446,14 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
       brush = "";
     }
     switch (b.dataset.action) {
+      case "appearance": {
+        const changed = JSON.stringify(draft) !== JSON.stringify(s.layout3d?.current ?? empty()) ||
+          JSON.stringify(templates) !== JSON.stringify(s.layout3d?.templates ?? []);
+        if (changed && !window.confirm("Kaydedilmemiş yerleşim değişiklikleri silinsin mi? Korumak için İptal’e, ardından Uygula’ya bas.")) return;
+        close(false);
+        host.dispatchEvent(new Event("station-appearance"));
+        return;
+      }
       case "more":
         extras.hidden = !extras.hidden;
         b.setAttribute("aria-expanded", String(!extras.hidden));

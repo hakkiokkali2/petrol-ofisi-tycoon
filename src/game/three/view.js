@@ -1,3 +1,4 @@
+import { styleFor } from "../../core/architecture";
 import { createSoundField } from "./atmosphere.js";
 import { director } from "./director.js";
 import { frozen } from "../../core/stationPolicy";
@@ -57,6 +58,7 @@ export function createView(
     lighting,
     identity,
     priceBoard,
+    board,
     freight,
     freightPump,
     pads,
@@ -742,6 +744,14 @@ export function createView(
       );
 
       size();
+    }
+    const design = studio.architecture;
+    const pumpStyleChanged = pumps[0].setArchitecture(styleFor(design, "pump0"));
+    const boardStyleChanged = board.setArchitecture(styleFor(design, "board"));
+    const marketStyleChanged = market.setArchitecture(styleFor(design, "market"));
+    if (pumpStyleChanged || boardStyleChanged || marketStyleChanged) {
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
     }
     if (market.setLevel(state.facilities.market)) {
       r.shadowMap.needsUpdate = true;
