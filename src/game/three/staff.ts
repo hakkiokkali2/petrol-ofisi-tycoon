@@ -6,6 +6,10 @@ import type { DeliveryFleet } from "./delivery";
 import { LANES } from "./sites";
 import { getVehicleProfile, normalizeAngle } from "./motion.js";
 import { transform } from "./layout";
+import { DEPOT_LOGISTICS_ANCHORS } from "./models/depot.js";
+
+const DEPOT_ORIGIN_X = 17;
+const DEPOT_ORIGIN_Z = -26;
 
 export function connection(index: number, model?: string) {
   const { x, z, stop, direction } = LANES[index],
@@ -781,47 +785,105 @@ export function computeTaskPlan(
     }
 
     case "warehouseClerk": {
-      const truckActive =
-        s.supplyTruckActive ||
-        fleet?.supplyPhase === "unload" ||
-        fleet?.supplyPhase === "arrival";
-      if (truckActive) {
-        const carryLeg = Math.floor((op.time + phaseOffset) * 0.45) % 2;
-        return carryLeg === 0
-          ? {
-              task: "clerk_unload",
-              targetId: "depot",
-              x: 22.0 + i * 0.85,
-              z: -24.2,
-              facing: Math.PI,
-              tool: "box",
-              priority: 90,
-              duration: 2.8,
-              workPhase: "working",
-              lean: 0.14,
-              workIntensity: 0.82,
-            }
-          : {
-              task: "clerk_rack",
-              targetId: "depot",
-              x: 23.6 + i * 0.85,
-              z: -28.6,
-              facing: 0,
-              tool: "box",
-              priority: 90,
-              duration: 2.8,
-              workPhase: "working",
-              lean: 0.1,
-              workIntensity: 0.65,
-            };
+      const sup = fleet?.getLogisticsSnapshot().supply;
+      const rearX = DEPOT_ORIGIN_X + DEPOT_LOGISTICS_ANCHORS.supplyRearLocal[0];
+      const rearZ = DEPOT_ORIGIN_Z + DEPOT_LOGISTICS_ANCHORS.supplyRearLocal[1];
+      const dockX = DEPOT_ORIGIN_X + DEPOT_LOGISTICS_ANCHORS.dockStagingLocal[0];
+      const dockZ = DEPOT_ORIGIN_Z + DEPOT_LOGISTICS_ANCHORS.dockStagingLocal[1];
+      const laneOffset = i * 0.42;
+
+      if (sup && sup.active) {
+        if (sup.subPhase === "stop" || sup.subPhase === "open_doors") {
+          // Approach rear doors safely behind the parked supply truck without clipping body.
+          return {
+            task: "clerk_unload",
+            targetId: "depot",
+            x: rearX + laneOffset,
+            z: rearZ + (i % 2 ? 0.3 : 0),
+            facing: -Math.PI / 2,
+            tool: "none",
+            priority: 92,
+            duration: 1.6,
+            workPhase: "prepare",
+            lean: 0.08,
+            workIntensity: 0.35,
+          };
+        }
+        if (sup.subPhase === "unload_crates" || sup.subPhase === "final_crate") {
+          // Alternate cleanly between picking up a crate at supplyRearLocal and setting it down at dockStagingLocal.
+          const carryLeg =
+            sup.subPhase === "final_crate"
+              ? 1
+              : Math.floor((op.time + phaseOffset) * 0.72) % 2;
+          return carryLeg === 0
+            ? {
+                task: "clerk_unload",
+                targetId: "depot",
+                x: rearX + laneOffset,
+                z: rearZ + (i % 2 ? 0.3 : 0),
+                facing: -Math.PI / 2,
+                tool: "box",
+                priority: 95,
+                duration: 2.2,
+                workPhase: "working",
+                crouch: 0.2,
+                lean: 0.24,
+                workIntensity: 0.85,
+              }
+            : {
+                task: "clerk_rack",
+                targetId: "depot",
+                x: dockX + (i - 0.5) * 0.44,
+                z: dockZ,
+                facing: Math.PI,
+                tool: "box",
+                priority: 95,
+                duration: 2.2,
+                workPhase: "finish",
+                crouch: 0.14,
+                lean: 0.18,
+                workIntensity: 0.72,
+              };
+        }
+        // close_doors: stand safely clear at dock platform while truck doors close before exit.
+        return {
+          task: "clerk_dock",
+          targetId: "depot",
+          x: dockX + (i - 0.5) * 0.44,
+          z: dockZ,
+          facing: 0,
+          tool: "clipboard",
+          priority: 85,
+          duration: 1.8,
+          workPhase: "working",
+          lean: 0.04,
+          workIntensity: 0.35,
+        };
       }
+
+      if (fleet?.supplyPhase === "arrival") {
+        // Wait safely clear of the supply truck lane on the dock edge while truck approaches.
+        return {
+          task: "clerk_dock",
+          targetId: "depot",
+          x: dockX + (i - 0.5) * 0.5,
+          z: dockZ,
+          facing: 0,
+          tool: "clipboard",
+          priority: 80,
+          duration: 2.4,
+          workPhase: "prepare",
+          workIntensity: 0.3,
+        };
+      }
+
       const mode = idleCycleIndex % 2;
       return {
         task: mode === 0 ? "clerk_inventory" : "clerk_dock",
         targetId: "depot",
-        x: 23.0 + i * 0.9,
-        z: mode === 0 ? -20.6 : -28.2,
-        facing: mode === 0 ? 0 : Math.PI,
+        x: dockX + (mode === 0 ? -0.9 : 0.9) + i * 0.55,
+        z: dockZ - (mode === 0 ? 0.12 : 0),
+        facing: mode === 0 ? Math.PI : 0,
         tool: "clipboard",
         priority: 20,
         duration: 5.5,
@@ -945,9 +1007,10 @@ export class StaffTaskEngine {
     }
 
     // Event-driven + throttled task replanning (not blindly rebuilt every single frame).
+    const supSubPhase = fleet?.getLogisticsSnapshot().supply.subPhase ?? "none";
     const eventKey =
       `${layoutRevision}|${op.broken}|${Number(op.spill)}|${op.thief}|` +
-      `${Number(s.supplyTruckActive)}|${op.parked.length}|` +
+      `${Number(s.supplyTruckActive)}|${fleet?.supplyPhase ?? "idle"}|${supSubPhase}|${op.parked.length}|` +
       op.bays.map((b) => (b.phase === "fill" ? "F" : b.phase === "arrival" ? "A" : "I")).join("") +
       "|" +
       visits.map((v) => v.phase[0]).join("");
@@ -1014,7 +1077,11 @@ export class StaffTaskEngine {
         if (w.worldSpace && w.waypoints.length) {
           const plan = computeTaskPlan(job, op, visits, fleet, phaseOffset, idleCycle);
           const [tx, tz, tyaw] = transform(moves, plan.targetId, plan.x, plan.z, plan.facing);
-          w.waypoints = [{ x: tx, z: tz, yaw: tyaw }];
+          w.targetId = plan.targetId;
+          w.waypoints = [
+            { x: tx, z: tz, yaw: tyaw },
+            { x: plan.x, z: plan.z, yaw: plan.facing },
+          ];
           w.waypointIndex = 0;
         }
       }

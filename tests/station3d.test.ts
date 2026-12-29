@@ -8875,3 +8875,153 @@ test("9E.4 depot 4-tier stock visuals update only on tier changes, stay separate
     globalThis.document = oldDoc;
   }
 });
+
+
+import { DEPOT_LOGISTICS_ANCHORS } from "../src/game/three/models/depot.js";
+test("9E.3 warehouseClerk uses DEPOT_LOGISTICS_ANCHORS across rotated/moved depot & visualPoses, preserves 9D rest/id uniqueness, and spawns zero fake staff when unowned", () => {
+  const s = createRuntimeState(createInitialSaveData("9E3 Clerk"), true);
+  s.facilities.market = 1;
+  s.supplies.marketStock = 25;
+  s.staff.warehouseClerk = 1;
+  syncStaffRosterWithCounts(s);
+  const clerkMember = s.staffRoster.find((m) => m.role === "warehouseClerk")!;
+  assert.ok(clerkMember);
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = ["market", "highwayCafe", "carWash", "tireService", "evCharger"].map(
+    (id) => new ServiceVisit(id as any),
+  );
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net as any);
+  fleet.setRouteDurations(net.depot as any, 1, net as any);
+
+  bus.emit("supply:dispatch", {
+    target: "marketStock",
+    deliveries: { marketStock: 75 },
+    cost: 200,
+    auto: false,
+  });
+  for (let i = 0; i < 600 && fleet.supplyPhase === "arrival"; i++) fleet.tick(0.05);
+  assert.equal(fleet.supplyPhase, "unload");
+
+  const jobs = rosterJobs(s, bays);
+  assert.equal(jobs.filter((j) => j.role === "warehouseClerk").length, 1);
+
+  // 0-15% stop: clerk moves to supplyRearLocal without carrying box yet
+  fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.08;
+  op.staffTasks.step(0.1, jobs, op, visits, fleet, 1);
+  let w = op.staffTasks.get(clerkMember.id)!;
+  assert.ok(w);
+  assert.equal(w.targetId, "depot");
+  assert.equal(w.tool, "none");
+
+  // 25-80% unload_crates: clerk carries box between supplyRearLocal and dockStagingLocal (outside truck body!)
+  fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.4;
+  op.time = 0.1;
+  op.staffTasks.step(1.2, jobs, op, visits, fleet, 1);
+  w = op.staffTasks.get(clerkMember.id)!;
+  assert.equal(w.tool, "box");
+  const expectedRearX = 17 + DEPOT_LOGISTICS_ANCHORS.supplyRearLocal[0];
+  const expectedDockX = 17 + DEPOT_LOGISTICS_ANCHORS.dockStagingLocal[0];
+  assert.ok(
+    Math.abs(w.x - expectedRearX) < 1.2 || Math.abs(w.x - expectedDockX) < 1.2,
+    "clerk must work at supplyRearLocal / dockStagingLocal, not inside truck body",
+  );
+
+  // Final crate leg transitions to dockStagingLocal with finish phase
+  fleet.supplyTime = fleet.supplyArrival + fleet.unloadDuration * 0.85;
+  op.staffTasks.step(2.5, jobs, op, visits, fleet, 1);
+  w = op.staffTasks.get(clerkMember.id)!;
+  assert.equal(w.task, "clerk_rack");
+  assert.equal(w.tool, "box");
+
+  // Rotated & moved depot + move.visualPoses: crew() transforms clerk strictly with depot
+  const draw = crew();
+  const noop = () => {};
+  const scene = new Scene();
+  const dummyDepot = new Group();
+  const move = attach(scene, { depot: [dummyDepot] });
+  s.layout3d = { current: { moves: { depot: [21, -22, 1] }, paint: {} }, templates: [] };
+  move(s.layout3d.current.moves);
+  const records: Array<{ id: string; x: number; z: number; y: number }> = [];
+  draw(
+    { at: noop, box: noop, tube: noop, ball: noop },
+    jobs,
+    op,
+    visits,
+    0.05,
+    false,
+    true,
+    move,
+    net,
+    [],
+    new Set(),
+    new Map(),
+    records,
+  );
+  // Unique StaffMember.id: never duplicated
+  const clerkRecords = records.filter((r) => r.id === "staff:" + clerkMember.id);
+  assert.equal(clerkRecords.length, 1);
+  const [expX, expZ] = transform(s.layout3d.current.moves, "depot", w.x, w.z, w.yaw);
+  assert.ok(Math.hypot(clerkRecords[0].x - expX, clerkRecords[0].z - expZ) < 0.05);
+
+  // visualPoses lift moves clerk cleanly with depot (y = 1.2)
+  move.setPose("depot", 21, -22, Math.PI / 2, 1.2);
+  records.length = 0;
+  draw(
+    { at: noop, box: noop, tube: noop, ball: noop },
+    jobs,
+    op,
+    visits,
+    0.05,
+    false,
+    true,
+    move,
+    net,
+    [],
+    new Set(),
+    new Map(),
+    records,
+  );
+  assert.equal(records.filter((r) => r.id === "staff:" + clerkMember.id).length, 1);
+  assert.ok(Math.abs(records[0].y - 1.2) < 1e-5);
+  move.clearPose("depot", s.layout3d.current.moves);
+
+  // Resting clerk on bench is never duplicated or teleported onto truck
+  s.staffOps.restingSec = 10;
+  const restRecords: Array<{ id: string; x: number; z: number; activity: string }> = [];
+  draw(
+    { at: noop, box: noop, tube: noop, ball: noop },
+    [],
+    op,
+    visits,
+    0.05,
+    false,
+    true,
+    move,
+    net,
+    [{ slotId: "b1", x: 22, z: -3, r: 0 }],
+    new Set(),
+    new Map(),
+    restRecords,
+  );
+  assert.equal(restRecords.filter((r) => r.id === "staff:" + clerkMember.id).length, 1);
+
+  // Zero warehouseClerk owned -> zero fake staff spawned and delivery still completes cleanly
+  const s0 = createRuntimeState(createInitialSaveData("9E3 NoClerk"), true);
+  s0.facilities.market = 1;
+  s0.supplies.marketStock = 20;
+  s0.staff.warehouseClerk = 0;
+  syncStaffRosterWithCounts(s0);
+  const bus0 = new EventBus();
+  const fleet0 = new DeliveryFleet(s0, bus0);
+  fleet0.setRouteDurations(net.depot as any, 1, net as any);
+  bus0.emit("supply:dispatch", { target: "marketStock", deliveries: { marketStock: 80 }, cost: 100, auto: false });
+  assert.equal(rosterJobs(s0, bays).filter((j) => j.role === "warehouseClerk").length, 0);
+  for (let i = 0; i < 1500 && s0.supplyTruckActive; i++) fleet0.tick(0.05);
+  assert.equal(s0.supplyTruckActive, false);
+  assert.equal(s0.supplies.marketStock, 100);
+});

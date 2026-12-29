@@ -69,9 +69,14 @@ export function person(
         0.36,
         0x232633,
       );
-    const armWave = work > 0.05 ? wave * (s > 0 ? 0.38 : -0.22) : 0;
-    const armPitch = -work * 1.08 + armWave - lean * 0.25 - stride * s * 0.44;
-    const armZ = torsoZ + 0.22 * work + s * stride * 0.12;
+    const carryingBox = !pose?.offDuty && tool === "box";
+    const armWave = work > 0.05 && !carryingBox ? wave * (s > 0 ? 0.38 : -0.22) : 0;
+    const armPitch = carryingBox
+      ? -1.16 - lean * 0.22
+      : -work * 1.08 + armWave - lean * 0.25 - stride * s * 0.44;
+    const armZ = carryingBox
+      ? torsoZ + 0.24
+      : torsoZ + 0.22 * work + s * stride * 0.12;
     b(
       s * 0.316,
       1.128 - drop,
@@ -85,8 +90,12 @@ export function person(
     if (detail)
       b(
         s * 0.316,
-        0.841 - drop + work * 0.16,
-        torsoZ + 0.44 * work + s * stride * 0.22,
+        carryingBox
+          ? 0.99 - drop - (pose?.lowerBox ?? 0)
+          : 0.841 - drop + work * 0.16,
+        carryingBox
+          ? torsoZ + 0.45
+          : torsoZ + 0.44 * work + s * stride * 0.22,
         0.144,
         0.18,
         0.146,
@@ -146,8 +155,8 @@ export function person(
   if (pose?.offDuty) return;
   const handY = 0.92 - drop + work * 0.16;
   const handZ = torsoZ + 0.46 * Math.max(0.45, work);
-  if (tool === "box" || (role === "warehouseClerk" && tool === "none")) {
-    b(0, 1.015 - drop - (pose?.lowerBox ?? 0), torsoZ + 0.49, 0.6, 0.44, 0.5, cardboard);
+  if (tool === "box") {
+    b(0, 1.015 - drop - (pose?.lowerBox ?? 0), torsoZ + 0.49, 0.56, 0.4, 0.46, cardboard);
   } else if (tool === "wrench") {
     b(0.32, handY, handZ + 0.08, 0.07, 0.08, 0.42, steel, wave * 0.5);
   } else if (tool === "cloth") {
