@@ -328,7 +328,9 @@ export function dispatchNext(
   for (let offset = 0; offset < bays.length; offset++) {
     const b = bays[(next + offset) % bays.length];
     if (b.phase !== "idle" || !b.enabled(s)) continue;
-    b.start(s, getStartOptions?.(b.index));
+    const options=getStartOptions?.(b.index);
+    if (options?.route?.routeMeta?.blocked) continue;
+    b.start(s, options);
     if (b.order) return b.index;
   }
   return -1;

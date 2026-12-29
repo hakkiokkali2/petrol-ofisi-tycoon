@@ -138,7 +138,7 @@ export function buildWorld(r) {
   const treeCanopySpecs = [];
   const labels = {};
   build();
-  const paint = grounds(scene, box, sign);
+  const paint = grounds(scene, box);
   for (const [id, [x, z, name]] of Object.entries(places)) {
     labels[id] = sign(x, 3, z + 2.04, name.toLocaleUpperCase("tr-TR"), 5.12);
     labels[id].visible = false;
@@ -284,12 +284,7 @@ export function buildWorld(r) {
   scene.add(board.group);
   const priceBoard = (state) => board.updatePrices(state);
 
-  const plots = buildPlots({
-    scene,
-    box,
-    sign,
-    batch,
-  });
+  const plots = buildPlots({ scene });
 
   // Centralized night-lighting, quality & brand hub for all modular buildings & decorations.
   const lightingHub = createLightingHub();
@@ -320,7 +315,7 @@ export function buildWorld(r) {
     ...Object.fromEntries(
       Object.keys(SHOPS).map((id) => [
         id,
-        [plots.plots[id], plots.markers[id]],
+        [plots.plots[id]],
       ]),
     ),
   });

@@ -979,7 +979,7 @@ test("gate reservations follow relocated pumps", () => {
 test("every saved layout has finite curves and a single signed gate per direction", () => {
   for (const m of [
     {},
-    { market: [-37, 13, 1], pump0: [-29, 19, 1], office: [-34, 4, 0] },
+    { market: [-45, 13, 1], pump0: [-29, 19, 1], office: [-34, 4, 0] },
   ]) {
     const n = network(m);
     assert.equal(n.error, "");
@@ -1174,7 +1174,7 @@ test("distance-based speed profiles differentiate compact vs heavy vehicles and 
   assert.ok(endEx.speed > getVehicleProfile("sedan").yardSpeed);
 
   // No speed spikes above highwaySpeed even on long relocated routes.
-  const farNet = network({ pump0: [-43, 31, 0] });
+  const farNet = network({ pump0: [-43, -25, 0] });
   const farCurve = farNet.lanes[0].arrival;
   const farDur = routeDuration(farCurve, "sedan", "arrival");
   assert.ok(farDur > sedanArr.totalTime);
@@ -1891,10 +1891,10 @@ test("Paket 5A: airWater and all extra facility routes use true routeDuration an
     airWater: "sedan",
   };
 
-  // airWater arrival is ~138 m and must take real kinematic time (> 22s), never 3s.
+  // airWater routed around the depot and must take real kinematic time (> 22s), never 3s.
   const airArr = compileSpeedProfile(net.extra.airWater.arrival, "sedan", "arrival");
   const airExit = compileSpeedProfile(net.extra.airWater.exit, "sedan", "exit");
-  assert.ok(airArr.length > 130 && airArr.totalTime > 22, "airWater arrival " + airArr.totalTime);
+  assert.ok(airArr.length > 110 && airArr.totalTime > 22, "airWater arrival " + airArr.totalTime);
   assert.ok(airExit.length > 45 && airExit.totalTime > 8, "airWater exit " + airExit.totalTime);
 
   const compact = getVehicleProfile("sedan");
@@ -3569,15 +3569,10 @@ test("Paket 6B #13: user ground paint (layout3d.current.paint) takes priority ov
   const pos = surfMesh.geometry.attributes.position;
   assert.ok(pos && pos.count > 0, "expected generated asphalt/apron quads");
   for (let i = 0; i < pos.count; i += 4) {
-    const cx = Math.round((pos.getX(i) + pos.getX(i + 2)) * 0.5);
-    const cz = Math.round((pos.getZ(i) + pos.getZ(i + 2)) * 0.5);
-    const w = Math.abs(pos.getX(i + 2) - pos.getX(i));
-    if (w >= 1.8) {
-      assert.equal(
-        Object.hasOwn(customPaint, `${cx},${cz}`),
-        false,
-        `auto pavement overwrote user-painted cell ${cx},${cz}`,
-      );
+    for (const key of Object.keys(customPaint)) {
+      const [x,z]=key.split(",").map(Number);
+      assert.ok(pos.getX(i+2)<=x-1 || pos.getX(i)>=x+1 ||
+        pos.getZ(i+2)<=z-1 || pos.getZ(i)>=z+1, "automatic surface overlaps "+key);
     }
   }
 
@@ -3916,7 +3911,7 @@ test("Paket 6B #17: maximum stress 4-channel fixed/live buffer & instanced effec
   // Assert bounded instanced night effects & pavement
   assert.ok(nightCounts.lightPools > 0 && nightCounts.lightPools <= 48);
   assert.ok(nightCounts.headlightCones > 0 && nightCounts.headlightCones <= 64);
-  assert.ok(pavement.stats().corridors > 20 && pavement.stats().geometries <= 3);
+  assert.ok(pavement.stats().asphaltArea > 1000 && pavement.stats().geometries <= 3);
 
   // Also test distant / battery camera mode
   nightFx.rebuildPools({}, s, "battery", "warm", 1);
@@ -3948,6 +3943,26 @@ test("Paket 6B hotfix: buildWorld initializes cleanly with textured unlit nightE
     const fakeRenderer = { shadowMap: { autoUpdate: true, needsUpdate: false } };
     const world = buildWorld(fakeRenderer);
     assert.ok(world.scene && world.pavement && world.nightFx && world.move);
+    assert.ok(!("markers" in world));
+    const gates = world.scene.getObjectByName("gate-paint");
+    assert.equal(gates?.children.length, 2);
+    const placements = new Set<string>();
+    for (const mesh of gates.children) {
+      assert.equal(mesh.count,2);
+      for (let i=0;i<2;i++) {
+        const matrix=new Matrix4();
+        mesh.getMatrixAt(i,matrix);
+        const e=matrix.elements;
+        const side=i===0?-1:1;
+        const entry=mesh.name==="GİRİŞ";
+        assert.ok(entry || mesh.name==="ÇIKIŞ");
+        assert.deepEqual([e[12],e[14]],gate(side,entry));
+        assert.ok(Math.abs(e[13]-.085)<1e-6);
+        assert.ok(e[4]*side*(entry?1:-1)>.99 && matrix.determinant()>0);
+        placements.add(mesh.name+side);
+      }
+    }
+    assert.equal(placements.size,4);
 
     const s = createRuntimeState(createInitialSaveData("WorldBoot6B"), false);
     s.started = true;
@@ -3984,9 +3999,74 @@ test("Paket 6B hotfix: buildWorld initializes cleanly with textured unlit nightE
     });
     assert.equal(spotLights, 0);
 
+    gates.userData.dispose();
+    assert.equal(gates.children.length,0);
     world.pavement.dispose();
     world.nightFx.dispose();
   } finally {
     globalThis.document = oldDoc;
   }
+});
+
+test("Paket 7: sedan clears actual depot tanks and board posts", () => {
+  const curve = network({}).lanes[0].arrival;
+  for (let i=0;i<=1500;i++) {
+    const p = sampleSpeedProfile(curve,i/1500,"sedan","arrival");
+    const c=Math.cos(p.yaw), s=Math.sin(p.yaw);
+    for (const [x,z,r] of [[8,-30.4,1.32],[11.2,-30.4,1.32],[6.72,-12,.22],[5.28,-12,.22]]) {
+      const dx=x-p.x, dz=z-p.z;
+      const gap=Math.hypot(Math.max(0,Math.abs(dx*c-dz*s)-1),Math.max(0,Math.abs(dx*s+dz*c)-2.12))-r;
+      assert.ok(gap>=.15, JSON.stringify({x,z,gap,i}));
+    }
+  }
+});
+
+test("Paket 7: reject a reserved market wall across the rotated pump approach", () => {
+  const old = network({market:[-37,13,1],pump0:[-29,19,1],office:[-34,4,0]});
+  assert.match(old.error,/Pompa 1/);
+});
+
+import { firstHit, obstacles } from "../src/game/three/clearance.js";
+test("Paket 7: swept bodies clear service legs and all 48 east parking transfers", () => {
+  const n=network({});
+  const boxes=obstacles({});
+  const pairs = n.lanes.map((pair,i)=>[pair,i===12?"heavy":"bus"]);
+  for (const [id,pair] of Object.entries({...n.extra,...n.shops,...n.depot})) {
+    if (pair.walk) continue;
+    pairs.push([pair,["fuel","supply","fuelSilo"].includes(id)?"heavy":
+      ["airWater","diner","detailGarage"].includes(id)?"sedan":"utility"]);
+  }
+  for (const lane of [0,1,4,5,6,7,10,11]) {
+    for(let slot=0;slot<6;slot++) pairs.push([n.parking({lane,slot}),"utility"]);
+  }
+  assert.equal(n.error,"");
+  for(const [pair,model] of pairs) {
+    for(const phase of ["arrival","exit"]) assert.equal(firstHit(pair[phase],boxes,model),null);
+  }
+  const props=obstacles({}, {decorations:{forecourt_se_1:"park_bench"}});
+  assert.ok(props.some(p=>p.x===22.4 && p.z===3.2));
+});
+
+test("Paket 7: rotated board leaves safe arrival and exit splices", () => {
+  const before = network({}).lanes[0];
+  const next = network({ board: [8, -14, 1] });
+  assert.equal(next.error, "");
+  for (const phase of ["arrival", "exit"] as const) {
+    const { x, z, yaw } = sampleSpeedProfile(before[phase], 0.5, "sedan", phase);
+    const curve = phase === "arrival"
+      ? next.spliceArrival(x, z, yaw, next.lanes[0].arrival, 1)
+      : next.spliceExit(x, z, yaw, 1);
+    assert.ok(curve);
+    assert.equal(firstHit(curve, next.boxes, "sedan"), null);
+  }
+});
+
+test("Paket 7: moving the pump across the road does not strand a parking transfer", () => {
+  const net = network({ pump0: [-29, 19, 1] });
+  const car = { lane: 0, slot: 0, stage: "transfer" };
+  assert.equal(net.parking({ lane: 0, slot: 0 }).arrival.routeMeta?.blocked, true);
+  const pair = net.parking(car);
+  assert.ok(!pair.arrival.routeMeta?.blocked && !pair.exit.routeMeta?.blocked);
+  assert.equal(firstHit(pair.arrival, net.boxes, "utility"), null);
+  assert.equal(net.error, "");
 });

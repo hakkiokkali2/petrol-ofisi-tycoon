@@ -25,6 +25,7 @@ export interface PedestrianPath {
 }
 
 export interface StationNetwork extends SpliceNetworkLike {
+  topologyKey?: string;
   lanes: RoutePair[];
   shops: Record<string, RoutePair>;
   depot: {
@@ -586,6 +587,12 @@ export class Traffic {
 
         const sameDirection = headingDot > 0.65;
         const opposing = headingDot < -0.65;
+        // Diverging diagonals can put each car just ahead in the other's
+        // frame. Yield by priority if both have stopped at the fork.
+        if (sameDirection && headingDot < .98 && b.priority < a.priority &&
+            (this.stallTimers.get(a.ref) ?? 0) > 2 &&
+            (this.stallTimers.get(b.ref) ?? 0) > 1 &&
+            dx*b.fx + dz*b.fz < 0) continue;
 
         // Station yard aisles visually allow two-way passing along the BFS centerline:
         // opposing vehicles slow gently when passing closely instead of deadlocking head-on.

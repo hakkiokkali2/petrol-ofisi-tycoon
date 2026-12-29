@@ -1,6 +1,6 @@
 import * as T from "three";
 import { colors, gate, items, resolve, transform } from "./layout";
-export function grounds(scene, box, sign) {
+export function grounds(scene, box) {
   const g = new T.BufferGeometry(),
     verts = [],
     indices = [];
@@ -32,33 +32,8 @@ export function grounds(scene, box, sign) {
       if (Math.abs(z) > limit - 6) continue;
       box(side * 5.89, 0.11, z, 0.21, 0.22, 2, 0xe2dfce);
     }
-    for (const entry of [true, false]) {
-      const [x, z] = gate(side, entry),
-        d = side * (entry ? 1 : -1);
-      box(x, 1.54, z + (z > 0 ? -3.4 : 3.4), 0.13, 3, 0.15, 0x273c40);
-      box(
-        x,
-        3,
-        z + (z > 0 ? -3.4 : 3.4),
-        4.9,
-        1.1,
-        0.18,
-        entry ? 0x287e63 : 0xb64834,
-      );
-      sign(x, 3, z + (z > 0 ? -3.29 : 3.51), entry ? "GİRİŞ" : "ÇIKIŞ", 4.75);
-      box(x, 0.085, z, 3.5, 0.014, 0.32, 0xfff3bf);
-      for (const h of [-1, 1])
-        box(
-          x + d * 0.97,
-          0.086,
-          z + h * 0.45,
-          1.52,
-          0.014,
-          0.29,
-          0xfff3bf,
-        ).rotation.y = d * h * 0.7;
-    }
   }
+  addGatePaint(scene);
   g.setAttribute("position", new T.Float32BufferAttribute(verts, 3));
   g.setIndex(indices);
   g.computeVertexNormals();
@@ -75,20 +50,11 @@ export function grounds(scene, box, sign) {
   return (paint) => {
     const color = new T.Color();
     cells.forEach((key, i) => {
-      const [x, z] = key.split(",").map(Number);
       const custom = paint[key];
       if (custom) {
         color.set(colors[custom]);
       } else {
-        const edgeRoad = Math.abs(x) < 11 || Math.abs(z) >= (x < 0 ? 47 : 37);
-        color.set(colors[edgeRoad ? "road" : "concrete"]);
-        // Subtle natural slab tone variation on unpainted wide concrete (no flat plastic gray)
-        if (!edgeRoad) {
-          const slab = ((Math.floor((x + 60) / 6) + Math.floor((z + 60) / 6)) & 1)
-            ? 0.014
-            : -0.012;
-          color.offsetHSL(0, 0, slab);
-        }
+        color.set("#c3c1b8");
       }
       for (let j = 0; j < 4; j++)
         col.setXYZ(i * 4 + j, color.r, color.g, color.b);
@@ -110,7 +76,17 @@ export function attach(scene, objects) {
 
   // Apply arbitrary visual pose (x, y, z, angle, scale) pivoting cleanly around the parcel's
   // true center (origX, origZ) instead of swinging around world origin (0, 0, 0).
-  function applyPivotTransform(id, root, vx, vz, vAngle, vy = 0, sx = 1, sy = 1, sz = 1) {
+  function applyPivotTransform(
+    id,
+    root,
+    vx,
+    vz,
+    vAngle,
+    vy = 0,
+    sx = 1,
+    sy = 1,
+    sz = 1,
+  ) {
     const spec = items[id];
     const origX = spec ? spec[1] : 0;
     const origZ = spec ? spec[2] : 0;
@@ -192,4 +168,70 @@ export function attach(scene, objects) {
   };
 
   return move;
+}
+
+// Gates never move. Two shared batches survive every layout rebuild.
+function addGatePaint(scene) {
+  const group = new T.Group();
+  group.name = "gate-paint";
+  scene.add(group);
+  for (const entry of [true, false]) {
+    const text = entry ? "GİRİŞ" : "ÇIKIŞ";
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 384;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#eeeada";
+    ctx.textAlign = "center";
+    ctx.font = "900 144px Arial, sans-serif";
+    ctx.fillText(text, 256, 338, 474);
+    ctx.beginPath();
+    ctx.moveTo(256, 20);
+    for (const [x, y] of [
+      [334, 104],
+      [278, 104],
+      [278, 192],
+      [234, 192],
+      [234, 104],
+      [178, 104],
+    ])
+      ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.fill();
+    const map = new T.CanvasTexture(canvas);
+    map.colorSpace = T.SRGBColorSpace;
+    map.anisotropy = 4;
+    const mat = new T.MeshStandardMaterial({
+      map,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      roughness: 1,
+      emissiveMap: map,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.09,
+    });
+    mat.userData.managedSign = true;
+    const mesh = new T.InstancedMesh(new T.PlaneGeometry(3.4, 2.55), mat, 2);
+    mesh.name = text;
+    for (const side of [-1, 1]) {
+      const [x, z] = gate(side, entry);
+      const d = side * (entry ? 1 : -1);
+      const matrix = new T.Matrix4()
+        .makeRotationY((-d * Math.PI) / 2)
+        .multiply(new T.Matrix4().makeRotationX(-Math.PI / 2));
+      mesh.setMatrixAt(side > 0 ? 1 : 0, matrix.setPosition(x, 0.085, z));
+    }
+    group.add(mesh);
+  }
+  group.userData.dispose = () => {
+    for (const mesh of group.children) {
+      mesh.material.map.dispose();
+      mesh.material.dispose();
+      mesh.geometry.dispose();
+      mesh.dispose();
+    }
+    group.clear();
+    group.removeFromParent();
+  };
 }

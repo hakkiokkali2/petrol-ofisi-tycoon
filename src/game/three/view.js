@@ -53,7 +53,6 @@ export function createView(
     extraSites,
     decorations,
     depot: depotBuilding,
-    markers,
     guests,
     trucks,
     market,
@@ -232,6 +231,7 @@ export function createView(
       let nearest = Infinity,
         target = null;
       for (const [id, site] of Object.entries(SHOPS)) {
+        if (!plots[id].visible) continue;
         const pl = resolve(m, id);
         const h = id === "market" ? Math.max(site.height, 11.5) : site.height;
         const center = new T.Vector3(pl.x, h / 2, pl.z);
@@ -327,8 +327,8 @@ export function createView(
   };
   let layoutRevision = 1;
   const initialMoves = fleet.state.layout3d?.current.moves ?? {};
-  let lastTrafficKey = trafficLayoutKey(initialMoves);
-  let net = network(initialMoves, layoutRevision);
+  let lastTrafficKey = trafficLayoutKey(initialMoves, fleet.state);
+  let net = network(initialMoves, layoutRevision, fleet.state);
   let customerRoutes = net.shops;
   let depot = net.depot;
   fleet.setRouteDurations(depot, layoutRevision, net);
@@ -381,8 +381,8 @@ export function createView(
   function truckVisualPose(kind, state) {
     if (!move.visualPoses?.has("depot")) return null;
     const m = state.layout3d?.current.moves ?? {};
-    const [lx, lz] = kind === "fuel" ? [14, -22.7] : [22, -26.4];
-    const [x, z, yaw, y] = move.transformPoint(m, "depot", lx, lz, Math.PI / 2);
+    const [lx, lz] = kind === "fuel" ? [14, -21.3] : [22, -24];
+    const [x, z, yaw, y] = move.transformPoint(m, "depot", lx, lz, -Math.PI / 2);
     return { x, y, z, yaw };
   }
   function update(dt, dark, employees, state) {
@@ -467,7 +467,7 @@ export function createView(
         map = token;
         const current = state.layout3d?.current;
         const m = current?.moves ?? {};
-        const nextTrafficKey = trafficLayoutKey(m);
+        const nextTrafficKey = trafficLayoutKey(m, fleet.state);
         if (!move.visualPoses?.size) move(m);
         paint(current?.paint ?? {});
         // Separate traffic network revision from visual/brand/paint/seasonal updates:
@@ -475,11 +475,13 @@ export function createView(
         if (nextTrafficKey !== lastTrafficKey) {
           lastTrafficKey = nextTrafficKey;
           layoutRevision++;
-          net = network(m, layoutRevision);
+          net = network(m, layoutRevision, fleet.state);
           customerRoutes = net.shops;
           depot = net.depot;
           fleet.setRouteDurations(depot, layoutRevision, net);
           op.setNetwork(net, m);
+          for (const bay of bays) bay.transitionToNetwork(net);
+          for (const visit of visits) visit.transitionToNetwork(net);
         }
         pavement.rebuild(net, m, current?.paint ?? {}, state);
         nightFx.rebuildPools(
@@ -616,7 +618,6 @@ export function createView(
       });
       for (const { id } of visits) {
         plots[id].visible = id === "market" || state.facilities[id] > 0;
-        if (markers[id]) markers[id].visible = !plots[id].visible;
       }
       r.shadowMap.needsUpdate = true;
       dirty = true;
@@ -758,7 +759,7 @@ export function createView(
         net = committedNet;
         customerRoutes = net.shops;
         depot = net.depot;
-        lastTrafficKey = trafficLayoutKey(m);
+        lastTrafficKey = trafficLayoutKey(m, fleet.state);
       }
       if (!move.visualPoses?.size) move(m);
       paint(plan.current.paint ?? {});
@@ -780,15 +781,17 @@ export function createView(
     refreshLayout() {
       const current = fleet.state.layout3d?.current;
       const m = current?.moves ?? {};
-      const nextKey = trafficLayoutKey(m);
+      const nextKey = trafficLayoutKey(m, fleet.state);
       if (nextKey !== lastTrafficKey) {
         lastTrafficKey = nextKey;
         layoutRevision++;
-        net = network(m, layoutRevision);
+        net = network(m, layoutRevision, fleet.state);
         customerRoutes = net.shops;
         depot = net.depot;
         fleet.setRouteDurations(depot, layoutRevision, net);
         op.setNetwork(net, m);
+        for (const bay of bays) bay.transitionToNetwork(net);
+        for (const visit of visits) visit.transitionToNetwork(net);
       }
       move(m);
       paint(current?.paint ?? {});

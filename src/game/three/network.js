@@ -1,15 +1,24 @@
+import { obstacles, firstHit, contact, planner } from "./clearance.js";
 import * as T from "three";
-import { items, resolve, gate, slots, laneId } from "./layout";
+import { getVehicleProfile } from "./motion.js";
+import { items, resolve, gate, laneId } from "./layout";
 import { LANES, SHOPS, frontage } from "./sites";
 import { places } from "./operations";
 
-export function trafficLayoutKey(moves = {}) {
+export function trafficLayoutKey(moves = {}, state) {
   const keys = Object.keys(moves)
     .filter((id) => Object.hasOwn(items, id))
     .sort();
-  return keys.map((id) => id + ":" + moves[id].join(",")).join("|");
+  return (
+    (state
+      ? JSON.stringify([state.decorations, state.facilities?.market])
+      : "") + keys.map((id) => id + ":" + moves[id].join(",")).join("|")
+  );
 }
 
+// Only cache successful static curves for identical obstacle layouts.
+// No journey progress or transient splices are retained.
+const layouts = new Map();
 const path = (points, routeMeta) => {
   const clean = points.filter(
     ([x, z], i) =>
@@ -59,71 +68,25 @@ function smoothCorners(points, keep) {
   out.push(points[points.length - 1]);
   return out;
 }
-// Build four distance fields on layout change, never in the render loop.
-export function network(moves, revision = 0) {
-  const parcels = Object.keys(items)
-    .filter((id) => !slots[id] || moves[id])
-    .map((id) => resolve(moves, id));
+// Build the pedestrian mask and vehicle planner on layout change, never in the render loop.
+export function network(moves, revision = 0, state) {
+  const boxes = obstacles(moves, state);
+  const signature = JSON.stringify(boxes);
+  if (!layouts.has(signature)) {
+    if (layouts.size >= 4) layouts.delete(layouts.keys().next().value);
+    layouts.set(signature, new Map());
+  }
+  const curves = layouts.get(signature);
   const used = new Uint8Array(120 * 112),
     index = (x, z) => x + 60 + (z + 55) * 120;
   const inBounds = (x, z) => x >= -59 && x <= 59 && z >= -54 && z <= 55;
-  for (const p of parcels) {
-    const pad =
-      p.id.startsWith("pump") || p.id === "freight"
-        ? 0
-        : p.id === "depot"
-          ? -4
-          : 0;
-    for (let x = p.x - p.w - pad; x <= p.x + p.w + pad; x++)
-      for (let z = p.z - p.h - pad; z <= p.z + p.h + pad; z++)
+  for (const p of boxes) {
+    const pad = 0.4;
+    for (let x = Math.ceil(p.x - p.w - pad); x <= p.x + p.w + pad; x++)
+      for (let z = Math.ceil(p.z - p.h - pad); z <= p.z + p.h + pad; z++)
         if (inBounds(x, z)) used[index(x, z)] = 1;
   }
-  const fields = {};
-  function field(d, incoming, goal) {
-    const key = d + ":" + incoming + ":" + (goal?.join(",") ?? "gate");
-    if (fields[key]) return fields[key];
-    const [x, z] = goal ?? gate(d, incoming),
-      start = index(x, z),
-      prev = new Int32Array(used.length).fill(-1),
-      q = [start];
-    prev[start] = start;
-    for (let i = 0; i < q.length; i++) {
-      const a = q[i];
-      for (const b of [a + 120, a - 120, a + 1, a - 1]) {
-        const u = (b % 120) - 60,
-          v = Math.floor(b / 120) - 55;
-        if (
-          prev[b] !== -1 ||
-          used[b] ||
-          u * d < 7 ||
-          u * d > 54 ||
-          Math.abs(v) > (d < 0 ? 50 : 40)
-        )
-          continue;
-        prev[b] = a;
-        q.push(b);
-      }
-    }
-    return (fields[key] = prev);
-  }
   let error = "";
-  function findReachableCell(prev, x, z, maxRadius = 4) {
-    let a = -1,
-      best = Infinity;
-    for (let i = -maxRadius; i <= maxRadius; i++)
-      for (let j = -maxRadius; j <= maxRadius; j++) {
-        const u = Math.round(x) + i,
-          v = Math.round(z) + j;
-        if (!inBounds(u, v)) continue;
-        const b = index(u, v),
-          dist = (x - u) ** 2 + (z - v) ** 2;
-        if (prev[b] >= 0 && dist < best) {
-          best = dist;
-          a = b;
-        }
-      }
-    return a;
-  }
   function traceFromCell(prev, startCell, startPort) {
     const list = startPort ? [startPort] : [];
     let a = startCell;
@@ -137,171 +100,214 @@ export function network(moves, revision = 0) {
     }
     return list;
   }
-  function trail(p, port, entry, goal) {
-    const d = Math.sign(p.x),
-      prev = field(d, entry, goal),
-      [x, z] = port;
-    const a = findReachableCell(prev, x, z, 4);
-    if (a < 0) {
-      error += p.name + " için geçiş yolu yok";
-      return [port, gate(d, entry)];
-    }
-    const list = traceFromCell(prev, a, port);
-    if (goal) return smoothCorners(list);
-    const g = gate(d, entry);
-    list.push(
-      [4 * d, g[1] + (entry ? -2 : 2) * d],
-      [4 * d, g[1] + (entry ? -22 : 22) * d],
-    );
-    return smoothCorners(list, g);
-  }
   function isClear(x, z, pad = 0) {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
-    if (Math.abs(x) < 6) return true;
-    const rx = Math.round(x),
-      rz = Math.round(z);
-    const r = Math.ceil(pad);
-    for (let dx = -r; dx <= r; dx++) {
-      for (let dz = -r; dz <= r; dz++) {
-        if (!inBounds(rx + dx, rz + dz)) return false;
-        if (used[index(rx + dx, rz + dz)]) return false;
-      }
+    return (
+      Number.isFinite(x + z) && !contact(boxes, x, z, 0, pad + 0.01, pad + 0.01)
+    );
+  }
+  function clearLink(x, z, yaw, proj, model) {
+    const p = getVehicleProfile(model);
+    const count = Math.ceil(Math.hypot(proj.x - x, proj.z - z) / 0.15) + 12;
+    const delta = Math.atan2(
+      Math.sin(proj.yaw - yaw),
+      Math.cos(proj.yaw - yaw),
+    );
+    for (let i = 0; i <= count; i++) {
+      const f = i / count;
+      if (
+        contact(
+          boxes,
+          x + (proj.x - x) * f,
+          z + (proj.z - z) * f,
+          yaw + delta * f,
+          p.halfWidth + 0.15,
+          p.halfLength + 0.15,
+        )
+      )
+        return false;
     }
     return true;
   }
-  // Safe BFS splice from any live world position (x, z) to an arrival/transfer destination on the same side.
-  function spliceArrival(x, z, yaw, targetCurve, side, mode = "arrival") {
-    const d = side || Math.sign(x);
-    if (!d || !targetCurve) return null;
-    const meta = targetCurve.routeMeta || {};
-    const endPt = targetCurve.getPointAt(1);
-    const prePt = targetCurve.getPointAt(Math.max(0, 1 - 4.5 / Math.max(5, targetCurve.getLength())));
-    const exitField = field(d, false);
-    const goalCell = findReachableCell(exitField, prePt.x, prePt.z, 6);
-    if (goalCell < 0) return null;
-    const gx = (goalCell % 120) - 60,
-      gz = Math.floor(goalCell / 120) - 55;
-    const prev = field(d, true, [gx, gz]);
-    const startCell = findReachableCell(prev, x, z, 10);
-    if (startCell < 0) return null;
-    const sx = (startCell % 120) - 60,
-      sz = Math.floor(startCell / 120) - 55;
-    const startPort = isClear(x, z) ? [x, z] : [sx, sz];
-    const pts = traceFromCell(prev, startCell, startPort);
-    // Add a short tangent nudge in current heading if clear so initial yaw matches smoothly.
-    if (Number.isFinite(yaw) && pts.length >= 2) {
-      const lx = startPort[0] + Math.sin(yaw) * 1.1;
-      const lz = startPort[1] + Math.cos(yaw) * 1.1;
-      const dToNext = Math.hypot(pts[1][0] - startPort[0], pts[1][1] - startPort[1]);
-      if (dToNext > 2.2 && isClear(lx, lz) && Math.sign(lx) === d && Math.abs(lx) >= 6.8) {
-        pts.splice(1, 0, [lx, lz]);
-      }
-    }
-    pts.push([prePt.x, prePt.z], [endPt.x, endPt.z]);
-    const smoothed = smoothCorners(pts);
-    if (smoothed.length < 2) return null;
-    return path(smoothed, {
-      kind: meta.kind || "extra",
+  function spliceArrival(
+    x,
+    z,
+    yaw,
+    target,
+    side,
+    mode = "arrival",
+    model = "sedan",
+  ) {
+    if (!target || Math.sign(x) !== side) return null;
+    const meta = {
+      ...target.routeMeta,
       mode,
-      walk: false,
       hasHighway: false,
       gatePoint: null,
-      servicePoint: [endPt.x, endPt.z],
-      side: d,
-      approachDist: meta.approachDist ?? 5.0,
-      leaveDist: meta.leaveDist ?? 4.0,
-    });
+    };
+    // Rejoin a previously checked final approach, preserving its tangent.
+    const tail = target.points.slice(-6).map((p) => [p.x, p.z]);
+    const goal = tail.shift();
+    return drive(
+      [x, z],
+      goal,
+      yaw,
+      Math.atan2(tail[0][0] - goal[0], tail[0][1] - goal[1]),
+      model,
+      meta,
+      [],
+      tail,
+    );
   }
-  // Safe BFS splice from any live world position (x, z) to the same-side exit gate & highway.
-  function spliceExit(x, z, yaw, side) {
-    const d = side || Math.sign(x);
-    if (!d) return null;
-    const g = gate(d, false);
-    const hwEnd = [4 * d, g[1] + 22 * d];
-    // Already past exit gate on the highway: continue straight off-camera without turning back.
-    if (Math.abs(x) < 6.4) {
-      const remaining = (hwEnd[1] - z) * d;
-      if (remaining <= 1.0) {
-        return path(
-          [
-            [x, z],
-            [4 * d, z + 1.5 * d],
-          ],
-          { kind: "lane", mode: "exit", walk: false, hasHighway: true, gatePoint: null, side: d },
-        );
-      }
-      return path(
-        [
-          [x, z],
-          [4 * d, z + Math.min(4, remaining * 0.5) * d],
-          hwEnd,
-        ],
-        { kind: "lane", mode: "exit", walk: false, hasHighway: true, gatePoint: null, side: d },
-      );
-    }
-    const prev = field(d, false);
-    const startCell = findReachableCell(prev, x, z, 10);
-    if (startCell < 0) return null;
-    const sx = (startCell % 120) - 60,
-      sz = Math.floor(startCell / 120) - 55;
-    const startPort = isClear(x, z) ? [x, z] : [sx, sz];
-    const pts = traceFromCell(prev, startCell, startPort);
-    if (Number.isFinite(yaw) && pts.length >= 2) {
-      const lx = startPort[0] + Math.sin(yaw) * 1.1;
-      const lz = startPort[1] + Math.cos(yaw) * 1.1;
-      const dToNext = Math.hypot(pts[1][0] - startPort[0], pts[1][1] - startPort[1]);
-      if (dToNext > 2.2 && isClear(lx, lz) && Math.sign(lx) === d && Math.abs(lx) >= 6.8) {
-        pts.splice(1, 0, [lx, lz]);
-      }
-    }
-    pts.push([4 * d, g[1] + 2 * d], hwEnd);
-    const smoothed = smoothCorners(pts, g);
-    if (smoothed.length < 2) return null;
-    return path(smoothed, {
+  function spliceExit(x, z, yaw, side, model = "sedan") {
+    const g = gate(side, false);
+    const ends = [
+      [4 * side, g[1] + 2 * side],
+      [4 * side, g[1] + 22 * side],
+    ];
+    const meta = {
       kind: "lane",
       mode: "exit",
       walk: false,
+      side,
       hasHighway: true,
       gatePoint: g,
-      side: d,
-      approachDist: 5.0,
-      leaveDist: 4.0,
-    });
-  }
-  function route(id, stop, before, after, kind = "extra", heavyApproach = false) {
-    const p = resolve(moves, id),
-      d = Math.sign(p.x),
-      at = p.point(...stop),
-      enter = trail(p, p.point(...before), true),
-      leave = trail(p, p.point(...after), false),
-      entryGate = gate(d, true),
-      exitGate = gate(d, false);
-    const approachDist = heavyApproach ? 6.5 : 5.0;
-    const leaveDist = heavyApproach ? 5.2 : 4.0;
-    return {
-      arrival: path([...enter.reverse(), at], {
-        kind,
-        mode: "arrival",
-        walk: false,
-        hasHighway: true,
-        gatePoint: entryGate,
-        servicePoint: at,
-        side: d,
-        approachDist,
-        leaveDist,
-      }),
-      exit: path([at, ...leave], {
-        kind,
-        mode: "exit",
-        walk: false,
-        hasHighway: true,
-        gatePoint: exitGate,
-        servicePoint: at,
-        side: d,
-        approachDist,
-        leaveDist,
-      }),
     };
+    if (Math.abs(x) < 6.4 && (z - g[1]) * side >= 0) {
+      const curve = path(
+        [
+          [x, z],
+          [4 * side, z + side * Math.max(2, (ends[1][1] - z) * side)],
+        ],
+        meta,
+      );
+      return firstHit(curve, boxes, model) ? null : curve;
+    }
+    return drive([x, z], g, yaw, null, model, meta, [], ends);
+  }
+  const plan = planner(boxes);
+  function drive(
+    start,
+    goal,
+    yaw,
+    endYaw,
+    model,
+    meta,
+    prefix,
+    suffix,
+    reverse = false,
+  ) {
+    const key =
+      prefix.length || reverse
+        ? JSON.stringify([
+            start,
+            goal,
+            yaw,
+            endYaw,
+            model,
+            meta,
+            prefix,
+            suffix,
+            reverse,
+          ])
+        : null;
+    if (key && curves.has(key)) return curves.get(key);
+    for (const margin of [0.24, 0.17, 0.38]) {
+      const middle = plan(
+        start,
+        goal,
+        yaw,
+        endYaw,
+        model,
+        margin,
+        prefix.length === 2,
+      );
+      if (!middle) continue;
+      const points = [...prefix, ...middle, ...suffix];
+      const curve = path(reverse ? points.reverse() : points, meta);
+      if (!firstHit(curve, boxes, model)) {
+        if (key && curves.size < 180) curves.set(key, curve);
+        return curve;
+      }
+    }
+    return null;
+  }
+  function route(
+    id,
+    stop,
+    before,
+    after,
+    kind = "extra",
+    heavyApproach = false,
+  ) {
+    const p = resolve(moves, id),
+      side = Math.sign(p.x),
+      at = p.point(...stop);
+    const model = heavyApproach
+      ? "heavy"
+      : kind === "lane"
+        ? "bus"
+        : id === "airWater" || id === "diner" || id === "detailGarage"
+          ? "sedan"
+          : "utility";
+    function leg(entry, port) {
+      const g = gate(side, entry),
+        dir = side * (entry ? -1 : 1);
+      const meta = {
+        kind,
+        mode: entry ? "arrival" : "exit",
+        walk: false,
+        hasHighway: true,
+        gatePoint: g,
+        servicePoint: at,
+        side,
+        approachDist: heavyApproach ? 6.5 : 5,
+        leaveDist: heavyApproach ? 5.2 : 4,
+      };
+      const target = p.point(...port);
+      const yaw = Math.atan2(target[0] - at[0], target[1] - at[1]);
+      const ends = [
+        [4 * side, g[1] + 2 * dir],
+        [4 * side, g[1] + 22 * dir],
+      ];
+      const lead =
+        kind === "shop"
+          ? 5
+          : kind === "lane"
+            ? heavyApproach
+              ? 8
+              : 5
+            : id === "airWater"
+              ? 5
+              : id === "depot"
+                ? 4
+                : 2;
+      for (const len of [lead, lead + 1, Math.max(1, lead - 2), 2]) {
+        const start = [
+          at[0] + Math.sin(yaw) * len,
+          at[1] + Math.cos(yaw) * len,
+        ];
+        const prefix = Array.from({ length: len }, (_, i) => [
+          at[0] + i * Math.sin(yaw),
+          at[1] + i * Math.cos(yaw),
+        ]);
+        const curve = drive(
+          start,
+          g,
+          yaw,
+          null,
+          model,
+          meta,
+          prefix,
+          ends,
+          entry,
+        );
+        if (curve) return curve;
+      }
+      error += p.name + " " + meta.mode + " yolu kapalı. ";
+      // Invalid legacy layouts must never manufacture a straight shortcut.
+      return path(ends, { ...meta, blocked: true });
+    }
+    return { arrival: leg(true, before), exit: leg(false, after) };
   }
   const lanes = LANES.map((l, i) => {
     const n = i === 12 ? 7 : 6;
@@ -346,17 +352,11 @@ export function network(moves, revision = 0) {
         }),
       };
     } else
-      shops[id] = route(
-        id,
-        [p.x, p.z],
-        [p.x, p.z + 7],
-        [p.x, p.z - 7],
-        "shop",
-      );
+      shops[id] = route(id, [p.x, p.z], [p.x, p.z + 7], [p.x, p.z - 7], "shop");
   }
   const depot = {
-    fuel: route("depot", [14, -22.7], [8, -22.7], [28, -22.7], "depot", true),
-    supply: route("depot", [22, -26.4], [8, -26.4], [29, -26.4], "depot", true),
+    fuel: route("depot", [14, -21.3], [28, -21.3], [8, -21.3], "depot", true),
+    supply: route("depot", [22, -24], [29, -24], [8, -24], "depot", true),
   };
   const extra = {};
   for (const [id, [x, z]] of Object.entries(places)) {
@@ -365,13 +365,16 @@ export function network(moves, revision = 0) {
       extra[id] = route(id, [x, z], [x, z - 4.5], [x, z + 4.5], "extra");
       continue;
     }
-    const offset = 4.45;
+    const offset = id === "fuelSilo" ? 7.5 : 4.45;
     const dir = x < 0 ? 1 : -1;
     extra[id] = route(
       id,
       [x, z + offset],
-      [x - 2.4 * dir, z + offset + 3.8],
-      [x + 2.4 * dir, z + offset + 3.8],
+      [x - 2.4 * dir, z + offset],
+      [
+        x + 2.4 * dir,
+        z + offset + (id === "fuelSilo" ? 1.5 : id === "motel" ? 1 : 0),
+      ],
       "extra",
       id === "fuelSilo",
     );
@@ -380,45 +383,64 @@ export function network(moves, revision = 0) {
   const lotSide = Math.sign(lot.x);
   const parkingCache = new Map();
   function parking(p) {
-    const cacheKey = p.lane + ":" + p.slot;
+    const cacheKey = p.lane + ":" + p.slot + (p.stage ? ":active" : "");
     const cached = parkingCache.get(cacheKey);
     if (cached) return cached;
     const l = LANES[p.lane],
       home = resolve(moves, laneId(p.lane)),
       x = 23.4 + p.slot * 2.64;
     const end = lot.point(x, 16),
-      approach = lot.point(x, 10);
-    const target = trail(lot, approach, true)[1];
-    const link = trail(
-      home,
-      home.point(l.stop, l.z + 6 * l.direction),
-      false,
-      target,
-    );
-    const pair = {
-      arrival: path([home.point(l.stop, l.z), ...link, approach, end], {
-        kind: "parking",
-        mode: "transfer",
-        walk: false,
-        hasHighway: false,
-        gatePoint: null,
-        servicePoint: end,
-        side: lotSide,
-        approachDist: 5.0,
-        leaveDist: 4.0,
-      }),
-      exit: path([end, ...trail(lot, lot.point(x, 22), false)], {
-        kind: "parking",
-        mode: "exit",
-        walk: false,
-        hasHighway: true,
-        gatePoint: gate(lotSide, false),
-        servicePoint: end,
-        side: lotSide,
-        approachDist: 5.0,
-        leaveDist: 4.0,
-      }),
+      approach = lot.point(x, 13);
+    const origin = home.point(l.stop, l.z);
+    const out = home.point(l.stop, l.z + 5 * l.direction);
+    const back = lot.point(x, 19);
+    const g = gate(lotSide, false);
+    const transfer = {
+      kind: "parking",
+      mode: "transfer",
+      walk: false,
+      hasHighway: false,
+      gatePoint: null,
+      servicePoint: end,
+      side: lotSide,
+      approachDist: 5,
+      leaveDist: 4,
     };
+    const exit = { ...transfer, mode: "exit", hasHighway: true, gatePoint: g };
+    const line = (a, b) =>
+      Array.from({ length: 5 }, (_, i) => [
+        a[0] + ((b[0] - a[0]) * i) / 5,
+        a[1] + ((b[1] - a[1]) * i) / 5,
+      ]);
+    const endLine = line(end, approach).reverse();
+    const pair = {
+      arrival: drive(
+        out,
+        approach,
+        home.angle + (l.direction < 0 ? Math.PI : 0),
+        lot.angle,
+        "utility",
+        transfer,
+        line(origin, out),
+        endLine,
+      ),
+      exit: drive(back, g, lot.angle, null, "utility", exit, line(end, back), [
+        [4 * lotSide, g[1] + 2 * lotSide],
+        [4 * lotSide, g[1] + 22 * lotSide],
+      ]),
+    };
+    // Once dispatched, a car no longer needs a path from the relocated pump.
+    if (!pair.arrival && p.stage) {
+      const finish = path([approach, ...endLine], transfer);
+      if (!firstHit(finish, boxes, "utility")) pair.arrival = finish;
+    }
+    if (!pair.arrival || !pair.exit) {
+      pair.arrival ??= path([approach, ...endLine], {
+        ...transfer,
+        blocked: true,
+      });
+      pair.exit ??= path(line(end, back), { ...exit, blocked: true });
+    }
     parkingCache.set(cacheKey, pair);
     return pair;
   }
@@ -448,7 +470,10 @@ export function network(moves, revision = 0) {
     for (let i = 1; i < clean.length; i++) {
       cum[i] =
         cum[i - 1] +
-        Math.hypot(clean[i][0] - clean[i - 1][0], clean[i][1] - clean[i - 1][1]);
+        Math.hypot(
+          clean[i][0] - clean[i - 1][0],
+          clean[i][1] - clean[i - 1][1],
+        );
     }
     const totalLength = Math.max(0.01, cum[clean.length - 1]);
     return {
@@ -583,6 +608,9 @@ export function network(moves, revision = 0) {
   }
 
   return {
+    topologyKey: trafficLayoutKey(moves, state),
+    boxes,
+    clearLink,
     lanes,
     shops,
     depot,

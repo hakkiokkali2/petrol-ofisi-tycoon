@@ -1,4 +1,4 @@
-# ANTIGRAVITY HANDOFF — 3D Station Architecture (Packages 1–6B)
+# ANTIGRAVITY HANDOFF — 3D Station Architecture (Packages 1–7)
 
 Bu belge, Petrol Ofisi Tycoon projesinin 3D izometrik (`?view=3d`) güncellemesinin (Paket 1–6B) teknik mimarisini ve sonraki geliştirmelerde anında devralınabilmesi için tüm sözleşmeleri özetler.
 
@@ -77,7 +77,7 @@ Tüm `createBuilding()` kontrolcüleri şu standart arayüzü sağlar:
 
 ## 4. Trafik & Rota Motoru (`motion.js`, `network.js`, `traffic.ts`)
 
-1. `network.js` düzenleme değiştiğinde BFS ızgarasını üretir, 90° köşelere `smoothCorners` pahı uygular (kapı noktası `gate(d, entry)` korunarak), `centripetal` eğri oluşturur ve otoyol giriş/çıkışını `±22 m` kadraj dışına uzatır.
+1. `network.js` araçlar için yön duyarlı A* ve son eğri üzerinde gövde kontrolü kullanır. Kapılar `gate(d, entry)` ile sabittir. Yaya rotaları ayrı kalır.
 2. `motion.js` (`compileRoute` + `compileSpeedProfile`) her eğriyi `WeakMap` üzerinde bir kez arc-length (`getPointAt`) olarak örnekler; ileri ivmelenme + geri frenleme + viraj eğriliği + yol bölgesi geçişiyle her araç sınıfı için fiziksel `v(s)` ve gerçek `totalTime` hesaplar.
 3. `station.ts` simülasyonu max `0.05 s` alt-adımlarla çalıştırır ve her `Bay`/`ServiceVisit` için gerçek `routeDuration(...)` ile `op.traffic.speedFactor(...)` uygular.
 4. `traffic.ts` kapı rezervasyonlarına ek olarak aktif pompa/servis araçları ve **tanker/tedarik kamyonları** arasında fiziksel takip mesafesi + asimetrik fren/kalkış sönümlemesi uygular.
@@ -134,3 +134,8 @@ Tüm `createBuilding()` kontrolcüleri şu standart arayüzü sağlar:
 3. **`kit.js` buffer bütçesi:** `fixed`: `[1800, 160, 400, 320]`, `live`: `[3200, 320, 900, 420]`. Yeni canlı animasyon/karakter parçası eklenirken `station3d.test.ts` içindeki maksimum stres testi korunmalıdır.
 4. **Oto Yıkama boşta-animasyon-yok kuralı:** `shops.carWash.updateWash(dt, active, progress, reduced)` yalnızca `active === true` iken fırça/köprü/köpük/sprey çalıştırır.
 5. **Test komutları:** `npx tsc --noEmit` ve `npm test` (tüm testler yeşil olmalıdır).
+
+## Paket 7 — Saha ve araç açıklığı
+- clearance.js katı engelleri ve yönlü araç kutularını kontrol eder. Model veya servis noktası değişirse engelleri, yaklaşma payını ve station3d testlerini birlikte güncelle. Güvensiz kısa yol üretme. Eski sıkışık yerleşimlerde kapalı rotayı yeniden düzenlemek gerekebilir.
+- network.js normal ve geçiş rotalarını denetler. Dekor değişikliği de trafik anahtarına dahildir. POT6 şeması değişmedi.
+- pavement.js tek parça asfalt alanları ve açık beton önlükler üretir. Kullanıcı boyası korunur. grounds.js dört sabit kapıda y=0.085 zemin boyası kullanır. Boş tesisler için tabela ve görünmez seçim hedefi oluşturma.

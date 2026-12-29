@@ -24,22 +24,7 @@ import { slots } from "./layout";
 
 // Every plot, facility, depot, and decoration owns a modular 3D root
 // backed by models/shared.js (pool caching, clean dispose, edit tint & lightingHub).
-export function buildPlots({ scene, box, sign, batch }) {
-  const ink = 0x263741,
-    cream = 0xf7efe2;
-  function group(draw, fixed = true) {
-    const start = scene.children.length;
-    draw();
-    const result = new T.Group();
-    for (const child of scene.children.slice(start)) result.add(child);
-    batch(result);
-    result.traverse((o) => {
-      if (o.isMesh) o.castShadow = fixed;
-    });
-    scene.add(result);
-    return result;
-  }
-
+export function buildPlots({ scene }) {
   const pumps = PUMP_SITES.map(({ x, z, direction }, j) => {
     const p = createPump(x, z, {
       label: String(j + 1),
@@ -67,27 +52,14 @@ export function buildPlots({ scene, box, sign, batch }) {
 
   const plots = {},
     shops = {},
-    guests = {},
-    markers = {};
+    guests = {};
 
-  for (const [id, { x, z, label, width }] of Object.entries(SHOPS)) {
+  for (const [id, { x, z }] of Object.entries(SHOPS)) {
     const ctrl = shopFactories[id](x, z);
     shops[id] = ctrl;
     plots[id] = ctrl.group;
     scene.add(ctrl.group);
 
-    if (id !== "market") {
-      markers[id] = group(() => {
-        box(x, 0.065, z, width, 0.02, 5.6, 0xb0b49d);
-        box(x, 0.83, z, 0.14, 1.6, 0.16, ink);
-        box(x, 1.5, z, 3.75, 0.86, 0.16, cream);
-        sign(x, 1.5, z + 0.1, "+ " + label, 3.5);
-      }, false);
-      if (id === "highwayCafe") {
-        markers[id].rotation.y = -Math.PI / 2;
-        markers[id].position.set(x + z, 0, z - x);
-      }
-    }
     guests[id] = new T.Group();
     guests[id].visible = false;
   }
@@ -148,7 +120,6 @@ export function buildPlots({ scene, box, sign, batch }) {
     decorations,
     depot,
     guests,
-    markers,
     trucks,
     market: shops.market,
   };

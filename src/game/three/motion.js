@@ -720,7 +720,7 @@ export function syncJourneyRoute(
   if (crossedHighway) {
     if (journey.mode === "exit" && net?.spliceExit) {
       // Exiting vehicles keep leaving on their current side instead of crossing or turning back.
-      const exitSplice = net.spliceExit(curX, curZ, curYaw, oldSide);
+      const exitSplice = net.spliceExit(curX, curZ, curYaw, oldSide, journey.model);
       if (exitSplice) {
         return applySplice(journey, exitSplice, layoutRevision, curSpeed);
       }
@@ -752,7 +752,8 @@ export function syncJourneyRoute(
     proj.progress >= Math.max(0.05, journey.progress - 0.15) ||
     proj.distToCurve <= 1.2;
 
-  if (clearHere && closeEnough && exitSafe) {
+  if (clearHere && closeEnough && exitSafe &&
+      (!net?.clearLink || net.clearLink(curX,curZ,curYaw,proj,journey.model))) {
     journey.route = route;
     journey.layoutRevision = layoutRevision;
     journey.initialSpeed = undefined;
@@ -773,12 +774,13 @@ export function syncJourneyRoute(
   if (net) {
     let splice = null;
     if (journey.mode === "exit" && net.spliceExit) {
-      splice = net.spliceExit(curX, curZ, curYaw, oldSide || newSide);
+      splice = net.spliceExit(curX, curZ, curYaw, oldSide || newSide, journey.model);
     } else if (net.spliceArrival) {
       // If vehicle is still on the highway approaching the entry gate, project onto new highway entry.
       if (Math.abs(curX) < 6.4 && compiledNew.hasHighway) {
         const hwProj = projectOntoRoute(route, curX, curZ, curYaw, journey.model, journey.mode);
-        if (hwProj.distToCurve <= 4.5 && hwProj.headingAlign > 0.2) {
+        if (hwProj.distToCurve <= 4.5 && hwProj.headingAlign > 0.2 &&
+            (!net.clearLink || net.clearLink(curX,curZ,curYaw,hwProj,journey.model))) {
           journey.route = route;
           journey.layoutRevision = layoutRevision;
           journey.initialSpeed = undefined;
@@ -795,7 +797,7 @@ export function syncJourneyRoute(
           return journey;
         }
       }
-      splice = net.spliceArrival(curX, curZ, curYaw, route, newSide, journey.mode);
+      splice = net.spliceArrival(curX, curZ, curYaw, route, newSide, journey.mode, journey.model);
     }
     if (splice) {
       return applySplice(journey, splice, layoutRevision, curSpeed);

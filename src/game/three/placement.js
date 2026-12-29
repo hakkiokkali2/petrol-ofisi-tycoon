@@ -28,7 +28,7 @@ export function checkDraft(s,m){
  const error=validatePlan(m,s);
  if(error)return {error};
  const parcels=Object.keys(items).filter(id=>!slots[id]||s.decorations[id]).map(id=>resolve(m,id));
- const net=network(m);
+ const net=network(m,0,s);
  if(net.error)return {error:net.error};
  // The nearest routable grid cell must not jump across a neighbour at the door.
  const pairs=[...net.lanes.map((v,i)=>[laneId(i),v]),...Object.entries(net.shops),...Object.entries(net.extra),...Object.values(net.depot).map(v=>["depot",v])];

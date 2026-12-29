@@ -435,6 +435,8 @@ export class Operations {
         .slice(0, 1 + s.upgrades.parkingLot)
         .find((j) => !this.parked.some((p) => p.slot === j));
       if (slot !== undefined) {
+        const pair = this.net?.parking({ lane: b.index, slot });
+        if (pair?.arrival.routeMeta?.blocked || pair?.exit.routeMeta?.blocked) return;
         b.parking = true;
         b.journey = undefined;
         const destination: "market" | "highwayCafe" =
@@ -442,7 +444,6 @@ export class Operations {
             ? "highwayCafe"
             : "market";
         const id = nextJourneyId("park");
-        const pair = this.net?.parking({ lane: b.index, slot });
         const transferJourney = createJourney({
           id: id + "-transfer",
           model: b.model,
@@ -514,6 +515,8 @@ export class Operations {
   private canSpawnExtra(id: Site) {
     const perSite = this.extraVisits.filter((v) => v.siteId === id).length;
     if (!isRoadSite(id)) return perSite < 2;
+    const pair=this.net?.extra[id];
+    if(pair?.arrival.routeMeta?.blocked || pair?.exit.routeMeta?.blocked) return false;
     if (perSite >= MAX_ACTIVE_PER_ROAD_SITE) return false;
     // Do not pile up extra cars at diner while stock is completely empty.
     if (

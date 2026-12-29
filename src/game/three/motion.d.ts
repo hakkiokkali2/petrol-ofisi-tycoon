@@ -1,6 +1,7 @@
 export type MotionMode = "arrival" | "exit" | "transfer";
 
 export interface RouteMetadata {
+  blocked?: boolean;
   kind?: "lane" | "shop" | "depot" | "extra" | "parking";
   mode?: MotionMode;
   walk?: boolean;
@@ -20,6 +21,7 @@ export interface CurveLike {
 }
 
 export interface SpliceNetworkLike {
+  clearLink?: (x:number,z:number,yaw:number,proj:{x:number;z:number;yaw:number},model:string)=>boolean;
   isClear?: (x: number, z: number, pad?: number) => boolean;
   spliceArrival?: (
     x: number,
@@ -28,12 +30,14 @@ export interface SpliceNetworkLike {
     targetCurve: CurveLike,
     side: number,
     mode?: MotionMode,
+    model?: string,
   ) => CurveLike | null;
   spliceExit?: (
     x: number,
     z: number,
     yaw: number,
     side: number,
+    model?: string,
   ) => CurveLike | null;
 }
 

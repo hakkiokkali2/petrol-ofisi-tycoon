@@ -247,12 +247,12 @@ export function landscape(k, s, labels, selected, tint) {
     b(4.68 + 0.29 * i, 6.72, -11.86, 0.19, 0.19, 0.13, gold, 0, 0, 0.785);
   anchor("depot");
   for (let i = 0; i < u.tankCapacity; i++)
-    for (const x of [8, 11])
-      t(x, 0.38 + 0.27 * i, -18.9, 2.59, 0.07, 2.59, ink);
+    for (const x of [8, 11.2])
+      t(x, 0.38 + 0.27 * i, -30.4, 2.59, 0.07, 2.59, ink);
   for (let i = 0; i < u.autoTanker; i++)
     b(11 + i * 1.5, 0.07, -21, 1.09, 0.055, 0.43, gold);
   for (let j = 0; j < (v.megaReserve ? 3 : 0); j++)
-    t(14 + j * 2.73, 1.76, -18.9, 2.49, 3.4, 2.49, cream);
+    t(14.8 + j * 2.75, 3.4, -30.4, 2.49, 0.15, 2.49, cream);
   anchor("market");
   const mk = marketMeta(s.facilities.market);
   if (v.vipLounge) {

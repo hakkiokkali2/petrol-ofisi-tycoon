@@ -510,7 +510,7 @@ export function animate() {
           );
         } else if (hasVisualOverride(id)) {
           const [ox, oz] = places[id];
-          const stopZ = id === "airWater" ? oz : oz + 4.45;
+          const stopZ = id === "airWater" ? oz : oz + (id === "fuelSilo" ? 7.5 : 4.45);
           const baseYaw = id === "airWater" ? 0 : ox < 0 ? pi / 2 : -pi / 2;
           const [sx, sz, syaw, liftVal] = pose(id, ox, stopZ, baseYaw);
           car.mover.position.set(sx, 0, sz);

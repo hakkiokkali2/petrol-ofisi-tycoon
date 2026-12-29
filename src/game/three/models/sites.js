@@ -446,22 +446,22 @@ function buildParkingLotTier(b, ctx) {
 
   // Perimeter curb & corner planters
   b.box(0, GROUND_Y + 0.1, -4.65, 17.4, 0.14, 0.22, PALETTE.concreteLight);
-  b.planter(-8.3, GROUND_Y + 0.03, -4.1, { size: 0.62, potColor: PALETTE.concreteDark });
-  b.planter(8.3, GROUND_Y + 0.03, -4.1, { size: 0.62, potColor: PALETTE.concreteDark });
+  b.planter(-8.65, GROUND_Y + 0.03, -4.1, { size: 0.62, potColor: PALETTE.concreteDark });
+  b.planter(8.65, GROUND_Y + 0.03, -4.1, { size: 0.62, potColor: PALETTE.concreteDark });
 
-  // Level 2+: Entry valet booth + barrier arm at north-west corner (outside car tracks!)
+  // Level 2+: Valet booth on east edge (outside car tracks!)
   if (lv >= 2) {
-    b.soft(-8.1, GROUND_Y + 1.1, 3.6, 1.2, 2.15, 1.4, PALETTE.plasterLight);
-    b.box(-8.1, GROUND_Y + 2.25, 3.6, 1.36, 0.16, 1.56, PALETTE.anthracite);
-    b.windowFront(-8.1, GROUND_Y + 1.38, 4.3, 0.85, 0.85, { mullions: 0 });
+    b.soft(8.45, GROUND_Y + 1.1, 1, 1.1, 2.15, 1.4, PALETTE.plasterLight);
+    b.box(8.45, GROUND_Y + 2.25, 1, 1.1, 0.16, 1.56, PALETTE.anthracite);
+    b.windowFront(8.45, GROUND_Y + 1.38, 1.7, 0.85, 0.85, { mullions: 0 });
   }
 
   // Level 3+: Sleek shaded carport canopy over rear edge (open height 2.95 m clears all cars!)
   if (lv >= 3) {
-    for (const cx of [-7.9, 0, 7.9]) {
+    for (const cx of [-8.7, 8.7]) {
       b.column(cx, GROUND_Y + 0.03, -3.75, 2.95, 0.12, { color: PALETTE.anthracite });
     }
-    b.soft(0, GROUND_Y + 3.05, -2.2, 16.4, 0.2, 3.8, PALETTE.anthracite, 0.06);
+    b.soft(0, GROUND_Y + 3.05, -2.2, 17.6, 0.2, 3.8, PALETTE.anthracite, 0.06);
     if (lv >= 4) {
       // Solar panels atop parking shade canopy
       for (let i = 0; i < 6; i++) {

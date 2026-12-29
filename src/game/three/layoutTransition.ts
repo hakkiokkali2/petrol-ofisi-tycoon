@@ -91,14 +91,19 @@ export function applyLayoutTransaction(params: {
 
   const nextRevision = (currentNet.revision ?? 0) + 1;
   const nextNet: StationNetwork =
-    prebuiltNet && !prebuiltNet.error
+    prebuiltNet && !prebuiltNet.error && prebuiltNet.topologyKey === trafficLayoutKey(nextMoves,state)
       ? Object.assign(prebuiltNet, { revision: nextRevision })
-      : (network(nextMoves, nextRevision) as unknown as StationNetwork);
+      : (network(nextMoves, nextRevision, state) as unknown as StationNetwork);
 
-  if (nextNet.error) {
+  const blockedParking = op.parked.some((parked) => {
+    const pair = nextNet.parking(parked);
+    return pair.exit.routeMeta?.blocked ||
+      (parked.stage === "transfer" && pair.arrival.routeMeta?.blocked);
+  });
+  if (nextNet.error || blockedParking) {
     return {
       ok: false,
-      error: nextNet.error,
+      error: nextNet.error || "Otopark yolu kapalı.",
       structuralChange: false,
       net: currentNet,
       revision: currentNet.revision ?? 0,
