@@ -64,6 +64,8 @@ export interface GameEvents {
     id?: string;
     pumpIndex?: number;
   };
+  'scene:startBuyPlacement': import('../game/three/buyPlacement').PurchasePlacementRequest;
+  'scene:buyPlacementClosed': { committed: boolean; structureId: string };
   'facility:serviceComplete': {
     facility: 'carWash' | 'tireService' | 'evCharger' | 'market' | 'highwayCafe';
     amount: number;

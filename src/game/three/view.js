@@ -1,7 +1,14 @@
 import { editLayer } from "./editLayer";
 import "./editor.css";
 import { editor } from "./editor";
-import { resolve, transform, laneId, isStructureActive, ownershipSignature } from "./layout";
+import {
+  resolve,
+  transform,
+  laneId,
+  isStructureActive,
+  ownershipSignature,
+  findUnplacedDefaultConflicts,
+} from "./layout";
 import { network, trafficLayoutKey } from "./network";
 import { nearZoom, groundShift, framing, offset } from "./camera";
 import { createRain } from "./rain";
@@ -366,12 +373,15 @@ export function createView(
   };
   let layoutRevision = 1;
   const initialMoves = fleet.state.layout3d?.current.moves ?? {};
-  let lastTrafficKey = trafficLayoutKey(initialMoves, fleet.state);
-  let net = network(initialMoves, layoutRevision, fleet.state);
+  const initialConflicts = findUnplacedDefaultConflicts(fleet.state, initialMoves);
+  const initialNetOpts = initialConflicts.length ? { excludeIds: initialConflicts } : undefined;
+  let lastTrafficKey = trafficLayoutKey(initialMoves, fleet.state, initialNetOpts);
+  let net = network(initialMoves, layoutRevision, fleet.state, initialNetOpts);
   let customerRoutes = net.shops;
   let depot = net.depot;
   fleet.setRouteDurations(depot, layoutRevision, net);
   op.setNetwork(net);
+  move(initialMoves);
   paint(fleet.state.layout3d?.current.paint ?? {}, fleet.state);
   landParcels.sync(fleet.state);
   pavement.rebuild(
@@ -390,6 +400,36 @@ export function createView(
   let signature = "",
     map = "",
     check = 0;
+
+  function syncStructureVisibility(state) {
+    const m = state.layout3d?.current.moves ?? {};
+    const unplaced = findUnplacedDefaultConflicts(state, m);
+    const hiddenSet = unplaced.length ? new Set(unplaced) : null;
+    const isVis = (id) =>
+      isStructureActive(state, id) && !(hiddenSet && hiddenSet.has(id));
+    let changed = false;
+    const setVis = (obj, vis) => {
+      if (obj && obj.visible !== vis) {
+        obj.visible = vis;
+        changed = true;
+      }
+    };
+    setVis(freight, isVis("freight"));
+    pads.forEach((group, j) => setVis(group, isVis("pump" + j)));
+    for (const { id } of visits) setVis(plots[id], isVis(id));
+    for (const id of ["diner", "motel"]) {
+      const ctrl = hospitality[id];
+      const show = isVis(id);
+      setVis(ctrl.group, show);
+      if (show && ctrl.setLevel(state.hospitality[id])) changed = true;
+    }
+    for (const [id, ctrl] of Object.entries(extraSites)) {
+      const show = isVis(id);
+      setVis(ctrl.group, show);
+      if (show && ctrl.setLevel(level(state, id))) changed = true;
+    }
+    return changed;
+  }
   function zoomFrame(dt, reduced) {
     if (zoom !== goal) {
       const previous = zoom;
@@ -530,7 +570,9 @@ export function createView(
         map = token;
         const current = state.layout3d?.current;
         const m = current?.moves ?? {};
-        const nextTrafficKey = trafficLayoutKey(m, fleet.state);
+        const unplaced = findUnplacedDefaultConflicts(fleet.state, m);
+        const netOpts = unplaced.length ? { excludeIds: unplaced } : undefined;
+        const nextTrafficKey = trafficLayoutKey(m, fleet.state, netOpts);
         if (!move.visualPoses?.size) move(m);
         paint(current?.paint ?? {}, state);
         if (landParcels.sync(state)) {
@@ -542,7 +584,7 @@ export function createView(
         if (nextTrafficKey !== lastTrafficKey) {
           lastTrafficKey = nextTrafficKey;
           layoutRevision++;
-          net = network(m, layoutRevision, fleet.state);
+          net = network(m, layoutRevision, fleet.state, netOpts);
           customerRoutes = net.shops;
           depot = net.depot;
           fleet.setRouteDurations(depot, layoutRevision, net);
@@ -622,25 +664,7 @@ export function createView(
       if (ctrl.setUpgrades && ctrl.setUpgrades(state.facilitySubUpgrades))
         facilityChanged = true;
     }
-    for (const id of ["diner", "motel"]) {
-      const ctrl = hospitality[id];
-      const show = isStructureActive(state, id);
-      const lv = show ? state.hospitality[id] : 0;
-      if (ctrl.group.visible !== show) {
-        ctrl.group.visible = show;
-        facilityChanged = true;
-      }
-      if (show && ctrl.setLevel(lv)) facilityChanged = true;
-    }
-    for (const [id, ctrl] of Object.entries(extraSites)) {
-      const show = isStructureActive(state, id);
-      const lv = show ? level(state, id) : 0;
-      if (ctrl.group.visible !== show) {
-        ctrl.group.visible = show;
-        facilityChanged = true;
-      }
-      if (show && ctrl.setLevel(lv)) facilityChanged = true;
-    }
+    if (syncStructureVisibility(state)) facilityChanged = true;
     for (const [slotId, ctrl] of Object.entries(decorations)) {
       if (ctrl.setDecoration(state.decorations[slotId] || null))
         facilityChanged = true;
@@ -675,17 +699,13 @@ export function createView(
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
-    const key = ownershipSignature(state);
+    const mVis = state.layout3d?.current.moves ?? {};
+    const unplacedKey = findUnplacedDefaultConflicts(state, mVis).join(",");
+    const key = ownershipSignature(state) + "|" + unplacedKey;
     if (signature !== key) {
       signature = key;
       camera();
-      freight.visible = isStructureActive(state, "freight");
-      pads.forEach((group, j) => {
-        group.visible = isStructureActive(state, "pump" + j);
-      });
-      for (const { id } of visits) {
-        plots[id].visible = isStructureActive(state, id);
-      }
+      syncStructureVisibility(state);
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
@@ -832,25 +852,39 @@ export function createView(
     }
   }
   return {
-    edit(fn) {
+    edit(fn, onConfirmBuy) {
       const layer = editLayer({
         scene, move, paint, fixed, labels, cam, cv, state: fleet.state, renderer: r,
         invalidate() { dirty = true; check = 0; },
       });
-      tools = editor(host, fleet.state, fleet.bus, fn, layer);
+      tools = editor(host, fleet.state, fleet.bus, fn, layer, onConfirmBuy);
       return tools.open;
+    },
+    startBuyPlacement(req) {
+      draw.setSelectedCustomerId?.(null);
+      onCustomer?.(null);
+      return Boolean(tools?.startBuyPlacement?.(req));
+    },
+    isBuyPlacementActive() {
+      return Boolean(tools?.isBuyPlacementActive?.());
     },
     update,
     commitLayout(plan, committedNet, structuralChange = true) {
       const m = plan.current.moves ?? {};
+      const unplaced = findUnplacedDefaultConflicts(fleet.state, m);
+      const netOpts = unplaced.length ? { excludeIds: unplaced } : undefined;
       if (structuralChange && committedNet) {
         layoutRevision = committedNet.revision ?? layoutRevision + 1;
         net = committedNet;
         customerRoutes = net.shops;
         depot = net.depot;
-        lastTrafficKey = trafficLayoutKey(m, fleet.state);
+        lastTrafficKey = trafficLayoutKey(m, fleet.state, netOpts);
       }
+      // Position roots at chosen coordinates BEFORE revealing any newly constructed building
+      // so a new building is NEVER rendered for even 1 frame at its default coordinates.
       if (!move.visualPoses?.size) move(m);
+      syncStructureVisibility(fleet.state);
+      signature = ownershipSignature(fleet.state) + "|" + unplaced.join(",");
       paint(plan.current.paint ?? {}, fleet.state);
       landParcels.sync(fleet.state);
       pavement.rebuild(net, m, plan.current.paint ?? {}, fleet.state);

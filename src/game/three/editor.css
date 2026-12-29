@@ -8,8 +8,10 @@
 .build-strip output[data-mode=bad]{background:#a63227}
 .build-strip output[data-mode=wait]{background:#875100}
 .build-strip button:disabled{opacity:.48;cursor:default}
-.build-strip button.picked,.build-strip [data-action=apply]{background:#16805b}
+.build-strip button.picked,.build-strip [data-action=apply],.build-strip [data-action=confirm]{background:#16805b}
 .build-strip [data-action=cancel]{background:#753e35}
+.build-strip .place-head{display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 12px;background:#122f2df5;border:1px solid #ffffff36;border-radius:12px;font-size:12px;letter-spacing:.02em;pointer-events:auto}
+.build-strip .place-cost{color:#ffd666;font-weight:800}
 .build-strip span{display:contents}
 .building-now canvas{touch-action:none}
 @media(max-width:720px){.build-strip button,.build-strip select{font-size:12px;min-height:38px;padding:6px 8px}.build-strip select{max-width:110px}.build-strip:not([hidden]){font-size:12px;width:96%}}

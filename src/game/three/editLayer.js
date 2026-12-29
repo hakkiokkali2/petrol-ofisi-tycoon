@@ -1,7 +1,7 @@
 import * as T from "three";
 import { items, resolve, slots, gate } from "./layout";
 import { landscape } from "./environment.js";
-import { tintGroup } from "./placement.js";
+import { tintGroup, ghostGroup } from "./placement.js";
 import { normalizeAngle } from "./motion.js";
 
 // One reusable buffer for cell borders, footprints, access arrows, routes, and premium move animations.
@@ -86,8 +86,10 @@ export function editLayer({
 
   let n = 0,
     restore,
+    restoreGhostVis,
     selected,
     lastColor,
+    lastGhost = false,
     paintKey,
     landscapeKey,
     gridKey = "",
@@ -234,7 +236,8 @@ export function editLayer({
     return st;
   }
 
-  function show(draft, id, result, active) {
+  function show(draft, id, result, active, opts) {
+    const ghost = Boolean(opts?.ghost);
     const c = result.error ? 0xef4338 : result.net ? 0x18ce81 : 0xffb837;
     const m = draft.moves;
     activeMoves = m;
@@ -246,7 +249,7 @@ export function editLayer({
     n = gridCount;
 
     for (const k of Object.keys(items)) {
-      if (!active(k)) continue;
+      if (!active(k) && k !== id) continue;
       const rp = resolve(m, k);
       outline(rp, k === id ? c : 0xf9faf0, 0, 0.135);
       if (k === id) {
@@ -306,11 +309,32 @@ export function editLayer({
     coords.needsUpdate = colors.needsUpdate = true;
 
     const prevSelected = selected;
-    if (selected !== id || lastColor !== c) {
+    if (selected !== id || lastColor !== c || lastGhost !== ghost) {
       restore?.();
-      restore = tintGroup(move.roots[id], c);
+      restore = undefined;
+      if (selected !== id || !ghost) {
+        restoreGhostVis?.();
+        restoreGhostVis = undefined;
+      }
+      const root = move.roots[id];
+      if (ghost && root) {
+        if (!restoreGhostVis) {
+          const prevVis = root.visible;
+          const childVis = root.children.map((ch) => [ch, ch.visible]);
+          root.visible = true;
+          for (const [ch] of childVis) ch.visible = true;
+          restoreGhostVis = () => {
+            root.visible = prevVis;
+            for (const [ch, v] of childVis) ch.visible = v;
+          };
+        }
+        restore = ghostGroup(root, c);
+      } else {
+        restore = tintGroup(root, c);
+      }
       selected = id;
       lastColor = c;
+      lastGhost = ghost;
     }
 
     const reduced = isReduced();
@@ -352,11 +376,13 @@ export function editLayer({
       paint(draft.paint, state);
       paintKey = nextPaintKey;
     }
-    const nextLandscapeKey = JSON.stringify(m) + "|" + nextPaintKey + "|" + id + "|" + c;
-    if (nextLandscapeKey !== landscapeKey) {
-      landscape(fixed, { ...state, layout3d: { current: draft } }, labels, id, c);
-      landscapeKey = nextLandscapeKey;
-      renderer.shadowMap.needsUpdate = true;
+    if (!ghost) {
+      const nextLandscapeKey = JSON.stringify(m) + "|" + nextPaintKey + "|" + id + "|" + c;
+      if (nextLandscapeKey !== landscapeKey) {
+        landscape(fixed, { ...state, layout3d: { current: draft } }, labels, id, c);
+        landscapeKey = nextLandscapeKey;
+        renderer.shadowMap.needsUpdate = true;
+      }
     }
     invalidate();
   }
@@ -379,6 +405,9 @@ export function editLayer({
     shadowMesh.visible = false;
     restore?.();
     restore = selected = lastColor = paintKey = landscapeKey = undefined;
+    // Commit makes the newly constructed structure genuinely owned; do NOT hide it back.
+    restoreGhostVis = undefined;
+    lastGhost = false;
 
     if (isReduced() || !move.setPose) {
       animMap.clear();
@@ -412,7 +441,9 @@ export function editLayer({
     ringMesh.visible = false;
     animMap.clear();
     restore?.();
-    restore = selected = lastColor = paintKey = landscapeKey = undefined;
+    restoreGhostVis?.();
+    restore = restoreGhostVis = selected = lastColor = paintKey = landscapeKey = undefined;
+    lastGhost = false;
     const saved = state.layout3d?.current;
     activeMoves = saved?.moves ?? {};
     move.clearAllPoses?.();

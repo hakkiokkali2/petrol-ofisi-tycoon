@@ -48,6 +48,7 @@ export function applyLayoutTransaction(params: {
   plan: Layout;
   currentNet: StationNetwork;
   prebuiltNet?: StationNetwork;
+  forceStructural?: boolean;
 }): LayoutTransactionResult {
   const {
     state,
@@ -59,6 +60,7 @@ export function applyLayoutTransaction(params: {
     plan,
     currentNet,
     prebuiltNet,
+    forceStructural,
   } = params;
   const prevMoves = state.layout3d?.current.moves ?? {};
   const nextMoves = plan.current.moves ?? {};
@@ -79,7 +81,8 @@ export function applyLayoutTransaction(params: {
   const prevTrafficKey = trafficLayoutKey(prevMoves, state);
   const nextTrafficKey = trafficLayoutKey(nextMoves, state);
   const structuralChange =
-    changedIds.length > 0 && prevTrafficKey !== nextTrafficKey;
+    Boolean(forceStructural) ||
+    (changedIds.length > 0 && prevTrafficKey !== nextTrafficKey);
 
   if (!structuralChange) {
     // Paint-only or identical moves: commit layout without touching traffic revision or active vehicles.

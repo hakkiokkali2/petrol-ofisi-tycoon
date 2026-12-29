@@ -1,4 +1,11 @@
 import { iconSvg } from '../assets/svgIcons';
+import {
+  checkPurchaseEligibility,
+  findPendingFreePlacements,
+  isBuyToPlaceEligible,
+  resolveBuyPlacementRequest,
+  type PurchaseCategory,
+} from '../game/three/buyPlacement';
 import { getVehicleCatalogPreviewDataUrl } from '../assets/v19ExpansionTextures';
 import { getDecorationPreviewDataUrl } from '../assets/v22DecorTextures';
 import { soundEngine } from '../core/audio';
@@ -1204,6 +1211,7 @@ export class UIManager {
         }
       } else if (action === 'buy-rear-facility') {
         const id = btn.dataset.id as RearFacilityId;
+        if (this.tryStart3DBuyPlacement('rearFacility', id)) return;
         const prevLevel = this.state.rearFacilities?.[id] ?? 0;
         const res = buyRearFacilityUpgrade(this.state, id);
         if (res.ok) {
@@ -1234,6 +1242,7 @@ export class UIManager {
         }
       } else if (action === 'buy-hospitality') {
         const id = btn.dataset.id as HospitalityFacilityId;
+        if (this.tryStart3DBuyPlacement('hospitality', id)) return;
         const prevLevel = this.state.hospitality?.[id] ?? 0;
         const res = buyHospitalityUpgrade(this.state, id);
         if (res.ok) {
@@ -1360,6 +1369,7 @@ export class UIManager {
         }
       } else if (action === 'buy-station') {
         const id = btn.dataset.id as StationUpgradeId;
+        if (this.tryStart3DBuyPlacement('station', id)) return;
         const prevLevel = this.state.upgrades[id] ?? 0;
         const res = buyStationUpgrade(this.state, id);
         if (res.ok) {
@@ -1394,6 +1404,7 @@ export class UIManager {
         }
       } else if (action === 'buy-facility') {
         const id = btn.dataset.id as FacilityId;
+        if (this.tryStart3DBuyPlacement('facility', id)) return;
         const prevLevel = this.state.facilities[id] ?? 0;
         const res = buyFacilityUpgrade(this.state, id);
         if (res.ok) {
@@ -1453,6 +1464,7 @@ export class UIManager {
         }
       } else if (action === 'buy-investment') {
         const id = btn.dataset.id as InvestmentId;
+        if (this.tryStart3DBuyPlacement('investment', id)) return;
         const res = buyInvestmentUpgrade(this.state, id);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
@@ -2700,6 +2712,40 @@ export class UIManager {
     }
   }
 
+  private isIn3DMode(): boolean {
+    return (
+      typeof location !== 'undefined' &&
+      new URLSearchParams(location.search).get('view') === '3d'
+    );
+  }
+
+  private tryStart3DBuyPlacement(category: PurchaseCategory, id: string): boolean {
+    if (!this.isIn3DMode()) return false;
+    const freePending = findPendingFreePlacements(this.state).find(
+      (r) => r.category === category && r.economyId === id
+    );
+    if (freePending) {
+      soundEngine.playUiClick();
+      soundEngine.triggerHaptic(8);
+      this.closeModal();
+      this.bus.emit('scene:startBuyPlacement', freePending);
+      return true;
+    }
+    const req = resolveBuyPlacementRequest(this.state, category, id);
+    if (!req) return false;
+    const elig = checkPurchaseEligibility(this.state, req);
+    if (!elig.ok) {
+      soundEngine.playError();
+      if (elig.reason) this.showToast(elig.reason, 'warn');
+      return true;
+    }
+    soundEngine.playUiClick();
+    soundEngine.triggerHaptic(8);
+    this.closeModal();
+    this.bus.emit('scene:startBuyPlacement', req);
+    return true;
+  }
+
   private computeTabSignature(): string {
     const s = this.state;
     const god = isGodMode(s);
@@ -3518,7 +3564,7 @@ export class UIManager {
           </div>
           <button
             type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${!maxed && !officeLocked && !cappedByExpansion && this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'station', def.id) ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-station"
             data-id="${def.id}"
             ${!canBuy ? 'disabled' : ''}
@@ -3530,7 +3576,9 @@ export class UIManager {
                   ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
                   : cappedByExpansion
                     ? `<span>Saha Sv.${requiredTier}</span>`
-                    : `<span>${formatTL(cost)}</span>`
+                    : this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'station', def.id)
+                      ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                      : `<span>${formatTL(cost)}</span>`
             }
           </button>
         </article>
@@ -3569,7 +3617,7 @@ export class UIManager {
           </div>
           <button
             type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${!maxed && !officeLocked && !tierLocked && this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'investment', def.id) ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-investment"
             data-id="${def.id}"
             ${!canBuy ? 'disabled' : ''}
@@ -3581,7 +3629,9 @@ export class UIManager {
                   ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
                   : tierLocked
                     ? `<span>Saha Sv.${invCheck.requiredTier}</span>`
-                    : `<span>${formatTL(cost)}</span>`
+                    : this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'investment', def.id)
+                      ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                      : `<span>${formatTL(cost)}</span>`
             }
           </button>
         </article>
@@ -4107,6 +4157,7 @@ export class UIManager {
     const iconClass = variant === 'facility' ? 'card-icon card-icon-cyan' : 'card-icon';
     const levelLabel = variant === 'facility' && isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`;
 
+    const parkingPlaceLabel = this.isIn3DMode() && isNew ? 'Konum Seç' : isNew ? 'İnşa Et' : 'Yükselt';
     const btnHtml =
       variant === 'facility'
         ? `
@@ -4120,19 +4171,25 @@ export class UIManager {
             ${
               maxed
                 ? `${iconSvg('check', 16)} <span>MAKS</span>`
-                : `<span class="buy-btn-label">${isNew ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                : `<span class="buy-btn-label">${parkingPlaceLabel}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
             }
           </button>
         `
         : `
           <button
             type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${this.isIn3DMode() && isNew ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-station"
             data-id="parkingLot"
             ${!canBuy ? 'disabled' : ''}
           >
-            ${maxed ? `${iconSvg('check', 15)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+            ${
+              maxed
+                ? `${iconSvg('check', 15)} <span>MAKS</span>`
+                : this.isIn3DMode() && isNew
+                  ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                  : `<span>${formatTL(cost)}</span>`
+            }
           </button>
         `;
 
@@ -4184,6 +4241,7 @@ export class UIManager {
     const iconClass = variant === 'facility' ? 'card-icon card-icon-cyan' : 'card-icon';
     const levelLabel = variant === 'facility' && isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`;
 
+    const airWaterPlaceLabel = this.isIn3DMode() && isNew ? 'Konum Seç' : isNew ? 'İnşa Et' : 'Yükselt';
     const btnHtml =
       variant === 'facility'
         ? `
@@ -4197,19 +4255,25 @@ export class UIManager {
             ${
               maxed
                 ? `${iconSvg('check', 16)} <span>MAKS</span>`
-                : `<span class="buy-btn-label">${isNew ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                : `<span class="buy-btn-label">${airWaterPlaceLabel}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
             }
           </button>
         `
         : `
           <button
             type="button"
-            class="buy-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${this.isIn3DMode() && isNew ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-station"
             data-id="airWater"
             ${!canBuy ? 'disabled' : ''}
           >
-            ${maxed ? `${iconSvg('check', 15)} <span>MAKS</span>` : `<span>${formatTL(cost)}</span>`}
+            ${
+              maxed
+                ? `${iconSvg('check', 15)} <span>MAKS</span>`
+                : this.isIn3DMode() && isNew
+                  ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                  : `<span>${formatTL(cost)}</span>`
+            }
           </button>
         `;
 
@@ -4284,7 +4348,7 @@ export class UIManager {
                   ? `<span class="buy-btn-label">Arka Arazi</span><span class="buy-btn-cost">Gerekli</span>`
                   : officeLocked
                     ? `<span class="buy-btn-label">Ofis Sv.${reqOffice}</span><span class="buy-btn-cost">Gerekli</span>`
-                    : `<span class="buy-btn-label">İnşa Et</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                    : `<span class="buy-btn-label">${this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'facility', def.id) ? 'Konum Seç' : 'İnşa Et'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
               }
             </button>
           </article>
@@ -4457,7 +4521,7 @@ export class UIManager {
                   ? `${iconSvg('check', 15)} <span>Maks</span>`
                   : officeLocked
                     ? `<span class="buy-btn-label">Ofis Sv.${reqOffice}</span><span class="buy-btn-cost">Gerekli</span>`
-                    : `<span class="buy-btn-label">${lvl === 0 ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                    : `<span class="buy-btn-label">${lvl === 0 ? (this.isIn3DMode() ? 'Konum Seç' : 'İnşa Et') : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
               }
             </button>
           </article>
@@ -4681,7 +4745,7 @@ export class UIManager {
                   ? `${iconSvg('check', 15)} <span>MAKS</span>`
                   : officeLocked
                     ? `<span class="buy-btn-label">Ofis Sv.${def.requiredOfficeLevel}</span><span class="buy-btn-cost">Gerekli</span>`
-                    : `<span class="buy-btn-label">${lvl === 0 ? 'İnşa Et' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                    : `<span class="buy-btn-label">${lvl === 0 ? (this.isIn3DMode() ? 'Konum Seç' : 'İnşa Et') : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
               }
             </button>
           </article>

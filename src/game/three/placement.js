@@ -33,6 +33,26 @@ export function tintGroup(root,color){
  });
  return ()=>{for(const [o,m] of originals)o.material=m;for(const c of copies.values())c.dispose()}
 }
+export function ghostGroup(root,color,opacity=0.72){
+ const originals=[],copies=new Map();
+ function clone(m){
+  if(!copies.has(m)){
+   const c=m.clone();
+   if(c.color)c.color.lerp(c.color.clone().setHex(color),.42);
+   if(c.emissive){c.emissive.setHex(color);c.emissiveIntensity=.2}
+   c.transparent=true;
+   c.opacity=Math.min(typeof c.opacity==="number"?c.opacity:1,opacity);
+   copies.set(m,c);
+  }
+  return copies.get(m);
+ }
+ root?.traverseVisible(o=>{
+  if(!o.isMesh)return;
+  originals.push([o,o.material]);
+  o.material=Array.isArray(o.material)?o.material.map(clone):clone(o.material);
+ });
+ return ()=>{for(const [o,m] of originals)o.material=m;for(const c of copies.values())c.dispose()};
+}
 export function checkDraft(s, m, opts) {
   const error = validatePlan(m, s, undefined, opts);
   if (error) return { error };

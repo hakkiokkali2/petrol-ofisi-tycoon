@@ -55,7 +55,17 @@ export function createView(
 ): {
   edit(
     fn: (plan: Layout, prebuiltNet?: StationNetwork) => void,
+    onConfirmBuy?: (
+      req: import("./buyPlacement").PurchasePlacementRequest,
+      move: [number, number, number],
+      prebuiltNet?: StationNetwork,
+      excludeIds?: string[] | null,
+    ) => import("./buyPlacement").BuyPlacementCommitResult,
   ): HTMLButtonElement;
+  startBuyPlacement(
+    req: import("./buyPlacement").PurchasePlacementRequest,
+  ): boolean;
+  isBuyPlacementActive(): boolean;
   update(
     dt: number,
     dark: number,

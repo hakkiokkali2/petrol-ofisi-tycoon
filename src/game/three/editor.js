@@ -1,9 +1,22 @@
-import { items, slots, resolve, validatePlan, isStructureActive } from "./layout";
+import {
+  items,
+  slots,
+  resolve,
+  validatePlan,
+  isStructureActive,
+  findUnplacedDefaultConflicts,
+} from "./layout";
 import { checkDraft, placement } from "./placement.js";
 import { DECORATION_LABELS } from "./models/decorations.js";
+import {
+  checkPurchaseEligibility,
+  findInitialPlacement,
+  formatPlacementError,
+} from "./buyPlacement";
+import { formatTL } from "../../core/format";
 
 const empty = () => ({ moves: {}, paint: {} });
-export function editor(host, s, bus, apply, layer) {
+export function editor(host, s, bus, apply, layer, onConfirmBuy) {
   const open = document.createElement("button");
   open.className = "plan-open";
   open.textContent = "Düzenle";
@@ -19,6 +32,17 @@ export function editor(host, s, bus, apply, layer) {
  <div><select aria-label="Yapı seç"></select><button data-action="turn">↻ 90°</button><button data-action="undo">Geri al</button>
  <button data-action="more" aria-expanded="false">Zemin / Plan</button>
  <button data-action="cancel">Vazgeç</button><button data-action="apply">Uygula</button></div>`;
+  const placeBar = document.createElement("section");
+  placeBar.className = "build-strip build-place-strip";
+  placeBar.hidden = true;
+  host.after(placeBar);
+  placeBar.innerHTML = `<div class="place-head"><strong data-role="title"></strong><span class="place-cost" data-role="cost"></span></div>
+ <output aria-live="polite"></output>
+ <div><button data-action="turn">↻ Döndür</button><button data-action="cancel">İptal</button><button data-action="confirm">İnşa Et</button></div>`;
+  const placeTitle = placeBar.querySelector('[data-role="title"]'),
+    placeCost = placeBar.querySelector('[data-role="cost"]'),
+    placeStatus = placeBar.querySelector("output"),
+    placeBtn = (id) => placeBar.querySelector('[data-action="' + id + '"]');
   const select = bar.querySelector("select"),
     extras = bar.querySelector(".tool-extras"),
     status = bar.querySelector("output"),
@@ -30,12 +54,28 @@ export function editor(host, s, bus, apply, layer) {
     history,
     drag,
     problem,
+    buyReq = null,
+    buyExcludeIds = null,
+    committing = false,
     frame = 0,
     checking = false,
     draftRev = 0,
     validatedRev = -1,
     validatedNet = null;
-  const active = (id) => isStructureActive(s, id);
+  const active = (id) =>
+    buyReq
+      ? isStructureActive(s, id, {
+          candidateId: buyReq.structureId,
+          excludeIds: buyExcludeIds,
+        })
+      : isStructureActive(s, id);
+  const buyOpts = () =>
+    buyReq
+      ? {
+          candidateId: buyReq.structureId,
+          excludeIds: buyExcludeIds,
+        }
+      : undefined;
   function remember() {
     history.push(structuredClone(draft));
     if (history.length > 45) history.shift();
@@ -47,6 +87,59 @@ export function editor(host, s, bus, apply, layer) {
   function show(result, rev = draftRev) {
     if (rev !== draftRev) return;
     const p = resolve(draft.moves, chosen);
+    if (buyReq) {
+      const elig = checkPurchaseEligibility(s, buyReq);
+      const rawErr = result.error || "";
+      problem = rawErr
+        ? formatPlacementError(rawErr, draft.moves[chosen], s, chosen, elig)
+        : !elig.ok
+          ? formatPlacementError("", draft.moves[chosen], s, chosen, elig)
+          : "";
+      checking = !problem && !result.net;
+      if (!problem && result.net) {
+        validatedRev = rev;
+        validatedNet = result.net;
+      } else if (problem) {
+        validatedRev = -1;
+        validatedNet = null;
+      }
+      const confirmBtn = placeBtn("confirm");
+      if (confirmBtn) {
+        confirmBtn.disabled =
+          committing ||
+          !!problem ||
+          checking ||
+          validatedRev !== draftRev ||
+          !validatedNet;
+        confirmBtn.textContent = buyReq.freeRelocation ? "Yerleştir" : "İnşa Et";
+      }
+      if (placeTitle) {
+        placeTitle.textContent = buyReq.freeRelocation
+          ? `${buyReq.title} - YERLEŞTİR`
+          : `${buyReq.title} - SEVİYE ${buyReq.targetLevel}`;
+      }
+      if (placeCost) {
+        placeCost.textContent = buyReq.freeRelocation
+          ? "Ücretsiz (₺0)"
+          : formatTL(elig.cost);
+      }
+      if (placeStatus) {
+        placeStatus.dataset.mode = problem ? "bad" : checking ? "wait" : "ok";
+        placeStatus.textContent = problem
+          ? "✕ " + problem
+          : checking
+            ? "Konum kontrolü…"
+            : "✓ Yer uygun · " + p.w * 2 + "×" + p.h * 2 + " m";
+      }
+      layer.show(
+        draft,
+        chosen,
+        problem ? { ...result, error: problem } : result,
+        active,
+        { ghost: true },
+      );
+      return;
+    }
     problem = result.error;
     checking = !problem && !result.net;
     if (!problem && result.net) {
@@ -83,16 +176,23 @@ export function editor(host, s, bus, apply, layer) {
     cancelAnimationFrame(frame);
     frame = 0;
     const rev = ++draftRev;
+    const opts = buyOpts();
     let hit;
-    const error = validatePlan(draft.moves, s, (a, b) => {
-      hit = a.id === chosen ? b : a;
-    });
+    const error = validatePlan(
+      draft.moves,
+      s,
+      (a, b) => {
+        hit = a.id === chosen ? b : a;
+      },
+      opts,
+    );
     if (error) return show({ error, hit }, rev);
-    if (!moving) return show(checkDraft(s, draft.moves), rev);
+    if (!moving) return show(checkDraft(s, draft.moves, opts), rev);
     show({ error: "" }, rev);
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (s.editing3d && rev === draftRev) show(checkDraft(s, draft.moves), rev);
+      if (s.editing3d && rev === draftRev)
+        show(checkDraft(s, draft.moves, opts), rev);
     });
   }
   function plans() {
@@ -133,6 +233,19 @@ export function editor(host, s, bus, apply, layer) {
     drag = null;
   }
   function down(e) {
+    if (buyReq) {
+      const id = layer.pick(e, draft.moves, (k) => k === buyReq.structureId);
+      const pt = layer.project(e),
+        a = resolve(draft.moves, chosen);
+      drag = {
+        id,
+        x: e.clientX,
+        y: e.clientY,
+        dx: id && pt ? a.x - pt.x : 0,
+        dz: id && pt ? a.z - pt.z : 0,
+      };
+      return;
+    }
     const id = brush ? null : layer.pick(e, draft.moves, active);
     if (id) choose(id);
     const pt = layer.project(e),
@@ -175,13 +288,108 @@ export function editor(host, s, bus, apply, layer) {
     cancelAnimationFrame(frame);
     frame = 0;
     drag = null;
-    if (!s.editing3d && bar.hidden) return;
+    const closedBuy = buyReq;
+    buyReq = null;
+    buyExcludeIds = null;
+    committing = false;
+    if (!s.editing3d && bar.hidden && placeBar.hidden) return;
     s.editing3d = false;
     bar.hidden = true;
+    placeBar.hidden = true;
     host.parentElement.classList.remove("building-now");
     if (committed && layer.commit) layer.commit(draft);
     else layer.hide();
+    if (closedBuy) {
+      bus.emit("scene:buyPlacementClosed", {
+        committed,
+        structureId: closedBuy.structureId,
+      });
+    }
   }
+  function startBuyPlacement(req) {
+    if (!s.started || !req || !Object.hasOwn(items, req.structureId)) return false;
+    if (s.editing3d) close(false);
+    const elig = checkPurchaseEligibility(s, req);
+    if (!elig.ok) {
+      bus.emit("toast", {
+        text: elig.reason ?? "Bu yapı şu an satın alınamıyor.",
+        tone: "warn",
+      });
+      return false;
+    }
+    buyReq = req;
+    const baseMoves = structuredClone(s.layout3d?.current.moves ?? {});
+    const conflicts = findUnplacedDefaultConflicts(s, baseMoves);
+    buyExcludeIds = conflicts.length ? conflicts : null;
+    const initial = findInitialPlacement(s, baseMoves, req.structureId, {
+      excludeIds: buyExcludeIds,
+    });
+    draft = {
+      moves: { ...baseMoves, [req.structureId]: initial.move },
+      paint: structuredClone(s.layout3d?.current.paint ?? {}),
+    };
+    templates = structuredClone(s.layout3d?.templates ?? []);
+    history = [];
+    brush = "";
+    chosen = req.structureId;
+    validatedRev = -1;
+    validatedNet = null;
+    committing = false;
+    s.editing3d = true;
+    bar.hidden = true;
+    placeBar.hidden = false;
+    host.parentElement.classList.add("building-now");
+    const rev = ++draftRev;
+    show(initial.draft, rev);
+    return true;
+  }
+  placeBar.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b || !buyReq) return;
+    switch (b.dataset.action) {
+      case "turn": {
+        if (committing) return;
+        remember();
+        const a = resolve(draft.moves, chosen);
+        draft.moves[chosen] = placement(chosen, a.x, a.z, (a.r + 1) % 4);
+        render();
+        if (!problem) layer.onDrop?.(chosen);
+        return;
+      }
+      case "cancel":
+        if (committing) return;
+        close(false);
+        return;
+      case "confirm": {
+        if (
+          committing ||
+          drag ||
+          problem ||
+          checking ||
+          validatedRev !== draftRev ||
+          !validatedNet
+        )
+          return;
+        const req = buyReq;
+        const move = draft.moves[chosen];
+        const net = validatedNet;
+        const excl = buyExcludeIds;
+        committing = true;
+        if (placeBtn("confirm")) placeBtn("confirm").disabled = true;
+        const res = onConfirmBuy?.(req, move, net, excl);
+        if (res?.ok) {
+          close(true);
+        } else {
+          committing = false;
+          render();
+          if (res?.error) {
+            bus.emit("toast", { text: res.error, tone: "warn" });
+          }
+        }
+        return;
+      }
+    }
+  };
   select.onchange = () => choose(select.value);
   bar.onclick = (e) => {
     const b = e.target.closest("button");
@@ -266,12 +474,20 @@ export function editor(host, s, bus, apply, layer) {
   });
   bus.on("game:reset", () => close(false));
   bus.on("game:branchExpanded", () => close(false));
+  bus.on("scene:focusUpgrade", () => {
+    if (buyReq) close(false);
+  });
   return {
     open,
     down,
     move,
     up,
     cancelDrag,
+    startBuyPlacement,
+    cancelBuyPlacement: () => {
+      if (buyReq) close(false);
+    },
+    isBuyPlacementActive: () => Boolean(buyReq),
     tick: (dt, reduced) => layer.tick?.(dt, reduced) ?? false,
   };
 }

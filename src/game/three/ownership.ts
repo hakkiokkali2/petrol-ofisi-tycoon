@@ -26,6 +26,8 @@ export interface OwnershipOptions {
   candidateId?: string | null;
   /** Additional structure IDs treated as owned/active during draft validation. */
   extraOwnedIds?: Iterable<string> | null;
+  /** Structure IDs temporarily excluded (e.g. unplaced 2D-bought conflicts awaiting free placement). */
+  excludeIds?: Iterable<string> | null;
 }
 
 export const CORE_INFRASTRUCTURE_IDS: ReadonlySet<string> = new Set([
@@ -132,20 +134,32 @@ export function isStarterStructure(id: string): boolean {
   return STARTER_STRUCTURE_IDS.has(id);
 }
 
+function iterableHas(list: Iterable<string> | null | undefined, id: string): boolean {
+  if (!list) return false;
+  if (list instanceof Set) return list.has(id);
+  if (Array.isArray(list)) return list.includes(id);
+  for (const entry of list) {
+    if (entry === id) return true;
+  }
+  return false;
+}
+
+export function isOwnershipExcluded(
+  id: string,
+  opts?: OwnershipOptions | null,
+): boolean {
+  if (!opts?.excludeIds) return false;
+  if (opts.candidateId === id) return false;
+  return iterableHas(opts.excludeIds, id);
+}
+
 export function hasOwnershipOverride(
   id: string,
   opts?: OwnershipOptions | null,
 ): boolean {
   if (!opts || !KNOWN_STRUCTURE_SET.has(id)) return false;
   if (opts.candidateId === id) return true;
-  const extra = opts.extraOwnedIds;
-  if (!extra) return false;
-  if (extra instanceof Set) return extra.has(id);
-  if (Array.isArray(extra)) return extra.includes(id);
-  for (const entry of extra) {
-    if (entry === id) return true;
-  }
-  return false;
+  return iterableHas(opts.extraOwnedIds, id);
 }
 
 /**
@@ -163,6 +177,7 @@ export function isStructureOwned(
   opts?: OwnershipOptions | null,
 ): boolean {
   if (!KNOWN_STRUCTURE_SET.has(id)) return false;
+  if (isOwnershipExcluded(id, opts)) return false;
   if (hasOwnershipOverride(id, opts)) return true;
 
   if (!state) {
@@ -226,6 +241,7 @@ export function isStructureActive(
   opts?: OwnershipOptions | null,
 ): boolean {
   if (!KNOWN_STRUCTURE_SET.has(id)) return false;
+  if (isOwnershipExcluded(id, opts)) return false;
   if (id === "market") return true;
   return isStructureOwned(state, id, opts);
 }
@@ -264,7 +280,8 @@ export function ownershipSignature(
   state: StructureOwnershipState | null | undefined,
   opts?: OwnershipOptions | null,
 ): string {
-  if (!state && !opts?.candidateId && !opts?.extraOwnedIds) return "";
+  if (!state && !opts?.candidateId && !opts?.extraOwnedIds && !opts?.excludeIds)
+    return "";
   let bits = "";
   for (let i = 0; i < ALL_STRUCTURE_IDS.length; i++) {
     bits += isStructureActive(state, ALL_STRUCTURE_IDS[i], opts) ? "1" : "0";

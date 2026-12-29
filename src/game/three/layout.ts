@@ -223,12 +223,51 @@ function hasStatelessConflict(moves: Moves): boolean {
   return false;
 }
 
+/**
+ * Finds owned/active structures that have NO explicit entry in `moves` yet
+ * (e.g. bought in 2D mode) whose 3D default footprint collides with an
+ * explicitly placed owned/active structure (`Boolean(moves[other])`).
+ *
+ * These structures must NEVER evict or overwrite the already-placed building;
+ * instead 3D mode offers free (0-cost) safe placement for them.
+ */
+export function findUnplacedDefaultConflicts(
+  state: StructureOwnershipState | null | undefined,
+  moves: Moves = {},
+): string[] {
+  if (!state) return [];
+  const active = getOccupiedParcels(state, moves);
+  const movedParcels = active.filter((p) => Boolean(moves[p.id]));
+  if (movedParcels.length === 0) return [];
+
+  const conflicts: string[] = [];
+  for (const p of active) {
+    if (moves[p.id] || STARTER_STRUCTURE_IDS.has(p.id) || slots[p.id]) continue;
+    const overlapsMoved = movedParcels.some(
+      (q) =>
+        q.id !== p.id &&
+        Math.abs(p.x - q.x) < p.w + q.w &&
+        Math.abs(p.z - q.z) < p.h + q.h,
+    );
+    if (overlapsMoved) conflicts.push(p.id);
+  }
+  return conflicts;
+}
+
 function recoverMoves(
   moves: Moves,
   state?: StructureOwnershipState | null,
 ): Moves {
+  const unplacedConflicts = state
+    ? findUnplacedDefaultConflicts(state, moves)
+    : [];
+  const opts: OwnershipOptions | undefined = unplacedConflicts.length
+    ? { excludeIds: unplacedConflicts }
+    : undefined;
   const isBad = (candidate: Moves) =>
-    state ? Boolean(validatePlan(candidate, state)) : hasStatelessConflict(candidate);
+    state
+      ? Boolean(validatePlan(candidate, state, undefined, opts))
+      : hasStatelessConflict(candidate);
 
   if (!isBad(moves)) return moves;
 

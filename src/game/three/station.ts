@@ -18,6 +18,10 @@ import { createView } from "./view.js";
 import type { StationNetwork } from "./traffic";
 import { applyLayoutTransaction } from "./layoutTransition";
 import {
+  commitBuyPlacementTransaction,
+  findPendingFreePlacements,
+} from "./buyPlacement";
+import {
   createCustomerInspectionCard,
   type CustomerInspectionCardController,
 } from "./customerCard";
@@ -134,25 +138,91 @@ export function createStationGame(
   host.after(alert);
   alert.onclick = () => (op.thief >= 0 ? op.catch() : op.clean());
 
-  // Instant atomic layout application — zero traffic draining lock, immediate re-editability.
-  const editButton = view.edit((plan: Layout, prebuiltNet?: StationNetwork) => {
-    const tx = applyLayoutTransaction({
-      state,
-      bus,
-      bays,
-      visits,
-      fleet,
-      op,
-      plan,
-      currentNet: view.getNetwork(),
-      prebuiltNet,
-    });
-    if (!tx.ok) return;
-    view.commitLayout(plan, tx.net, tx.structuralChange);
-    jobs = rosterJobs(state, bays);
-    op.staffTasks.step(0, jobs, op, visits, fleet, tx.revision);
-  });
+  // Instant atomic layout application + interactive Buy-to-Place commit.
+  const dismissedFreeRelocations = new Set<string>();
+  const maybeOfferPendingFreePlacement = () => {
+    if (!state.started || state.editing3d) return;
+    const pending = findPendingFreePlacements(state).find(
+      (req) => !dismissedFreeRelocations.has(req.structureId),
+    );
+    if (!pending) return;
+    customerCard?.close();
+    view.setSelectedCustomerId(null);
+    view.startBuyPlacement(pending);
+  };
+
+  const editButton = view.edit(
+    (plan: Layout, prebuiltNet?: StationNetwork) => {
+      const tx = applyLayoutTransaction({
+        state,
+        bus,
+        bays,
+        visits,
+        fleet,
+        op,
+        plan,
+        currentNet: view.getNetwork(),
+        prebuiltNet,
+      });
+      if (!tx.ok) return;
+      view.commitLayout(plan, tx.net, tx.structuralChange);
+      jobs = rosterJobs(state, bays);
+      op.staffTasks.step(0, jobs, op, visits, fleet, tx.revision);
+    },
+    (req, chosenMove, prebuiltNet, excludeIds) => {
+      const res = commitBuyPlacementTransaction({
+        state,
+        bus,
+        bays,
+        visits,
+        fleet,
+        op,
+        request: req,
+        move: chosenMove,
+        currentNet: view.getNetwork(),
+        prebuiltNet,
+        excludeIds,
+      });
+      if (!res.ok || !res.net) return res;
+      if (state.layout3d) {
+        view.commitLayout(
+          state.layout3d,
+          res.net,
+          res.structuralChange ?? true,
+        );
+      }
+      dismissedFreeRelocations.delete(req.structureId);
+      soundEngine.playUpgradeBuy();
+      soundEngine.triggerHaptic(10);
+      jobs = rosterJobs(state, bays);
+      op.staffTasks.step(0, jobs, op, visits, fleet, res.revision ?? 0);
+      return res;
+    },
+  );
   editButton.hidden = !state.started;
+
+  bus.on("scene:startBuyPlacement", (req) => {
+    if (!state.started) return;
+    // Paket 9B.2 customer card lock: close card & clear selection before entering placement mode.
+    customerCard?.close();
+    view.setSelectedCustomerId(null);
+    view.startBuyPlacement(req);
+  });
+  bus.on("scene:buyPlacementClosed", ({ committed, structureId }) => {
+    if (!committed) {
+      dismissedFreeRelocations.add(structureId);
+    } else {
+      dismissedFreeRelocations.delete(structureId);
+      maybeOfferPendingFreePlacement();
+    }
+  });
+  bus.on("game:started", () => {
+    dismissedFreeRelocations.clear();
+    maybeOfferPendingFreePlacement();
+  });
+  bus.on("game:reset", () => {
+    dismissedFreeRelocations.clear();
+  });
 
   let timer = 0,
     next = 0,

@@ -6869,3 +6869,750 @@ test("Paket 9B.3-A TEST 8: custom layout template saves, reloads across POT6, an
     assert.equal(checkDraft(s, loadedTpl.moves).error, "");
   }
 });
+
+// ============================================================================
+// PAKET 9B.3-B — Buy-to-Place Construction & Atomic Economy Safety (TEST 9–20, 31)
+// ============================================================================
+
+import {
+  resolveBuyPlacementRequest,
+  isBuyToPlaceEligible,
+  checkPurchaseEligibility,
+  findInitialPlacement,
+  formatPlacementError,
+  findPendingFreePlacements,
+  commitBuyPlacementTransaction,
+} from "../src/game/three/buyPlacement.ts";
+import { ghostGroup } from "../src/game/three/placement.js";
+import { buyStationUpgrade, buyFacilityUpgrade } from "../src/core/economy.ts";
+import { STATION_UPGRADES, FACILITY_UPGRADES } from "../src/core/config.ts";
+import { getUpgradeCost } from "../src/core/economy.ts";
+
+function makeEditorMiniDom9B3B() {
+  const globals = ["document", "window", "requestAnimationFrame", "cancelAnimationFrame"];
+  const old = globals.map((k) => (globalThis as any)[k]);
+  const elements: any[] = [];
+  const keyListeners: Array<(e: any) => void> = [];
+
+  function makeNode(tag: string) {
+    const childMap = new Map<string, any>();
+    const el: any = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      hidden: false,
+      disabled: false,
+      textContent: "",
+      value: "",
+      style: {},
+      dataset: {},
+      classList: {
+        classes: new Set<string>(),
+        add(c: string) { this.classes.add(c); },
+        remove(c: string) { this.classes.delete(c); },
+        toggle(c: string, f?: boolean) {
+          if (f === undefined) {
+            if (this.classes.has(c)) this.classes.delete(c);
+            else this.classes.add(c);
+          } else if (f) this.classes.add(c);
+          else this.classes.delete(c);
+        },
+        contains(c: string) { return this.classes.has(c); },
+      },
+      after() {},
+      append() {},
+      remove() {},
+      addEventListener() {},
+      removeEventListener() {},
+      setAttribute() {},
+      querySelector(sel: string) {
+        if (!childMap.has(sel)) childMap.set(sel, makeNode(sel));
+        return childMap.get(sel);
+      },
+      querySelectorAll() {
+        return [];
+      },
+    };
+    elements.push(el);
+    return el;
+  }
+
+  (globalThis as any).document = { createElement: (tag: string) => makeNode(tag) };
+  (globalThis as any).window = {
+    addEventListener(ev: string, fn: any) {
+      if (ev === "keydown") keyListeners.push(fn);
+    },
+    removeEventListener() {},
+  };
+  (globalThis as any).requestAnimationFrame = () => 1;
+  (globalThis as any).cancelAnimationFrame = () => {};
+
+  return {
+    host: { parentElement: makeNode("div"), after() {} },
+    elements,
+    pressKey(key: string) {
+      for (const fn of keyListeners) fn({ key });
+    },
+    getPlaceBar() {
+      return elements.find((e) => typeof e.className === "string" && e.className.includes("build-place-strip"));
+    },
+    clickPlaceAction(action: string) {
+      const bar = elements.find(
+        (e) => typeof e.className === "string" && e.className.includes("build-place-strip"),
+      );
+      bar?.onclick?.({ target: { closest: () => ({ dataset: { action } }) } });
+    },
+    cleanup() {
+      globals.forEach((k, i) => {
+        if (old[i] === undefined) delete (globalThis as any)[k];
+        else (globalThis as any)[k] = old[i];
+      });
+    },
+  };
+}
+
+test("Paket 9B.3-B TEST 9: occupied default parkingLot slot triggers smart initial suggester and allows buying parkingLot at a valid open cell", () => {
+  const s = createRuntimeState(createInitialSaveData("SmartParking"), false);
+  s.started = true;
+  s.cash = 100_000;
+  s.officeLevel = 5;
+  s.eastWingUnlocked = true;
+  s.facilities.highwayCafe = 1;
+  s.upgrades.parkingLot = 0;
+  s.layout3d = {
+    current: { moves: { highwayCafe: [31, 16, 0] }, paint: {} },
+    templates: [],
+  };
+
+  const req = resolveBuyPlacementRequest(s, "station", "parkingLot");
+  assert.ok(req, "unowned parkingLot must resolve to a buy-to-place request");
+  assert.equal(req!.structureId, "parkingLot");
+
+  // Default [30, 16, 0] is occupied by Cafe at [31, 16, 0]; suggester finds a clean open cell!
+  const initial = findInitialPlacement(s, s.layout3d.current.moves, "parkingLot");
+  assert.equal(initial.found, true, "smart initial suggester must find a valid open cell");
+  assert.equal(initial.draft.error, "");
+  assert.ok(
+    initial.move[0] !== 30 || initial.move[1] !== 16,
+    "suggested position must avoid occupied default [30, 16]",
+  );
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net0 = network(s.layout3d.current.moves, 1, s);
+  op.setNetwork(net0);
+
+  const cashBefore = s.cash;
+  const res = commitBuyPlacementTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    request: req!,
+    move: initial.move,
+    currentNet: net0,
+    prebuiltNet: initial.draft.net,
+  });
+
+  assert.equal(res.ok, true, res.error);
+  assert.equal(s.upgrades.parkingLot, 1);
+  assert.ok(s.cash < cashBefore);
+  assert.deepEqual(s.layout3d?.current.moves.highwayCafe, [31, 16, 0]);
+  assert.deepEqual(s.layout3d?.current.moves.parkingLot, initial.move);
+  assert.equal(validatePlan(s.layout3d!.current.moves, s), "");
+  assert.equal(network(s.layout3d!.current.moves, 2, s).error, "");
+});
+
+test("Paket 9B.3-B TEST 10: entering buy-to-place deducts zero cash, closes customer card + clears selectedCustomerId, and market starter upgrades in-place", () => {
+  const s = createRuntimeState(createInitialSaveData("CardLockAndMarket"), false);
+  s.started = true;
+  s.cash = 100_000;
+  s.officeLevel = 5;
+
+  // Market starter shell is ALREADY physically active in 3D -> never enters buy-to-place!
+  assert.equal(isStructureActive(s, "market"), true);
+  assert.equal(resolveBuyPlacementRequest(s, "facility", "market"), null);
+  assert.equal(isBuyToPlaceEligible(s, "facility", "market"), false);
+  // Non-building upgrades/investments also stay in-place
+  assert.equal(resolveBuyPlacementRequest(s, "investment", "dualSideFueling"), null);
+  assert.equal(resolveBuyPlacementRequest(s, "station", "turboNozzle"), null);
+  // Unowned highwayCafe DOES enter buy-to-place
+  const cafeReq = resolveBuyPlacementRequest(s, "facility", "highwayCafe");
+  assert.ok(cafeReq);
+
+  // Market Lv.0 -> Lv.1 upgrades cleanly in-place
+  const mktRes = buyFacilityUpgrade(s, "market");
+  assert.equal(mktRes.ok, true);
+  assert.equal(s.facilities.market, 1);
+
+  // Open customer inspection card, then enter buy-to-place mode
+  const dom = makeMiniDom9B2();
+  const edDom = makeEditorMiniDom9B3B();
+  try {
+    const bus = new EventBus();
+    const bays = LANES.map((_, i) => new Bay(i));
+    const op = new Operations(s, bus, bays);
+    let selectedId: string | null = "park:open:m0";
+    const sample = {
+      id: "park:open:m0",
+      token: "tok-open",
+      name: "Mert Aydın",
+      profileId: "regular",
+      profileLabel: "Düzenli Müşteri",
+      ageGroup: "adult" as const,
+      isLeader: true,
+      groupId: "grp:open",
+      groupSize: 1,
+      memberIndex: 0,
+      sourceKind: "parking" as const,
+      linkedVehicleKey: "park:open",
+      vehicleModel: "sedan",
+      vehicleColorHex: 0x357ac5,
+      destination: "market" as const,
+      activity: "Markete yürüyor",
+      spentAmount: 0,
+      purchaseSuccess: false,
+      fuelLiters: 0,
+      fuelType: "",
+      fuelSpentAmount: 0,
+      carrying: "none",
+    };
+    const card = createCustomerInspectionCard(
+      dom.host,
+      {
+        getCustomers: () => [sample],
+        setSelectedCustomerId: (id) => { selectedId = id; },
+      },
+      op,
+      [],
+      s,
+    );
+    card.open(sample);
+    assert.equal(card.isOpen(), true);
+
+    const ui = editor(
+      edDom.host,
+      s,
+      bus,
+      () => {},
+      { project: () => ({ x: 34, z: 3 }), pick: () => null, show() {}, hide() {} },
+      () => ({ ok: false, cost: 0, level: 0, structureId: "highwayCafe" }),
+    );
+
+    const cashBefore = s.cash;
+    // Simulate station.ts handler for scene:startBuyPlacement
+    card.close();
+    selectedId = null;
+    assert.equal(ui.startBuyPlacement(cafeReq!), true);
+
+    assert.equal(s.editing3d, true);
+    assert.equal(card.isOpen(), false);
+    assert.equal(selectedId, null);
+    assert.equal(s.cash, cashBefore, "entering placement mode must NOT deduct cash");
+    assert.equal(s.facilities.highwayCafe, 0, "entering placement mode must NOT change ownership");
+    assert.equal(s.layout3d, undefined);
+
+    // Card cannot open while placement mode is active
+    card.open(sample);
+    assert.equal(card.isOpen(), false);
+    card.destroy();
+  } finally {
+    edDom.cleanup();
+    dom.cleanup();
+  }
+});
+
+test("Paket 9B.3-B TEST 11: cancelling buy-to-place leaves cash, ownership, missions/achievements, layout, and ghost materials untouched", () => {
+  const s = createRuntimeState(createInitialSaveData("CancelPlace"), false);
+  s.started = true;
+  s.cash = 100_000;
+  s.officeLevel = 5;
+  const edDom = makeEditorMiniDom9B3B();
+  try {
+    const scene = new Scene();
+    const cafeMat = new MeshStandardMaterial({ color: 0xcc8844 });
+    const cafeMesh = new Mesh(new BoxGeometry(4, 3, 4), cafeMat);
+    const cafeGroup = new Scene();
+    cafeGroup.visible = false;
+    cafeGroup.add(cafeMesh);
+    const move = attach(scene, { highwayCafe: [cafeGroup] });
+    const cam = new OrthographicCamera(-50, 50, 50, -50, 0.1, 200);
+    cam.position.set(34, 80, 3);
+    cam.lookAt(34, 0, 3);
+    const layer = editLayer({
+      scene,
+      state: s,
+      move,
+      cam,
+      fixed: kit(scene, true),
+      labels: Object.fromEntries(Object.keys(places).map((id) => [id, { visible: false }])),
+      cv: { getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }) },
+      renderer: { shadowMap: {} },
+      paint() {},
+      invalidate() {},
+    });
+
+    const bus = new EventBus();
+    let boughtEvents = 0;
+    bus.on("upgrade:bought", () => boughtEvents++);
+    const ui = editor(edDom.host, s, bus, () => {}, layer, () => ({
+      ok: true,
+      cost: 0,
+      level: 1,
+      structureId: "highwayCafe",
+    }));
+
+    const cashBefore = s.cash;
+    const missionBefore = s.missionIndex;
+    const achBefore = [...s.claimedAchievements];
+    const req = resolveBuyPlacementRequest(s, "facility", "highwayCafe")!;
+    assert.equal(ui.startBuyPlacement(req), true);
+    // Ghost preview temporarily displays translucent clone
+    assert.equal(cafeGroup.visible, true);
+    assert.notEqual(cafeMesh.material, cafeMat);
+    assert.equal((cafeMesh.material as any).transparent, true);
+
+    // Cancel via ESC -> 100% restored, zero side effects
+    edDom.pressKey("Escape");
+    assert.equal(s.editing3d, false);
+    assert.equal(ui.isBuyPlacementActive(), false);
+    assert.equal(s.cash, cashBefore);
+    assert.equal(s.facilities.highwayCafe, 0);
+    assert.equal(s.missionIndex, missionBefore);
+    assert.deepEqual(s.claimedAchievements, achBefore);
+    assert.equal(s.layout3d, undefined);
+    assert.equal(boughtEvents, 0);
+    assert.equal(cafeGroup.visible, false, "unowned ghost must hide on cancel");
+    assert.equal(cafeMesh.material, cafeMat, "original material must restore cleanly");
+  } finally {
+    edDom.cleanup();
+  }
+});
+
+test("Paket 9B.3-B TEST 12: invalid positions block construction with clear Turkish reasons and never cite unowned buildings", () => {
+  const s = createRuntimeState(createInitialSaveData("InvalidPlace"), false);
+  s.started = true;
+  s.cash = 100_000;
+  s.officeLevel = 5;
+  s.eastWingUnlocked = false;
+  s.upgrades.parkingLot = 0;
+  const req = resolveBuyPlacementRequest(s, "facility", "highwayCafe")!;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net0 = network({}, 1, s);
+  const cashBefore = s.cash;
+
+  // 1. Overlapping Market
+  const onMarket = commitBuyPlacementTransaction({
+    state: s, bus, bays, visits, fleet, op, request: req, move: [30, -12, 0], currentNet: net0,
+  });
+  assert.equal(onMarket.ok, false);
+  assert.match(onMarket.error ?? "", /Market ile çakışıyor/);
+
+  // 2. On highway
+  const onRoad = commitBuyPlacementTransaction({
+    state: s, bus, bays, visits, fleet, op, request: req, move: [2, 10, 0], currentNet: net0,
+  });
+  assert.equal(onRoad.ok, false);
+  assert.equal(onRoad.error, "Ana yol üzerine inşa edilemez.");
+
+  // 3. Locked East Wing
+  const onLockedEast = commitBuyPlacementTransaction({
+    state: s, bus, bays, visits, fleet, op, request: req, move: [45, 10, 0], currentNet: net0,
+  });
+  assert.equal(onLockedEast.ok, false);
+  assert.equal(onLockedEast.error, "Önce Doğu Kanadı'nı satın almalısın.");
+
+  // 4. Out of world bounds
+  const outBounds = commitBuyPlacementTransaction({
+    state: s, bus, bays, visits, fleet, op, request: req, move: [30, 50, 0], currentNet: net0,
+  });
+  assert.equal(outBounds.ok, false);
+  assert.equal(outBounds.error, "Arazi sınırının dışındasın.");
+
+  assert.equal(s.cash, cashBefore);
+  assert.equal(s.facilities.highwayCafe, 0);
+  assert.equal(s.layout3d, undefined);
+
+  // Format check for blocked service approach & insufficient cash
+  assert.equal(
+    formatPlacementError("Ofis · Şarj girişi kapalı", [-27, -11, 0], s, "office"),
+    "Araç girişini kapatıyor.",
+  );
+  assert.equal(
+    formatPlacementError("", [34, 3, 0], s, "highwayCafe", { ok: false, cost: 5000, reason: "Bu yapı için yeterli paran yok." }),
+    "Bu yapı için yeterli paran yok.",
+  );
+});
+
+test("Paket 9B.3-B TEST 13, 14 & 15: valid purchase executes exactly once, rapid double-click cannot double-charge, and insufficient cash leaves zero partial state", () => {
+  const s = createRuntimeState(createInitialSaveData("AtomicEco"), false);
+  s.started = true;
+  s.officeLevel = 5;
+  const cafeDef = FACILITY_UPGRADES.find((f) => f.id === "highwayCafe")!;
+  const cost = getUpgradeCost(cafeDef, 0);
+  s.cash = cost + 500;
+
+  const bus = new EventBus();
+  let boughtCount = 0;
+  bus.on("upgrade:bought", () => boughtCount++);
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net0 = network({}, 1, s);
+
+  const req = resolveBuyPlacementRequest(s, "facility", "highwayCafe")!;
+
+  // TEST 15: cash drops below cost before confirmation -> zero partial transaction!
+  s.cash = cost - 1;
+  const failRes = commitBuyPlacementTransaction({
+    state: s, bus, bays, visits, fleet, op, request: req, move: [31, 16, 0], currentNet: net0,
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.error, "Bu yapı için yeterli paran yok.");
+  assert.equal(s.cash, cost - 1);
+  assert.equal(s.facilities.highwayCafe, 0);
+  assert.equal(s.layout3d, undefined);
+  assert.equal(boughtCount, 0);
+
+  // Restore sufficient cash and confirm via UI double-click simulation (TEST 13 & TEST 14)
+  s.cash = cost + 500;
+  const edDom = makeEditorMiniDom9B3B();
+  try {
+    let confirmCalls = 0;
+    const ui = editor(
+      edDom.host,
+      s,
+      bus,
+      () => {},
+      {
+        project: () => ({ x: 31, z: 16 }),
+        pick: () => null,
+        show() {},
+        hide() {},
+        commit() {},
+      },
+      (r: any, move: any, preNet: any, excl: any) => {
+        confirmCalls++;
+        return commitBuyPlacementTransaction({
+          state: s, bus, bays, visits, fleet, op,
+          request: r, move, currentNet: net0, prebuiltNet: preNet, excludeIds: excl,
+        });
+      },
+    );
+    assert.equal(ui.startBuyPlacement(req), true);
+    // Simulate rapid double-click on "İnşa Et"
+    edDom.clickPlaceAction("confirm");
+    edDom.clickPlaceAction("confirm");
+
+    assert.equal(confirmCalls, 1, "rapid double-click must only trigger confirm once");
+    assert.equal(boughtCount, 1);
+    assert.equal(s.facilities.highwayCafe, 1);
+    assert.equal(s.cash, 500, "exact cost deducted once");
+    assert.ok(s.layout3d?.current.moves.highwayCafe);
+
+    // Calling commitBuyPlacementTransaction a second time directly is also rejected
+    const dup = commitBuyPlacementTransaction({
+      state: s, bus, bays, visits, fleet, op, request: req, move: [31, 16, 0], currentNet: net0,
+    });
+    assert.equal(dup.ok, false);
+    assert.equal(s.facilities.highwayCafe, 1);
+    assert.equal(s.cash, 500);
+    assert.equal(boughtCount, 1);
+  } finally {
+    edDom.cleanup();
+  }
+});
+
+test("Paket 9B.3-B TEST 16: newly constructed building appears directly at chosen coordinates with zero frames at default position", () => {
+  const s = createRuntimeState(createInitialSaveData("ZeroFlicker"), false);
+  s.started = true;
+  s.cash = 200_000;
+  s.officeLevel = 5;
+  s.eastWingUnlocked = true;
+
+  const scene = new Scene();
+  const mat = new MeshStandardMaterial({ color: 0x557799 });
+  const lotMesh = new Mesh(new BoxGeometry(16, 2, 8), mat);
+  lotMesh.position.set(30, 1, 16); // local default parkingLot coords
+  const lotGroup = new Scene();
+  lotGroup.visible = false;
+  lotGroup.add(lotMesh);
+  const move = attach(scene, { parkingLot: [lotGroup] });
+
+  const chosen: [number, number, number] = [41, 27, 0];
+  const req = resolveBuyPlacementRequest(s, "station", "parkingLot")!;
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net0 = network({}, 1, s);
+
+  // Confirm purchase -> immediately apply move(m) BEFORE revealing lotGroup (matching view.commitLayout)
+  assert.equal(lotGroup.visible, false);
+  const res = commitBuyPlacementTransaction({
+    state: s, bus, bays, visits, fleet, op, request: req, move: chosen, currentNet: net0,
+  });
+  assert.equal(res.ok, true);
+  move(s.layout3d!.current.moves);
+  lotGroup.visible = isStructureActive(s, "parkingLot");
+  scene.updateMatrixWorld(true);
+
+  // World position of lotMesh must ALREADY be at chosen [41, 27] on the very first visible frame!
+  const wx = lotMesh.matrixWorld.elements[12];
+  const wz = lotMesh.matrixWorld.elements[14];
+  assert.equal(lotGroup.visible, true);
+  assert.ok(Math.abs(wx - 41) < 1e-5 && Math.abs(wz - 27) < 1e-5, `expected (41,27), got (${wx},${wz})`);
+
+  // Also verify ghostGroup translucency & clean material restore
+  const restore = ghostGroup(move.roots.parkingLot, 0x18ce81);
+  assert.notEqual(lotMesh.material, mat);
+  assert.equal((lotMesh.material as any).transparent, true);
+  restore();
+  assert.equal(lotMesh.material, mat);
+});
+
+test("Paket 9B.3-B TEST 17 & TEST 18: 90-degree rotated purchase saves rotation, and upgrading preserves position & rotation", () => {
+  const s = createRuntimeState(createInitialSaveData("RotateAndUpgrade"), false);
+  s.started = true;
+  s.cash = 500_000;
+  s.officeLevel = 5;
+
+  const req = resolveBuyPlacementRequest(s, "facility", "highwayCafe")!;
+  const rotatedMove = placement("highwayCafe", 30, 16, 1); // 90 deg rotation!
+  assert.equal(rotatedMove[2], 1);
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net0 = network({}, 1, s);
+
+  // TEST 18: purchase rotated 90 degrees
+  const res = commitBuyPlacementTransaction({
+    state: s, bus, bays, visits, fleet, op, request: req, move: rotatedMove, currentNet: net0,
+  });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(s.facilities.highwayCafe, 1);
+  assert.deepEqual(s.layout3d?.current.moves.highwayCafe, rotatedMove);
+
+  // Verify rotated placement survives POT6 save/load
+  const reloaded = importSaveCode(exportSaveCode(extractSaveData(s)));
+  assert.equal(reloaded.ok, true);
+  if (reloaded.ok) {
+    assert.deepEqual(reloaded.data.layout3d?.current.moves.highwayCafe, rotatedMove);
+  }
+
+  // TEST 17: upgrading highwayCafe Lv.1 -> Lv.2 does NOT re-enter buy-to-place & keeps position+rotation!
+  assert.equal(resolveBuyPlacementRequest(s, "facility", "highwayCafe"), null);
+  const upRes = buyFacilityUpgrade(s, "highwayCafe");
+  assert.equal(upRes.ok, true);
+  assert.equal(s.facilities.highwayCafe, 2);
+  assert.deepEqual(s.layout3d?.current.moves.highwayCafe, rotatedMove);
+});
+
+test("Paket 9B.3-B TEST 19: saving and reloading during active placement mode never creates fake ownership, moves, or cash loss", () => {
+  const s = createRuntimeState(createInitialSaveData("SaveMidPlace"), false);
+  s.started = true;
+  s.cash = 120_000;
+  s.officeLevel = 5;
+  const edDom = makeEditorMiniDom9B3B();
+  try {
+    const bus = new EventBus();
+    const ui = editor(
+      edDom.host,
+      s,
+      bus,
+      () => {},
+      { project: () => ({ x: 31, z: 16 }), pick: () => null, show() {}, hide() {} },
+      () => ({ ok: true, cost: 0, level: 1, structureId: "highwayCafe" }),
+    );
+    const req = resolveBuyPlacementRequest(s, "facility", "highwayCafe")!;
+    assert.equal(ui.startBuyPlacement(req), true);
+    assert.equal(s.editing3d, true);
+
+    // Trigger POT6 save + reload while user is still dragging ghost in placement mode!
+    const storage = makeMemoryStorage9B3A();
+    const snap = extractSaveData(s);
+    assert.equal(saveGameAtomic(snap, storage), true);
+    const loaded = loadGameSafe(storage);
+    assert.equal(loaded.found, true);
+    assert.equal(loaded.data.version, 6);
+    assert.equal(loaded.data.cash, 120_000);
+    assert.equal(loaded.data.facilities.highwayCafe, 0);
+    assert.equal(loaded.data.layout3d, undefined);
+    assert.equal((loaded.data as any).editing3d, undefined);
+  } finally {
+    edDom.cleanup();
+  }
+});
+
+test("Paket 9B.3-B TEST 20: structure bought in 2D whose 3D default slot is occupied offers 0-cost free safe placement without moving existing building or double-charging", () => {
+  const s = createRuntimeState(createInitialSaveData("From2DConflict"), false);
+  s.started = true;
+  s.cash = 200_000;
+  s.officeLevel = 5;
+  s.eastWingUnlocked = true;
+  s.facilities.highwayCafe = 1;
+  s.upgrades.parkingLot = 0;
+  // In 3D, player moved Cafe onto the free default parkingLot area [31, 16, 0]
+  s.layout3d = {
+    current: { moves: { highwayCafe: [31, 16, 0] }, paint: { "31,15": "brick" } },
+    templates: [],
+  };
+
+  // Player switches to 2D and buys parkingLot there (normal economy.ts purchase, no 3D move written!)
+  const parkingDef = STATION_UPGRADES.find((u) => u.id === "parkingLot")!;
+  const paidIn2D = getUpgradeCost(parkingDef, 0);
+  const buy2d = buyStationUpgrade(s, "parkingLot");
+  assert.equal(buy2d.ok, true);
+  assert.equal(s.upgrades.parkingLot, 1);
+  assert.equal(s.cash, 200_000 - paidIn2D);
+
+  // POT6 save & reload MUST NOT delete or move Cafe [31, 16, 0]!
+  const imported = importSaveCode(exportSaveCode(extractSaveData(s)));
+  assert.equal(imported.ok, true);
+  assert.ok(imported.ok);
+  const loadedState = createRuntimeState(imported.data, true);
+  loadedState.started = true;
+  assert.deepEqual(
+    loadedState.layout3d?.current.moves.highwayCafe,
+    [31, 16, 0],
+    "existing Cafe move must survive 2D purchase of parkingLot",
+  );
+  assert.equal(loadedState.layout3d?.current.moves.parkingLot, undefined);
+
+  // 3D detects pending 0-cost free relocation for parkingLot
+  const pending = findPendingFreePlacements(loadedState);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].structureId, "parkingLot");
+  assert.equal(pending[0].freeRelocation, true);
+  assert.equal(checkPurchaseEligibility(loadedState, pending[0]).cost, 0);
+
+  // Smart suggester finds a valid open spot while excluding the unplaced conflict at its old default
+  const initial = findInitialPlacement(
+    loadedState,
+    loadedState.layout3d!.current.moves,
+    "parkingLot",
+    { excludeIds: ["parkingLot"] },
+  );
+  assert.equal(initial.found, true);
+  assert.equal(initial.draft.error, "");
+
+  const bus = new EventBus();
+  let extraBuyEvents = 0;
+  bus.on("upgrade:bought", () => extraBuyEvents++);
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(loadedState, bus);
+  const op = new Operations(loadedState, bus, bays);
+  const net0 = network(loadedState.layout3d!.current.moves, 1, loadedState, {
+    excludeIds: ["parkingLot"],
+  });
+  op.setNetwork(net0);
+
+  const cashBeforeFree = loadedState.cash;
+  const freeRes = commitBuyPlacementTransaction({
+    state: loadedState,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    request: pending[0],
+    move: initial.move,
+    currentNet: net0,
+    prebuiltNet: initial.draft.net,
+    excludeIds: ["parkingLot"],
+  });
+
+  assert.equal(freeRes.ok, true, freeRes.error);
+  assert.equal(freeRes.cost, 0);
+  assert.equal(loadedState.cash, cashBeforeFree, "free relocation must NEVER charge a second time");
+  assert.equal(loadedState.upgrades.parkingLot, 1, "level must stay 1 (no duplicate upgrade)");
+  assert.equal(extraBuyEvents, 0);
+  assert.deepEqual(loadedState.layout3d?.current.moves.highwayCafe, [31, 16, 0]);
+  assert.deepEqual(loadedState.layout3d?.current.moves.parkingLot, initial.move);
+  assert.equal(findPendingFreePlacements(loadedState).length, 0);
+  assert.equal(validatePlan(loadedState.layout3d!.current.moves, loadedState), "");
+});
+
+test("Paket 9B.3-B TEST 31: buying & placing a new building mid-order preserves active pump/service orders with exact single settlement", () => {
+  const s = createRuntimeState(createInitialSaveData("MidOrderBuy"), false);
+  s.started = true;
+  s.cash = 200_000;
+  s.officeLevel = 5;
+  s.fuels = { benzin: 500, dizel: 500, lpg: 500 };
+  s.facilities.market = 1;
+  s.facilities.carWash = 1;
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  let net = network({}, 1, s);
+  op.setNetwork(net);
+  fleet.setRouteDurations(net.depot, 1, net);
+
+  // Start an active pump order on pump0 and advance halfway through fill
+  const b0 = bays[0];
+  b0.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  for (let i = 0; i < 400 && b0.phase !== "fill"; i++) {
+    b0.tick(s, 0.1, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+  }
+  assert.equal(b0.phase, "fill");
+  const txIdBefore = b0.txId;
+  b0.tick(s, 0.3);
+  assert.equal(b0.phase, "fill");
+  const progressBefore = b0.progress;
+  assert.ok(progressBefore > 0 && progressBefore < 1);
+  assert.equal(s.stats.carsServed, 0);
+
+  // Buy and place highwayCafe at [31, 16, 0] WHILE pump0 is mid-fill!
+  const cafeReq = resolveBuyPlacementRequest(s, "facility", "highwayCafe")!;
+  const cashBeforeBuy = s.cash;
+  const buyRes = commitBuyPlacementTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    request: cafeReq,
+    move: [31, 16, 0],
+    currentNet: net,
+  });
+  assert.equal(buyRes.ok, true, buyRes.error);
+  net = buyRes.net!;
+  assert.equal(s.cash, cashBeforeBuy - buyRes.cost);
+  assert.equal(b0.phase, "fill");
+  assert.equal(b0.txId, txIdBefore);
+  assert.equal(b0.progress, progressBefore);
+
+  // Finish the active order and exit cleanly: settles ONCE, zero lost order, zero double payout!
+  let payouts = 0;
+  for (let i = 0; i < 400 && b0.phase !== "idle"; i++) {
+    const ph = b0.phase === "arrival" || b0.phase === "exit" ? b0.phase : undefined;
+    const amt = b0.tick(s, 0.1, {
+      route: ph ? net.lanes[0][ph] : undefined,
+      layoutRevision: net.revision ?? 0,
+      net,
+    });
+    if (amt) payouts++;
+  }
+  assert.equal(payouts, 1, "active pump order must settle exactly once");
+  assert.equal(s.stats.carsServed, 1);
+  assert.equal(b0.phase, "idle");
+  assert.ok(Number.isFinite(s.cash));
+});
