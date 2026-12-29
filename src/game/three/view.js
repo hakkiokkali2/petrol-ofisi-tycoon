@@ -58,6 +58,9 @@ export function createView(
     trucks,
     market,
     office,
+    pavement,
+    nightFx,
+    updateWind,
   } = buildWorld(r);
   const fixed = kit(scene, true),
     live = kit(scene),
@@ -330,6 +333,19 @@ export function createView(
   let depot = net.depot;
   fleet.setRouteDurations(depot, layoutRevision, net);
   op.setNetwork(net);
+  pavement.rebuild(
+    net,
+    initialMoves,
+    fleet.state.layout3d?.current.paint ?? {},
+    fleet.state,
+  );
+  nightFx.rebuildPools(
+    initialMoves,
+    fleet.state,
+    fleet.state.settings.quality,
+    fleet.state.settings.nightLightTone,
+    layoutRevision,
+  );
   let signature = "",
     map = "",
     check = 0;
@@ -429,6 +445,7 @@ export function createView(
           activeQuality,
           cam.right,
           move,
+          nightFx,
         );
         editingFrame = true;
         dirty = true;
@@ -464,6 +481,14 @@ export function createView(
           fleet.setRouteDurations(depot, layoutRevision, net);
           op.setNetwork(net, m);
         }
+        pavement.rebuild(net, m, current?.paint ?? {}, state);
+        nightFx.rebuildPools(
+          m,
+          state,
+          activeQuality || state.settings.quality,
+          state.settings.nightLightTone,
+          layoutRevision,
+        );
         landscape(fixed, state, labels);
         camera();
         r.shadowMap.needsUpdate = true;
@@ -481,6 +506,13 @@ export function createView(
         state.brandColor,
         state.settings.nightLightTone,
       );
+      nightFx.rebuildPools(
+        state.layout3d?.current.moves ?? {},
+        state,
+        activeQuality || state.settings.quality,
+        state.settings.nightLightTone,
+        layoutRevision,
+      );
       branding = nameKey;
       dirty = true;
     }
@@ -495,6 +527,13 @@ export function createView(
       activeQuality = budget.preset;
       r.shadowMap.enabled = activeQuality !== "battery";
       r.shadowMap.needsUpdate = true;
+      nightFx.rebuildPools(
+        state.layout3d?.current.moves ?? {},
+        state,
+        activeQuality,
+        state.settings.nightLightTone,
+        layoutRevision,
+      );
 
       size();
     }
@@ -648,13 +687,15 @@ export function createView(
       dirty = true;
     raining = state.activeWeather === "rain";
     night = dark >= 0.5;
-    const lightKey = dark + ":" + raining + ":" + activeQuality;
+    const lightKey =
+      dark + ":" + raining + ":" + activeQuality + ":" + state.settings.nightLightTone;
     if (lightKey !== lastLight) {
       lastLight = lightKey;
-      lighting(dark, activeQuality, raining);
+      lighting(dark, activeQuality, raining, state.settings.nightLightTone);
       dirty = true;
     }
     if (rain(dt, raining && !reduced, activeQuality)) dirty = true;
+    if (state.started && updateWind(op.time, reduced, activeQuality)) dirty = true;
     zoomFrame(dt, reduced);
     if (state.started || dirty) {
       draw(
@@ -669,7 +710,29 @@ export function createView(
         activeQuality,
         cam.right,
         move,
+        nightFx,
       );
+      if (nightFx.isNight()) {
+        if (trucks.fuel.visible && fleet.fuelPhase !== "unload") {
+          nightFx.addHeadlight(
+            trucks.fuel.position.x,
+            trucks.fuel.position.z,
+            trucks.fuel.rotation.y,
+            7.2,
+            false,
+          );
+        }
+        if (trucks.supply.visible && fleet.supplyPhase !== "unload") {
+          nightFx.addHeadlight(
+            trucks.supply.position.x,
+            trucks.supply.position.z,
+            trucks.supply.rotation.y,
+            5.2,
+            false,
+          );
+        }
+        nightFx.endHeadlights();
+      }
       dirty = true;
     }
     if (dirty) {
@@ -699,6 +762,14 @@ export function createView(
       }
       if (!move.visualPoses?.size) move(m);
       paint(plan.current.paint ?? {});
+      pavement.rebuild(net, m, plan.current.paint ?? {}, fleet.state);
+      nightFx.rebuildPools(
+        m,
+        fleet.state,
+        activeQuality || fleet.state.settings.quality,
+        fleet.state.settings.nightLightTone,
+        layoutRevision,
+      );
       landscape(fixed, fleet.state, labels);
       map = mapKey(fleet.state);
       check = 0.2;
@@ -721,6 +792,14 @@ export function createView(
       }
       move(m);
       paint(current?.paint ?? {});
+      pavement.rebuild(net, m, current?.paint ?? {}, fleet.state);
+      nightFx.rebuildPools(
+        m,
+        fleet.state,
+        activeQuality || fleet.state.settings.quality,
+        fleet.state.settings.nightLightTone,
+        layoutRevision,
+      );
       landscape(fixed, fleet.state, labels);
       map = mapKey(fleet.state);
       check = 0.2;
@@ -765,6 +844,10 @@ export function createView(
       contextLost,
       parts: live.counts(),
       fixedParts: fixed.counts(),
+      effects: {
+        ...nightFx.counts(),
+        pavement: pavement.stats(),
+      },
       sites: sites.filter((id) => level(fleet.state, id)),
       quality: budget.preset,
       pixelRatio: r.getPixelRatio(),

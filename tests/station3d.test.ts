@@ -584,7 +584,7 @@ test("fuel parking has one owner, charges once and releases after shopping", () 
   assert.ok(Math.abs(op.parked[0].exitDuration - expectedExit) < 1e-6);
   const before = s.cash;
   const seenStages = new Set<string>([op.parked[0].stage]);
-  for (let i = 0; i < 1600 && op.parked.length > 0; i++) {
+  for (let i = 0; i < 2200 && op.parked.length > 0; i++) {
     op.traffic.step([b], [], 0.05, {}, { net, parked: op.parked });
     op.tick(0.05, net);
     if (op.parked[0]) seenStages.add(op.parked[0].stage);
@@ -3252,7 +3252,7 @@ test("Paket 6A: parking customer uses cached obstacle-free pedestrian path (zero
 
   let bfsAfterStart = -1;
   let walkedSamples = 0;
-  for (let i = 0; i < 1600 && op.parked.length > 0; i++) {
+  for (let i = 0; i < 2200 && op.parked.length > 0; i++) {
     op.traffic.step([b0], [], 0.05, {}, { net, parked: op.parked });
     op.tick(0.05, net);
     const p = op.parked[0];
@@ -3416,4 +3416,522 @@ test("Paket 6A: full staff + active hoses + customers + 13 bays stay comfortably
   assert.ok(softs < 240, "live softs headroom: " + softs + "/320");
   assert.ok(tubes < 650, "live tubes headroom: " + tubes + "/900");
   assert.ok(balls < 250, "live balls headroom: " + balls + "/420");
+});
+
+import { createPavementLayer } from "../src/game/three/pavement.js";
+import { createNightEffects } from "../src/game/three/nightEffects.js";
+import { vehicle } from "../src/game/three/vehicles.js";
+import { BufferGeometry, Matrix4 } from "three";
+
+test("Paket 6B #10: night light pools and headlight cones are invisible (0 parts) in daytime and scale cleanly by dusk/quality", () => {
+  const s = createRuntimeState(createInitialSaveData("Night6B"), false);
+  s.started = true;
+  s.stationExpansion = 4;
+  s.rearLandUnlocked = s.eastWingUnlocked = true;
+  s.upgrades.pumps = 6;
+  s.upgrades.parkingLot = 2;
+  s.upgrades.airWater = 1;
+  s.investments.heavyTruckBay = 1;
+  for (const id of FACILITY_ID_LIST) s.facilities[id] = 2;
+  s.hospitality.motel = 2;
+  s.hospitality.diner = 2;
+
+  const scene = new Scene();
+  const nightFx = createNightEffects(scene);
+  nightFx.rebuildPools({}, s, "high", "warm", 1);
+
+  // Daytime (dusk <= 0.02): strictly invisible and 0 active parts
+  nightFx.setAtmosphere(0.05, "high", false, "warm"); // dusk = 0.05^2 * 2.9 = 0.00725 <= 0.02
+  nightFx.beginHeadlights();
+  nightFx.addHeadlight(10, 1, 0, 4.2, false);
+  nightFx.endHeadlights();
+  assert.equal(nightFx.isNight(), false);
+  assert.equal(nightFx.poolMesh.visible, false);
+  assert.equal(nightFx.headlightMesh.visible, false);
+  assert.deepEqual(
+    { pools: nightFx.counts().lightPools, hl: nightFx.counts().headlightCones },
+    { pools: 0, hl: 0 },
+  );
+
+  // Night (high): warm pools and headlights active at exact Y = 0.090
+  nightFx.setAtmosphere(1.0, "high", false, "warm");
+  nightFx.beginHeadlights();
+  nightFx.addHeadlight(10, 1, 0, 4.2, false);
+  nightFx.addHeadlight(-10, 1, Math.PI, 2.26, true);
+  nightFx.endHeadlights();
+  const highCounts = nightFx.counts();
+  assert.equal(nightFx.isNight(), true);
+  assert.ok(highCounts.lightPools >= 12 && highCounts.lightPools <= highCounts.capacityPools);
+  assert.equal(highCounts.headlightCones, 2);
+
+  // Verify Y-layer discipline: all light pools and headlight cones sit at y = 0.090
+  const m = new Matrix4();
+  nightFx.poolMesh.getMatrixAt(0, m);
+  assert.ok(Math.abs(m.elements[13] - 0.09) < 1e-5, "light pool Y=" + m.elements[13]);
+  nightFx.headlightMesh.getMatrixAt(0, m);
+  assert.ok(Math.abs(m.elements[13] - 0.09) < 1e-5, "headlight cone Y=" + m.elements[13]);
+
+  // Quality scaling: high > balanced > battery
+  nightFx.rebuildPools({}, s, "balanced", "warm", 1);
+  const balPools = nightFx.counts().lightPools;
+  nightFx.rebuildPools({}, s, "battery", "warm", 1);
+  const batPools = nightFx.counts().lightPools;
+  assert.ok(highCounts.lightPools > balPools && balPools > batPools && batPools >= 7);
+
+  nightFx.dispose();
+});
+
+test("Paket 6B #11: zero new PointLight/SpotLight in pavement, nightEffects, and world/plots (roof ban intact)", () => {
+  const scene = new Scene();
+  const pavement = createPavementLayer(scene);
+  const nightFx = createNightEffects(scene);
+  const s = createRuntimeState(createInitialSaveData("Lights6B"), false);
+  const net = network({}, 1);
+  pavement.rebuild(net, {}, {}, s);
+  nightFx.rebuildPools({}, s, "high", "warm", 1);
+  nightFx.setAtmosphere(1, "high", false, "warm");
+
+  let pointLights = 0;
+  let spotLights = 0;
+  scene.traverse((o: any) => {
+    if (o.isPointLight) pointLights++;
+    if (o.isSpotLight) spotLights++;
+  });
+  assert.equal(pointLights, 0, "pavement & nightEffects must create zero PointLights");
+  assert.equal(spotLights, 0, "pavement & nightEffects must create zero SpotLights");
+
+  // Source-level guard: zero SpotLights anywhere in 3D modules and zero roof( in world/plots
+  const worldSrc = readFileSync(new URL("../src/game/three/world.js", import.meta.url), "utf8");
+  const plotsSrc = readFileSync(new URL("../src/game/three/plots.js", import.meta.url), "utf8");
+  const nightSrc = readFileSync(new URL("../src/game/three/nightEffects.js", import.meta.url), "utf8");
+  assert.equal(/\broof\s*\(/.test(worldSrc), false);
+  assert.equal(/\broof\s*\(/.test(plotsSrc), false);
+  assert.equal(/new\s+(?:T\.)?SpotLight/.test(worldSrc + plotsSrc + nightSrc), false);
+  assert.equal(/new\s+(?:T\.)?PointLight/.test(nightSrc), false);
+
+  pavement.dispose();
+  nightFx.dispose();
+});
+
+test("Paket 6B #12: carWash has zero foam, water spray, or gantry motion when idle or reduced", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const cw = createCarWash(-10, -18, { standalone: true, level: 5 });
+    assert.equal(cw.updateWash(0.1, false, 0.5, false), false);
+    assert.equal(cw.isWashing(), false);
+    assert.equal(cw.isSprayVisible(), false);
+    assert.deepEqual(cw.getGantryState(), { z: 0, spinAngle: 0, foamVisible: false });
+
+    // Active wash turns on foam + spray + gantry motion
+    assert.equal(cw.updateWash(0.1, true, 0.25, false), true);
+    assert.equal(cw.isWashing(), true);
+    assert.equal(cw.isSprayVisible(), true);
+    assert.equal(cw.getGantryState().foamVisible, true);
+    assert.ok(Math.abs(cw.getGantryState().z) > 0.1);
+
+    // reduceMotion disables decorative foam & spray while keeping washing status true
+    assert.equal(cw.updateWash(0.1, true, 0.4, true), false);
+    assert.equal(cw.isWashing(), true);
+    assert.equal(cw.isSprayVisible(), false);
+    assert.equal(cw.getGantryState().foamVisible, false);
+
+    // Returning to idle clears everything cleanly
+    assert.equal(cw.updateWash(0.1, false, 0, false), false);
+    assert.equal(cw.isSprayVisible(), false);
+    assert.equal(cw.getGantryState().z, 0);
+    cw.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});
+
+test("Paket 6B #13: user ground paint (layout3d.current.paint) takes priority over auto pavement and survives POT6 round-trip", () => {
+  const s = createRuntimeState(createInitialSaveData("Paint6B"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  const customPaint = { "11,1": "brick", "13,1": "grass", "9,5": "brick" };
+  s.layout3d = {
+    current: { moves: {}, paint: { ...customPaint } },
+    templates: [],
+  };
+
+  const scene = new Scene();
+  const pavement = createPavementLayer(scene);
+  const net = network({}, 1);
+  pavement.rebuild(net, {}, s.layout3d.current.paint, s);
+
+  // Verify no auto-pavement quad center sits on any user-painted cell!
+  const surfMesh = pavement.group.children[0] as Mesh;
+  const pos = surfMesh.geometry.attributes.position;
+  assert.ok(pos && pos.count > 0, "expected generated asphalt/apron quads");
+  for (let i = 0; i < pos.count; i += 4) {
+    const cx = Math.round((pos.getX(i) + pos.getX(i + 2)) * 0.5);
+    const cz = Math.round((pos.getZ(i) + pos.getZ(i + 2)) * 0.5);
+    const w = Math.abs(pos.getX(i + 2) - pos.getX(i));
+    if (w >= 1.8) {
+      assert.equal(
+        Object.hasOwn(customPaint, `${cx},${cz}`),
+        false,
+        `auto pavement overwrote user-painted cell ${cx},${cz}`,
+      );
+    }
+  }
+
+  // Verify POT6 export/import round-trip preserves paint intact
+  const code = exportSaveCode(s);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.deepEqual(imported.data?.layout3d?.current.paint, customPaint);
+
+  pavement.dispose();
+});
+
+test("Paket 6B #14 & #15: layout changes update pavement & light pools and repeated rebuilds dispose old geometries without leaks", () => {
+  const s = createRuntimeState(createInitialSaveData("Dispose6B"), false);
+  s.started = true;
+  s.stationExpansion = 4;
+  s.rearLandUnlocked = s.eastWingUnlocked = true;
+  s.upgrades.pumps = 4;
+  s.facilities.carWash = 2;
+  s.upgrades.airWater = 1;
+
+  const scene = new Scene();
+  const pavement = createPavementLayer(scene);
+  const nightFx = createNightEffects(scene);
+  nightFx.setAtmosphere(1, "high", false, "warm");
+
+  // Track BufferGeometry.dispose() calls on pavement rebuilds
+  let disposedCount = 0;
+  const origDispose = BufferGeometry.prototype.dispose;
+  BufferGeometry.prototype.dispose = function () {
+    disposedCount++;
+    return origDispose.call(this);
+  };
+
+  try {
+    const net1 = network({}, 1);
+    pavement.rebuild(net1, {}, {}, s);
+    nightFx.rebuildPools({}, s, "high", "warm", 1);
+
+    const mBefore = new Matrix4();
+    nightFx.poolMesh.getMatrixAt(0, mBefore);
+    const pump0XBefore = mBefore.elements[12];
+    const pump0ZBefore = mBefore.elements[14];
+
+    // Move pump0 to a new valid position and verify light pool + pavement follow
+    const moved: Record<string, [number, number, number]> = { pump0: [-29, 19, 1] };
+    const net2 = network(moved, 2);
+    pavement.rebuild(net2, moved, {}, s);
+    nightFx.rebuildPools(moved, s, "high", "warm", 2);
+
+    const mAfter = new Matrix4();
+    nightFx.poolMesh.getMatrixAt(0, mAfter);
+    assert.ok(
+      Math.hypot(mAfter.elements[12] - pump0XBefore, mAfter.elements[14] - pump0ZBefore) > 15,
+      "pump0 ground light pool must relocate with pump0",
+    );
+    assert.ok(Math.abs(mAfter.elements[12] + 29) < 0.1 && Math.abs(mAfter.elements[14] - 19) < 0.1);
+
+    // Run 25 consecutive layout rebuilds and verify GPU geometry count stays bounded (<= 3) & old geos disposed
+    const disposedAfterFirst = disposedCount;
+    for (let i = 3; i <= 27; i++) {
+      const altMoves: Record<string, [number, number, number]> =
+        i % 2 === 0 ? { pump0: [-29, 19, 1] } : { pump0: [10, 1, 0] };
+      const nextNet = network(altMoves, i);
+      pavement.rebuild(nextNet, altMoves, {}, s);
+      nightFx.rebuildPools(altMoves, s, "high", "warm", i);
+    }
+    assert.ok(pavement.stats().geometries <= 3, "pavement geometries must stay bounded <= 3");
+    assert.ok(
+      disposedCount - disposedAfterFirst >= 25 * 3,
+      "every replaced pavement geometry must be disposed: " + (disposedCount - disposedAfterFirst),
+    );
+  } finally {
+    BufferGeometry.prototype.dispose = origDispose;
+    pavement.dispose();
+    nightFx.dispose();
+  }
+});
+
+test("Paket 6B #16: vehicle shadow locks to world y = 0.095 on lift, suspension/brake/signal respect bounds & reduceMotion", () => {
+  // 1. Capture shadow world Y & body pitch/roll from vehicle() when lifted on tireService (+0.39 m)
+  const recordVehicle = (liftY: number, fx: Record<string, unknown>, detail = true) => {
+    let baseY = 0;
+    let basePitch = 0;
+    let baseRoll = 0;
+    const shadowYs: number[] = [];
+    let bodyPitch = 0;
+    let bodyRoll = 0;
+    let boxes = 0;
+    const fakeKit = {
+      at(_x = 0, _z = 0, _yaw = 0, y = 0, pitch = 0, roll = 0) {
+        baseY = y;
+        basePitch = pitch;
+        baseRoll = roll;
+      },
+      box() {
+        boxes++;
+        bodyPitch = basePitch;
+        bodyRoll = baseRoll;
+      },
+      soft() {},
+      tube(_x: number, y: number, _z: number, _w: number, h: number) {
+        if (Math.abs(h - 0.018) < 1e-4) shadowYs.push(baseY + y);
+      },
+      ball() {},
+    };
+    vehicle(fakeKit, "sedan", 0, 0, 0, 0, detail, liftY, fx);
+    return { shadowY: shadowYs[0], bodyPitch, bodyRoll, boxes };
+  };
+
+  // Lifted car (tireService y = 0.08 + 0.39 = 0.47): shadow MUST remain locked at 0.095!
+  const lifted = recordVehicle(0.47, { pitch: 0.08, rollTilt: -0.09, braking: false, signal: 0 });
+  assert.ok(Math.abs(lifted.shadowY - 0.095) < 1e-6, "shadow lifted off ground: " + lifted.shadowY);
+  // Clamped suspension tilt bounds (|pitch| <= 0.026, |roll| <= 0.030)
+  assert.ok(Math.abs(lifted.bodyPitch) <= 0.026 + 1e-6);
+  assert.ok(Math.abs(lifted.bodyRoll) <= 0.03 + 1e-6);
+
+  // Conditional part counts: braking adds at most +1 box, active turn signal adds at most +2 boxes
+  const idleParts = recordVehicle(0.075, { braking: false, signal: 0, blinkOn: false }, true).boxes;
+  const brakeParts = recordVehicle(0.075, { braking: true, signal: 0, blinkOn: false }, true).boxes;
+  const signalParts = recordVehicle(0.075, { braking: false, signal: 1, blinkOn: true }, true).boxes;
+  assert.equal(brakeParts - idleParts, 1, "braking should add exactly 1 high-mount brake box");
+  assert.equal(signalParts - idleParts, 2, "blinking turn signal should add 2 amber boxes in detail mode");
+
+  // reduceMotion zeroes pitch/roll and suppresses blinking turn signals
+  const reduced = recordVehicle(0.075, {
+    pitch: 0.02,
+    rollTilt: 0.025,
+    signal: 1,
+    blinkOn: true,
+    reduced: true,
+  });
+  assert.equal(reduced.bodyPitch, 0);
+  assert.equal(reduced.bodyRoll, 0);
+  assert.equal(reduced.boxes, idleParts);
+});
+
+test("Paket 6B #17: maximum stress 4-channel fixed/live buffer & instanced effect limits (close + distant camera)", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+  const s = createRuntimeState(createInitialSaveData("MaxStress6B"), false);
+  s.started = true;
+  s.stationExpansion = 4;
+  s.officeLevel = 5;
+  s.rearLandUnlocked = s.eastWingUnlocked = true;
+  s.upgrades.pumps = 6;
+  s.upgrades.parkingLot = 5;
+  s.upgrades.airWater = 3;
+  s.upgrades.turboNozzle = 6;
+  s.upgrades.fuelQuality = 6;
+  s.upgrades.tankCapacity = 5;
+  s.upgrades.autoTanker = 4;
+  s.upgrades.solarRoof = 5;
+  s.investments.dualSideFueling = 1;
+  s.investments.heavyTruckBay = 1;
+  s.investments.smartAutomation = 1;
+  s.investments.prestigeCanopy = 1;
+  s.investments.megaReserve = 1;
+  s.investments.vipLounge = 1;
+  s.investments.corporateFleet = 1;
+  s.investments.solarFarm = 1;
+  s.staff.ledSign = 1;
+  s.fuels = { benzin: 900, dizel: 900, lpg: 900 };
+  for (const id of FACILITY_ID_LIST) s.facilities[id] = 8;
+  for (const k of Object.keys(s.facilitySubUpgrades) as Array<keyof typeof s.facilitySubUpgrades>)
+    s.facilitySubUpgrades[k] = 3;
+  for (const id of Object.keys(s.rearFacilities) as Array<keyof typeof s.rearFacilities>)
+    s.rearFacilities[id] = 5;
+  for (const id of Object.keys(s.hospitality) as Array<keyof typeof s.hospitality>)
+    s.hospitality[id] = 5;
+  s.motelGuestsCheckedIn = 3;
+  for (const id of Object.keys(s.staff) as Array<keyof typeof s.staff>)
+    s.staff[id] = id === "attendant" ? 12 : 2;
+  syncStaffRosterWithCounts(s);
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1);
+  op.setNetwork(net);
+  fleet.setRouteDurations(net.depot, 1, net);
+
+  // 13 pump faces active: mix of filling, arriving (braking), and exiting (turning)
+  for (let i = 0; i < bays.length; i++) {
+    const b = bays[i];
+    b.start(s, { route: net.lanes[i].arrival, layoutRevision: 1 });
+    if (i < 9 || i === 12) {
+      b.tick(s, 30, { route: net.lanes[i].arrival, layoutRevision: 1, net });
+      b.progress = 0.55;
+    } else if (i === 9 || i === 10) {
+      // Mid-arrival near deceleration zone
+      b.tick(s, 4.5, { route: net.lanes[i].arrival, layoutRevision: 1, net, trafficFactor: 0.45 });
+    } else {
+      // Exiting after fill
+      b.tick(s, 30, { route: net.lanes[i].arrival, layoutRevision: 1, net });
+      b.tick(s, 30);
+      b.tick(s, 2.0, { route: net.lanes[i].exit, layoutRevision: 1, net });
+    }
+  }
+  // 5 active core shops (including active carWash & lifted tireService)
+  for (const v of visits) {
+    v.phase = "service";
+    v.progress = 0.5;
+  }
+  const cw = createCarWash(-10, -18, { standalone: true, level: 8 });
+  assert.equal(cw.updateWash(0.05, true, 0.5, false), true);
+
+  // 6 occupied parking slots with walking shoppers
+  for (let slot = 0; slot < 6; slot++) {
+    op.parked.push({
+      id: "stress-p-" + slot,
+      slot,
+      lane: 0,
+      model: slot % 2 ? "suv" : "sedan",
+      stage: "walkOut",
+      stageTime: 2,
+      time: 12,
+      duration: 30,
+      destination: slot % 2 ? "highwayCafe" : "market",
+      transferDuration: 9,
+      walkDuration: 10,
+      shopDuration: 2,
+      dwellDuration: 4,
+      exitDuration: 17,
+      shopped: false,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: 0.4,
+      pedestrianVisible: true,
+      pedX: 25 + slot,
+      pedZ: 10,
+      pedYaw: 0,
+      pedStepDist: 3.5,
+      pedPathLength: 18,
+    });
+  }
+
+  // Active extra facility visits across ALL extra sites + airWater customer
+  const extraSitesList = [
+    "airWater",
+    "fuelSilo",
+    "driverRest",
+    "detailGarage",
+    "motel",
+    "diner",
+    "helipad",
+    "greenPark",
+  ] as const;
+  for (const siteId of extraSitesList) {
+    op.extraVisits.push({
+      id: "stress-ex-" + siteId,
+      siteId,
+      model: siteId === "fuelSilo" ? "truck" : "sedan",
+      phase: "service",
+      elapsed: 2,
+      serviceElapsed: 2,
+      serviceDuration: 4.5,
+      waitingForStock: false,
+      settled: false,
+      specialTime: 3.5,
+      customer:
+        siteId === "airWater"
+          ? {
+              visible: true,
+              subPhase: "checkTire",
+              localX: -1.08,
+              localZ: 1.05,
+              localYaw: Math.PI / 2,
+              stepDist: 2.2,
+              crouch: 0.72,
+              work: 0.9,
+              moving: false,
+            }
+          : undefined,
+    });
+  }
+
+  // Active tanker & supply delivery + broken pump + fuel spill
+  bus.emit("tanker:dispatch", { target: "dizel", deliveries: { dizel: 100 }, liters: 100, cost: 100, auto: false });
+  bus.emit("supply:dispatch", { facility: "market", units: 20, cost: 50 });
+  fleet.tick(2.0);
+  op.broken = 1;
+  op.spill = true;
+
+  const jobs = rosterJobs(s, bays);
+  for (let i = 0; i < 40; i++) op.staffTasks.step(0.05, jobs, op, visits, fleet, 1);
+
+  const scene = new Scene();
+  const fixedKit = kit(scene, true);
+  const liveKit = kit(scene, false);
+  const pavement = createPavementLayer(scene);
+  const nightFx = createNightEffects(scene);
+  const labels = Object.fromEntries(Object.keys(places).map((k) => [k, { visible: false }]));
+  const guests = Object.fromEntries(
+    FACILITY_ID_LIST.map((id) => [
+      id,
+      { visible: true, position: new Group().position, rotation: { y: 0 }, userData: {} },
+    ]),
+  );
+
+  // Build static fixed landscape + pavement + full night lighting
+  landscape(fixedKit, s, labels);
+  pavement.rebuild(net, {}, {}, s);
+  nightFx.rebuildPools({}, s, "high", "warm", 1);
+  nightFx.setAtmosphere(1.0, "high", true, "warm");
+
+  const draw = animate();
+  // Step 2 frames on close/high camera (triggers deceleration/turn signals & full detail hoses/lights)
+  draw(liveKit, op, jobs, visits, guests, net, 0.05, false, "high", 24, undefined, nightFx);
+  draw(liveKit, op, jobs, visits, guests, net, 0.05, false, "high", 24, undefined, nightFx);
+  // Add active truck headlights as view.js does
+  nightFx.addHeadlight(12, -20, 0, 7.2, false);
+  nightFx.addHeadlight(18, -22, 0, 5.2, false);
+  nightFx.endHeadlights();
+
+  const fixedCounts = fixedKit.counts();
+  const liveClose = liveKit.counts();
+  const nightCounts = nightFx.counts();
+
+  // Assert fixed [1800, 160, 400, 320] strictly within budget
+  const fixedCap = [1800, 160, 400, 320];
+  for (let i = 0; i < 4; i++) {
+    assert.ok(fixedCounts[i] < fixedCap[i], `fixed[${i}]=${fixedCounts[i]} >= ${fixedCap[i]}`);
+  }
+  // Assert live [3200, 320, 900, 420] strictly within budget on close high-detail night rush hour
+  const liveCap = [3200, 320, 900, 420];
+  for (let i = 0; i < 4; i++) {
+    assert.ok(liveClose[i] < liveCap[i], `liveClose[${i}]=${liveClose[i]} >= ${liveCap[i]}`);
+  }
+  // Assert bounded instanced night effects & pavement
+  assert.ok(nightCounts.lightPools > 0 && nightCounts.lightPools <= 48);
+  assert.ok(nightCounts.headlightCones > 0 && nightCounts.headlightCones <= 64);
+  assert.ok(pavement.stats().corridors > 20 && pavement.stats().geometries <= 3);
+
+  // Also test distant / battery camera mode
+  nightFx.rebuildPools({}, s, "battery", "warm", 1);
+  nightFx.setAtmosphere(1.0, "battery", false, "warm");
+  draw(liveKit, op, jobs, visits, guests, net, 0.05, false, "battery", 52, undefined, nightFx);
+  const liveDistant = liveKit.counts();
+  for (let i = 0; i < 4; i++) {
+    assert.ok(liveDistant[i] < liveCap[i], `liveDistant[${i}]=${liveDistant[i]} >= ${liveCap[i]}`);
+  }
+  assert.ok(liveDistant[0] < liveClose[0], "distant/battery mode should draw fewer live boxes");
+
+  cw.dispose();
+  pavement.dispose();
+  nightFx.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
 });

@@ -76,14 +76,20 @@ export function grounds(scene, box, sign) {
     const color = new T.Color();
     cells.forEach((key, i) => {
       const [x, z] = key.split(",").map(Number);
-      color.set(
-        colors[
-          paint[key] ??
-            (Math.abs(x) < 11 || Math.abs(z) >= (x < 0 ? 47 : 37)
-              ? "road"
-              : "concrete")
-        ],
-      );
+      const custom = paint[key];
+      if (custom) {
+        color.set(colors[custom]);
+      } else {
+        const edgeRoad = Math.abs(x) < 11 || Math.abs(z) >= (x < 0 ? 47 : 37);
+        color.set(colors[edgeRoad ? "road" : "concrete"]);
+        // Subtle natural slab tone variation on unpainted wide concrete (no flat plastic gray)
+        if (!edgeRoad) {
+          const slab = ((Math.floor((x + 60) / 6) + Math.floor((z + 60) / 6)) & 1)
+            ? 0.014
+            : -0.012;
+          color.offsetHSL(0, 0, slab);
+        }
+      }
       for (let j = 0; j < 4; j++)
         col.setXYZ(i * 4 + j, color.r, color.g, color.b);
     });

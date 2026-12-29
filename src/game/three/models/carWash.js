@@ -224,10 +224,22 @@ export function createCarWash(originX = -10, originZ = -18, options = {}) {
         opacity: 0.85,
       }),
   );
+  const sprayMat = pool.material(
+    "carWash:spray",
+    () =>
+      new T.MeshBasicMaterial({
+        color: 0xcbe8f4,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+        side: T.DoubleSide,
+      }),
+  );
 
   const unitBox = pool.unitBox();
   const unitCyl = pool.unitCylinder(10);
   const unitBush = pool.unitBush();
+  const unitPlane = pool.unitPlane();
 
   // Gantry arch beam + side legs
   for (const s of [-1, 1]) {
@@ -277,6 +289,22 @@ export function createCarWash(originX = -10, originZ = -18, options = {}) {
     foamPuffs.push({ mesh: puff, baseY: puff.position.y, phase: i * 0.9 });
   }
   gantry.add(foamGroup);
+
+  // Subtle low-cost water mist curtains (STRICTLY hidden when idle or reduced motion!)
+  const sprayGroup = new T.Group();
+  sprayGroup.name = "carWash_spray";
+  sprayGroup.visible = false;
+  const sprayCurtains = [];
+  for (let i = 0; i < 4; i++) {
+    const s = i < 2 ? -1 : 1;
+    const sheet = new T.Mesh(unitPlane, sprayMat);
+    sheet.scale.set(0.75, 1.55, 1);
+    sheet.position.set(s * 1.15, GROUND_Y + 1.15, (i % 2 === 0 ? -0.28 : 0.28));
+    sheet.rotation.y = s * (Math.PI / 2 - 0.18);
+    sprayGroup.add(sheet);
+    sprayCurtains.push({ mesh: sheet, baseY: sheet.position.y, phase: i * 1.3 });
+  }
+  gantry.add(sprayGroup);
   controller.group.add(gantry);
 
   let spinAngle = 0;
@@ -286,6 +314,7 @@ export function createCarWash(originX = -10, originZ = -18, options = {}) {
   return {
     ...controller,
     isWashing: () => washActive,
+    isSprayVisible: () => sprayGroup.visible,
     getGantryState: () => ({
       z: gantry.position.z,
       spinAngle,
@@ -307,12 +336,14 @@ export function createCarWash(originX = -10, originZ = -18, options = {}) {
     updateWash(dt, active, progress = 0, reduced = false) {
       washActive = Boolean(active);
       if (!washActive) {
-        // Strictly idle when no vehicle is inside: zero motion, zero foam.
+        // Strictly idle when no vehicle is inside: zero motion, zero foam, zero water spray.
         foamGroup.visible = false;
+        sprayGroup.visible = false;
         gantry.position.z = 0;
         return false;
       }
       foamGroup.visible = !reduced;
+      sprayGroup.visible = !reduced;
       if (reduced) return false;
       const step = Math.max(0, Math.min(0.25, dt || 0));
       spinAngle += step * 8.5;
@@ -323,6 +354,9 @@ export function createCarWash(originX = -10, originZ = -18, options = {}) {
       gantry.position.z = Math.sin(progress * Math.PI * 2) * 1.45;
       for (const p of foamPuffs) {
         p.mesh.position.y = p.baseY + Math.sin(spinAngle * 0.8 + p.phase) * 0.18;
+      }
+      for (const sp of sprayCurtains) {
+        sp.mesh.position.y = sp.baseY + Math.sin(spinAngle * 1.4 + sp.phase) * 0.12;
       }
       return true;
     },

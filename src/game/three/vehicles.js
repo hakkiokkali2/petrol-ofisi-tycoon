@@ -35,12 +35,18 @@ export function vehiclePose(car, x, z) {
 const ink = 0x202b34,
   metal = 0xb2bfc5,
   glass = 0x314e61,
-  white = 0xfff6dc;
-export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06) {
+  white = 0xfff6dc,
+  headlightGlow = 0xfffbe6,
+  tailIdle = 0xcf3024,
+  tailBrake = 0xff3b24,
+  signalAmber = 0xffaa1a;
+const clampTilt = (v, lim) => Math.max(-lim, Math.min(lim, v || 0));
+
+export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = null) {
   const [c, l, h, type] = models[id] ?? models.sedan;
   const { box: b, soft: r, tube: t, ball } = k;
-  k.at(x, z, yaw, y);
   if (type === "air") {
+    k.at(x, z, yaw, y);
     r(0, 1.18, 0, 2, 1.85, 3.92, c);
     r(0, 1.37, 0.86, 2.03, 1.34, 2.38, glass);
     b(0, 1.36, -2.95, 0.41, 0.48, 4, c, 0.12);
@@ -56,8 +62,33 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06) {
   const bike = type === "bike",
     long = ["wagon", "bus", "camper", "van", "medical", "cargo"].includes(type),
     a = l / 2;
-  // Ground contact shadow sits on the 0.095 layer (y=0.075 + 0.02) — zero Z-fighting.
-  t(0.06, 0.02, 0.03, bike ? 0.85 : 2.2, 0.018, l, 0x565956);
+  const reduced = Boolean(fx?.reduced);
+  const braking = Boolean(fx?.braking);
+  const night = Boolean(fx?.night);
+  const signal = !reduced && fx?.blinkOn ? (fx?.signal || 0) : 0;
+  const pitch = reduced ? 0 : clampTilt(fx?.pitch, 0.026);
+  const rollTilt = reduced ? 0 : clampTilt(fx?.rollTilt, 0.03);
+  const heave = reduced ? 0 : clampTilt(fx?.heave, 0.015);
+  const shadowWorldY = fx?.shadowY ?? 0.095;
+
+  // 1. Ground contact shadow is ALWAYS decoupled from lift & suspension (world y = 0.095).
+  k.at(x, z, yaw, 0);
+  t(0.06, shadowWorldY, 0.03, bike ? 0.85 : 2.2, 0.018, l, 0x565956);
+
+  // 2. Wheels remain firmly planted at vehicle ground contact height y (zero pitch/roll lift).
+  k.at(x, z, yaw, y);
+  for (const j of [-1, 1])
+    for (const s of bike ? [0] : [-1, 1]) {
+      const p = j * l * 0.32;
+      t(s * 0.88, 0.36, p, 0.72, 0.29, 0.72, ink, 0, 0, Math.PI / 2);
+      if (detail || bike) {
+        t(s * 1.034, 0.36, p, 0.43, 0.033, 0.43, metal, 0, 0, Math.PI / 2);
+        b(s * 1.054, 0.36, p, 0.021, 0.35, 0.083, ink, roll);
+      }
+    }
+
+  // 3. Vehicle body with subtle suspension pitch/roll/heave & conditional brake/signal lights.
+  k.at(x, z, yaw, y + heave, pitch, rollTilt);
   if (bike) {
     r(0, 0.74, 0, 0.56, 0.56, 1.55, c);
     b(0, 1, 0.75, 0.88, 0.09, 0.1, metal);
@@ -66,6 +97,8 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06) {
     b(0, 1.84, 0.25, 0.46, 0.21, 0.16, glass);
     for (const s of [-1, 1])
       b(s * 0.28, 1.28, 0.32, 0.15, 0.16, 0.93, ink, 0.45);
+    if (braking) b(0, 0.86, -0.82, 0.24, 0.12, 0.07, tailBrake);
+    if (signal !== 0 && detail) b(signal * 0.32, 0.9, 0.65, 0.12, 0.1, 0.1, signalAmber);
   } else {
     r(0, 0.73, 0, 1.89, 0.81, l, c);
     const len = long ? l - 0.41 : l * 0.65;
@@ -111,23 +144,28 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06) {
       );
     }
     b(0, 0.61, a, 0.93, 0.23, 0.05, ink);
+    const frontCol = night ? headlightGlow : white;
+    const rearCol = braking ? tailBrake : tailIdle;
     for (const s of [-1, 1]) {
-      b(0.64 * s, 0.87, a, 0.41, 0.16, 0.06, white);
-      b(0.65 * s, 0.86, -a, 0.4, 0.18, 0.06, 0xcf3024);
+      b(0.64 * s, 0.87, a, 0.41, 0.16, 0.06, frontCol);
+      b(0.65 * s, 0.86, -a, 0.4, 0.18, 0.06, rearCol);
       if (detail) {
         b(0.94 * s, 0.88, -0.76, 0.04, 0.24, 0.26, metal);
         b(0.87 * s, (h + 1.06) / 2, 0, 0.08, h - 1, 0.1, ink);
         b(0.97 * s, 1.14, 0.87, 0.23, 0.14, 0.21, c);
       }
     }
-  }
-  for (const j of [-1, 1])
-    for (const s of bike ? [0] : [-1, 1]) {
-      const p = j * l * 0.32;
-      t(s * 0.88, 0.36, p, 0.72, 0.29, 0.72, ink, 0, 0, Math.PI / 2);
-      if (detail || bike) {
-        t(s * 1.034, 0.36, p, 0.43, 0.033, 0.43, metal, 0, 0, Math.PI / 2);
-        b(s * 1.054, 0.36, p, 0.021, 0.35, 0.083, ink, roll);
+    // Conditional high-mount center brake strip (0 extra parts when not braking!)
+    if (braking && detail) {
+      b(0, Math.min(h - 0.1, 1.38), -a + 0.04, 0.62, 0.08, 0.07, tailBrake);
+    }
+    // Conditional amber turn signals (0 extra parts when off; max 1-2 boxes when blinking!)
+    if (signal !== 0) {
+      const side = signal > 0 ? 1 : -1;
+      b(0.86 * side, 0.85, a - 0.02, 0.16, 0.14, 0.09, signalAmber);
+      if (detail) {
+        b(0.86 * side, 0.85, -a + 0.02, 0.16, 0.14, 0.09, signalAmber);
       }
     }
+  }
 }

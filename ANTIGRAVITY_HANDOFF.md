@@ -1,6 +1,6 @@
-# ANTIGRAVITY HANDOFF — 3D Station Architecture (Packages 1–4)
+# ANTIGRAVITY HANDOFF — 3D Station Architecture (Packages 1–6B)
 
-Bu belge, Petrol Ofisi Tycoon projesinin 3D izometrik (`?view=3d`) güncellemesinin (Paket 1–4) teknik mimarisini ve Codex'in sonraki geliştirmelerde (ör. tesis kataloğu 3D önizleme/thumbnail üretimi) anında devralabilmesi için tüm sözleşmeleri özetler.
+Bu belge, Petrol Ofisi Tycoon projesinin 3D izometrik (`?view=3d`) güncellemesinin (Paket 1–6B) teknik mimarisini ve sonraki geliştirmelerde anında devralınabilmesi için tüm sözleşmeleri özetler.
 
 ---
 
@@ -95,14 +95,42 @@ Tüm `createBuilding()` kontrolcüleri şu standart arayüzü sağlar:
 
 ---
 
-## 6. Korunması Gereken Kritik Kurallar ve Testler
+## 6. Paket 5A–6B Yenilikleri (Birleşik Hareket, Anında Taşıma, Yaşayan İstasyon & Görsel Cila)
+
+### Paket 5A — Birleşik Araç Hız Motoru & Trafik Senkronizasyonu
+- `motion.js` / `motion.d.ts`: Ortak `VehicleJourney` durumu (`id`, `model`, `phase`, `route`, `mode`, `elapsed`, `duration`, `distance`, `actualSpeed`, `profileSpeed`, `trafficFactor`, `layoutRevision`), rota metaverisi (`routeMeta`), gerçek yay uzunluğu ve kuadratik `ds/dt === speed` örneklemesi.
+- `bay.ts`, `services.ts`, `operations.ts`, `delivery.ts`: Tüm pompalar, servisler, yardımcı tesisler (`airWater`, `fuelSilo`, `driverRest`, `detailGarage`, `motel`, `diner`), 6 aşamalı otopark (`transfer` -> `parked` -> `walkOut` -> `shopping` -> `walkBack` -> `exit`) ve sıkıştırmasız tanker/tedarik kamyonları gerçek `routeDuration()` kullanır; tek settlement (`txId`) garantisi vardır.
+- `traffic.ts`: Kapı/çatışma bölgesi rezervasyonları, FIFO kuyruk adaleti, karşılıklı koridor yumuşak geçişi ve sönümlü `trafficFactor`.
+
+### Paket 5B — Trafik Beklemeden Anında Taşıma & Premium Düzenleme Animasyonları
+- `pending3d` / `"Trafik boşalıyor"` kilidi tamamen kaldırıldı (`station.ts`, `editor.js`, `types.ts`, `saveSystem.ts`; eski POT6 kayıtlarındaki `pending3d` sessizce yok sayılır).
+- `layoutTransition.ts`: Atomik layout transaction; aktif araçları eski dünya konumundan yeni rotaya projekte/splice eder (`syncJourneyRoute`), sabit servis/dolum/kamyon araçlarını `grounds.js` `move.visualPoses` & `move.transformPoint()` ile senkronize tutar.
+- `editLayer.js`: Parsel merkezi etrafında yükselme/hover/temas gölgesi, en kısa yol 90° dönüş (`270° -> 0°`), exponential damping, settle bounce ve yerleşim halkası (tümü `y >= 0.10`, `reduceMotion` uyumlu).
+
+### Paket 6A — Çalışan Görev Sistemi & Gerçek Müşteri Yolculukları
+- `staff.ts`: `StaffTaskEngine` — tüm 9 rol için `workerId` faz farkı, ETA erken pompa hazırlığı, çapraz ada yardımı, araç genişliğine göre `connection(index, model)` hortum hesabı ve arıza > döküntü > lastik servisi önceliklendirmesi.
+- `people.js`: Uzak kamera ve `battery` modunda temel yürüyüş adımı korunur (`reduceMotion` ayrıdır); yakın/uzak uyarlanabilir 5/3 parçalı hortum LOD ve `move.visualPoses` senkronu.
+- `network.js` / `operations.ts`: Yerleşim değişiminde önbelleğe alınan engelsiz `net.pedestrianPath` (kare başına 0 BFS); gerçek otopark alışveriş ve `airWater` cihaz/lastik müşteri yolculukları.
+
+### Paket 6B — Zemin Koridorları, Sıcak Gece Işık Havuzları & Araç/Dünya Cilası
+- `pavement.js`: Gerçek `network` rotalarından üretilen birleştirilmiş asfalt koridorları (`0.066`), beton önlükler (`0.068`), sıcak yaya alanları (`0.070`), oto yıkama drenaj/ıslak izi (`0.078`) ve yol/yaya/servis çizgileri (`0.085`). Kullanıcı boyaması (`layout3d.current.paint`) kesin önceliklidir; yerleşim değişiminde eski `BufferGeometry` nesneleri eksiksiz `dispose()` edilir.
+- `nightEffects.js`: Sıfır yeni `PointLight`/`SpotLight` ile iki sınırlı `InstancedMesh` katmanı (`y = 0.090`, `depthWrite: false`, additive radial/far dokusu): statik tesis ışık havuzları (maks 48) ve dinamik araç far konileri (maks 64). Gündüz (`dusk <= 0.02`) görünmez ve 0 parça harcar.
+- `vehicles.js` & `animate.js`: Araç gölgesi dünya `y = 0.095` katmanında sabitlenir (lastik servisi liftinde yükselmez); `poses` önbelleğinden sıfır ek tahsisle fren lambası, ID faz farklı amber dönüş sinyali, sınırlandırılmış pitch/roll süspansiyonu, teknisyenle senkron lastik lifti ve sessiz pompa dolum/tamamlanma göstergesi sürülür.
+- `world.js` & `models/carWash.js`: Çevre ağaç tepeleri tek `InstancedMesh` üzerinden hafif rüzgârla salınır (`updateWind`, `landscape()` tekrar çalıştırılmaz); oto yıkama su spreyi yalnızca aktif hizmette çalışır; `view.js` `diagnostics()` efekt sayaçlarını raporlar.
+
+---
+
+## 7. Korunması Gereken Kritik Kurallar ve Testler
 
 1. **`roof(` yasağı (`station3d.test.ts`):** `world.js` ve `plots.js` içinde `roof(` adlı hiçbir fonksiyon olmamalıdır (`3D station has no fixed canopy`).
 2. **Z-fighting Y-katman disiplini:**
    - Ana zemin (`grounds.js`): **`0.04`**
-   - Asfalt / otopark / pist / beton önlükler: **`0.065`**
-   - Yol şeritleri / park çizgileri / giriş-çıkış okları: **`0.085`**
+   - Asfalt koridorları / beton önlükler / yaya alanları (`pavement.js`): **`0.065–0.072`**
+   - Yıkama drenaj / ıslak zemin izi: **`0.076–0.082`**
+   - Yol şeritleri / park çizgileri / yaya geçitleri / oklar: **`0.085`**
+   - Sıcak gece ışık havuzları ve araç far konileri (`nightEffects.js`): **`0.090`** (`depthWrite: false`)
    - Araç ve insan gölgeleri (`vehicles.js`, `animate.js`, `people.js`): **`0.095`**
-3. **`kit.js` buffer bütçesi:** `fixed`: `[1800, 160, 400, 320]`, `live`: `[3200, 320, 900, 420]`. Yeni canlı animasyon/karakter parçası eklenirken `station3d.test.ts` içindeki yoğun saat stres testi korunmalıdır.
-4. **Oto Yıkama boşta-animasyon-yok kuralı:** `shops.carWash.updateWash(dt, active, progress, reduced)` yalnızca `active === true` iken fırça/köprü/köpük çalıştırır.
-5. **Test komutları:** `npx tsc --noEmit` ve `npm test` (şu an **116 / 116** test geçiyor).
+   - Düzenleme modu overlay katmanları (`editLayer.js`): **`0.105–0.230`**
+3. **`kit.js` buffer bütçesi:** `fixed`: `[1800, 160, 400, 320]`, `live`: `[3200, 320, 900, 420]`. Yeni canlı animasyon/karakter parçası eklenirken `station3d.test.ts` içindeki maksimum stres testi korunmalıdır.
+4. **Oto Yıkama boşta-animasyon-yok kuralı:** `shops.carWash.updateWash(dt, active, progress, reduced)` yalnızca `active === true` iken fırça/köprü/köpük/sprey çalıştırır.
+5. **Test komutları:** `npx tsc --noEmit` ve `npm test` (tüm testler yeşil olmalıdır).

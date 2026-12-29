@@ -1,4 +1,6 @@
 import { grounds, attach } from "./grounds";
+import { createPavementLayer } from "./pavement.js";
+import { createNightEffects } from "./nightEffects.js";
 import { places } from "./operations";
 import { SHOPS, SERVICE_ROAD } from "./sites";
 import { getFuelRetailPrice } from "../../core/economy";
@@ -119,15 +121,21 @@ export function buildWorld(r) {
         continue;
       let h = 2 + rnd() * 4;
       box(a, 0.72, b, 0.38, 1.6, 0.38, 0x825444);
-      mesh(
-        new T.ConeGeometry(h * 0.32, h, 7),
-        [0x267960, 0x548f42, 0x297d4a][i % 3],
-        a,
-        1 + h * 0.45,
-        b,
-      );
+      if (Math.abs(a) <= 68 && Math.abs(b) <= 64) {
+        const col = new T.Color([0x267960, 0x548f42, 0x297d4a][i % 3]);
+        col.offsetHSL(0, -0.16, -0.04);
+        treeCanopySpecs.push({
+          x: a,
+          y: 1 + h * 0.45,
+          z: b,
+          h,
+          col,
+          phase: (i * 0.73) % (Math.PI * 2),
+        });
+      }
     }
   }
+  const treeCanopySpecs = [];
   const labels = {};
   build();
   const paint = grounds(scene, box, sign);
@@ -222,6 +230,43 @@ export function buildWorld(r) {
   }
 
   batch(scene);
+
+  // Single instanced mesh for all perimeter tree canopies (enables gentle wind sway without rebuilding landscape)
+  const canopyGeo = new T.ConeGeometry(0.32, 1, 7);
+  canopyGeo.translate(0, 0.5, 0); // pivot at canopy base so wind sways the crown naturally
+  const canopyMat = new T.MeshStandardMaterial({ roughness: 0.86 });
+  const canopyMesh = new T.InstancedMesh(
+    canopyGeo,
+    canopyMat,
+    Math.max(1, treeCanopySpecs.length),
+  );
+  canopyMesh.count = treeCanopySpecs.length;
+  canopyMesh.castShadow = true;
+  canopyMesh.receiveShadow = true;
+  canopyMesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  const _windM = new T.Matrix4();
+  const _windP = new T.Vector3();
+  const _windQ = new T.Quaternion();
+  const _windS = new T.Vector3();
+  const _windE = new T.Euler(0, 0, 0, "XYZ");
+  for (let i = 0; i < treeCanopySpecs.length; i++) {
+    const t = treeCanopySpecs[i];
+    _windP.set(t.x, t.y - t.h * 0.5, t.z);
+    _windE.set(0, 0, 0);
+    _windQ.setFromEuler(_windE);
+    _windS.set(t.h, t.h, t.h);
+    _windM.compose(_windP, _windQ, _windS);
+    canopyMesh.setMatrixAt(i, _windM);
+    canopyMesh.setColorAt(i, t.col);
+  }
+  canopyMesh.instanceMatrix.needsUpdate = true;
+  if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
+  scene.add(canopyMesh);
+
+  // Network-driven pavement corridors/markings & warm night ground light pools/headlights
+  const pavement = createPavementLayer(scene);
+  const nightFx = createNightEffects(scene);
+
   // Bake lamp colours into one vertex buffer instead of submitting each bulb separately.
   const bulbs = new T.Group();
   for (const [o] of lamps) if (!o.isLight) bulbs.add(o);
@@ -313,7 +358,7 @@ export function buildWorld(r) {
     o.material.emissive.setHex(0xffffff);
     signMaterials.push(o.material);
   });
-  function lighting(dark, quality, raining) {
+  function lighting(dark, quality, raining, tone = "warm") {
     const dusk = dark * dark * (3 - 2 * dark);
     const battery = quality === "battery";
     bulbs.children[0].material = dusk > 0.45 ? evening : daylight;
@@ -329,7 +374,58 @@ export function buildWorld(r) {
     });
     for (const m of signMaterials) m.emissiveIntensity = 0.86 * dusk;
     lightingHub.updateNightLight(dusk, quality);
+    nightFx.setAtmosphere(dark, quality, raining, tone);
   }
+
+  let windWasActive = false;
+  function updateWind(time, reduced, quality) {
+    const off = Boolean(reduced) || quality === "battery";
+    if (off) {
+      if (!windWasActive) return false;
+      windWasActive = false;
+      for (let i = 0; i < treeCanopySpecs.length; i++) {
+        const t = treeCanopySpecs[i];
+        _windP.set(t.x, t.y - t.h * 0.5, t.z);
+        _windE.set(0, 0, 0);
+        _windQ.setFromEuler(_windE);
+        _windS.set(t.h, t.h, t.h);
+        _windM.compose(_windP, _windQ, _windS);
+        canopyMesh.setMatrixAt(i, _windM);
+      }
+      canopyMesh.instanceMatrix.needsUpdate = true;
+      for (const ctrl of Object.values(plots.decorations)) {
+        ctrl.group.rotation.z = 0;
+      }
+      return true;
+    }
+    windWasActive = true;
+    const amp = quality === "balanced" ? 0.022 : 0.032;
+    for (let i = 0; i < treeCanopySpecs.length; i++) {
+      const t = treeCanopySpecs[i];
+      const sway = Math.sin(time * 1.35 + t.phase) * amp;
+      const cross = Math.cos(time * 0.92 + t.phase * 1.3) * amp * 0.55;
+      _windP.set(t.x, t.y - t.h * 0.5, t.z);
+      _windE.set(cross, 0, sway);
+      _windQ.setFromEuler(_windE);
+      _windS.set(t.h, t.h, t.h);
+      _windM.compose(_windP, _windQ, _windS);
+      canopyMesh.setMatrixAt(i, _windM);
+    }
+    canopyMesh.instanceMatrix.needsUpdate = true;
+
+    // Gentle wind flutter on any placed flag_trio decorations (without rebuilding landscape!)
+    let flagIdx = 0;
+    for (const ctrl of Object.values(plots.decorations)) {
+      if (ctrl.getDecoration?.() === "flag_trio") {
+        ctrl.group.rotation.z = Math.sin(time * 2.8 + flagIdx * 1.1) * 0.035;
+        flagIdx++;
+      } else if (ctrl.group.rotation.z !== 0) {
+        ctrl.group.rotation.z = 0;
+      }
+    }
+    return true;
+  }
+
   return {
     scene,
     paint,
@@ -340,6 +436,9 @@ export function buildWorld(r) {
     priceBoard,
     office,
     lightingHub,
+    pavement,
+    nightFx,
+    updateWind,
     ...plots,
   };
 }

@@ -23,9 +23,10 @@ export function kit(scene, fixed = false) {
   const pose = new T.Object3D(),
     base = new T.Object3D(),
     color = new T.Color();
-  function at(x = 0, z = 0, yaw = 0, y = 0) {
+  base.rotation.order = "YXZ";
+  function at(x = 0, z = 0, yaw = 0, y = 0, pitch = 0, roll = 0) {
     base.position.set(x, y, z);
-    base.rotation.y = yaw;
+    base.rotation.set(pitch, yaw, roll, "YXZ");
     base.updateMatrix();
   }
   function part(i, x, y, z, w, h, d, c, rx = 0, ry = 0, rz = 0) {
