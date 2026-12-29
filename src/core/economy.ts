@@ -901,22 +901,34 @@ export function isSupplyEmpty(state: RuntimeGameState, id: SupplyId): boolean {
   return current <= 0.01;
 }
 
+export function isSupplyFacilityUnlocked(state: RuntimeGameState, id: SupplyId): boolean {
+  if (id === 'marketStock') return (state.facilities?.market ?? 0) >= 1;
+  if (id === 'cafeStock') return (state.facilities?.highwayCafe ?? 0) >= 1;
+  if (id === 'dinerStock') {
+    return Boolean(state.eastWingUnlocked) && (state.hospitality?.diner ?? 0) >= 1;
+  }
+  return false;
+}
+
 export function getSupplyOrderQuote(
   state: RuntimeGameState,
-  target: SupplyId | 'all'
+  target: SupplyId | 'all',
+  pendingDeliveries?: Partial<Record<SupplyId, number>> | null
 ): {
   cost: number;
   missing: number;
   discountPct: number;
   deliveries: Partial<Record<SupplyId, number>>;
 } {
-  if (!state.supplies) {
-    state.supplies = createInitialSupplyState();
-  }
-  const targets: readonly SupplyId[] = target === 'all' ? SUPPLY_IDS : [target];
+  const supplies = state.supplies ?? createInitialSupplyState();
+  const targets: readonly SupplyId[] =
+    target === 'all'
+      ? SUPPLY_IDS.filter((id) => isSupplyFacilityUnlocked(state, id))
+      : [target];
   const clerkLvl = Math.max(0, Math.min(4, Math.floor(state.staff?.warehouseClerk ?? 0)));
   const discountPct = clerkLvl * 6;
   const discountMult = Math.max(0.5, 1 - discountPct / 100);
+  const pending = pendingDeliveries ?? state.prepaidSupplies;
 
   const deliveries: Partial<Record<SupplyId, number>> = {};
   let totalMissing = 0;
@@ -925,9 +937,15 @@ export function getSupplyOrderQuote(
   for (const id of targets) {
     const current = Math.max(
       0,
-      Math.min(100, Number.isFinite(state.supplies[id]) ? state.supplies[id] : 100)
+      Math.min(100, Number.isFinite(supplies[id]) ? supplies[id] : 100)
     );
-    const missingAmt = Math.round((100 - current) * 100) / 100;
+    const inFlightRaw = pending?.[id];
+    const inFlight =
+      typeof inFlightRaw === 'number' && Number.isFinite(inFlightRaw) && inFlightRaw > 0
+        ? inFlightRaw
+        : 0;
+    const effectiveStock = Math.min(100, current + inFlight);
+    const missingAmt = Math.round((100 - effectiveStock) * 100) / 100;
     if (missingAmt > 0.01) {
       deliveries[id] = missingAmt;
       totalMissing += missingAmt;
@@ -959,28 +977,73 @@ export function applySupplyDelivery(
   }
 }
 
-export function shouldAutoOrderSupply(state: RuntimeGameState): SupplyId | 'all' | null {
+export interface AutoSupplyDecisionOptions {
+  threshold?: number;
+  pendingDeliveries?: Partial<Record<SupplyId, number>> | null;
+  truckBusy?: boolean;
+}
+
+export function selectAutoSupplyOrder(
+  state: RuntimeGameState,
+  options?: AutoSupplyDecisionOptions
+): SupplyId | 'all' | null {
   if ((state.staff?.warehouseClerk ?? 0) < 1) return null;
-  if (state.supplyTruckActive) return null;
+  if (state.supplyTruckActive || options?.truckBusy) return null;
   if (isGodMode(state)) return null;
-  if (!state.supplies) {
-    state.supplies = createInitialSupplyState();
+
+  const threshold =
+    typeof options?.threshold === 'number' && Number.isFinite(options.threshold)
+      ? options.threshold
+      : 25;
+  const pending = options?.pendingDeliveries ?? state.prepaidSupplies;
+  const supplies = state.supplies;
+  const readStock = (id: SupplyId): number => {
+    const raw = supplies?.[id];
+    return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 100;
+  };
+  const hasPending = (id: SupplyId): boolean => {
+    const p1 = pending?.[id];
+    const p2 = state.prepaidSupplies?.[id];
+    return (
+      (typeof p1 === 'number' && Number.isFinite(p1) && p1 > 0.01) ||
+      (typeof p2 === 'number' && Number.isFinite(p2) && p2 > 0.01)
+    );
+  };
+
+  const critical: SupplyId[] = [];
+  for (const id of SUPPLY_IDS) {
+    if (!isSupplyFacilityUnlocked(state, id)) continue;
+    if (hasPending(id)) continue;
+    if (readStock(id) < threshold) {
+      critical.push(id);
+    }
   }
 
-  const lowUnlocked: SupplyId[] = [];
-  if ((state.facilities?.market ?? 0) >= 1 && state.supplies.marketStock < 25) {
-    lowUnlocked.push('marketStock');
-  }
-  if ((state.facilities?.highwayCafe ?? 0) >= 1 && state.supplies.cafeStock < 25) {
-    lowUnlocked.push('cafeStock');
-  }
-  if ((state.hospitality?.diner ?? 0) >= 1 && state.supplies.dinerStock < 25) {
-    lowUnlocked.push('dinerStock');
+  if (critical.length === 0) return null;
+
+  const cash = Number.isFinite(state.cash) ? state.cash : 0;
+  if (critical.length >= 2) {
+    const allQuote = getSupplyOrderQuote(state, 'all', pending);
+    if (allQuote.missing > 0.01 && cash >= allQuote.cost) {
+      return 'all';
+    }
+    const sorted = [...critical].sort((a, b) => readStock(a) - readStock(b));
+    for (const id of sorted) {
+      const q = getSupplyOrderQuote(state, id, pending);
+      if (q.missing > 0.01 && cash >= q.cost) {
+        return id;
+      }
+    }
+    return null;
   }
 
-  if (lowUnlocked.length === 0) return null;
-  if (lowUnlocked.length >= 2) return 'all';
-  return lowUnlocked[0];
+  const singleId = critical[0];
+  const singleQuote = getSupplyOrderQuote(state, singleId, pending);
+  return singleQuote.missing > 0.01 && cash >= singleQuote.cost ? singleId : null;
+}
+
+export function shouldAutoOrderSupply(state: RuntimeGameState): SupplyId | 'all' | null {
+  return selectAutoSupplyOrder(state, { threshold: 25 });
 }
 
 // ============================================================

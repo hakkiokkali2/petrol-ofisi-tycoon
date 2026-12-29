@@ -197,6 +197,7 @@ import {
   isHeavyTruckBayUnlocked,
   isNightTime,
   isSupplyEmpty,
+  isSupplyFacilityUnlocked,
   launchCampaign,
   maybeSpawnDecision,
   pickFuelVehicleAndType,
@@ -210,6 +211,7 @@ import {
   removeDecoration,
   repayLoanEarly,
   resolveDecision,
+  selectAutoSupplyOrder,
   selectOrBuyBrandColor,
   setAdBudgetLevel,
   setFacilityPriceTier,
@@ -4696,6 +4698,7 @@ test('v19.0 Live Supply Chain: consumeSupply, isSupplyEmpty, warehouseClerk disc
   assert.equal(q2.cost, Math.round(480 * 0.88));
 
   // Auto-order triggers only for unlocked shops below 25% when truck is inactive
+  rt.cash = 5000;
   rt.facilities.market = 0;
   assert.equal(shouldAutoOrderSupply(rt), null);
   rt.facilities.market = 1;
@@ -5676,4 +5679,85 @@ test('v23.0 15 new vehicles (cars, motos, heavy dump trucks), 12 matched NPCs, a
   assert.equal(getStaffTextureKey('barista', 1, 4), 'staff_barista_senior_1');
   assert.equal(getStaffTextureKey('warehouseClerk', 0, 1), 'staff_warehouse_0');
   assert.equal(getStaffTextureKey('warehouseClerk', 1, 5), 'staff_warehouse_senior_1');
+});
+
+test('Paket 9E.7-A Auto-Supply: bulk quote excludes unowned/pending, falls back to lowest affordable critical facility, never creates double/negative orders', () => {
+  const s = createRuntimeState(createInitialSaveData('Oto Tedarik 9E7A'), true);
+  s.started = true;
+  s.staff.warehouseClerk = 1; // 6% discount
+  s.facilities.market = 1;
+  s.facilities.highwayCafe = 1;
+  s.eastWingUnlocked = false;
+  s.hospitality.diner = 0;
+
+  // Unowned/locked diner has critically low stock (5%), must NEVER inflate 'all' quote or be ordered.
+  s.supplies.marketStock = 10;
+  s.supplies.cafeStock = 20;
+  s.supplies.dinerStock = 5;
+
+  assert.equal(isSupplyFacilityUnlocked(s, 'marketStock'), true);
+  assert.equal(isSupplyFacilityUnlocked(s, 'cafeStock'), true);
+  assert.equal(isSupplyFacilityUnlocked(s, 'dinerStock'), false);
+
+  const marketQuote = getSupplyOrderQuote(s, 'marketStock');
+  const cafeQuote = getSupplyOrderQuote(s, 'cafeStock');
+  const allQuote = getSupplyOrderQuote(s, 'all');
+  assert.equal(allQuote.deliveries.dinerStock, undefined, 'unowned diner must not appear in bulk quote');
+  assert.ok(allQuote.cost <= marketQuote.cost + cafeQuote.cost + 1, 'unowned diner must not inflate bulk quote');
+
+  // 1) Cash covers bulk 'all' -> picks 'all'
+  s.cash = allQuote.cost + 20;
+  assert.equal(selectAutoSupplyOrder(s), 'all');
+  assert.equal(shouldAutoOrderSupply(s), 'all');
+
+  // 2) Cash below bulk 'all' but covers lowest-stock critical facility (marketStock at 10%) -> falls back to marketStock
+  s.cash = marketQuote.cost;
+  assert.ok(s.cash < allQuote.cost);
+  assert.equal(selectAutoSupplyOrder(s), 'marketStock');
+  assert.equal(shouldAutoOrderSupply(s), 'marketStock');
+
+  // 3) If lowest-stock facility is more expensive than cash, falls back to next affordable critical facility
+  s.supplies.marketStock = 20; // missing 80 -> cheaper
+  s.supplies.cafeStock = 5; // missing 95 -> more expensive (cafe base 560 > market 480)
+  const cheaperMarket = getSupplyOrderQuote(s, 'marketStock');
+  const pricierCafe = getSupplyOrderQuote(s, 'cafeStock');
+  assert.ok(cheaperMarket.cost < pricierCafe.cost);
+  s.cash = cheaperMarket.cost;
+  assert.equal(selectAutoSupplyOrder(s), 'marketStock', 'should pick next affordable critical facility in ascending stock order');
+
+  // 4) Cash covers neither critical facility -> returns null (no order, no negative cash, re-evaluates once cash grows)
+  s.cash = Math.max(0, cheaperMarket.cost - 10);
+  assert.equal(selectAutoSupplyOrder(s), null);
+  assert.equal(shouldAutoOrderSupply(s), null);
+  s.cash = cheaperMarket.cost;
+  assert.equal(selectAutoSupplyOrder(s), 'marketStock');
+
+  // 5) Pending/prepaid delivery excludes that facility from critical & bulk quote
+  s.cash = 5000;
+  s.supplies.marketStock = 10;
+  s.supplies.cafeStock = 12;
+  s.prepaidSupplies = { marketStock: 90 };
+  const quoteWithPrepaid = getSupplyOrderQuote(s, 'all');
+  assert.equal(quoteWithPrepaid.deliveries.marketStock, undefined);
+  assert.equal(selectAutoSupplyOrder(s), 'cafeStock');
+  s.prepaidSupplies = undefined;
+
+  // 6) Active truck / truckBusy / God Mode / no warehouseClerk blocks auto order
+  s.supplyTruckActive = true;
+  assert.equal(selectAutoSupplyOrder(s), null);
+  s.supplyTruckActive = false;
+  assert.equal(selectAutoSupplyOrder(s, { truckBusy: true }), null);
+  s.settings.godMode = true;
+  assert.equal(selectAutoSupplyOrder(s), null);
+  s.settings.godMode = false;
+  s.staff.warehouseClerk = 0;
+  assert.equal(selectAutoSupplyOrder(s), null);
+
+  // 7) EventBus.hasListeners prevents blind dispatch without listener
+  const bus = new EventBus();
+  assert.equal(bus.hasListeners('supply:dispatch'), false);
+  const off = bus.on('supply:dispatch', () => {});
+  assert.equal(bus.hasListeners('supply:dispatch'), true);
+  off();
+  assert.equal(bus.hasListeners('supply:dispatch'), false);
 });

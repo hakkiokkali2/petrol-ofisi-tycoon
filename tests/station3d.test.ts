@@ -9323,3 +9323,47 @@ test("9E.6 maximum stress: heavy traffic, rain, night, max staff + warehouseCler
     globalThis.document = oldDoc;
   }
 });
+
+test("Paket 9E.7-A 3D DeliveryFleet auto-supply falls back to single critical facility without double-order or negative cash", () => {
+  const s = createRuntimeState(createInitialSaveData("3D Oto Tedarik"), true);
+  s.started = true;
+  s.staff.warehouseClerk = 1;
+  s.facilities.market = 1;
+  s.facilities.highwayCafe = 1;
+  s.eastWingUnlocked = false;
+  s.hospitality.diner = 0;
+  s.supplies.marketStock = 8;
+  s.supplies.cafeStock = 18;
+  s.supplies.dinerStock = 4; // unowned: must not be ordered or inflate quote
+
+  const bus = new EventBus();
+  const fleet = new DeliveryFleet(s, bus);
+  const net = network({}, 1, s);
+  fleet.setRouteDurations(net.depot, 1, net);
+
+  const dispatches: Array<{ target: string; cost: number }> = [];
+  bus.on("supply:dispatch", (ev) => {
+    dispatches.push({ target: ev.target, cost: ev.cost });
+  });
+
+  // Cash below single order -> no dispatch, cash untouched
+  s.cash = 50;
+  fleet.checkProactiveAutoReorder();
+  assert.equal(dispatches.length, 0);
+  assert.equal(s.cash, 50);
+  assert.equal(s.supplyTruckActive, false);
+
+  // Cash enough for marketStock (lowest stock, 8%) but not for 'all' -> dispatches single 'marketStock'
+  s.cash = 480;
+  fleet.checkProactiveAutoReorder();
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].target, "marketStock");
+  assert.ok(s.cash >= 0, "cash must never go negative");
+  assert.equal(s.supplyTruckActive, true);
+
+  // Repeated checks while truck is active must NOT double-dispatch
+  s.cash = 5000;
+  fleet.checkProactiveAutoReorder();
+  fleet.checkProactiveAutoReorder();
+  assert.equal(dispatches.length, 1, "active supply truck must block second auto order");
+});

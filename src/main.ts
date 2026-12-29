@@ -69,7 +69,7 @@ function bootstrap(createStationGame: StationFactory): void {
   };
 
   const dispatchTanker = (target: FuelType | 'all', auto: boolean) => {
-    if (state.tankerActive) return;
+    if (state.tankerActive || !bus.hasListeners('tanker:dispatch')) return;
     const quote = getTankerRefillQuote(state, target);
     const fuelLabel = target === 'all' ? 'Tüm depolar' : FUEL_TYPES[target].label;
 
@@ -121,7 +121,7 @@ function bootstrap(createStationGame: StationFactory): void {
   };
 
   const dispatchSupplyTruck = (target: SupplyId | 'all', auto: boolean) => {
-    if (state.supplyTruckActive) return;
+    if (state.supplyTruckActive || !bus.hasListeners('supply:dispatch')) return;
     const quote = getSupplyOrderQuote(state, target);
     const label = target === 'all' ? 'Tüm dükkanlar' : SUPPLY_DEFS[target].facilityLabel;
 

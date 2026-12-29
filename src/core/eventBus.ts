@@ -131,6 +131,11 @@ export class EventBus {
     };
   }
 
+  hasListeners<K extends keyof GameEvents>(event: K): boolean {
+    const set = this.listeners.get(event);
+    return Boolean(set && set.size > 0);
+  }
+
   emit<K extends keyof GameEvents>(
     event: K,
     ...args: GameEvents[K] extends void ? [] : [GameEvents[K]]

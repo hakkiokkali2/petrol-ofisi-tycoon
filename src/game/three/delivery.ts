@@ -5,7 +5,7 @@ import {
   getSupplyOrderQuote,
   getTankerRefillQuote,
   getUrgentTankTarget,
-  isGodMode,
+  selectAutoSupplyOrder,
   spendCash,
 } from "../../core/economy";
 import { FUEL_TYPE_LIST, SUPPLY_DEFS } from "../../core/config";
@@ -580,50 +580,35 @@ export class DeliveryFleet {
         }
       }
     }
-    if (
-      (s.staff?.warehouseClerk ?? 0) >= 1 &&
-      !s.supplyTruckActive &&
-      !this.supply &&
-      !isGodMode(s)
-    ) {
-      const threshold = this.getAutoSupplyThreshold();
-      const lowUnlocked: SupplyId[] = [];
-      if ((s.facilities?.market ?? 0) >= 1 && s.supplies.marketStock < threshold)
-        lowUnlocked.push("marketStock");
-      if (
-        (s.facilities?.highwayCafe ?? 0) >= 1 &&
-        s.supplies.cafeStock < threshold
-      )
-        lowUnlocked.push("cafeStock");
-      if (
-        s.eastWingUnlocked &&
-        (s.hospitality?.diner ?? 0) >= 1 &&
-        s.supplies.dinerStock < threshold
-      )
-        lowUnlocked.push("dinerStock");
-      if (lowUnlocked.length > 0) {
-        const target: SupplyId | "all" =
-          lowUnlocked.length >= 2 ? "all" : lowUnlocked[0];
-        const quote = getSupplyOrderQuote(s, target);
-        if (quote.missing > 0.01 && s.cash >= quote.cost) {
-          spendCash(s, quote.cost);
-          s.supplyTruckActive = true;
-          this.bus.emit("supply:dispatch", {
-            target,
-            deliveries: quote.deliveries,
-            cost: quote.cost,
-            auto: true,
-          });
-          const label =
-            target === "all"
-              ? "Tüm dükkanlar"
-              : SUPPLY_DEFS[target].facilityLabel;
-          this.bus.emit("toast", {
-            text: `Depo görevlisi otomatik tedarik sevk etti: ${label}`,
-            tone: "info",
-          });
-          this.bus.emit("state:changed");
-        }
+    const autoSupplyTarget = selectAutoSupplyOrder(s, {
+      threshold: this.getAutoSupplyThreshold(),
+      pendingDeliveries: this.supply?.deliveries ?? s.prepaidSupplies,
+      truckBusy: Boolean(this.supply),
+    });
+    if (autoSupplyTarget) {
+      const quote = getSupplyOrderQuote(
+        s,
+        autoSupplyTarget,
+        this.supply?.deliveries ?? s.prepaidSupplies,
+      );
+      if (quote.missing > 0.01 && s.cash >= quote.cost) {
+        spendCash(s, quote.cost);
+        s.supplyTruckActive = true;
+        this.bus.emit("supply:dispatch", {
+          target: autoSupplyTarget,
+          deliveries: quote.deliveries,
+          cost: quote.cost,
+          auto: true,
+        });
+        const label =
+          autoSupplyTarget === "all"
+            ? "Tüm dükkanlar"
+            : SUPPLY_DEFS[autoSupplyTarget].facilityLabel;
+        this.bus.emit("toast", {
+          text: `Depo görevlisi otomatik tedarik sevk etti: ${label}`,
+          tone: "info",
+        });
+        this.bus.emit("state:changed");
       }
     }
   }
