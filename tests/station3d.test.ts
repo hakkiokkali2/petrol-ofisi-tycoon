@@ -8494,3 +8494,128 @@ test("9D shared bench, office and live employee card leave save and roster untou
   assert.ok(occupied.has("free"));
   assert.equal(JSON.stringify(state),before);
 });
+
+
+test("9E.1 fuel tanker hose stays hidden while moving, connects/disconnects across unload sub-phases, follows depot moves & visualPoses, and preserves 0.50 wheel radius", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    assert.equal(DEPOT_WHEEL_RADIUS, 0.5);
+    const s = createRuntimeState(createInitialSaveData("9E1 Tanker"), true);
+    const bus = new EventBus();
+    const fleet = new DeliveryFleet(s, bus);
+    const net = network({}, 1, s);
+    fleet.setRouteDurations(net.depot as any, 1, net as any);
+    const dep = createDepot(17, -26);
+
+    // Idle: hose strictly hidden
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), false, "high", 0);
+    assert.equal(dep.fuelHose.isVisible(), false);
+
+    // Dispatch tanker -> arrival: hose must remain strictly hidden while moving
+    bus.emit("tanker:dispatch", {
+      target: "benzin",
+      deliveries: { benzin: 80 },
+      liters: 80,
+      cost: 100,
+      auto: false,
+    });
+    assert.equal(fleet.fuelPhase, "arrival");
+    fleet.tick(1.0);
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), false, "high", 1.0);
+    assert.equal(fleet.getFuelUnloadVisualState().hoseVisible, false);
+    assert.equal(dep.fuelHose.isVisible(), false);
+
+    // Advance to unload phase
+    for (let i = 0; i < 600 && fleet.fuelPhase === "arrival"; i++) fleet.tick(0.05);
+    assert.equal(fleet.fuelPhase, "unload");
+
+    // 0-15% prep: hose still hidden
+    fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.08;
+    let vis = fleet.getFuelUnloadVisualState();
+    assert.equal(vis.subPhase, "prep");
+    assert.equal(vis.hoseVisible, false);
+    dep.updateFuelOperation(vis, false, "high", 2.0);
+    assert.equal(dep.fuelHose.isVisible(), false);
+
+    // 15-30% connect: hose extends smoothly
+    fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.22;
+    vis = fleet.getFuelUnloadVisualState();
+    assert.equal(vis.subPhase, "connect");
+    assert.equal(vis.hoseVisible, true);
+    assert.ok(vis.hoseAttach > 0.1 && vis.hoseAttach < 0.99);
+    dep.updateFuelOperation(vis, false, "high", 2.5);
+    assert.equal(dep.fuelHose.isVisible(), true);
+    assert.equal(dep.fuelHose.segmentCount(), 10);
+
+    // 30-85% transfer: full connection, battery mode lowers segment count to 6
+    fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.55;
+    vis = fleet.getFuelUnloadVisualState();
+    assert.equal(vis.subPhase, "transfer");
+    assert.equal(vis.hoseAttach, 1);
+    assert.equal(vis.transferring, true);
+    dep.updateFuelOperation(vis, false, "battery", 3.0);
+    assert.equal(dep.fuelHose.isVisible(), true);
+    assert.equal(dep.fuelHose.segmentCount(), 6);
+
+    // Verify hose is parented to depot.group so 0/90/180/270 rotation & visualPoses move it identically
+    assert.equal((dep.fuelHose.mesh as any).parent, dep.group);
+    const scene = new Scene();
+    const move = attach(scene, { depot: [dep.group] });
+    for (const r of [0, 1, 2, 3]) {
+      const m = { depot: [19, -24, r] as [number, number, number] };
+      move(m);
+      dep.group.updateMatrixWorld(true);
+      const rootWorld = new Vector3();
+      dep.group.getWorldPosition(rootWorld);
+      const hoseWorld = new Vector3();
+      (dep.fuelHose.mesh as any).getWorldPosition(hoseWorld);
+      assert.ok(hoseWorld.distanceTo(rootWorld) < 1e-6);
+    }
+    // visualPoses lift/release on moveTruck resets truck.position.y back to 0 cleanly
+    const truck = dep.fuel as any;
+    moveTruck(truck, net.depot.fuel, fleet.fuel, fleet.fuelTime, fleet.fuelArrival, fleet.unloadDuration, fleet.fuelExit, 0, "tanker", fleet.fuelJourney, { x: 14, y: 1.5, z: -21.3, yaw: -Math.PI / 2 });
+    assert.equal(truck.position.y, 1.5);
+    moveTruck(truck, net.depot.fuel, fleet.fuel, fleet.fuelTime, fleet.fuelArrival, fleet.unloadDuration, fleet.fuelExit, 0, "tanker", fleet.fuelJourney, null);
+    assert.equal(truck.position.y, 0, "truck must settle back to y=0 once visualPose ends");
+
+    // 85-95% disconnect -> 95-100% ready -> exit: hose fully retracted before departure
+    fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.90;
+    vis = fleet.getFuelUnloadVisualState();
+    assert.equal(vis.subPhase, "disconnect");
+    assert.ok(vis.hoseAttach > 0 && vis.hoseAttach < 1);
+
+    fleet.fuelTime = fleet.fuelArrival + fleet.unloadDuration * 0.97;
+    vis = fleet.getFuelUnloadVisualState();
+    assert.equal(vis.subPhase, "ready");
+    assert.equal(vis.hoseVisible, false);
+    dep.updateFuelOperation(vis, false, "high", 4.0);
+    assert.equal(dep.fuelHose.isVisible(), false);
+
+    // Advance into exit phase: hose stays hidden & fuel credited once
+    fleet.tick(0.2);
+    assert.equal(fleet.fuelPhase, "exit");
+    assert.equal(s.stats.tankersCalled, 1);
+    dep.updateFuelOperation(fleet.getFuelUnloadVisualState(), false, "high", 4.5);
+    assert.equal(dep.fuelHose.isVisible(), false);
+
+    // Dispose cleans delivery trucks & hose material cleanly
+    let truckDisposes = 0;
+    (dep.fuel as any).traverse((o: any) => {
+      if (o.geometry && !o.geometry.userData?.sharedPool) {
+        const orig = o.geometry.dispose.bind(o.geometry);
+        o.geometry.dispose = () => {
+          truckDisposes++;
+          orig();
+        };
+      }
+    });
+    dep.dispose();
+    assert.ok(truckDisposes > 0);
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});

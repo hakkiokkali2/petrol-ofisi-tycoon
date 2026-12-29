@@ -28,6 +28,95 @@ export type DepotRoutes = {
 
 export type TruckPhase = "idle" | "queued" | "arrival" | "unload" | "exit";
 
+export type TankerUnloadSubPhase =
+  | "none"
+  | "prep"
+  | "connect"
+  | "transfer"
+  | "disconnect"
+  | "ready";
+
+export interface TankerUnloadVisualState {
+  active: boolean;
+  phase: TruckPhase;
+  subPhase: TankerUnloadSubPhase;
+  progress: number;
+  hoseAttach: number;
+  hoseVisible: boolean;
+  transferring: boolean;
+  txId: string;
+  target: GameEvents["tanker:dispatch"]["target"] | null;
+  liters: number;
+}
+
+function smooth01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+// Pure visual sub-phase mapping over existing DeliveryFleet.unloadDuration (zero economy mutation).
+// 0-15% prep | 15-30% hose connect | 30-85% fuel transfer | 85-95% hose disconnect | 95-100% ready.
+export function computeTankerUnloadVisualState(
+  fleet: Pick<
+    DeliveryFleet,
+    "fuel" | "fuelPhase" | "fuelTime" | "fuelArrival" | "unloadDuration" | "fuelTxId"
+  >,
+): TankerUnloadVisualState {
+  const phase = fleet.fuelPhase;
+  const order = fleet.fuel;
+  if (!order || phase !== "unload") {
+    return {
+      active: false,
+      phase,
+      subPhase: "none",
+      progress: 0,
+      hoseAttach: 0,
+      hoseVisible: false,
+      transferring: false,
+      txId: fleet.fuelTxId || "",
+      target: order?.target ?? null,
+      liters: order?.liters ?? 0,
+    };
+  }
+  const dur = Math.max(0.01, fleet.unloadDuration);
+  const progress = Math.max(
+    0,
+    Math.min(1, (fleet.fuelTime - fleet.fuelArrival) / dur),
+  );
+  let subPhase: TankerUnloadSubPhase = "prep";
+  let hoseAttach = 0;
+  let transferring = false;
+  if (progress < 0.15) {
+    subPhase = "prep";
+    hoseAttach = 0;
+  } else if (progress < 0.3) {
+    subPhase = "connect";
+    hoseAttach = smooth01((progress - 0.15) / 0.15);
+  } else if (progress < 0.85) {
+    subPhase = "transfer";
+    hoseAttach = 1;
+    transferring = true;
+  } else if (progress < 0.95) {
+    subPhase = "disconnect";
+    hoseAttach = smooth01(1 - (progress - 0.85) / 0.1);
+  } else {
+    subPhase = "ready";
+    hoseAttach = 0;
+  }
+  return {
+    active: true,
+    phase,
+    subPhase,
+    progress,
+    hoseAttach,
+    hoseVisible: hoseAttach > 0.02,
+    transferring,
+    txId: fleet.fuelTxId || "",
+    target: order.target,
+    liters: order.liters,
+  };
+}
+
 export class DeliveryFleet {
   fuel?: GameEvents["tanker:dispatch"];
   supply?: GameEvents["supply:dispatch"];
@@ -190,6 +279,9 @@ export class DeliveryFleet {
             : this.supplyJourney.progress * this.supplyArrival;
       }
     }
+  }
+  getFuelUnloadVisualState(): TankerUnloadVisualState {
+    return computeTankerUnloadVisualState(this);
   }
   // Safe early auto-reorder thresholds compensate for true uncompressed truck travel times
   // without breaking 2D game economy constants.

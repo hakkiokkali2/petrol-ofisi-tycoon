@@ -391,14 +391,21 @@ export function moveTruck(
       truck.userData._yaw = visualPose.yaw;
       truck.userData._route = routes.arrival;
       truck.userData.parked = true;
+      truck.userData._fromVisualPose = true;
       return true;
     }
-    if (truck.userData.parked && truck.userData._route === routes.arrival) {
+    if (
+      truck.userData.parked &&
+      truck.userData._route === routes.arrival &&
+      !truck.userData._fromVisualPose
+    ) {
       return false;
     }
+    truck.userData._fromVisualPose = false;
     moveAlong(truck, routes.arrival, 1, false, { model, smooth: false });
     truck.position.y = 0;
   } else {
+    truck.userData._fromVisualPose = false;
     const activeRoute = journey?.phase === "exit" && journey.route ? journey.route : routes.exit;
     moveAlong(
       truck,

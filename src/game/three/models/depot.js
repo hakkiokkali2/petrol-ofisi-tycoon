@@ -4,7 +4,9 @@ import {
   PALETTE,
   createBuilding,
   createPartBuilder,
+  disposeObject,
   getSharedPool,
+  normalizeQuality,
 } from "./shared.js";
 import {
   createVehicleAnimState,
@@ -14,14 +16,28 @@ import {
 // ============================================================================
 // Industrial Fuel Depot & Delivery Fleet Trucks (Built on models/shared.js)
 // - Fits cleanly inside the 26 x 18 m depot parcel centered at (17, -26).
-// - Keeps tanker (14, -22.7) & supply truck (22, -26.4) lanes completely open.
+// - Keeps tanker (14, -21.3 => local -3.0, +4.7) & supply truck (22, -24.0 => local +5.0, +2.0) lanes open.
 // - Clean Z-layer discipline: slab 0.065, markings 0.085 (zero Z-fighting).
-// - Preserves trucks.fuel and trucks.supply visibility contract.
+// - Preserves trucks.fuel and trucks.supply visibility contract & 0.50 wheel radius.
 // ============================================================================
 
 const SAFETY_RED = 0xc23e33;
 const PIPE_STEEL = 0x9aa6b0;
 const SUPPLY_TEAL = 0x2d6e78;
+const SAFETY_AMBER = 0xdba028;
+const RUBBER_DARK = 0x20252a;
+
+// Shared single source of truth for depot-local logistics anchors (relative to depot center 17, -26).
+// Rotating/moving depot.group automatically rotates/moves all child visuals & anchors cleanly.
+export const DEPOT_LOGISTICS_ANCHORS = Object.freeze({
+  tankerStopLocal: Object.freeze([-3.0, 4.7]),
+  tankerValveLocal: Object.freeze([-2.25, 0.96, 5.86]),
+  depotManifoldLocal: Object.freeze([-2.25, 0.36, 6.66]),
+  supplyStopLocal: Object.freeze([5.0, 2.0]),
+  supplyRearLocal: Object.freeze([8.85, 2.0]),
+  dockStagingLocal: Object.freeze([7.2, -2.0]),
+  stockRackLocal: Object.freeze([7.2, -3.5]),
+});
 
 function buildDepotTier(b, ctx, upgRef) {
   const u = upgRef();
@@ -32,12 +48,24 @@ function buildDepotTier(b, ctx, upgRef) {
   // 1. Concrete industrial apron (y top = 0.065)
   b.box(0, GROUND_Y + 0.0125, 0, 23.6, 0.025, 13.8, PALETTE.concrete);
 
-  // Clean bay lane markings at y = 0.085 (zero Z-fighting)
-  for (const lz of [-0.4, 4.2]) {
+  // Clean bay lane markings aligned with true truck lanes (supply dz=+2.0, tanker dz=+4.7) at y = 0.085
+  for (const lz of [0.55, 3.35, 6.05]) {
     for (let j = 0; j < 6; j++) {
       b.box(-8.5 + j * 3.4, 0.085, lz, 2.0, 0.01, 0.14, PALETTE.plasterLight);
     }
   }
+  // Subtle tanker stop alignment bar at local x = -6.55 (front bumper marker, y = 0.085)
+  b.box(-6.6, 0.085, 4.7, 0.16, 0.01, 2.2, SAFETY_AMBER);
+
+  // Underground fuel transfer fill pit & coupling box on south apron edge (clear of both truck lanes!)
+  // Local (-2.25, y, +6.66) sits cleanly south of tanker lane (+3.54..+5.86) and away from supply lane (+0.84..+3.16).
+  b.box(-2.25, GROUND_Y + 0.04, 6.66, 1.95, 0.08, 0.72, PALETTE.concreteDark);
+  b.soft(-2.25, GROUND_Y + 0.19, 6.72, 1.56, 0.28, 0.44, PALETTE.anthracite);
+  // 3 compact color-coded fuel fill caps (benzin / dizel / lpg) + steel coupling collar
+  b.cyl(-2.72, GROUND_Y + 0.34, 6.66, 0.1, 0.1, 0.06, 0x3b8c5a, 8);
+  b.cyl(-2.25, GROUND_Y + 0.34, 6.66, 0.12, 0.12, 0.08, PIPE_STEEL, 8);
+  b.cyl(-1.78, GROUND_Y + 0.34, 6.66, 0.1, 0.1, 0.06, 0x3f7ca8, 8);
+  b.box(-2.25, 0.085, 6.26, 2.1, 0.01, 0.12, SAFETY_AMBER);
 
   // 2. Containment bund & vertical fuel storage tanks along north edge (local z = -4.2)
   const bundY = GROUND_Y + 0.16;
@@ -136,12 +164,46 @@ function createDeliveryVehicle(isTanker, pool) {
   }
 
   if (isTanker) {
-    // Cylindrical brushed steel fuel tank with safety bands
+    // Cylindrical brushed steel fuel tank with safety bands, metal straps, top manholes & rear service bay
     b.cyl(0, 2.02, -1.14, 1.16, 1.16, 4.64, PALETTE.concreteLight, 14, Math.PI / 2, 0, 0);
     for (const tz of [-2.45, 0.12]) {
       b.cyl(0, 2.02, tz, 1.2, 1.2, 0.34, SAFETY_RED, 14, Math.PI / 2, 0, 0);
     }
+    // Brushed steel structural tension straps around the tank shell
+    for (const sz of [-3.1, -1.7, -0.5, 0.85]) {
+      b.cyl(0, 2.02, sz, 1.185, 1.185, 0.08, PALETTE.steel, 14, Math.PI / 2, 0, 0);
+    }
+    // Top catwalk, safety rail & 3 dome hatches
     b.box(0, 3.22, -1.14, 0.56, 0.08, 3.8, PALETTE.steel);
+    for (const hz of [-2.3, -1.14, 0.05]) {
+      b.cyl(0, 3.29, hz, 0.22, 0.24, 0.12, PALETTE.anthracite, 10);
+    }
+    b.box(0.32, 3.38, -1.14, 0.04, 0.04, 3.6, PALETTE.aluminum);
+    for (const pz of [-2.85, -1.14, 0.55]) {
+      b.box(0.32, 3.29, pz, 0.04, 0.2, 0.04, PALETTE.aluminum);
+    }
+    // Rear service cabinet & compact rear access ladder
+    b.box(0, 1.32, -3.44, 1.52, 0.72, 0.26, PALETTE.anthracite);
+    b.box(0, 1.36, -3.57, 1.18, 0.44, 0.05, PALETTE.slate);
+    for (const lx of [-0.26, 0.26]) {
+      b.box(lx, 2.38, -3.53, 0.05, 1.65, 0.05, PALETTE.aluminum);
+    }
+    for (let rung = 0; rung < 5; rung++) {
+      b.box(0, 1.72 + rung * 0.34, -3.53, 0.54, 0.04, 0.04, PALETTE.aluminum);
+    }
+    // Left-side (+X => south-facing at depot stop) valve manifold box & side hose storage tube
+    b.box(1.06, 0.96, -0.75, 0.28, 0.44, 0.92, PALETTE.anthracite);
+    b.cyl(1.19, 0.96, -0.75, 0.09, 0.09, 0.12, PALETTE.warmBrass, 8, 0, 0, Math.PI / 2);
+    b.cyl(1.19, 0.96, -0.5, 0.07, 0.07, 0.1, SAFETY_RED, 8, 0, 0, Math.PI / 2);
+    b.cyl(1.19, 0.88, 0.55, 0.11, 0.11, 1.65, PALETTE.slate, 10, Math.PI / 2, 0, 0);
+    // Subtle reflective safety strips & wheel fenders along all 3 axles
+    for (const s of [-1, 1]) {
+      b.box(s * 1.17, 0.98, -1.14, 0.04, 0.08, 4.35, SAFETY_AMBER);
+      for (const fz of [-2.52, -1.2, 2.45]) {
+        b.box(s * 1.09, 1.06, fz, 0.4, 0.08, 1.08, PALETTE.anthracite);
+      }
+    }
+    b.box(0, 0.98, -3.58, 1.98, 0.08, 0.04, SAFETY_AMBER);
   } else {
     // Clean logistics box truck cargo body
     b.soft(0, 1.98, -1.12, 2.3, 2.24, 4.62, PALETTE.plasterLight);
@@ -319,6 +381,129 @@ function createDeliveryVehicle(isTanker, pool) {
   return grp;
 }
 
+// Reusable zero-allocation catenary fuel transfer hose mounted on depot.group
+// (moves/rotates automatically with depot layout edits and move.visualPoses).
+const HOSE_MAX_SEGMENTS = 10;
+const _hA = new T.Vector3();
+const _hB = new T.Vector3();
+const _hP0 = new T.Vector3();
+const _hP1 = new T.Vector3();
+const _hMid = new T.Vector3();
+const _hDir = new T.Vector3();
+const _hUp = new T.Vector3(0, 1, 0);
+const _hQuat = new T.Quaternion();
+const _hScale = new T.Vector3();
+const _hMat = new T.Matrix4();
+
+function createDepotFuelHose(parentGroup, pool) {
+  const mat = new T.MeshStandardMaterial({
+    color: RUBBER_DARK,
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+  const mesh = new T.InstancedMesh(pool.unitCylinder(8), mat, HOSE_MAX_SEGMENTS);
+  mesh.name = "depot_fuel_hose";
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  parentGroup.add(mesh);
+
+  const [vx, vy, vz] = DEPOT_LOGISTICS_ANCHORS.tankerValveLocal;
+  const [mx, my, mz] = DEPOT_LOGISTICS_ANCHORS.depotManifoldLocal;
+  let lastVisible = false;
+  let lastAttach = -1;
+  let lastSegs = 0;
+  let lastPulseKey = 0;
+
+  function samplePoint(out, t, attach, sag, pulse) {
+    const u = t * attach;
+    const x = vx + (mx - vx) * u;
+    const z = vz + (mz - vz) * u;
+    const linY = vy + (my - vy) * u;
+    // Natural catenary sag, clamped strictly above ground (y >= 0.16) so hose never clips concrete.
+    const arch = 4 * t * (1 - t);
+    const y = Math.max(0.16, linY - sag * arch + pulse * arch);
+    out.set(x, y, z);
+    return out;
+  }
+
+  function update(fuelVisual, reduced = false, quality = "high", time = 0) {
+    const active = Boolean(
+      fuelVisual &&
+        fuelVisual.active &&
+        fuelVisual.hoseVisible &&
+        fuelVisual.hoseAttach > 0.02,
+    );
+    if (!active) {
+      if (!lastVisible) return false;
+      lastVisible = false;
+      lastAttach = -1;
+      mesh.count = 0;
+      mesh.visible = false;
+      return true;
+    }
+
+    const q = normalizeQuality(quality);
+    const segs = q === "low" ? 6 : HOSE_MAX_SEGMENTS;
+    const attach = Math.max(0.02, Math.min(1, fuelVisual.hoseAttach));
+    const pulsing = Boolean(fuelVisual.transferring) && !reduced && q !== "low";
+    const pulse = pulsing ? Math.sin(time * 8.5) * 0.008 : 0;
+    const pulseKey = pulsing ? Math.round(time * 18) : 0;
+
+    if (
+      lastVisible &&
+      segs === lastSegs &&
+      Math.abs(attach - lastAttach) < 0.004 &&
+      pulseKey === lastPulseKey
+    ) {
+      return false;
+    }
+
+    lastVisible = true;
+    lastAttach = attach;
+    lastSegs = segs;
+    lastPulseKey = pulseKey;
+
+    const sag = 0.24 * attach;
+    const radius = 0.075;
+    _hA.set(vx, vy, vz);
+    _hB.set(mx, my, mz);
+
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs;
+      const t1 = (i + 1) / segs;
+      samplePoint(_hP0, t0, attach, sag, pulse);
+      samplePoint(_hP1, t1, attach, sag, pulse);
+      _hMid.copy(_hP0).add(_hP1).multiplyScalar(0.5);
+      _hDir.copy(_hP1).sub(_hP0);
+      const len = Math.max(0.01, _hDir.length());
+      _hDir.divideScalar(len);
+      _hQuat.setFromUnitVectors(_hUp, _hDir);
+      // Slight overlap (+14%) hides cylinder joints cleanly along the curve.
+      _hScale.set(radius * 2, len * 1.14, radius * 2);
+      _hMat.compose(_hMid, _hQuat, _hScale);
+      mesh.setMatrixAt(i, _hMat);
+    }
+    mesh.count = segs;
+    mesh.visible = true;
+    mesh.instanceMatrix.needsUpdate = true;
+    return true;
+  }
+
+  return {
+    mesh,
+    update,
+    isVisible: () => mesh.visible && mesh.count > 0,
+    segmentCount: () => mesh.count,
+    dispose() {
+      parentGroup.remove(mesh);
+      mat.dispose();
+    },
+  };
+}
+
 export function createDepot(originX = 17, originZ = -26, options = {}) {
   const pool = options.pool ?? getSharedPool();
   let upg = {
@@ -348,6 +533,7 @@ export function createDepot(originX = 17, originZ = -26, options = {}) {
 
   const fuel = createDeliveryVehicle(true, pool);
   const supply = createDeliveryVehicle(false, pool);
+  const fuelHose = createDepotFuelHose(controller.group, pool);
   let sig = JSON.stringify(upg);
 
   return {
@@ -355,6 +541,19 @@ export function createDepot(originX = 17, originZ = -26, options = {}) {
     apron: controller.group,
     fuel,
     supply,
+    fuelHose,
+    getLogisticsAnchors() {
+      return DEPOT_LOGISTICS_ANCHORS;
+    },
+    updateFuelOperation(fuelVisual, reduced = false, quality = controller.getQuality(), time = 0) {
+      return fuelHose.update(fuelVisual, reduced, quality, time);
+    },
+    dispose() {
+      fuelHose.dispose();
+      controller.dispose();
+      disposeObject(fuel);
+      disposeObject(supply);
+    },
     setUpgrades(next = {}) {
       const merged = {
         tankCapacity: Number(next.tankCapacity || 0),

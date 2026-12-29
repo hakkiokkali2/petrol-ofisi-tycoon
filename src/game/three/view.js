@@ -138,7 +138,8 @@ export function createView(
     shift.set(op.reveal.x - f.x, 0, op.reveal.z - f.z);
     camera();
   });
-  cv.addEventListener("webglcontextlost", () => {
+  cv.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
     contextLost = true;
   });
   cv.addEventListener("webglcontextrestored", () => {
@@ -515,6 +516,12 @@ export function createView(
             true,
           );
         }
+        depotBuilding.updateFuelOperation?.(
+          fleet.getFuelUnloadVisualState(),
+          reduced,
+          activeQuality || state.settings.quality,
+          op.time,
+        );
         if (fleet.supplyPhase === "unload") {
           moveTruck(
             trucks.supply,
@@ -701,7 +708,7 @@ export function createView(
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
-    const simDt = dt * state.settings.gameSpeed;
+    const simDt = state.started ? dt * state.settings.gameSpeed : 0;
     if (
       moveTruck(
         trucks.fuel,
@@ -729,6 +736,15 @@ export function createView(
         false,
       );
     }
+    if (
+      depotBuilding.updateFuelOperation?.(
+        fleet.getFuelUnloadVisualState(),
+        reduced,
+        activeQuality || state.settings.quality,
+        op.time,
+      )
+    )
+      dirty = true;
     if (
       moveTruck(
         trucks.supply,

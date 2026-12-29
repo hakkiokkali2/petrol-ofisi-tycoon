@@ -383,7 +383,7 @@ export function buildWorld(r) {
       o.intensity = powers[i] * dusk;
     });
     for (const m of signMaterials) m.emissiveIntensity = 0.86 * dusk;
-    lightingHub.updateNightLight(dusk, quality);
+    lightingHub.updateNightLight(dusk, quality, tone);
     nightFx.setAtmosphere(dark, quality, raining, tone);
   }
 
