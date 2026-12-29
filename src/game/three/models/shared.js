@@ -422,13 +422,18 @@ export function createPartBuilder(quality = "high") {
       const mullions = options.mullions ?? 1;
       const dir = options.dir ?? 1; // +1 for +Z front, -1 for -Z rear
       const frame = options.frameColor ?? PALETTE.anthracite;
+      const lit = options.lit !== false;
 
       b.box(cx, cy + h / 2 + 0.045, zFront + dir * 0.02, w + 0.12, 0.09, 0.12, frame);
       b.box(cx, cy - h / 2 - 0.045, zFront + dir * 0.02, w + 0.14, 0.09, 0.14, frame);
       for (const s of [-1, 1]) {
         b.box(cx + s * (w / 2 + 0.04), cy, zFront + dir * 0.02, 0.08, h + 0.14, 0.12, frame);
       }
-      b.interior(cx, cy, zFront - dir * 0.08, w - 0.06, h - 0.06, 0.04);
+      if (lit) {
+        b.interior(cx, cy, zFront - dir * 0.08, w - 0.06, h - 0.06, 0.04);
+      } else {
+        b.box(cx, cy, zFront - dir * 0.08, w - 0.06, h - 0.06, 0.04, PALETTE.anthracite);
+      }
       b.glass(cx, cy, zFront + dir * 0.04, w, h, 0.045);
       for (let m = 1; m <= mullions; m++) {
         const mx = cx - w / 2 + (w * m) / (mullions + 1);
@@ -440,13 +445,18 @@ export function createPartBuilder(quality = "high") {
     windowSide(xFace, cy, cz, d, h, side = -1, options = {}) {
       const mullions = options.mullions ?? 1;
       const frame = options.frameColor ?? PALETTE.anthracite;
+      const lit = options.lit !== false;
 
       b.box(xFace + side * 0.02, cy + h / 2 + 0.045, cz, 0.12, 0.09, d + 0.12, frame);
       b.box(xFace + side * 0.02, cy - h / 2 - 0.045, cz, 0.14, 0.09, d + 0.14, frame);
       for (const e of [-1, 1]) {
         b.box(xFace + side * 0.02, cy, cz + e * (d / 2 + 0.04), 0.12, h + 0.14, 0.08, frame);
       }
-      b.interior(xFace - side * 0.08, cy, cz, 0.04, h - 0.06, d - 0.06);
+      if (lit) {
+        b.interior(xFace - side * 0.08, cy, cz, 0.04, h - 0.06, d - 0.06);
+      } else {
+        b.box(xFace - side * 0.08, cy, cz, 0.04, h - 0.06, d - 0.06, PALETTE.anthracite);
+      }
       b.glass(xFace + side * 0.04, cy, cz, 0.045, h, d);
       for (let m = 1; m <= mullions; m++) {
         const mz = cz - d / 2 + (d * m) / (mullions + 1);

@@ -170,9 +170,25 @@ export function landscape(k, s, labels, selected, tint) {
   for (const id of sites) {
     const l = level(s, id),
       [x, z] = places[id];
-    labels[id].visible = l > 0;
+    const modularHospitality = id === "motel" || id === "diner";
+    labels[id].visible = l > 0 && !modularHospitality;
     if (!l) continue;
-    anchor(id,x,z);
+    anchor(id, x, z);
+    if (modularHospitality) {
+      // Motel and Diner have their own modular 3D models & signs attached via world.js.
+      // Keep only roof-aligned level stars on the instanced fixed layer.
+      const starY =
+        id === "motel"
+          ? (l >= 5 ? 9.9 : l >= 3 ? 6.9 : 4.1)
+          : l >= 4
+            ? 5.2
+            : l >= 2
+              ? 4.7
+              : 4.4;
+      const starZ = id === "motel" ? (l >= 3 ? 1.9 : 1.1) : 1.4;
+      stars(l, starY, starZ);
+      continue;
+    }
     let y = 3.4;
     if (id === "helipad") {
       t(0, 0.12, 0, 9, 0.12, 9, ink);
@@ -255,26 +271,7 @@ export function landscape(k, s, labels, selected, tint) {
       shop = cafe || id === "market",
       mk = id === "market" ? marketMeta(lv) : null;
     anchor(id,p.x,p.z,cafe?-Math.PI/2:0);
-    stars(lv, mk ? mk.starY : shop ? 3.89 : 4.14, mk ? mk.starZ : shop ? 3.46 : 2.57);
-    if (cafe) {
-      b(0, 1.38, 2.73, 2.07, 2.65, 0.15, ink);
-      for (const a of [-1, 1]) {
-        b(0.49 * a, 1.45, 2.83, 0.9, 2.33, 0.09, glass);
-        b(0.16 * a, 1.26, 2.91, 0.046, 0.56, 0.07, gold);
-      }
-    } else if (id === "tireService")
-      for (const a of [-1, 1]) b(a * 0.83, 0.13, 0, 0.44, 0.17, 4.4, gold);
-    else if (id === "evCharger")
-      for (let j = 0; j < 10; j++)
-        b(
-          1.32 + 0.25 * Math.cos(j * 0.45),
-          1.1 - 0.67 * Math.sin(j * 0.45),
-          1.96,
-          0.09,
-          0.32,
-          0.078,
-          ink,
-        );
+    stars(lv, mk ? mk.starY : cafe ? 4.45 : 4.55, mk ? mk.starZ : cafe ? 1.25 : 2.95);
     const prefix = {
       market: "market",
       highwayCafe: "cafe",

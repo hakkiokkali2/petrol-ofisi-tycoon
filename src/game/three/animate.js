@@ -185,19 +185,6 @@ export function animate() {
           for (const a of [-1, 1])
             k.box(a * 0.78, lift / 2 + 0.1, 0, 0.29, lift, 3, 0x42454a);
         }
-        if (v.id === "carWash" && v.phase === "service" && !reduced) {
-          k.at(x, z);
-          for (let j = 0; j < 12; j++)
-            k.ball(
-              Math.sin(j * 14),
-              1.1 + 0.83 * Math.sin(time * 4 + j),
-              1.8 * Math.sin(j * 18),
-              0.32,
-              0.32,
-              0.32,
-              0xeaf8fb,
-            );
-        }
       }
     }
 

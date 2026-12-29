@@ -48,6 +48,8 @@ export function createView(
     pads,
     pumps,
     plots,
+    shops,
+    hospitality,
     markers,
     guests,
     trucks,
@@ -401,6 +403,28 @@ export function createView(
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
+    let facilityChanged = false;
+    for (const [id, ctrl] of Object.entries(shops)) {
+      if (id === "market") continue;
+      const lv = state.facilities[id];
+      if (lv > 0 && ctrl.setLevel(lv)) facilityChanged = true;
+      if (ctrl.setUpgrades && ctrl.setUpgrades(state.facilitySubUpgrades))
+        facilityChanged = true;
+    }
+    for (const id of ["diner", "motel"]) {
+      const ctrl = hospitality[id];
+      const lv = state.eastWingUnlocked ? state.hospitality[id] : 0;
+      const show = lv > 0;
+      if (ctrl.group.visible !== show) {
+        ctrl.group.visible = show;
+        facilityChanged = true;
+      }
+      if (show && ctrl.setLevel(lv)) facilityChanged = true;
+    }
+    if (facilityChanged) {
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    }
     if (office.setLevel(state.officeLevel)) {
       r.shadowMap.needsUpdate = true;
       dirty = true;
@@ -479,6 +503,22 @@ export function createView(
       )
         dirty = true;
     }
+    const washVisit = visits.find((v) => v.id === "carWash");
+    const washing = Boolean(
+      state.started &&
+        state.facilities.carWash > 0 &&
+        washVisit &&
+        washVisit.phase === "service",
+    );
+    if (
+      shops.carWash.updateWash(
+        simDt,
+        washing,
+        washVisit?.progress ?? 0,
+        reduced,
+      )
+    )
+      dirty = true;
     raining = state.activeWeather === "rain";
     night = dark >= 0.5;
     const lightKey = dark + ":" + raining + ":" + activeQuality;

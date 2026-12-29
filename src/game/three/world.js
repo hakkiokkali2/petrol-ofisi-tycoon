@@ -286,7 +286,8 @@ export function buildWorld(r) {
   // Centralized night-lighting, quality & brand hub for modular buildings.
   const lightingHub = createLightingHub();
   lightingHub.register(office);
-  lightingHub.register(plots.market);
+  for (const s of Object.values(plots.shops)) lightingHub.register(s);
+  for (const h of Object.values(plots.hospitality)) lightingHub.register(h);
   for (const p of plots.pumps) lightingHub.register(p);
   lightingHub.register(plots.freightPump);
 
@@ -295,6 +296,8 @@ export function buildWorld(r) {
     board: [boardGroup],
     depot: [plots.trucks.apron],
     freight: [plots.freight],
+    diner: [plots.hospitality.diner.group],
+    motel: [plots.hospitality.motel.group],
     ...Object.fromEntries(plots.pads.map((pad, j) => ["pump" + j, [pad]])),
     ...Object.fromEntries(
       Object.keys(SHOPS).map((id) => [

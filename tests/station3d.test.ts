@@ -1460,3 +1460,156 @@ test("Paket 2: Market (1-8), Office (1-5), and Fuel Pumps fit parcels, have zero
     globalThis.document = oldDoc;
   }
 });
+
+import { createCarWash } from "../src/game/three/models/carWash.js";
+import { createTireService } from "../src/game/three/models/tireService.js";
+import { createEvCharger } from "../src/game/three/models/evCharger.js";
+import { createCafe } from "../src/game/three/models/cafe.js";
+import { createDiner } from "../src/game/three/models/diner.js";
+import { createMotel } from "../src/game/three/models/motel.js";
+
+test("Paket 3: 6 service & commercial facilities fit parcels, show sub-upgrades, keep carWash idle when empty, and support attach/tint & lightingHub", () => {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    const hub = createLightingHub();
+    const carWash = createCarWash(-10, -18);
+    const tire = createTireService(-19, -20);
+    const ev = createEvCharger(-28, -22);
+    const cafe = createCafe(34, 3);
+    const diner = createDiner(46, -4);
+    const motel = createMotel(46, -18);
+
+    const all = [carWash, tire, ev, cafe, diner, motel];
+    for (const b of all) hub.register(b);
+    assert.equal(hub.count(), 6);
+
+    const triCount = (grp: any) => {
+      let tris = 0;
+      grp.traverse((o: any) => {
+        if (o.isMesh && o.geometry) {
+          tris +=
+            (o.geometry.index
+              ? o.geometry.index.count
+              : o.geometry.attributes.position.count) / 3;
+        }
+      });
+      return tris;
+    };
+
+    // 1. Parcel bounds & zero PointLights across all real levels for all 6 facilities.
+    const specs: Array<[any, number, number, number, number, number]> = [
+      [carWash, 8, -10, -18, 6, 12],
+      [tire, 8, -19, -20, 6, 12],
+      [ev, 8, -28, -22, 6, 12],
+      [cafe, 8, 34, 3, 10, 8],
+      [diner, 5, 46, -4, 10, 12],
+      [motel, 5, 46, -18, 14, 12],
+    ];
+    for (const [ctrl, maxLv, ox, oz, pw, pd] of specs) {
+      for (let lv = 1; lv <= maxLv; lv++) {
+        ctrl.setLevel(lv);
+        (ctrl.group as any).updateMatrixWorld(true);
+        const box = new Box3().setFromObject(ctrl.group as any);
+        assert.ok(
+          box.min.x >= ox - pw / 2 - 0.01 && box.max.x <= ox + pw / 2 + 0.01,
+          ctrl.id + " X out of parcel L" + lv,
+        );
+        assert.ok(
+          box.min.z >= oz - pd / 2 - 0.01 && box.max.z <= oz + pd / 2 + 0.01,
+          ctrl.id + " Z out of parcel L" + lv,
+        );
+        assert.ok(box.min.y >= 0.039, ctrl.id + " below ground L" + lv);
+        let lights = 0;
+        (ctrl.group as any).traverse((o: any) => {
+          if (o.isPointLight) lights++;
+        });
+        assert.equal(lights, 0, ctrl.id + " should not use PointLight");
+      }
+    }
+
+    // 2. Sub-upgrades produce real 3D geometry changes on each service facility.
+    const subChecks: Array<[any, Record<string, number>]> = [
+      [carWash, { carwash_wax: 2, carwash_underbody: 2, carwash_interior: 2 }],
+      [tire, { tire_nitrogen: 2, tire_oilChange: 2, tire_balancing: 2 }],
+      [ev, { ev_ultraDc: 2, ev_canopyLounge: 2, ev_smartGrid: 2 }],
+      [cafe, { cafe_espresso: 2, cafe_bakery: 2, cafe_patioHeater: 2 }],
+    ];
+    for (const [ctrl, sub] of subChecks) {
+      ctrl.setLevel(3);
+      const before = triCount(ctrl.group);
+      assert.equal(ctrl.setUpgrades(sub), true);
+      assert.equal(ctrl.setUpgrades(sub), false);
+      const after = triCount(ctrl.group);
+      assert.ok(after > before, ctrl.id + " sub-upgrades must add real 3D geometry");
+    }
+
+    // 3. CarWash strictly stays idle when empty and animates only during active wash.
+    assert.equal(carWash.updateWash(0.1, false, 0.5, false), false);
+    assert.equal(carWash.isWashing(), false);
+    assert.deepEqual(carWash.getGantryState(), {
+      z: 0,
+      spinAngle: 0,
+      foamVisible: false,
+    });
+    assert.equal(carWash.updateWash(0.1, true, 0.25, false), true);
+    assert.equal(carWash.isWashing(), true);
+    const activeState = carWash.getGantryState();
+    assert.ok(activeState.spinAngle > 0 && activeState.foamVisible && Math.abs(activeState.z) > 0.5);
+    // Returns cleanly to idle when vehicle leaves.
+    assert.equal(carWash.updateWash(0.1, false, 0, false), false);
+    assert.equal(carWash.getGantryState().foamVisible, false);
+    assert.equal(carWash.getGantryState().z, 0);
+
+    // 4. HighwayCafe preserves -Math.PI/2 world rotation while standalone stays unrotated (+Z).
+    assert.ok(Math.abs((cafe.group as any).rotation.y + Math.PI / 2) < 1e-6);
+    const standaloneCafe = createCafe(34, 3, { standalone: true, level: 4 });
+    assert.equal((standaloneCafe.group as any).rotation.y, 0);
+    assert.deepEqual((standaloneCafe.group as any).position.toArray(), [0, 0, 0]);
+    standaloneCafe.dispose();
+
+    // 5. Motel & Diner work cleanly with attach() + edit-mode tintGroup() and restore materials.
+    const move = attach(new Scene(), {
+      diner: [diner.group],
+      motel: [motel.group],
+    });
+    move({ diner: [46, -4, 1], motel: [46, -18, 2] });
+    for (const key of ["diner", "motel"] as const) {
+      const root = move.roots[key];
+      const originals = new Map();
+      root.traverseVisible((o: any) => {
+        if (o.isMesh) originals.set(o, o.material);
+      });
+      assert.ok(originals.size > 0);
+      const restore = tintGroup(root, 0xef4338);
+      for (const [o, m] of originals) assert.notEqual(o.material, m);
+      restore();
+      for (const [o, m] of originals) assert.equal(o.material, m);
+    }
+
+    // 6. Central lighting hub turns off emissives during day and lights them cleanly at night.
+    hub.updateNightLight(0, "high", "warm");
+    for (const b of all) {
+      (b.group as any).traverse((o: any) => {
+        if (o.isMesh && o.material?.emissiveIntensity !== undefined) {
+          assert.equal(o.material.emissiveIntensity, 0);
+        }
+      });
+    }
+    hub.updateNightLight(0.85, "high", "warm");
+    for (const b of all) {
+      let lit = 0;
+      (b.group as any).traverse((o: any) => {
+        if (o.isMesh && (o.material?.emissiveIntensity ?? 0) > 0) lit++;
+      });
+      assert.ok(lit > 0, b.id + " should have controlled night emissive");
+    }
+
+    for (const b of all) b.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+});
