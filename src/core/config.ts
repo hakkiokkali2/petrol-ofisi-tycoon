@@ -954,6 +954,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9E.7',
+    date: '29 Aralık 2026',
+    title: 'Sistem Sağlamlaştırma ve Hata Düzeltmeleri',
+    items: [
+      'Otomatik tedarik sistemi 2D ve 3D modlarında ortak karara bağlandı: nakit toplu siparişe yetmediğinde en düşük stoklu karşılanabilir tesise tekil sipariş verilir; kapalı veya yoldaki tesisler toplu maliyeti şişirmez.',
+      'Şube geçişlerinde bekleyen teslimatlar, eski gelir hızı, vardiya yorgunluğu, kampanyalar, açık modallar, inceleme kartları ve geçici 3D ekipmanların eksiksiz temizlenmesi sağlandı.',
+      'Kayıt sistemi POT6 uyumluluğu korunarak null/NaN/Infinity değerlere karşı sertleştirildi; geçerli sıfır değerlerinin (0 TL, %0 stok, 0 personel/enerji) korunması sağlandı.',
+      'Finans özeti kasiyer, barista ve güneş enerjisi pasif gelirleriyle hizalandı; anında personel rotasyonunda kadro enerjisi, taşınan bank/ofis davranışları ve depo çalışanının koli taşıma aşamaları senkronize edildi.',
+      'Arayüzde ESC ile kapatma, düzenleme modundayken modal çakışmasının önlenmesi, Tesisler sekmesi kaydırma kararlılığı, GPU doku/ağaç bellek temizliği ve mobil ses devamlılığı iyileştirildi.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9E',
     date: '29 Aralık 2026',
     title: 'Yaşayan Lojistik ve Gerçekçi Teslimatlar',
