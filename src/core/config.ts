@@ -954,6 +954,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9A',
+    date: '29 Aralık 2026',
+    title: '3D Gerçekçi Araç Animasyonları, Kirlenme ve Senkron Oto Yıkama',
+    items: [
+      'Tüm 3D araç sınıflarına ve depo kamyonlarına gerçek mesafeye bağlı tekerlek dönüşü ve yumuşak ön aks direksiyon hareketi eklendi.',
+      'Kalkış, frenleme ve virajlarda sınıfına göre ölçeklenen dengeli ağırlık transferi ve süspansiyon hareketi eklendi.',
+      'Akıllı fren lambaları, manevraya göre faz farklı dönüş sinyalleri, geri vites lambası ve park ile trafik beklemesini ayıran gece far davranışı geliştirildi.',
+      'Pompa dolumu sırasında araca uygun tarafta açılıp kapanan yakıt kapağı, elektrikli araç şarj göstergesi ve otoparkta yolcu iniş-binişine bağlı kapı animasyonu eklendi.',
+      'Araçlara deterministik yol kiri ve yağmur tonu eklendi; oto yıkama araçları hizmet ilerledikçe kademeli olarak temizlenip parlak biçimde çıkış yapar.',
+    ],
+  },
+  {
     version: 'v22.3',
     date: '27 Aralık 2026',
     title: 'Ultra Net HiDPI Grafik Motoru & Mipmap Keskinleştirme',

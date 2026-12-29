@@ -429,6 +429,15 @@ export function createView(
             fleet.fuelJourney,
             truckVisualPose("fuel", state),
           );
+          trucks.fuel.userData.updateDynamics?.(
+            0,
+            op.time,
+            reduced,
+            layoutRevision,
+            false,
+            fleet.fuelJourney,
+            true,
+          );
         }
         if (fleet.supplyPhase === "unload") {
           moveTruck(
@@ -443,6 +452,15 @@ export function createView(
             "supply_truck",
             fleet.supplyJourney,
             truckVisualPose("supply", state),
+          );
+          trucks.supply.userData.updateDynamics?.(
+            0,
+            op.time,
+            reduced,
+            layoutRevision,
+            false,
+            fleet.supplyJourney,
+            true,
           );
         }
         draw(
@@ -659,6 +677,17 @@ export function createView(
       )
     )
       dirty = true;
+    if (trucks.fuel.visible) {
+      trucks.fuel.userData.updateDynamics?.(
+        simDt,
+        op.time,
+        reduced,
+        layoutRevision,
+        fleet.fuelPhase !== "unload",
+        fleet.fuelJourney,
+        false,
+      );
+    }
     if (
       moveTruck(
         trucks.supply,
@@ -675,6 +704,17 @@ export function createView(
       )
     )
       dirty = true;
+    if (trucks.supply.visible) {
+      trucks.supply.userData.updateDynamics?.(
+        simDt,
+        op.time,
+        reduced,
+        layoutRevision,
+        fleet.supplyPhase !== "unload",
+        fleet.supplyJourney,
+        false,
+      );
+    }
     for (const visit of visits) {
       if (
         updateGuest(

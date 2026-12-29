@@ -6,6 +6,10 @@ import {
   createPartBuilder,
   getSharedPool,
 } from "./shared.js";
+import {
+  createVehicleAnimState,
+  stepVehicleDynamics,
+} from "../vehicleDynamics.js";
 
 // ============================================================================
 // Industrial Fuel Depot & Delivery Fleet Trucks (Built on models/shared.js)
@@ -110,22 +114,22 @@ function buildDepotTier(b, ctx, upgRef) {
   };
 }
 
-// Builds a clean low-poly Fuel Tanker or Supply Truck mesh group (reused on routes).
+// Builds a clean low-poly Fuel Tanker or Supply Truck mesh group (reused on routes)
+// with dynamic rolling wheels (3 axles), steerable front axle, subtle body suspension,
+// and conditional brake/turn-signal lights (shared AssetPool geometries, zero per-frame alloc).
 function createDeliveryVehicle(isTanker, pool) {
   const b = createPartBuilder("high");
   const accent = isTanker ? SAFETY_RED : SUPPLY_TEAL;
 
-  // Chassis & cab
+  // Chassis & cab (body group receives subtle heavy-truck weight transfer pitch/roll)
   b.box(0, 0.68, 0, 2.32, 0.42, 7.1, PALETTE.anthracite);
   b.soft(0, 1.72, 2.48, 2.36, 2.1, 2.02, accent);
   b.box(0, 2.1, 2.66, 2.38, 0.78, 1.75, PALETTE.glassDay);
   b.box(0, 1.12, 3.52, 1.24, 0.36, 0.08, PALETTE.anthracite);
   for (const s of [-1, 1]) {
     b.box(s * 0.88, 1.12, 3.53, 0.36, 0.22, 0.08, PALETTE.plasterLight);
-    for (const wz of [-2.52, -1.2, 2.45]) {
-      b.cyl(s * 1.08, 0.56, wz, 0.5, 0.5, 0.36, PALETTE.anthracite, 12, 0, 0, Math.PI / 2);
-      b.cyl(s * 1.28, 0.56, wz, 0.26, 0.26, 0.04, PALETTE.aluminum, 10, 0, 0, Math.PI / 2);
-    }
+    // Rear idle tail lights
+    b.box(s * 0.82, 0.86, -3.54, 0.36, 0.18, 0.06, 0xb82e24);
   }
 
   if (isTanker) {
@@ -145,6 +149,8 @@ function createDeliveryVehicle(isTanker, pool) {
 
   const grp = new T.Group();
   grp.name = isTanker ? "delivery_tanker" : "delivery_supply";
+  const bodyGroup = new T.Group();
+  bodyGroup.rotation.order = "YXZ";
   const bucket = b.buckets.solid;
   const geo = new T.BufferGeometry();
   geo.setAttribute("position", new T.Float32BufferAttribute(bucket.position, 3));
@@ -153,7 +159,136 @@ function createDeliveryVehicle(isTanker, pool) {
   geo.setIndex(bucket.index);
   const mesh = new T.Mesh(geo, pool.sharedSolidMaterial());
   mesh.receiveShadow = true;
-  grp.add(mesh);
+  bodyGroup.add(mesh);
+
+  // Conditional brake & amber turn-signal bars on bodyGroup (shared pool materials, 0 alloc/frame)
+  const unitBox = pool.unitBox();
+  const unitCyl = pool.unitCylinder(12);
+  const brakeMat = pool.material(
+    "depotTruck:brake",
+    () => new T.MeshBasicMaterial({ color: 0xff3b24 }),
+  );
+  const signalMat = pool.material(
+    "depotTruck:signal",
+    () => new T.MeshBasicMaterial({ color: 0xffaa1a }),
+  );
+  const tireMat = pool.material(
+    "depotTruck:tire",
+    () =>
+      new T.MeshStandardMaterial({
+        color: PALETTE.anthracite,
+        roughness: 0.88,
+      }),
+  );
+  const hubMat = pool.material(
+    "depotTruck:hub",
+    () =>
+      new T.MeshStandardMaterial({
+        color: PALETTE.aluminum,
+        roughness: 0.45,
+        metalness: 0.25,
+      }),
+  );
+
+  const brakeBar = new T.Mesh(unitBox, brakeMat);
+  brakeBar.scale.set(1.88, 0.16, 0.08);
+  brakeBar.position.set(0, 0.86, -3.57);
+  brakeBar.visible = false;
+  bodyGroup.add(brakeBar);
+
+  const sigLeft = new T.Group();
+  const sigRight = new T.Group();
+  for (const [sg, side] of [
+    [sigLeft, 1],
+    [sigRight, -1],
+  ]) {
+    for (const sz of [3.54, -3.56]) {
+      const lamp = new T.Mesh(unitBox, signalMat);
+      lamp.scale.set(0.2, 0.16, 0.09);
+      lamp.position.set(side * 1.08, 0.94, sz);
+      sg.add(lamp);
+    }
+    sg.visible = false;
+    bodyGroup.add(sg);
+  }
+  grp.add(bodyGroup);
+
+  // 3 axles grounded cleanly at y = 0.50 (radius 0.50 m): front steers & rolls, rear 2 roll
+  const steerPivots = [];
+  const spinWheels = [];
+  for (const wz of [-2.52, -1.2, 2.45]) {
+    const isFront = wz > 0;
+    for (const s of [-1, 1]) {
+      const pivot = new T.Group();
+      pivot.position.set(s * 1.08, 0.5, wz);
+      const wheelSpin = new T.Group();
+      const tire = new T.Mesh(unitCyl, tireMat);
+      tire.scale.set(1.0, 0.36, 1.0);
+      tire.rotation.z = Math.PI / 2;
+      wheelSpin.add(tire);
+      const hub = new T.Mesh(unitCyl, hubMat);
+      hub.scale.set(0.52, 0.04, 0.52);
+      hub.rotation.z = Math.PI / 2;
+      hub.position.x = s * 0.19;
+      wheelSpin.add(hub);
+      // Visible spoke bar so truck wheel rotation reads cleanly at close/mid camera
+      const spoke = new T.Mesh(unitBox, tireMat);
+      spoke.scale.set(0.03, 0.44, 0.09);
+      spoke.position.x = s * 0.215;
+      wheelSpin.add(spoke);
+      pivot.add(wheelSpin);
+      grp.add(pivot);
+      spinWheels.push(wheelSpin);
+      if (isFront) steerPivots.push(pivot);
+    }
+  }
+
+  const modelId = isTanker ? "tanker" : "supply_truck";
+  const animState = createVehicleAnimState(grp.name, grp.name, modelId);
+
+  grp.userData.updateDynamics = (
+    dt,
+    time,
+    reduced,
+    layoutRevision,
+    movingPhase,
+    journey,
+    skipRoll = false,
+  ) => {
+    const lights = stepVehicleDynamics(animState, {
+      modelId,
+      x: grp.position.x,
+      z: grp.position.z,
+      yaw: grp.rotation.y,
+      dt,
+      time,
+      reduced,
+      journey,
+      layoutRevision,
+      movingPhase,
+      parkedState: movingPhase ? "driving" : "service",
+      skipRoll,
+      wheelbase: 4.3,
+    });
+    for (let i = 0; i < spinWheels.length; i++) {
+      spinWheels[i].rotation.x = reduced ? 0 : animState.roll;
+    }
+    for (let i = 0; i < steerPivots.length; i++) {
+      steerPivots[i].rotation.y = reduced ? 0 : animState.steer;
+    }
+    bodyGroup.position.y = reduced ? 0 : animState.heave;
+    bodyGroup.rotation.set(
+      reduced ? 0 : animState.pitch,
+      0,
+      reduced ? 0 : animState.rollTilt,
+      "YXZ",
+    );
+    brakeBar.visible = lights.braking;
+    sigLeft.visible = !reduced && lights.blinkOn && lights.signal > 0;
+    sigRight.visible = !reduced && lights.blinkOn && lights.signal < 0;
+  };
+  grp.userData.animState = animState;
+
   grp.visible = false;
   return grp;
 }

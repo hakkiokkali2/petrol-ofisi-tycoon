@@ -4287,3 +4287,750 @@ test("Paket 8: realtor billboards track office/cash/GodMode status, obey day/nig
     globalThis.document = oldDoc;
   }
 });
+
+// ============================================================================
+// PAKET 9A — Realistic Vehicle Dynamics, Smart Lights, Dirt & Car Wash Sync
+// ============================================================================
+import {
+  computeInitialDirt,
+  computeWashCleanFactor,
+  createVehicleAnimState,
+  getVehicleClassSpec,
+  isEvModel,
+  stepVehicleDynamics,
+} from "../src/game/three/vehicleDynamics.js";
+import { PATCH_NOTES, SAVE_VERSION } from "../src/core/config.ts";
+
+function withMockCanvas9A<T>(fn: () => T): T {
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+  try {
+    return fn();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+}
+
+test("Paket 9A #1 & #2: wheel rotation stops when stationary and matches signedTravelDistance / wheelRadius across classes & reverse", () => {
+  for (const modelId of ["sedan", "suv", "tir", "motorcycle", "bus", "ev_sedan"]) {
+    const spec = getVehicleClassSpec(modelId);
+    const car = createVehicleAnimState("k-" + modelId, "tok-" + modelId, modelId);
+    // Init at origin facing +Z (yaw = 0)
+    stepVehicleDynamics(car, { modelId, x: 0, z: 0, yaw: 0, dt: 0.016, movingPhase: true });
+    assert.equal(car.roll, 0);
+
+    // Move forward 10m in 10 steps of 1m
+    for (let i = 1; i <= 10; i++) {
+      stepVehicleDynamics(car, { modelId, x: 0, z: i, yaw: 0, dt: 0.1, movingPhase: true });
+    }
+    const expectedFwd = 10 / spec.wheelRadius;
+    assert.ok(
+      Math.abs(car.roll - expectedFwd) < 1e-4,
+      `${modelId} forward roll ${car.roll} !== ${expectedFwd}`,
+    );
+
+    // Stationary frames: wheel roll MUST stop completely (0 delta)
+    const stoppedRoll = car.roll;
+    for (let i = 0; i < 10; i++) {
+      stepVehicleDynamics(car, { modelId, x: 0, z: 10, yaw: 0, dt: 0.05, movingPhase: false, parkedState: "parked" });
+    }
+    assert.equal(car.roll, stoppedRoll, `${modelId} wheels crept while stationary`);
+
+    // Reverse 3m along -Z while facing +Z -> negative rotationDelta & reversing flag
+    let revSeen = false;
+    for (let i = 1; i <= 6; i++) {
+      const lights = stepVehicleDynamics(car, {
+        modelId,
+        x: 0,
+        z: 10 - i * 0.5,
+        yaw: 0,
+        dt: 0.1,
+        movingPhase: true,
+      });
+      if (lights.reversing) revSeen = true;
+    }
+    assert.equal(revSeen, true, `${modelId} should detect reverse movement`);
+    const expectedAfterRev = 7 / spec.wheelRadius;
+    assert.ok(Math.abs(car.roll - expectedAfterRev) < 1e-4);
+  }
+
+  // Depot tanker truck uses real rolling wheels too
+  withMockCanvas9A(() => {
+    const depotCtrl = createDepot(17, -26, { standalone: true });
+    const tanker = depotCtrl.fuel;
+    tanker.visible = true;
+    tanker.position.set(0, 0, 0);
+    tanker.rotation.y = 0;
+    tanker.userData.updateDynamics(0.05, 0, false, 1, true, null, false);
+    const r0 = tanker.userData.animState.roll;
+    for (let i = 1; i <= 5; i++) {
+      tanker.position.set(0, 0, i * 0.8);
+      tanker.userData.updateDynamics(0.1, i * 0.1, false, 1, true, null, false);
+    }
+    assert.ok(tanker.userData.animState.roll > r0 + 6);
+    const rStopped = tanker.userData.animState.roll;
+    tanker.userData.updateDynamics(0.1, 1.0, false, 1, false, null, false);
+    assert.equal(tanker.userData.animState.roll, rStopped);
+  });
+});
+
+test("Paket 9A #3: 20, 60, and 120 Hz FPS consistency for wheel roll, steering, and suspension", () => {
+  function runAtHz(hz: number) {
+    const dt = 1 / hz;
+    const car = createVehicleAnimState("fps", "fps-tok", "sedan");
+    const steps = Math.round(2.0 * hz);
+    const radius = 14;
+    const speed = 6.0;
+    let t = 0;
+    for (let i = 0; i <= steps; i++) {
+      const ang = (speed * t) / radius;
+      const x = radius * (1 - Math.cos(ang));
+      const z = radius * Math.sin(ang);
+      const yaw = Math.atan2(Math.sin(ang), Math.cos(ang));
+      stepVehicleDynamics(car, {
+        modelId: "sedan",
+        x,
+        z,
+        yaw,
+        dt: i === 0 ? 0 : dt,
+        time: t,
+        movingPhase: true,
+      });
+      t += dt;
+    }
+    return { roll: car.roll, steer: car.steer, rollTilt: car.rollTilt };
+  }
+  const r20 = runAtHz(20);
+  const r60 = runAtHz(60);
+  const r120 = runAtHz(120);
+  // Wheel roll over 12m arc stays within <1% across 20/60/120 Hz
+  assert.ok(Math.abs(r20.roll - r60.roll) / r60.roll < 0.015, `20Hz vs 60Hz roll: ${r20.roll} vs ${r60.roll}`);
+  assert.ok(Math.abs(r60.roll - r120.roll) / r120.roll < 0.005, `60Hz vs 120Hz roll: ${r60.roll} vs ${r120.roll}`);
+  // Steering & rollTilt converge consistently across frame rates
+  assert.ok(Math.abs(r20.steer - r120.steer) < 0.03);
+  assert.ok(Math.abs(r60.steer - r120.steer) < 0.015);
+  assert.ok(Math.abs(r20.rollTilt - r120.rollTilt) < 0.005);
+});
+
+test("Paket 9A #4: teleport, instant layout move, pause (dt=0), and route jump never spin wheels or launch suspension", () => {
+  const car = createVehicleAnimState("tp", "tp-tok", "suv");
+  stepVehicleDynamics(car, { modelId: "suv", x: 0, z: 0, yaw: 0, dt: 0.016, layoutRevision: 1, movingPhase: true });
+  stepVehicleDynamics(car, { modelId: "suv", x: 0, z: 0.6, yaw: 0, dt: 0.05, layoutRevision: 1, movingPhase: true });
+  const rollBefore = car.roll;
+
+  // 1. Sudden 25m teleport -> MUST NOT spin wheels
+  stepVehicleDynamics(car, { modelId: "suv", x: 25, z: 25, yaw: 1.2, dt: 0.05, layoutRevision: 1, movingPhase: true });
+  assert.equal(car.roll, rollBefore, "teleport must not add wheel rotation");
+  assert.ok(Math.abs(car.pitch) <= getVehicleClassSpec("suv").maxPitchRad);
+
+  // 2. Instant layout revision bump with shift -> MUST NOT spin wheels
+  stepVehicleDynamics(car, { modelId: "suv", x: 26.5, z: 26.5, yaw: 1.4, dt: 0.05, layoutRevision: 2, movingPhase: true });
+  assert.equal(car.roll, rollBefore, "layoutRevision change must not spin wheels");
+
+  // 3. Pause (dt = 0) -> MUST NOT change roll or suspension
+  const pitchBeforePause = car.pitch;
+  stepVehicleDynamics(car, { modelId: "suv", x: 27.5, z: 27.5, yaw: 1.4, dt: 0, layoutRevision: 2, movingPhase: true });
+  assert.equal(car.roll, rollBefore);
+  assert.equal(car.pitch, pitchBeforePause);
+});
+
+test("Paket 9A #5: front steering turns into curve direction, centers smoothly on straight, respects class limits & TIR front-axle-only", () => {
+  const sedan = createVehicleAnimState("st-s", "st-s", "sedan");
+  const tir = createVehicleAnimState("st-t", "st-t", "tir");
+  const sedanSpec = getVehicleClassSpec("sedan");
+  const tirSpec = getVehicleClassSpec("tir");
+  assert.ok(tirSpec.maxSteerRad < sedanSpec.maxSteerRad, "heavy TIR should have tighter steer bound than sedan");
+  assert.equal(tirSpec.multiRearAxle, true);
+
+  // Left turn (+yawRate -> positive steer)
+  let x = 0, z = 0, yaw = 0;
+  for (let i = 0; i < 20; i++) {
+    yaw += 0.06;
+    x += Math.sin(yaw) * 0.35;
+    z += Math.cos(yaw) * 0.35;
+    stepVehicleDynamics(sedan, { modelId: "sedan", x, z, yaw, dt: 0.05, movingPhase: true });
+    stepVehicleDynamics(tir, { modelId: "tir", x, z, yaw, dt: 0.05, movingPhase: true });
+  }
+  assert.ok(sedan.steer > 0.12 && sedan.steer <= sedanSpec.maxSteerRad + 1e-6);
+  assert.ok(tir.steer > 0.1 && tir.steer <= tirSpec.maxSteerRad + 1e-6);
+
+  // Straighten out -> steer returns smoothly to 0
+  for (let i = 0; i < 35; i++) {
+    x += Math.sin(yaw) * 0.35;
+    z += Math.cos(yaw) * 0.35;
+    stepVehicleDynamics(sedan, { modelId: "sedan", x, z, yaw, dt: 0.05, movingPhase: true });
+  }
+  assert.ok(Math.abs(sedan.steer) < 0.015, "steer must center smoothly on straightaway: " + sedan.steer);
+
+  // Right turn (-yawRate -> negative steer)
+  for (let i = 0; i < 20; i++) {
+    yaw -= 0.06;
+    x += Math.sin(yaw) * 0.35;
+    z += Math.cos(yaw) * 0.35;
+    stepVehicleDynamics(sedan, { modelId: "sedan", x, z, yaw, dt: 0.05, movingPhase: true });
+  }
+  assert.ok(sedan.steer < -0.12 && sedan.steer >= -sedanSpec.maxSteerRad - 1e-6);
+
+  // Verify rendered TIR keeps rear 2 axles aligned to chassis yaw while front axle steers
+  const wheelYaws: number[] = [];
+  let curYaw = 0;
+  const probeKit = {
+    at(_x: number, _z: number, yw = 0) { curYaw = yw; },
+    box() {},
+    soft() {},
+    tube(_x: number, py: number, _z: number, _sx: number, sy: number) {
+      if (sy > 0.25 && py > 0.2) wheelYaws.push(curYaw);
+    },
+    ball() {},
+  };
+  vehicle(probeKit as any, "tir", 0, 0, 0.5, 1.0, true, 0.075, { lod: 2, steer: 0.28 });
+  assert.equal(wheelYaws.length, 6, "TIR has 3 axles = 6 wheels");
+  const unsteered = wheelYaws.filter((w) => Math.abs(w - 0.5) < 1e-4).length;
+  const steered = wheelYaws.filter((w) => Math.abs(w - 0.78) < 1e-4).length;
+  assert.equal(unsteered, 4, "4 rear TIR wheels must stay unsteered");
+  assert.equal(steered, 2, "only 2 front TIR wheels steer");
+});
+
+test("Paket 9A #6: suspension weight transfer (squat/dive/roll) obeys class bounds and settles to exact 0 with zero stationary jitter", () => {
+  const suv = createVehicleAnimState("susp", "susp-tok", "suv");
+  const spec = getVehicleClassSpec("suv");
+
+  // Init stopped
+  stepVehicleDynamics(suv, { modelId: "suv", x: 0, z: 0, yaw: 0, dt: 0.05, movingPhase: true });
+  // Hard acceleration -> rear squat (pitch < 0)
+  for (let i = 1; i <= 8; i++) {
+    const v = i * 1.4;
+    stepVehicleDynamics(suv, {
+      modelId: "suv",
+      x: 0,
+      z: i * 0.4,
+      yaw: 0,
+      dt: 0.05,
+      movingPhase: true,
+      journey: { actualSpeed: v, profileSpeed: v, trafficFactor: 1, mode: "exit", progress: 0.2 } as any,
+    });
+  }
+  assert.ok(suv.pitch < -0.005, "accel should squat rear (pitch < 0): " + suv.pitch);
+  assert.ok(Math.abs(suv.pitch) <= spec.maxPitchRad + 1e-6);
+
+  // Hard braking -> nose dive (pitch > 0)
+  for (let i = 1; i <= 10; i++) {
+    const v = Math.max(0, 11.2 - i * 1.1);
+    stepVehicleDynamics(suv, {
+      modelId: "suv",
+      x: 0,
+      z: 3.2 + i * 0.3,
+      yaw: 0,
+      dt: 0.05,
+      movingPhase: true,
+      journey: { actualSpeed: v, profileSpeed: 10, trafficFactor: 0.4, mode: "arrival", progress: 0.9 } as any,
+    });
+  }
+  assert.ok(suv.pitch > 0.005, "braking should dive nose (pitch > 0): " + suv.pitch);
+  assert.ok(Math.abs(suv.pitch) <= spec.maxPitchRad + 1e-6);
+
+  // Settle while parked -> exact 0, zero micro-jitter
+  for (let i = 0; i < 40; i++) {
+    stepVehicleDynamics(suv, { modelId: "suv", x: 0, z: 6.2, yaw: 0, dt: 0.05, movingPhase: false, parkedState: "parked" });
+  }
+  assert.equal(suv.pitch, 0);
+  assert.equal(suv.rollTilt, 0);
+  assert.equal(suv.heave, 0);
+});
+
+test("Paket 9A #7 & #8: smart brake lights (decel/traffic hold vs parked) and staggered directional turn signals with auto-cancel", () => {
+  const carA = createVehicleAnimState("sig-a", "sig-a", "sedan");
+  const carB = createVehicleAnimState("sig-b", "sig-b", "sedan");
+
+  // Cruise steadily -> brake OFF
+  stepVehicleDynamics(carA, {
+    modelId: "sedan", x: 0, z: 0, yaw: 0, dt: 0.05, time: 0, movingPhase: true,
+    journey: { actualSpeed: 8, profileSpeed: 8, trafficFactor: 1, mode: "arrival", progress: 0.3 } as any,
+  });
+  const cruiseLights = stepVehicleDynamics(carA, {
+    modelId: "sedan", x: 0, z: 0.4, yaw: 0, dt: 0.05, time: 0.05, movingPhase: true,
+    journey: { actualSpeed: 8, profileSpeed: 8, trafficFactor: 1, mode: "arrival", progress: 0.32 } as any,
+  });
+  assert.equal(cruiseLights.braking, false);
+
+  // Decelerate -> brake ON
+  const decelLights = stepVehicleDynamics(carA, {
+    modelId: "sedan", x: 0, z: 0.7, yaw: 0, dt: 0.05, time: 0.1, movingPhase: true,
+    journey: { actualSpeed: 5.5, profileSpeed: 8, trafficFactor: 0.5, mode: "arrival", progress: 0.5 } as any,
+  });
+  assert.equal(decelLights.braking, true);
+
+  // Temporary traffic hold (stopped in queue) -> brake ON
+  const waitLights = stepVehicleDynamics(carA, {
+    modelId: "sedan", x: 0, z: 0.7, yaw: 0, dt: 0.05, time: 0.5, movingPhase: true,
+    journey: { actualSpeed: 0, profileSpeed: 6, trafficFactor: 0, mode: "arrival", progress: 0.5 } as any,
+  });
+  assert.equal(waitLights.braking, true);
+
+  // Parked -> brake OFF immediately
+  const parkedLights = stepVehicleDynamics(carA, {
+    modelId: "sedan", x: 0, z: 0.7, yaw: 0, dt: 0.05, time: 0.6, movingPhase: false, parkedState: "parked",
+  });
+  assert.equal(parkedLights.braking, false);
+
+  // Left turn (+yaw) -> signal = +1; straight -> cancels to 0; right turn (-yaw) -> signal = -1
+  let yaw = 0;
+  let lastSig = 0;
+  for (let i = 0; i < 6; i++) {
+    yaw += 0.08;
+    lastSig = stepVehicleDynamics(carA, {
+      modelId: "sedan", x: i * 0.2, z: i * 0.3, yaw, dt: 0.05, time: 1 + i * 0.05, movingPhase: true,
+      journey: { actualSpeed: 5, profileSpeed: 5, trafficFactor: 1, mode: "arrival", progress: 0.4 } as any,
+    }).signal;
+  }
+  assert.equal(lastSig, 1, "left turn must trigger left (+1) signal");
+
+  for (let i = 0; i < 20; i++) {
+    lastSig = stepVehicleDynamics(carA, {
+      modelId: "sedan", x: 1.2 + i * 0.2, z: 1.8 + i * 0.2, yaw, dt: 0.05, time: 1.5 + i * 0.05, movingPhase: true,
+      journey: { actualSpeed: 5, profileSpeed: 5, trafficFactor: 1, mode: "arrival", progress: 0.5 } as any,
+    }).signal;
+  }
+  assert.equal(lastSig, 0, "signal must cancel after straightening out");
+
+  for (let i = 0; i < 6; i++) {
+    yaw -= 0.08;
+    lastSig = stepVehicleDynamics(carA, {
+      modelId: "sedan", x: 5 + i * 0.2, z: 5 + i * 0.2, yaw, dt: 0.05, time: 3 + i * 0.05, movingPhase: true,
+      journey: { actualSpeed: 5, profileSpeed: 5, trafficFactor: 1, mode: "arrival", progress: 0.6 } as any,
+    }).signal;
+  }
+  assert.equal(lastSig, -1, "right turn must trigger right (-1) signal");
+
+  // Staggered blink phase seeds between distinct vehicles
+  assert.notEqual(carA.phaseSeed, carB.phaseSeed);
+});
+
+test("Paket 9A #9: night headlights stay ON during traffic wait & driving, OFF during parking/fill, and 0 cones in daytime", () => {
+  const s = createRuntimeState(createInitialSaveData("Lights9A"), false);
+  s.started = true;
+  s.upgrades.pumps = 3;
+  s.upgrades.parkingLot = 1;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  const visits = ["market", "highwayCafe", "carWash", "tireService", "evCharger"].map(
+    (id) => new ServiceVisit(id as any, bus),
+  );
+  const guests: Record<string, any> = {};
+  for (const v of visits) guests[v.id] = { visible: false, position: new Vector3(), rotation: { y: 0 }, userData: {} };
+
+  // Bay 0: arriving & waiting in traffic -> headlight ON
+  bays[0].start(s, net);
+  bays[0].progress = 0.2;
+  if (bays[0].journey) {
+    bays[0].journey.progress = 0.2;
+    bays[0].journey.trafficFactor = 0;
+    bays[0].journey.actualSpeed = 0;
+  }
+  // Bay 1: stopped filling -> headlight OFF
+  bays[1].start(s, net);
+  bays[1].phase = "fill";
+  bays[1].progress = 0.5;
+  // Parked car in parkingLot -> headlight OFF
+  op.parked.push({
+    id: "pk-night",
+    slot: 0,
+    lane: 2,
+    model: "sedan",
+    stage: "shopping",
+    stageTime: 3,
+    time: 8,
+    duration: 20,
+    destination: "market",
+    transferDuration: 4,
+    walkDuration: 4,
+    shopDuration: 6,
+    dwellDuration: 3,
+    exitDuration: 4,
+    shopped: false,
+    feePaid: false,
+    bayReleased: true,
+    walkProgress: 1,
+    pedestrianVisible: false,
+    pedX: 0,
+    pedZ: 0,
+    pedYaw: 0,
+    pedStepDist: 0,
+    pedPathLength: 10,
+  });
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const nightFx = createNightEffects(scene);
+  const draw = animate();
+
+  // Night: only Bay 0 (waiting in traffic) + 2 highway ambient cars should emit headlight cones (total = 3; NOT Bay 1 fill or parked car!)
+  nightFx.setAtmosphere(1.0, "high", false, "warm");
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22, undefined, nightFx);
+  assert.equal(nightFx.counts().headlightCones, 3, "expected Bay0 traffic-wait + 2 road cars = 3 cones, got " + nightFx.counts().headlightCones);
+
+  // When Bay 1 finishes fill and enters exit -> headlight turns back ON (total = 4)
+  bays[1].phase = "exit";
+  bays[1].progress = 0.1;
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22, undefined, nightFx);
+  assert.equal(nightFx.counts().headlightCones, 4);
+
+  // Daytime -> 0 headlight cones
+  nightFx.setAtmosphere(0.05, "high", false, "warm");
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22, undefined, nightFx);
+  assert.equal(nightFx.counts().headlightCones, 0);
+
+  nightFx.dispose();
+});
+
+test("Paket 9A #10: fuel cap opens/closes smoothly on non-EV during fill, EV uses charge port only, and fueling economy is unchanged", () => {
+  const s = createRuntimeState(createInitialSaveData("FuelCap9A"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  const visits = ["market", "highwayCafe", "carWash", "tireService", "evCharger"].map(
+    (id) => new ServiceVisit(id as any, bus),
+  );
+  const guests: Record<string, any> = {};
+  for (const v of visits) guests[v.id] = { visible: false, position: new Vector3(), rotation: { y: 0 }, userData: {} };
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+
+  // Bay 0: petrol sedan filling; Bay 1: EV sedan filling
+  bays[0].start(s, net);
+  bays[0].model = "sedan";
+  bays[0].phase = "fill";
+  bays[0].progress = 0.35;
+
+  bays[1].start(s, net);
+  bays[1].model = "ev_sedan";
+  bays[1].phase = "fill";
+  bays[1].progress = 0.35;
+  assert.equal(isEvModel("ev_sedan"), true);
+
+  const cashBefore = s.cash;
+  const litersBefore = s.stats.litersSold;
+  for (let i = 0; i < 10; i++) {
+    draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22);
+  }
+  const sedanPose = draw.poses.get(0);
+  const evPose = draw.poses.get(1);
+  assert.ok(sedanPose.fuelCapOpen > 0.9, "petrol sedan fuel cap should open during fill");
+  assert.equal(evPose.fuelCapOpen, 0, "EV must never open petrol fuel cap");
+  // Purely visual: rendering fuel cap never alters cash or liters
+  assert.equal(s.cash, cashBefore);
+  assert.equal(s.stats.litersSold, litersBefore);
+
+  // Near end of fill (progress = 0.95) -> fuel cap closes smoothly
+  bays[0].progress = 0.95;
+  for (let i = 0; i < 10; i++) {
+    draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22);
+  }
+  assert.ok(sedanPose.fuelCapOpen < 0.05, "fuel cap must close before departure");
+});
+
+test("Paket 9A #11, #12, #13 & #14: deterministic dirt stability across camera/layout, monotonic carWash cleaning, idle wash=0, and clean pool reuse", () => {
+  // #11: Deterministic (same token => exact same dirt, independent of Math.random) & class distribution
+  const d1 = computeInitialDirt("tx-42", "sedan");
+  const d2 = computeInitialDirt("tx-42", "sedan");
+  assert.equal(d1, d2);
+  let cleanCity = 0;
+  for (let i = 0; i < 100; i++) {
+    if (computeInitialDirt("city-" + i, "sedan") < 0.15) cleanCity++;
+  }
+  assert.ok(cleanCity >= 20 && cleanCity <= 55, "natural mix of clean city cars: " + cleanCity);
+  assert.ok(computeWashCleanFactor(0) === 0 && computeWashCleanFactor(1) === 1);
+
+  // Setup real draw + carWash visit
+  const s = createRuntimeState(createInitialSaveData("Wash9A"), false);
+  s.started = true;
+  s.facilities.carWash = 5;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  const washVisit = new ServiceVisit("carWash", bus);
+  const visits = [washVisit];
+  const guests: Record<string, any> = {
+    carWash: { visible: true, position: new Vector3(-10, 0, -18), rotation: { y: 0 }, userData: {} },
+  };
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const draw: any = animate();
+
+  // Arriving at carWash: starts noticeably dirty
+  washVisit.phase = "arrival";
+  washVisit.txId = "wash-tx-1";
+  washVisit.progress = 0.5;
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22);
+  const pose = draw.poses.get("carWash");
+  const initialDirt = pose.dirt;
+  assert.ok(initialDirt >= 0.48, "car wash arrival should be dirty: " + initialDirt);
+
+  // Camera zoom / quality / layout revision changes MUST NOT alter dirt
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "battery", 52);
+  assert.equal(pose.dirt, initialDirt);
+  const net2 = network({}, 2, s);
+  draw(liveKit, op, [], visits, guests, net2, 0.05, false, "high", 22);
+  assert.equal(pose.dirt, initialDirt);
+
+  // #12: Service progress monotonically reduces dirt (NEVER increases)
+  washVisit.phase = "service";
+  let prevDirt = initialDirt;
+  for (const p of [0.05, 0.15, 0.35, 0.55, 0.75, 0.9, 0.99]) {
+    washVisit.progress = p;
+    draw(liveKit, op, [], visits, guests, net2, 0.05, false, "high", 22);
+    assert.ok(pose.dirt <= prevDirt + 1e-9, `dirt increased at progress=${p}: ${pose.dirt} > ${prevDirt}`);
+    prevDirt = pose.dirt;
+  }
+  assert.equal(pose.dirt, 0, "car must be spotless at wash completion");
+  assert.ok(pose.cleanShine > 0.5, "washed car gets subtle clean shine");
+
+  // Exit: remains spotless, never regains old dirt
+  washVisit.phase = "exit";
+  washVisit.progress = 0.4;
+  draw(liveKit, op, [], visits, guests, net2, 0.05, false, "high", 22);
+  assert.equal(pose.dirt, 0);
+  assert.equal(pose.wasWashed, true);
+
+  // #14: Pool reuse with a NEW visit token cleanly resets dirt & animation state (no bleed!)
+  washVisit.phase = "arrival";
+  washVisit.txId = "wash-tx-2";
+  washVisit.progress = 0.1;
+  draw(liveKit, op, [], visits, guests, net2, 0.05, false, "high", 22);
+  const nextPose = draw.poses.get("carWash");
+  assert.notEqual(nextPose, pose);
+  assert.equal(nextPose.wasWashed, false);
+  assert.ok(nextPose.dirt >= 0.48, "reused vehicle slot must start with fresh dirt: " + nextPose.dirt);
+  assert.equal(nextPose.roll, 0);
+
+  // #13: CarWash idle = zero animation (brush, foam, spray, gantry)
+  withMockCanvas9A(() => {
+    const cw = createCarWash(-10, -18, { standalone: true, level: 5 });
+    assert.equal(cw.updateWash(0.1, false, 0, false), false);
+    assert.equal(cw.isWashing(), false);
+    assert.equal(cw.isSprayVisible(), false);
+    assert.equal(cw.updateWash(0.1, true, 0.5, false), true);
+    assert.equal(cw.isWashing(), true);
+    assert.equal(cw.isSprayVisible(), true);
+    cw.updateWash(0.1, false, 0, false);
+    assert.equal(cw.isWashing(), false);
+    assert.equal(cw.isSprayVisible(), false);
+    assert.equal(cw.getGantryState().foamVisible, false);
+    assert.equal(cw.updateWash(0.1, false, 0, false), false); // strictly 0 work when idle
+  });
+});
+
+test("Paket 9A #15 & #16: instant move during active fill & carWash keeps single payout/order, and POT6 save omits transient anim state", () => {
+  const s = createRuntimeState(createInitialSaveData("Move9A"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  s.facilities.carWash = 3;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const fleet = new DeliveryFleet(s, bus);
+  const visits = ["market", "highwayCafe", "carWash", "tireService", "evCharger"].map(
+    (id) => new ServiceVisit(id as any, bus),
+  );
+  const net1 = network({}, 1, s);
+  op.setNetwork(net1);
+  fleet.setRouteDurations(net1.depot, 1, net1);
+
+  // Start active pump fill & active car wash service
+  bays[0].start(s, net1);
+  bays[0].phase = "fill";
+  bays[0].progress = 0.4;
+  const txPump = bays[0].txId;
+  const wash = visits.find((v) => v.id === "carWash")!;
+  wash.phase = "service";
+  wash.progress = 0.5;
+  wash.txId = "cw-active-1";
+
+  // Instant layout transaction moves pump0 and carWash mid-service (zero pending3d!)
+  const nextMoves: Record<string, [number, number, number]> = {
+    pump0: [-29, 19, 1],
+    carWash: [-39, -22, 0],
+  };
+  const plan = { current: { moves: nextMoves, paint: {} }, templates: [] };
+  const txResult = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan: plan as any,
+    currentNet: net1,
+  });
+  assert.equal(txResult.ok, true, "expected valid instant layout move, got error: " + txResult.error);
+  assert.equal(bays[0].phase, "fill");
+  assert.equal(bays[0].txId, txPump);
+  assert.equal(wash.phase, "service");
+  assert.equal(wash.txId, "cw-active-1");
+
+  // Complete both services -> exactly 1 car served and 1 wash settled (no double payout!)
+  const servedBefore = s.stats.carsServed;
+  const washBefore = s.facilityStats.carWash.customers;
+  bays[0].tick(s, 20, { route: txResult.net.lanes[0].exit, layoutRevision: txResult.revision, net: txResult.net });
+  wash.tick(s, 20, { route: txResult.net.shops.carWash.exit, layoutRevision: txResult.revision });
+  assert.equal(s.stats.carsServed, servedBefore + 1);
+  assert.equal(s.facilityStats.carWash.customers, washBefore + 1);
+
+  // #16: POT6 save version unchanged & round-trip omits any transient dirt/anim fields
+  assert.equal(SAVE_VERSION, 6);
+  const extracted = extractSaveData(s);
+  const rawJson = JSON.stringify(extracted);
+  assert.equal(rawJson.includes("baseDirt"), false);
+  assert.equal(rawJson.includes("fuelCapOpen"), false);
+  assert.equal(rawJson.includes("rollTilt"), false);
+  const code = exportSaveCode(extracted);
+  assert.ok(code.startsWith("POT6:"));
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.data?.version, 6);
+});
+
+test("Paket 9A #17, #18, #19 & #20: max-stress 4-channel kit limits, 3-tier LOD budget, zero new lights, parked door sync, and PATCH_NOTES", () => {
+  const s = createRuntimeState(createInitialSaveData("Stress9A"), false);
+  s.started = true;
+  s.upgrades.pumps = 6;
+  s.investments.dualSideFueling = true;
+  s.investments.heavyTruckBay = true;
+  s.upgrades.parkingLot = 1;
+  s.upgrades.airWater = 1;
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  s.activeWeather = "rain";
+  s.facilities = { market: 8, highwayCafe: 6, carWash: 8, tireService: 5, evCharger: 5 };
+  s.hospitality = { motel: 5, diner: 5, helipad: 1 };
+  s.rearFacilities = { fuelSilo: 3, driverRest: 3, detailGarage: 3, greenPark: 3 };
+  s.motelGuestsCheckedIn = 3;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  for (const b of bays) {
+    b.start(s, net);
+    b.phase = b.index % 2 === 0 ? "fill" : "arrival";
+    b.progress = 0.45;
+  }
+  // 6 parked cars: slots 0 & 1 exiting/boarding (doors opening!)
+  for (let slot = 0; slot < 6; slot++) {
+    op.parked.push({
+      id: "pk-" + slot,
+      slot,
+      lane: slot % 6,
+      model: slot % 2 === 0 ? "sedan" : "suv",
+      stage: slot === 0 ? "walkOut" : slot === 1 ? "walkBack" : "shopping",
+      stageTime: slot === 0 ? 0.4 : 2.0,
+      time: 6,
+      duration: 24,
+      destination: "market",
+      transferDuration: 4,
+      walkDuration: 5,
+      shopDuration: 6,
+      dwellDuration: 3,
+      exitDuration: 4,
+      shopped: slot === 1,
+      feePaid: false,
+      bayReleased: true,
+      walkProgress: slot === 0 ? 0.08 : slot === 1 ? 0.08 : 1,
+      pedestrianVisible: slot <= 1,
+      pedX: 23.4 + slot * 2.64 - 1.12,
+      pedZ: 16,
+      pedYaw: 0,
+      pedStepDist: 1,
+      pedPathLength: 10,
+    });
+  }
+  const visits = ["market", "highwayCafe", "carWash", "tireService", "evCharger"].map(
+    (id) => new ServiceVisit(id as any, bus),
+  );
+  const guests: Record<string, any> = {};
+  for (const v of visits) {
+    v.phase = "service";
+    v.progress = 0.45;
+    v.txId = "stress-" + v.id;
+    guests[v.id] = { visible: true, position: new Vector3(-10, 0, -18), rotation: { y: 0 }, userData: {} };
+  }
+
+  const scene = new Scene();
+  const liveKit = kit(scene);
+  const nightFx = createNightEffects(scene);
+  nightFx.rebuildPools({}, s, "high", "warm", 1);
+  nightFx.setAtmosphere(1.0, "high", true, "warm");
+  const draw: any = animate();
+
+  // #20: Parked door opens on walkOut/walkBack & stays 0 under reduceMotion
+  for (let i = 0; i < 8; i++) {
+    draw(liveKit, op, [], visits, guests, net, 0.05, false, "high", 22, undefined, nightFx);
+  }
+  const p0 = draw.poses.get("park:pk-0");
+  const p1 = draw.poses.get("park:pk-1");
+  const p2 = draw.poses.get("park:pk-2");
+  assert.ok(p0.doorOpen > 0.8, "walkOut car door should open: " + p0.doorOpen);
+  assert.ok(p1.doorOpen > 0.8, "walkBack boarding car door should open: " + p1.doorOpen);
+  assert.equal(p2.doorOpen, 0, "shopping parked car door stays closed");
+
+  // #17 & #18: Check 3-tier LOD live counts against strict kit.js caps [3200, 320, 900, 420]
+  const liveClose = liveKit.counts();
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "balanced", 34, undefined, nightFx);
+  const liveMid = liveKit.counts();
+  draw(liveKit, op, [], visits, guests, net, 0.05, false, "battery", 52, undefined, nightFx);
+  const liveDist = liveKit.counts();
+
+  const liveCaps = [3200, 320, 900, 420];
+  for (let c = 0; c < 4; c++) {
+    assert.ok(liveClose[c] < liveCaps[c], `close live[${c}]=${liveClose[c]} >= ${liveCaps[c]}`);
+    assert.ok(liveMid[c] < liveCaps[c], `mid live[${c}]=${liveMid[c]} >= ${liveCaps[c]}`);
+    assert.ok(liveDist[c] < liveCaps[c], `dist live[${c}]=${liveDist[c]} >= ${liveCaps[c]}`);
+  }
+  assert.ok(liveClose[0] > liveMid[0], `close box count (${liveClose[0]}) should exceed mid (${liveMid[0]})`);
+  assert.ok(liveMid[0] > liveDist[0], `mid box count (${liveMid[0]}) should exceed distant/battery (${liveDist[0]})`);
+
+  // reduceMotion disables door animation cleanly
+  draw(liveKit, op, [], visits, guests, net, 0.05, true, "high", 22, undefined, nightFx);
+  assert.equal(draw.poses.get("park:pk-0").doorOpen, 0);
+
+  // #19: Zero new PointLight/SpotLight in Paket 9A modules & delivery truck meshes
+  for (const rel of [
+    "../src/game/three/vehicleDynamics.js",
+    "../src/game/three/vehicles.js",
+    "../src/game/three/animate.js",
+    "../src/game/three/models/depot.js",
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.equal(/PointLight|SpotLight/.test(src), false, `${rel} must not create PointLight or SpotLight`);
+  }
+  let truckLights = 0;
+  withMockCanvas9A(() => {
+    const depotCheck = createDepot(17, -26, { standalone: true });
+    for (const truck of [depotCheck.fuel, depotCheck.supply]) {
+      truck.traverse((o: any) => {
+        if (o.isPointLight || o.isSpotLight) truckLights++;
+      });
+    }
+  });
+  assert.equal(truckLights, 0);
+
+  // PATCH_NOTES keeps v23.0 at index 0 & includes Paket 9A without emojis
+  assert.equal(PATCH_NOTES[0].version, "v23.0");
+  assert.ok(PATCH_NOTES.some((p) => p.version.includes("Paket 9A")));
+
+  nightFx.dispose();
+});

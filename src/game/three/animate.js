@@ -1,24 +1,18 @@
 import { transform, laneId } from "./layout";
 import * as T from "three";
 import { crew, person } from "./people.js";
-import { models, vehicle, vehiclePose } from "./vehicles.js";
+import { models, vehicle } from "./vehicles.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
 import { moveAlong } from "./routes.js";
-import { getVehicleProfile, normalizeAngle } from "./motion.js";
+import {
+  computeWashCleanFactor,
+  createVehicleAnimState,
+  isEvModel,
+  stepVehicleDynamics,
+} from "./vehicleDynamics.js";
 const clamp = (x) => Math.min(1, Math.max(0, x));
-const clampRange = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const lotX = (p) => 23.4 + p.slot * 2.64;
-
-function hashPhase(key) {
-  const str = String(key);
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 1000) / 1000;
-}
 
 function makeMover() {
   return {
@@ -28,17 +22,53 @@ function makeMover() {
   };
 }
 
-// Shared zero-allocation FX descriptor passed into vehicle() each draw call.
+// Shared zero-allocation FX & dynamics scratch objects (reused every draw call).
 const _fx = {
+  lod: 2,
   pitch: 0,
   rollTilt: 0,
   heave: 0,
+  steer: 0,
   braking: false,
+  reversing: false,
   signal: 0,
   blinkOn: false,
   night: false,
+  raining: false,
   reduced: false,
   shadowY: 0.095,
+  dirt: 0,
+  cleanShine: 0,
+  fuelCapOpen: 0,
+  fuelCapSide: 1,
+  evCharging: false,
+  doorOpen: 0,
+  doorSide: -1,
+};
+
+const _stepParams = {
+  modelId: "sedan",
+  x: 0,
+  z: 0,
+  yaw: 0,
+  dt: 0,
+  time: 0,
+  reduced: false,
+  journey: null,
+  layoutRevision: 0,
+  movingPhase: false,
+  parkedState: "driving",
+  fuelCapTarget: 0,
+  doorTarget: 0,
+  skipRoll: false,
+  wheelbase: 2.7,
+};
+
+const _lightsOut = {
+  braking: false,
+  signal: 0,
+  blinkOn: false,
+  reversing: false,
 };
 
 export function animate() {
@@ -49,7 +79,7 @@ export function animate() {
   const bayPrevPhase = new Array(LANES.length).fill("idle");
   const bayCompleteFlash = new Float32Array(LANES.length);
 
-  return (
+  const render = (
     k,
     op,
     jobs,
@@ -64,7 +94,7 @@ export function animate() {
     nightFx = null,
   ) => {
     // Only invalidate parking route pair cache when network changes; preserve active vehicle poses
-    // so untouched vehicles never reset position, yaw, or wheel roll during instant edits.
+    // so untouched vehicles never reset position, yaw, dirt, or wheel roll during instant edits.
     if (net !== lastNet) {
       lastNet = net;
       paths = new WeakMap();
@@ -72,9 +102,13 @@ export function animate() {
 
     const s = op.state,
       time = op.time,
-      detail = width < 36 && quality !== "battery",
+      // 3-tier camera LOD: 2 = close, 1 = mid, 0 = distant / battery
+      lod = quality === "battery" || width >= 40 ? 0 : width < 28 ? 2 : 1,
+      detail = lod >= 1,
       pi = Math.PI,
-      isNight = Boolean(nightFx?.isNight?.());
+      isNight = Boolean(nightFx?.isNight?.()),
+      raining = s.activeWeather === "rain",
+      layoutRevision = net?.revision ?? 0;
     const m = s.layout3d?.current.moves ?? {},
       routes = net.lanes;
     const pose = (id, x, z, yaw = 0) =>
@@ -90,24 +124,12 @@ export function animate() {
     k.begin();
     if (nightFx) nightFx.beginHeadlights();
 
-    function getCar(key, token) {
+    function getCar(key, token, modelId = "sedan", context = "default") {
       activeKeys.add(key);
       let car = poses.get(key);
       if (!car || (token !== undefined && car.token !== token)) {
-        car = {
-          mover: makeMover(),
-          token,
-          prevSpeed: 0,
-          prevYaw: 0,
-          pitch: 0,
-          rollTilt: 0,
-          heave: 0,
-          brakeHold: 0,
-          signalDir: 0,
-          signalHold: 0,
-          phaseSeed: hashPhase(key),
-          init: false,
-        };
+        car = createVehicleAnimState(key, token, modelId, context);
+        car.mover = makeMover();
         poses.set(key, car);
       }
       return car;
@@ -120,95 +142,88 @@ export function animate() {
       z,
       yaw,
       y = 0.075,
-      token,
+      token = undefined,
       journey = null,
       headlightsOn = true,
       editLift = 0,
+      movingPhase = true,
+      parkedState = "driving",
+      context = "default",
+      fuelCapTarget = 0,
+      fuelCapSide = 1,
+      evCharging = false,
+      doorTarget = 0,
+      doorSide = -1,
+      washProgress = -1,
+      washComplete = false,
     ) {
-      const car = getCar(key, token);
-      const prevX = car.x ?? x;
-      const prevZ = car.z ?? z;
-      vehiclePose(car, x, z);
+      const car = getCar(key, token, id, context);
+      const specModel = models[id] ?? models.sedan;
 
-      const moveDist = Math.hypot(x - prevX, z - prevZ);
-      const speed = journey
-        ? journey.actualSpeed
-        : stepDt > 0.001
-          ? Math.min(18, moveDist / stepDt)
-          : 0;
-
-      let accel = 0;
-      let yawRate = 0;
-      if (car.init && stepDt > 0.001) {
-        accel = (speed - car.prevSpeed) / stepDt;
-        yawRate = normalizeAngle(yaw - car.prevYaw) / stepDt;
-      }
-      car.prevSpeed = speed;
-      car.prevYaw = yaw;
-      car.init = true;
-
-      const prof = getVehicleProfile(id);
-      const brakingNow =
-        speed > 0.12 &&
-        (accel < -Math.max(1.0, prof.brake * 0.16) ||
-          Boolean(
-            journey &&
-              journey.trafficFactor < 0.72 &&
-              speed < journey.profileSpeed - 0.55,
-          ) ||
-          Boolean(
-            journey &&
-              journey.mode === "arrival" &&
-              journey.progress > 0.86 &&
-              accel < -0.35,
-          ));
-      if (brakingNow) car.brakeHold = 0.18;
-      else car.brakeHold = Math.max(0, car.brakeHold - stepDt);
-
-      // Turn signal: only on real turns (ignore slight curve jitter), held smoothly
-      if (!reduced && speed > 0.9 && Math.abs(yawRate) > 0.42) {
-        car.signalDir = yawRate > 0 ? 1 : -1;
-        car.signalHold = 0.45;
-      } else {
-        car.signalHold = Math.max(0, car.signalHold - stepDt);
-        if (car.signalHold <= 0) car.signalDir = 0;
+      // Monotonic car wash dirt cleaning & post-wash persistence
+      if (washComplete) {
+        car.dirt = 0;
+        car.wasWashed = true;
+        car.cleanShine = Math.max(car.cleanShine, 0.72);
+      } else if (washProgress >= 0) {
+        const cleanFactor = computeWashCleanFactor(washProgress);
+        const targetDirt = car.baseDirt * (1 - cleanFactor);
+        if (targetDirt < car.dirt) car.dirt = targetDirt;
+        if (washProgress > 0.75) {
+          car.cleanShine = Math.min(1, (washProgress - 0.75) / 0.2);
+        }
+        if (washProgress >= 0.98) {
+          car.dirt = 0;
+          car.wasWashed = true;
+        }
+      } else if (car.wasWashed) {
+        car.dirt = 0;
       }
 
-      // Subtle critically-damped pitch/roll/heave suspension (disabled on reduceMotion)
-      if (reduced) {
-        car.pitch = 0;
-        car.rollTilt = 0;
-        car.heave = 0;
-      } else {
-        const targetPitch = clampRange(-accel * 0.0042, -0.026, 0.026);
-        const targetRoll = clampRange(yawRate * speed * 0.0038, -0.03, 0.03);
-        const targetHeave = clampRange(-Math.abs(accel) * 0.0016, -0.014, 0.014);
-        const alpha = stepDt > 0 ? 1 - Math.exp(-stepDt * 11) : 1;
-        car.pitch += (targetPitch - car.pitch) * alpha;
-        car.rollTilt += (targetRoll - car.rollTilt) * alpha;
-        car.heave += (targetHeave - car.heave) * alpha;
-      }
+      _stepParams.modelId = id;
+      _stepParams.x = x;
+      _stepParams.z = z;
+      _stepParams.yaw = yaw;
+      _stepParams.dt = stepDt;
+      _stepParams.time = time;
+      _stepParams.reduced = reduced;
+      _stepParams.journey = journey;
+      _stepParams.layoutRevision = layoutRevision;
+      _stepParams.movingPhase = movingPhase;
+      _stepParams.parkedState = parkedState;
+      _stepParams.fuelCapTarget = fuelCapTarget;
+      _stepParams.doorTarget = doorTarget;
+      _stepParams.skipRoll = stepDt <= 0 || editLift > 0.001;
+      _stepParams.wheelbase = specModel[1] * 0.64;
 
-      const blinkOn =
-        car.signalDir !== 0 &&
-        Math.sin((time * 1.85 + car.phaseSeed) * pi * 2) > 0;
+      const lights = stepVehicleDynamics(car, _stepParams, _lightsOut);
 
+      _fx.lod = lod;
       _fx.pitch = car.pitch;
       _fx.rollTilt = car.rollTilt;
       _fx.heave = car.heave;
-      _fx.braking = car.brakeHold > 0;
-      _fx.signal = car.signalDir;
-      _fx.blinkOn = blinkOn;
+      _fx.steer = car.steer;
+      _fx.braking = lights.braking;
+      _fx.reversing = lights.reversing;
+      _fx.signal = lights.signal;
+      _fx.blinkOn = lights.blinkOn;
       _fx.night = isNight && headlightsOn;
+      _fx.raining = raining;
       _fx.reduced = reduced;
       _fx.shadowY = 0.095 + editLift;
+      _fx.dirt = car.dirt;
+      _fx.cleanShine = car.cleanShine;
+      _fx.fuelCapOpen = car.fuelCapOpen;
+      _fx.fuelCapSide = fuelCapSide;
+      _fx.evCharging = evCharging;
+      _fx.doorOpen = car.doorOpen;
+      _fx.doorSide = doorSide;
 
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y, _fx);
 
       if (isNight && headlightsOn && nightFx) {
-        const spec = models[id] ?? models.sedan;
-        if (spec[3] !== "air") {
-          nightFx.addHeadlight(x, z, yaw, spec[1], spec[3] === "bike");
+        if (specModel[3] !== "air") {
+          nightFx.addHeadlight(x, z, yaw, specModel[1], specModel[3] === "bike");
         }
       }
     }
@@ -249,6 +264,7 @@ export function animate() {
       if (op.parkingExit(b)) continue;
       const modelId = b.heavy ? "tir" : b.model;
       const token = b.txId || b.order;
+      const evCar = isEvModel(modelId);
       if (b.phase === "fill") {
         const [fx, fz, fyaw, fy] = pose(
           pid,
@@ -256,12 +272,31 @@ export function animate() {
           l.z,
           l.direction < 0 ? pi : 0,
         );
-        const car = getCar(b.index, token);
+        const car = getCar(b.index, token, modelId);
         car.mover.position.set(fx, 0, fz);
         car.mover.rotation.y = fyaw;
         car.mover.userData._yaw = fyaw;
         car.mover.userData._route = null;
-        drive(b.index, modelId, fx, fz, fyaw, 0.075 + fy, token, null, true, fy);
+        const capSide = (l.x - l.stop) * (l.direction < 0 ? -1 : 1) >= 0 ? 1 : -1;
+        const capTarget = !evCar && b.progress > 0.03 && b.progress < 0.9 ? 1 : 0;
+        drive(
+          b.index,
+          modelId,
+          fx,
+          fz,
+          fyaw,
+          0.075 + fy,
+          token,
+          null,
+          false, // Headlights off while stopped for fueling; turn back on at exit
+          fy,
+          false,
+          "fill",
+          "default",
+          capTarget,
+          capSide,
+          evCar,
+        );
 
         // Low-cost dispenser fill progress indicator bar (1 box per actively filling bay)
         const [px, pz, pyaw, py] = pose(pid, l.x, l.z);
@@ -270,7 +305,7 @@ export function animate() {
         k.at(px, pz, pyaw, py);
         k.box(-0.43 + fillW * 0.5, 2.22, 0, fillW, 0.1, 0.14, fillCol);
       } else {
-        const car = getCar(b.index, token);
+        const car = getCar(b.index, token, modelId);
         moveAlong(
           car.mover,
           routes[b.index][b.phase],
@@ -288,8 +323,10 @@ export function animate() {
           0.075,
           token,
           b.journey,
-          true,
+          true, // Headlights stay ON during approach, temporary traffic wait, and exit
           0,
+          true,
+          "driving",
         );
         if (op.thief === b.index) {
           k.at(x, z);
@@ -307,7 +344,7 @@ export function animate() {
         paths.set(p, route);
       }
       const key = "park:" + (p.id || p.slot);
-      const car = getCar(key, p);
+      const car = getCar(key, p, p.model);
       let py = 0.125;
       let pLift = 0;
       const isMoving = p.stage === "transfer" || p.stage === "exit";
@@ -342,6 +379,21 @@ export function animate() {
           smooth: false,
         });
       }
+      // Sync hinged driver door with Paket 6A pedestrian exit/boarding (never stays open while shopping/moving)
+      const doorExiting =
+        p.stage === "walkOut" && (p.stageTime ?? 0) < 1.05;
+      const doorBoarding =
+        (p.stage === "walkBack" && (p.walkProgress ?? 1) < 0.18) ||
+        (p.stage === "parked" && p.shopped && (p.stageTime ?? 0) < 0.72);
+      const doorTarget = !isMoving && (doorExiting || doorBoarding) ? 1 : 0;
+      let doorSide = -1;
+      if (doorTarget > 0 && p.pedestrianVisible) {
+        const cy = car.mover.rotation.y;
+        const relX = (p.pedX ?? car.mover.position.x) - car.mover.position.x;
+        const relZ = (p.pedZ ?? car.mover.position.z) - car.mover.position.z;
+        const sideDot = relX * Math.cos(cy) - relZ * Math.sin(cy);
+        if (Math.abs(sideDot) > 0.05) doorSide = sideDot >= 0 ? 1 : -1;
+      }
       drive(
         key,
         p.model,
@@ -351,8 +403,16 @@ export function animate() {
         py,
         p,
         isMoving ? p.journey : null,
-        isMoving,
+        isMoving, // Headlights OFF during long-term parking, ON during transfer & exit
         pLift,
+        isMoving,
+        isMoving ? "driving" : "parked",
+        "default",
+        0,
+        1,
+        false,
+        doorTarget,
+        doorSide,
       );
       if (
         p.pedestrianVisible &&
@@ -430,18 +490,34 @@ export function animate() {
         }
         const editLift = v.phase === "service" ? y || 0 : 0;
         const moving = v.phase === "arrival" || v.phase === "exit";
+        const shopModel =
+          v.id === "evCharger" ? v.model : v.id === "carWash" ? "suv" : "sedan";
+        const isCarWash = v.id === "carWash";
+        const isEvCharge = v.id === "evCharger" && v.phase === "service";
+        const washProg = isCarWash && v.phase === "service" ? v.progress : -1;
+        const washDone = isCarWash && v.phase === "exit";
         // Notice: shadow stays at 0.095 + editLift (NEVER lifts with hydraulic tire lift!)
         drive(
           v.id,
-          v.id === "evCharger" ? v.model : v.id === "carWash" ? "suv" : "sedan",
+          shopModel,
           x,
           z,
           g.rotation.y,
           0.08 + lift + editLift,
           v.txId,
           moving ? v.journey : null,
-          moving || v.id !== "carWash",
+          moving, // Headlights ON while approaching/exiting, OFF during bay service
           editLift,
+          moving,
+          moving ? "driving" : "service",
+          isCarWash ? "carWash" : "default",
+          0,
+          1,
+          isEvCharge,
+          0,
+          -1,
+          washProg,
+          washDone,
         );
         if (lift > 0.005) {
           k.at(x, z, g.rotation.y, editLift);
@@ -495,7 +571,7 @@ export function animate() {
         const pair = net.extra[id];
         if (!pair) continue;
         const key = "extra:" + v.id;
-        const car = getCar(key, v.id);
+        const car = getCar(key, v.id, v.model);
         let vy = 0.13;
         let sLift = 0;
         const moving = v.phase === "arrival" || v.phase === "exit";
@@ -536,6 +612,8 @@ export function animate() {
           moving ? v.journey : null,
           moving || id === "airWater",
           sLift,
+          moving,
+          moving ? "driving" : id === "motel" || id === "driverRest" ? "parked" : "service",
         );
         // Real Air & Water customer exiting car, checking unit & tire, and returning to car.
         if (
@@ -576,7 +654,20 @@ export function animate() {
     if (s.motelGuestsCheckedIn) {
       for (let i = 0; i < Math.min(3, s.motelGuestsCheckedIn); i++) {
         const [mx, mz, myaw, my] = pose("motel", 39.6, -21 + i * 3, pi * 0.5);
-        drive("inn" + i, "sedan", mx, mz, myaw, 0.12 + my, undefined, null, false, my);
+        drive(
+          "inn" + i,
+          "sedan",
+          mx,
+          mz,
+          myaw,
+          0.12 + my,
+          undefined,
+          null,
+          false,
+          my,
+          false,
+          "parked",
+        );
       }
     }
     if (op.reveal) {
@@ -612,7 +703,20 @@ export function animate() {
       // Through-highway ambient cars move by world distance outside the camera frame.
       for (const d of [-1, 1]) {
         const z = d * (((time * 13.5 + (d > 0 ? 0 : 62)) % 136) - 68);
-        drive("road" + d, d > 0 ? "taxi" : "van", d * 1.14, z, d > 0 ? 0 : pi);
+        drive(
+          "road" + d,
+          d > 0 ? "taxi" : "van",
+          d * 1.14,
+          z,
+          d > 0 ? 0 : pi,
+          0.075,
+          undefined,
+          null,
+          true,
+          0,
+          true,
+          "driving",
+        );
       }
     }
 
@@ -624,4 +728,6 @@ export function animate() {
     if (nightFx) nightFx.endHeadlights();
     k.end();
   };
+  render.poses = poses;
+  return render;
 }
