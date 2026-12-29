@@ -1,4 +1,9 @@
-import { validatePlan, type Layout, type Moves } from "./layout";
+import {
+  isStructureActive,
+  validatePlan,
+  type Layout,
+  type Moves,
+} from "./layout";
 import { network, trafficLayoutKey } from "./network.js";
 import type { Bay } from "./bay";
 import type { ServiceVisit } from "./services";
@@ -71,8 +76,8 @@ export function applyLayoutTransaction(params: {
   }
 
   const changedIds = diffMovedIds(prevMoves, nextMoves);
-  const prevTrafficKey = trafficLayoutKey(prevMoves);
-  const nextTrafficKey = trafficLayoutKey(nextMoves);
+  const prevTrafficKey = trafficLayoutKey(prevMoves, state);
+  const nextTrafficKey = trafficLayoutKey(nextMoves, state);
   const structuralChange =
     changedIds.length > 0 && prevTrafficKey !== nextTrafficKey;
 
@@ -91,15 +96,19 @@ export function applyLayoutTransaction(params: {
 
   const nextRevision = (currentNet.revision ?? 0) + 1;
   const nextNet: StationNetwork =
-    prebuiltNet && !prebuiltNet.error && prebuiltNet.topologyKey === trafficLayoutKey(nextMoves,state)
+    prebuiltNet && !prebuiltNet.error && prebuiltNet.topologyKey === nextTrafficKey
       ? Object.assign(prebuiltNet, { revision: nextRevision })
       : (network(nextMoves, nextRevision, state) as unknown as StationNetwork);
 
-  const blockedParking = op.parked.some((parked) => {
-    const pair = nextNet.parking(parked);
-    return pair.exit.routeMeta?.blocked ||
-      (parked.stage === "transfer" && pair.arrival.routeMeta?.blocked);
-  });
+  const blockedParking =
+    isStructureActive(state, "parkingLot") &&
+    op.parked.some((parked) => {
+      const pair = nextNet.parking(parked);
+      return (
+        pair.exit.routeMeta?.blocked ||
+        (parked.stage === "transfer" && pair.arrival.routeMeta?.blocked)
+      );
+    });
   if (nextNet.error || blockedParking) {
     return {
       ok: false,

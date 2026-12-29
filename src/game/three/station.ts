@@ -296,8 +296,14 @@ export function createStationGame(
                 : undefined;
             const factor =
               phase && !visit.walking ? op.traffic.speedFactor(visit) : 1;
-            const service=net.shops[visit.id];
-            if (visit.phase==="idle" && (service.arrival.routeMeta?.blocked || service.exit.routeMeta?.blocked)) continue;
+            const service = net.shops[visit.id];
+            if (
+              !service ||
+              (visit.phase === "idle" &&
+                (service.arrival?.routeMeta?.blocked ||
+                  service.exit?.routeMeta?.blocked))
+            )
+              continue;
             const route = phase ? service?.[phase] : undefined;
             const amount = visit.tick(state, stepDt, {
               route,

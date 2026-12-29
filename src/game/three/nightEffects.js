@@ -1,6 +1,11 @@
 import * as T from "three";
-import { resolve, transform } from "./layout";
-import { level, places } from "./operations";
+import {
+  resolve,
+  transform,
+  isStructureActive,
+  ownershipSignature,
+} from "./layout";
+import { places } from "./operations";
 import { SHOPS } from "./sites";
 
 // ============================================================================
@@ -186,10 +191,6 @@ export function createNightEffects(scene) {
   function rebuildPools(moves = {}, state = null, quality = currentQuality, tone = currentTone, revision = 0) {
     const q = quality || "high";
     const t = tone || "warm";
-    const pumpsCount = state?.upgrades?.pumps ?? 1;
-    const heavyOn = Boolean(
-      state?.investments?.heavyTruckBay && (state?.stationExpansion ?? 1) >= 3,
-    );
     const sig =
       revision +
       "|" +
@@ -199,17 +200,7 @@ export function createNightEffects(scene) {
       "|" +
       JSON.stringify(moves) +
       "|" +
-      pumpsCount +
-      ":" +
-      Number(heavyOn) +
-      ":" +
-      Object.keys(SHOPS)
-        .map((id) => Number((state?.facilities?.[id] ?? 0) > 0))
-        .join("") +
-      ":" +
-      Object.keys(places)
-        .map((id) => Number(level(state, id) > 0))
-        .join("");
+      ownershipSignature(state);
 
     if (sig === poolSig) return false;
     poolSig = sig;
@@ -237,43 +228,47 @@ export function createNightEffects(scene) {
     }
 
     // Priority 1: Active fuel pumps, TIR bay, Market entrance
-    for (let j = 0; j < pumpsCount; j++) {
+    for (let j = 0; j < 6; j++) {
       const id = "pump" + j;
+      if (state && !isStructureActive(state, id)) continue;
+      if (!state && j >= 1) continue;
       const base = resolve({}, id);
       addPool(id, base.x, base.z, 9.6, 11.4, "warmWhite", 1);
     }
-    if (heavyOn) {
+    if (state && isStructureActive(state, "freight")) {
       addPool("freight", -12, 19, 11.5, 13.4, "warmWhite", 1);
     }
-    addPool("market", 30, -7.2, 15.2, 9.4, "warmWhite", 1);
+    if (!state || isStructureActive(state, "market")) {
+      addPool("market", 30, -7.2, 15.2, 9.4, "warmWhite", 1);
+    }
 
     // Priority 2: Cafe, Parking entries, Air & Water, Service bays, Depot
-    if (!state || (state.facilities?.highwayCafe ?? 0) > 0) {
+    if (!state || isStructureActive(state, "highwayCafe")) {
       addPool("highwayCafe", 30.2, 3, 9.4, 9.6, "warmCream", 2);
     }
-    if (!state || level(state, "parkingLot") > 0) {
+    if (!state || isStructureActive(state, "parkingLot")) {
       addPool("parkingLot", 25.5, 11.2, 8.6, 7.2, "neutral", 2);
       addPool("parkingLot", 34.5, 11.2, 8.6, 7.2, "neutral", 2);
     }
-    if (!state || level(state, "airWater") > 0) {
+    if (!state || isStructureActive(state, "airWater")) {
       addPool("airWater", places.airWater[0], places.airWater[1], 8.6, 8.6, "neutral", 2);
     }
     for (const id of ["carWash", "tireService", "evCharger"]) {
-      if (state && !(state.facilities?.[id] > 0)) continue;
+      if (state && !isStructureActive(state, id)) continue;
       addPool(id, SHOPS[id].x, SHOPS[id].z + 2.2, 7.8, 10.2, "neutral", 2);
     }
     addPool("depot", 17, -23.5, 17.0, 11.5, "neutral", 2);
 
     // Priority 3 (high quality): Motel, Diner, Office, Rear facilities
-    if (!state || level(state, "motel") > 0) {
+    if (!state || isStructureActive(state, "motel")) {
       addPool("motel", places.motel[0] - 3.2, places.motel[1], 11.2, 12.2, "warmCream", 3);
     }
-    if (!state || level(state, "diner") > 0) {
+    if (!state || isStructureActive(state, "diner")) {
       addPool("diner", places.diner[0] - 3.2, places.diner[1], 9.8, 10.4, "warmCream", 3);
     }
     addPool("office", -26.5, 2, 8.8, 8.2, "warmWhite", 3);
     for (const id of ["driverRest", "detailGarage", "fuelSilo"]) {
-      if (state && !(level(state, id) > 0)) continue;
+      if (state && !isStructureActive(state, id)) continue;
       addPool(id, places[id][0], places[id][1] + 2.4, 9.2, 8.4, "neutral", 3);
     }
 

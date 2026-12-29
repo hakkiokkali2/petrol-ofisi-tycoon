@@ -1,5 +1,5 @@
 import * as T from "three";
-import { resolve } from "./layout";
+import { resolve, isStructureActive } from "./layout";
 import { SHOPS } from "./sites";
 import { level } from "./operations";
 
@@ -79,7 +79,9 @@ export function isOccludedByBuilding(
 
   // 1. Core shop buildings (market, highwayCafe, carWash, tireService, evCharger)
   for (const [id, site] of Object.entries(SHOPS)) {
-    const visible = id === "market" || Boolean(state?.facilities?.[id] > 0);
+    const visible = state
+      ? isStructureActive(state, id)
+      : id === "market";
     if (!visible) continue;
     const pl = resolve(m, id);
     const h = id === "market" ? Math.max(site.height, 8.5) : site.height;
@@ -91,7 +93,7 @@ export function isOccludedByBuilding(
   }
 
   // 2. Management office
-  {
+  if (!state || isStructureActive(state, "office")) {
     const pl = resolve(m, "office");
     const h = Math.max(4, officeHeight || 4);
     if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, 2 * pl.w, h, 2 * pl.h) < customerDist - eps) {
@@ -100,7 +102,7 @@ export function isOccludedByBuilding(
   }
 
   // 3. Fuel depot tanks/structure
-  {
+  if (!state || isStructureActive(state, "depot")) {
     const pl = resolve(m, "depot");
     const h = 4.8;
     if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, 2 * pl.w * 0.85, h, 2 * pl.h * 0.65) < customerDist - eps) {
@@ -112,10 +114,10 @@ export function isOccludedByBuilding(
   const solidSites = ["motel", "diner", "fuelSilo", "driverRest", "detailGarage"];
   for (let i = 0; i < solidSites.length; i++) {
     const id = solidSites[i];
-    const lv = state ? level(state, id) : 0;
-    if (!lv) continue;
+    if (!state || !isStructureActive(state, id)) continue;
+    const lv = level(state, id);
     const pl = resolve(m, id);
-    const h = id === "motel" ? 4 + 3 * Math.ceil(lv / 2) : 4.2;
+    const h = id === "motel" ? 4 + 3 * Math.ceil(Math.max(1, lv) / 2) : 4.2;
     if (rayHitBoxDist(ray, camPos, pl.x, h * 0.5, pl.z, 2 * pl.w * 0.9, h, 2 * pl.h * 0.82) < customerDist - eps) {
       return true;
     }

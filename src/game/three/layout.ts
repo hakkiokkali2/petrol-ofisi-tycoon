@@ -1,3 +1,21 @@
+import {
+  STARTER_STRUCTURE_IDS,
+  hasOwnershipOverride,
+  isStructureActive,
+  isStructureOwned,
+  ownershipSignature,
+  type OwnershipOptions,
+  type StructureOwnershipState,
+} from "./ownership";
+
+export {
+  isStructureActive,
+  isStructureOwned,
+  ownershipSignature,
+  type OwnershipOptions,
+  type StructureOwnershipState,
+};
+
 export type Moves = Record<string, [number, number, number]>;
 export type Blueprint = { moves: Moves; paint: Record<string, string> };
 export type Layout = { current: Blueprint; templates: Blueprint[] };
@@ -76,85 +94,190 @@ export function resolve(m: Moves, id: string) {
     ],
   };
 }
+function isValidMoveTuple(p: unknown): p is [number, number, number] {
+  return (
+    Array.isArray(p) &&
+    p.length === 3 &&
+    p.every((v) => typeof v === "number" && Number.isFinite(v) && Number.isInteger(v)) &&
+    p[2] >= 0 &&
+    p[2] <= 3
+  );
+}
+
+function isWithinWorldBounds(p: ReturnType<typeof resolve>): boolean {
+  return !(
+    Math.abs(p.x) - p.w < 6 ||
+    Math.abs(p.x) + p.w > 56 ||
+    Math.abs(p.z) + p.h > (p.x < 0 ? 48 : 38)
+  );
+}
+
+export function validateMovesSyntax(m: unknown): string {
+  if (!m || typeof m !== "object" || Array.isArray(m)) return "Geçersiz parsel";
+  for (const [id, p] of Object.entries(m as Record<string, unknown>)) {
+    if (!Object.hasOwn(items, id) || !isValidMoveTuple(p)) {
+      return "Geçersiz parsel";
+    }
+  }
+  return "";
+}
+
+export function getOccupiedParcels(
+  s?: StructureOwnershipState | null,
+  m: Moves = {},
+  opts?: OwnershipOptions | null,
+) {
+  const occupied: Array<ReturnType<typeof resolve>> = [];
+  for (const id of Object.keys(items)) {
+    const active = s
+      ? isStructureActive(s, id, opts)
+      : !slots[id] || Boolean(m[id]) || isStructureActive(null, id, opts);
+    if (!active) continue;
+    occupied.push(resolve(m, id));
+  }
+  return occupied;
+}
+
 export function validatePlan(
   m: Moves,
-  s?: import("../../core/types").RuntimeGameState,
+  s?: StructureOwnershipState | null,
   onOverlap?: (a: ReturnType<typeof resolve>, b: ReturnType<typeof resolve>) => void,
+  opts?: OwnershipOptions | null,
 ) {
-  for (const [id, p] of Object.entries(m))
-    if (
-      !Object.hasOwn(items, id) ||
-      !Array.isArray(p) ||
-      p.length !== 3 ||
-      !p.every(Number.isInteger) ||
-      p[2] < 0 ||
-      p[2] > 3
-    )
-      return "Geçersiz parsel";
-  const all = Object.keys(items).map((id) => resolve(m, id));
+  const syntaxError = validateMovesSyntax(m);
+  if (syntaxError) return syntaxError;
+  const all = getOccupiedParcels(s, m, opts);
   for (const [i, p] of all.entries()) {
-    if (m[p.id] && s) {
+    const moved = Boolean(m[p.id]);
+    const isCandidate = hasOwnershipOverride(p.id, opts);
+    if ((moved || isCandidate) && s) {
       if (p.x < 0 && p.z - p.h < -34 && !s.rearLandUnlocked)
         return "Önce arka araziyi aç";
       if (p.x + p.w > 38 && !s.eastWingUnlocked) return "Önce doğu kanadını aç";
     }
-    if (
-      m[p.id] &&
-      (Math.abs(p.x) - p.w < 6 ||
-        Math.abs(p.x) + p.w > 56 ||
-        Math.abs(p.z) + p.h > (p.x < 0 ? 48 : 38))
-    )
+    if ((moved || isCandidate) && !isWithinWorldBounds(p))
       return p.name + " yol veya arazi sınırında";
     for (const q of all.slice(i + 1)) {
+      const qMoved = Boolean(m[q.id]);
+      const qCandidate = hasOwnershipOverride(q.id, opts);
       if (
-        (slots[p.id] &&
-          !m[p.id] &&
-          !s?.decorations[p.id as keyof typeof s.decorations]) ||
-        (slots[q.id] &&
-          !m[q.id] &&
-          !s?.decorations[q.id as keyof typeof s.decorations])
-      )
-        continue;
-      if (
-        (m[p.id] || m[q.id]) &&
+        (moved || qMoved || isCandidate || qCandidate) &&
         Math.abs(p.x - q.x) < p.w + q.w &&
         Math.abs(p.z - q.z) < p.h + q.h
       ) {
-        onOverlap?.(p,q);
+        onOverlap?.(p, q);
         return p.name + " ile " + q.name + " çakışıyor";
       }
     }
   }
   return "";
 }
-export function normalizeLayout(raw: unknown): Layout | undefined {
-  if (!raw || typeof raw !== "object") return;
-  const l = raw as Layout;
-  function valid(p: Blueprint) {
-    return (
-      !!p &&
-      !!p.moves &&
-      typeof p.moves === "object" &&
-      !Array.isArray(p.moves) &&
-      !validatePlan(p.moves) &&
-      !!p.paint &&
-      typeof p.paint === "object" &&
-      !Array.isArray(p.paint) &&
-      Object.entries(p.paint).every(
-        ([k, v]) =>
-          /^-?\d{1,2},-?\d{1,2}$/.test(k) &&
-          typeof v === "string" &&
-          Object.hasOwn(colors, v),
-      )
-    );
+
+function sanitizeBlueprintStructure(raw: unknown): Blueprint | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const p = raw as Partial<Blueprint>;
+  if (!p.moves || typeof p.moves !== "object" || Array.isArray(p.moves)) return null;
+  if (!p.paint || typeof p.paint !== "object" || Array.isArray(p.paint)) return null;
+
+  const paint: Record<string, string> = {};
+  for (const [k, v] of Object.entries(p.paint)) {
+    if (
+      /^-?\d{1,2},-?\d{1,2}$/.test(k) &&
+      typeof v === "string" &&
+      Object.hasOwn(colors, v)
+    ) {
+      paint[k] = v;
+    } else {
+      return null;
+    }
   }
-  if (!valid(l.current)) return;
-  return {
-    current: l.current,
-    templates: Array.isArray(l.templates)
-      ? l.templates.slice(0, 3).filter(valid)
-      : [],
+
+  const moves: Moves = {};
+  for (const [id, tuple] of Object.entries(p.moves)) {
+    if (!Object.hasOwn(items, id) || !isValidMoveTuple(tuple)) continue;
+    const copy: [number, number, number] = [tuple[0], tuple[1], tuple[2]];
+    const resolved = resolve({ [id]: copy }, id);
+    if (!isWithinWorldBounds(resolved)) continue;
+    moves[id] = copy;
+  }
+
+  return { moves, paint };
+}
+
+function hasStatelessConflict(moves: Moves): boolean {
+  const ids = new Set<string>([...STARTER_STRUCTURE_IDS, ...Object.keys(moves)]);
+  const list = Array.from(ids).map((id) => resolve(moves, id));
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    for (let j = i + 1; j < list.length; j++) {
+      const q = list[j];
+      if (
+        (moves[p.id] || moves[q.id]) &&
+        Math.abs(p.x - q.x) < p.w + q.w &&
+        Math.abs(p.z - q.z) < p.h + q.h
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function recoverMoves(
+  moves: Moves,
+  state?: StructureOwnershipState | null,
+): Moves {
+  const isBad = (candidate: Moves) =>
+    state ? Boolean(validatePlan(candidate, state)) : hasStatelessConflict(candidate);
+
+  if (!isBad(moves)) return moves;
+
+  const entries = Object.entries(moves);
+  // First try dropping a single offending move so valid multi-building swaps survive.
+  if (entries.length > 1) {
+    for (let drop = entries.length - 1; drop >= 0; drop--) {
+      const candidate: Moves = {};
+      for (let i = 0; i < entries.length; i++) {
+        if (i !== drop) candidate[entries[i][0]] = entries[i][1];
+      }
+      if (!isBad(candidate)) return candidate;
+    }
+  }
+
+  const recovered: Moves = {};
+  for (const [id, tuple] of entries) {
+    const candidate = { ...recovered, [id]: tuple };
+    if (!isBad(candidate)) {
+      recovered[id] = tuple;
+    }
+  }
+  return recovered;
+}
+
+export function normalizeLayout(
+  raw: unknown,
+  state?: StructureOwnershipState | null,
+): Layout | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  const l = raw as Partial<Layout>;
+  const currentStruct = sanitizeBlueprintStructure(l.current);
+  if (!currentStruct) return;
+
+  const current: Blueprint = {
+    moves: recoverMoves(currentStruct.moves, state),
+    paint: currentStruct.paint,
   };
+
+  // Preserve structurally valid templates across ownership changes; editor re-validates
+  // against live ownership when a template is loaded.
+  const templates: Blueprint[] = Array.isArray(l.templates)
+    ? l.templates
+        .slice(0, 3)
+        .map((tpl) => sanitizeBlueprintStructure(tpl))
+        .filter((tpl): tpl is Blueprint => tpl !== null)
+    : [];
+
+  return { current, templates };
 }
 export function transform(m: Moves, id: string, x: number, z: number, yaw = 0) {
   if (!m[id]) return [x, z, yaw];

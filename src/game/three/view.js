@@ -1,7 +1,7 @@
 import { editLayer } from "./editLayer";
 import "./editor.css";
 import { editor } from "./editor";
-import { resolve, transform, laneId } from "./layout";
+import { resolve, transform, laneId, isStructureActive, ownershipSignature } from "./layout";
 import { network, trafficLayoutKey } from "./network";
 import { nearZoom, groundShift, framing, offset } from "./camera";
 import { createRain } from "./rain";
@@ -286,14 +286,14 @@ export function createView(
         return;
       }
       for (const id of sites) {
+        if (!isStructureActive(s, id)) continue;
         const { x, z } = resolve(m, id);
         if (
-          !level(s, id) ||
           !hits(
             x,
             z,
             9,
-            id === "motel" ? 4 + 3 * Math.ceil(level(s, id) / 2) : 4,
+            id === "motel" ? 4 + 3 * Math.ceil(Math.max(1, level(s, id)) / 2) : 4,
             8,
           )
         )
@@ -307,7 +307,7 @@ export function createView(
         return;
       }
       for (const id of Object.keys(slots))
-        if (s.decorations[id] && plotHit(id, 2)) {
+        if (isStructureActive(s, id) && plotHit(id, 2)) {
           panel({ openDecorSlot: id });
           return;
         }
@@ -624,8 +624,8 @@ export function createView(
     }
     for (const id of ["diner", "motel"]) {
       const ctrl = hospitality[id];
-      const lv = state.eastWingUnlocked ? state.hospitality[id] : 0;
-      const show = lv > 0;
+      const show = isStructureActive(state, id);
+      const lv = show ? state.hospitality[id] : 0;
       if (ctrl.group.visible !== show) {
         ctrl.group.visible = show;
         facilityChanged = true;
@@ -633,8 +633,8 @@ export function createView(
       if (show && ctrl.setLevel(lv)) facilityChanged = true;
     }
     for (const [id, ctrl] of Object.entries(extraSites)) {
-      const lv = level(state, id);
-      const show = lv > 0;
+      const show = isStructureActive(state, id);
+      const lv = show ? level(state, id) : 0;
       if (ctrl.group.visible !== show) {
         ctrl.group.visible = show;
         facilityChanged = true;
@@ -675,20 +675,16 @@ export function createView(
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
-    const key =
-      Number(bays[12].enabled(state)) * 10 +
-      state.upgrades.pumps +
-      ":" +
-      visits.map((v) => Number(state.facilities[v.id] > 0)).join("");
+    const key = ownershipSignature(state);
     if (signature !== key) {
       signature = key;
       camera();
-      freight.visible = bays[12].enabled(state);
+      freight.visible = isStructureActive(state, "freight");
       pads.forEach((group, j) => {
-        group.visible = j < state.upgrades.pumps;
+        group.visible = isStructureActive(state, "pump" + j);
       });
       for (const { id } of visits) {
-        plots[id].visible = id === "market" || state.facilities[id] > 0;
+        plots[id].visible = isStructureActive(state, id);
       }
       r.shadowMap.needsUpdate = true;
       dirty = true;

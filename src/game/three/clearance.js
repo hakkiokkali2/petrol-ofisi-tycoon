@@ -1,4 +1,4 @@
-import { items, slots, resolve } from "./layout";
+import { items, slots, resolve, isStructureActive } from "./layout";
 import {
   compileRoute,
   sampleRouteAtDistance,
@@ -7,10 +7,14 @@ import {
 
 // Solid parts, expressed in parcel-local metres. Paved drives and open service
 // channels are intentionally separate from the land reserved for construction.
-export function obstacles(moves, state) {
+export function obstacles(moves, state, opts) {
   const boxes = [];
   for (const id of Object.keys(items)) {
-    if (slots[id] && !(state ? state.decorations?.[id] : moves[id])) continue;
+    if (state) {
+      if (!isStructureActive(state, id, opts)) continue;
+    } else if (slots[id] && !moves[id] && !isStructureActive(null, id, opts)) {
+      continue;
+    }
     const p = resolve(moves, id);
     const add = (u, v, w, h) => {
       const [x, z] = p.point(items[id][1] + u, items[id][2] + v);

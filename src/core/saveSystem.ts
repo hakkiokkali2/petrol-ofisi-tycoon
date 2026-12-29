@@ -840,7 +840,8 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     warehouseClerk: clampInt(state.staff.warehouseClerk, 0, 0, 4),
   };
 
-  return {
+  const decorations = normalizeDecorations(state.decorations);
+  const saveData: SaveDataV6 = {
     version: SAVE_VERSION,
     savedAt: Date.now(),
     stationName: (state.stationName || 'Yıldız Petrol').trim().slice(0, 24) || 'Yıldız Petrol',
@@ -911,16 +912,13 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     eastWingUnlocked: Boolean(state.eastWingUnlocked) || anyHospitalityBuilt,
     hospitality,
     supplies: normalizeSupplies(state.supplies),
-    layout3d: normalizeLayout(state.layout3d),
+    layout3d: undefined,
     motelGuestsCheckedIn: clampInt(state.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),
     lastDailyReport: normalizeDailyZReport(state.lastDailyReport),
-    decorations: normalizeDecorations(state.decorations),
-    ownedDecorations: normalizeOwnedDecorations(
-      state.ownedDecorations,
-      normalizeDecorations(state.decorations)
-    ),
+    decorations,
+    ownedDecorations: normalizeOwnedDecorations(state.ownedDecorations, decorations),
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -982,6 +980,9 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       festivalTheme: normalizeFestivalTheme(state.settings.festivalTheme),
     },
   };
+  // Ownership-aware layout normalization runs ONLY after every ownership field is fully hydrated.
+  saveData.layout3d = normalizeLayout(state.layout3d, saveData);
+  return saveData;
 }
 
 interface ValidationOutcome {
@@ -1143,7 +1144,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     eastWingUnlocked,
     hospitality,
     supplies: normalizeSupplies(record.supplies),
-    layout3d: normalizeLayout(record.layout3d),
+    layout3d: undefined,
     motelGuestsCheckedIn: clampInt(record.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(record.staffRoster, normalizedStaff, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(record.vehicleCatalog),
@@ -1211,6 +1212,11 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       festivalTheme: normalizeFestivalTheme(settings.festivalTheme),
     },
   };
+
+  // HYDRATION ORDER: run ownership-aware layout normalization ONLY AFTER every ownership
+  // field (upgrades, facilities, hospitality, rearFacilities, investments, decorations,
+  // stationExpansion, rearLandUnlocked, eastWingUnlocked) is fully populated.
+  normalized.layout3d = normalizeLayout(record.layout3d, normalized);
 
   return { data: normalized, newerVersion: false, migratedFromV1, migratedFromLegacy };
 }

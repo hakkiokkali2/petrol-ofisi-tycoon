@@ -246,9 +246,9 @@ export function editLayer({
     n = gridCount;
 
     for (const k of Object.keys(items)) {
-      if (slots[k] && !active(k)) continue;
+      if (!active(k)) continue;
       const rp = resolve(m, k);
-      outline(rp, k === id ? c : active(k) ? 0xf9faf0 : 0x885947, 0, 0.135);
+      outline(rp, k === id ? c : 0xf9faf0, 0, 0.135);
       if (k === id) {
         // Crisp double outer highlight frame prioritizes clear border feedback over heavy body tint.
         outline(rp, c, 0.22, 0.14);

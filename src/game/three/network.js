@@ -1,18 +1,27 @@
 import { obstacles, firstHit, contact, planner } from "./clearance.js";
 import * as T from "three";
 import { getVehicleProfile } from "./motion.js";
-import { items, resolve, gate, laneId } from "./layout";
+import {
+  items,
+  resolve,
+  gate,
+  laneId,
+  isStructureActive,
+  ownershipSignature,
+} from "./layout";
 import { LANES, SHOPS, frontage } from "./sites";
 import { places } from "./operations";
 
-export function trafficLayoutKey(moves = {}, state) {
+export function trafficLayoutKey(moves = {}, state, opts) {
   const keys = Object.keys(moves)
-    .filter((id) => Object.hasOwn(items, id))
+    .filter(
+      (id) =>
+        Object.hasOwn(items, id) && (!state || isStructureActive(state, id, opts)),
+    )
     .sort();
-  return (
-    (state ? JSON.stringify(state.decorations ?? {}) : "") +
-    keys.map((id) => id + ":" + moves[id].join(",")).join("|")
-  );
+  const ownSig = state || opts ? ownershipSignature(state, opts) : "";
+  const movesPart = keys.map((id) => id + ":" + moves[id].join(",")).join("|");
+  return ownSig ? ownSig + "|" + movesPart : movesPart;
 }
 
 // Cache verified static curves independently per highway side (west vs east) so
@@ -80,8 +89,8 @@ function smoothCorners(points, keep) {
   return out;
 }
 // Build the pedestrian mask and vehicle planner on layout change, never in the render loop.
-export function network(moves, revision = 0, state) {
-  const boxes = obstacles(moves, state);
+export function network(moves, revision = 0, state, opts) {
+  const boxes = obstacles(moves, state, opts);
   const westCurves = getSideCache(
     "-1",
     boxes.filter((b) => b.x - b.w < 5),
@@ -347,10 +356,52 @@ export function network(moves, revision = 0, state) {
     }
     return { arrival: leg(true, before), exit: leg(false, after) };
   }
+  function inactivePair(id, kind, walk = false) {
+    const p = resolve(moves, id);
+    const side = Math.sign(p.x) || 1;
+    const pts = [
+      [p.x, p.z],
+      [p.x, p.z + 0.1],
+    ];
+    return {
+      walk,
+      inactive: true,
+      arrival: path(pts, {
+        kind,
+        mode: "arrival",
+        walk,
+        hasHighway: false,
+        gatePoint: null,
+        servicePoint: [p.x, p.z],
+        side,
+        blocked: true,
+        inactive: true,
+      }),
+      exit: path(pts, {
+        kind,
+        mode: "exit",
+        walk,
+        hasHighway: false,
+        gatePoint: null,
+        servicePoint: [p.x, p.z],
+        side,
+        blocked: true,
+        inactive: true,
+      }),
+    };
+  }
   const lanes = LANES.map((l, i) => {
+    const id = laneId(i);
+    if (
+      state &&
+      (!isStructureActive(state, id, opts) ||
+        (i >= 6 && i < 12 && !state.investments?.dualSideFueling))
+    ) {
+      return inactivePair(id, "lane", false);
+    }
     const n = i === 12 ? 7 : 6;
     return route(
-      laneId(i),
+      id,
       [l.stop, l.z],
       [l.stop, l.z - n * l.direction],
       [l.stop, l.z + n * l.direction],
@@ -360,6 +411,10 @@ export function network(moves, revision = 0, state) {
   });
   const shops = {};
   for (const [id, p] of Object.entries(SHOPS)) {
+    if (state && !isStructureActive(state, id, opts)) {
+      shops[id] = inactivePair(id, "shop", p.x > 0);
+      continue;
+    }
     if (p.x > 0) {
       const resolved = resolve(moves, id);
       const { point } = resolved;
@@ -399,6 +454,10 @@ export function network(moves, revision = 0, state) {
   const extra = {};
   for (const [id, [x, z]] of Object.entries(places)) {
     if (["helipad", "greenPark", "parkingLot"].includes(id)) continue;
+    if (state && !isStructureActive(state, id, opts)) {
+      extra[id] = inactivePair(id, "extra", false);
+      continue;
+    }
     if (id === "airWater") {
       extra[id] = route(id, [x, z], [x, z - 4.5], [x, z + 4.5], "extra");
       continue;
@@ -421,6 +480,9 @@ export function network(moves, revision = 0, state) {
   const lotSide = Math.sign(lot.x);
   const parkingCache = new Map();
   function parking(p) {
+    if (state && !isStructureActive(state, "parkingLot", opts)) {
+      return inactivePair("parkingLot", "parking", false);
+    }
     const cacheKey = p.lane + ":" + p.slot + (p.stage ? ":active" : "");
     const cached = parkingCache.get(cacheKey);
     if (cached) return cached;
@@ -646,7 +708,7 @@ export function network(moves, revision = 0, state) {
   }
 
   return {
-    topologyKey: trafficLayoutKey(moves, state),
+    topologyKey: trafficLayoutKey(moves, state, opts),
     boxes,
     clearLink,
     lanes,

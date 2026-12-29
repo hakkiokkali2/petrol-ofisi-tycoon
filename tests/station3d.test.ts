@@ -1039,6 +1039,9 @@ test("edit preview uses all eight original market tiers and restores their mater
 });
 test("scene placement snaps to rotated dimensions, validates road and route without mutating the save",()=>{
  const s=createRuntimeState(createInitialSaveData("Edit"),false);
+ // Own pump2 (pumps=3) and evCharger so overlap & blocked-arrival checks test real owned structures.
+ s.upgrades.pumps=3;
+ s.facilities.evCharger=1;
  assert.deepEqual(placement("pump0",-29,19,1),[-29,19,1]);
  assert.ok(checkDraft(s,{pump0:[1,1,0]}).error);
  assert.equal(checkDraft(s,{pump0:[-29,19,1]}).error,"");
@@ -4077,8 +4080,10 @@ test("Paket 7 fix: consistent Market clearance across L1->L2, safe highway splic
   // 1. Market L1 and L2 share identical obstacle clearance so upgrading never silently blocks a pump
   const s1 = createRuntimeState(createInitialSaveData("MktL1"), false);
   s1.facilities.market = 1;
+  s1.upgrades.pumps = 3; // Own west-side pump2 so lanes[2] is active for highway splice test below.
   const s2 = createRuntimeState(createInitialSaveData("MktL2"), false);
   s2.facilities.market = 2;
+  s2.upgrades.pumps = 3;
   const tightMoves: Record<string, [number, number, number]> = {
     market: [-42, 13, 1],
     pump0: [-29, 19, 1],
@@ -6394,4 +6399,473 @@ test("Paket 9B.2 TEST 23: edit mode disables/closes card, tap priority preserves
   // PATCH_NOTES invariant: v23.0 stays index 0, Paket 9B present, zero emojis
   assert.equal(PATCH_NOTES[0].version, "v23.0");
   assert.ok(PATCH_NOTES.some((p) => p.version.includes("Paket 9B")));
+});
+
+// ============================================================================
+// PAKET 9B.3-A — Centralized Structure Ownership & Zero Unowned Reservations
+// ============================================================================
+
+import {
+  isStructureOwned,
+  isStructureActive,
+  getOccupiedParcels,
+  ownershipSignature,
+} from "../src/game/three/layout.ts";
+import {
+  saveGameAtomic,
+  loadGameSafe,
+  SAVE_CODE_PREFIX,
+} from "../src/core/saveSystem.ts";
+
+function makeMemoryStorage9B3A() {
+  const store = new Map<string, string>();
+  return {
+    getItem(k: string) {
+      return store.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      store.set(k, v);
+    },
+    removeItem(k: string) {
+      store.delete(k);
+    },
+  };
+}
+
+test("Paket 9B.3-A TEST 1: unowned parkingLot=0 allows highwayCafe=1 at [31, 16, 0]", () => {
+  const s = createRuntimeState(createInitialSaveData("CafeOnFreeLot"), false);
+  s.upgrades.parkingLot = 0;
+  s.facilities.highwayCafe = 1;
+  const moves: Record<string, [number, number, number]> = {
+    highwayCafe: [31, 16, 0],
+  };
+
+  assert.equal(isStructureOwned(s, "parkingLot"), false);
+  assert.equal(isStructureActive(s, "parkingLot"), false);
+  assert.equal(isStructureOwned(s, "highwayCafe"), true);
+  assert.equal(isStructureActive(s, "highwayCafe"), true);
+
+  const occupiedIds = getOccupiedParcels(s, moves).map((p) => p.id);
+  assert.ok(occupiedIds.includes("highwayCafe"));
+  assert.ok(!occupiedIds.includes("parkingLot"));
+
+  assert.equal(validatePlan(moves, s), "");
+  const draft = checkDraft(s, moves);
+  assert.equal(draft.error, "");
+  assert.ok(draft.net && draft.net.error === "");
+
+  const net = network(moves, 1, s);
+  assert.equal(net.error, "");
+  assert.ok(!net.boxes.some((b: any) => b.id === "parkingLot"));
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const initialNet = network({}, 1, s);
+  op.setNetwork(initialNet);
+  const tx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan: { current: { moves, paint: {} }, templates: [] },
+    currentNet: initialNet,
+    prebuiltNet: draft.net,
+  });
+  assert.equal(tx.ok, true);
+  assert.deepEqual(s.layout3d?.current.moves.highwayCafe, [31, 16, 0]);
+});
+
+test("Paket 9B.3-A TEST 2: owned parkingLot>=1 (or candidateId/extraOwnedIds) rejects real overlap at [31, 16, 0]", () => {
+  const s = createRuntimeState(createInitialSaveData("CafeOverlapOwnedLot"), false);
+  s.upgrades.parkingLot = 1;
+  s.facilities.highwayCafe = 1;
+  const moves: Record<string, [number, number, number]> = {
+    highwayCafe: [31, 16, 0],
+  };
+
+  assert.equal(isStructureOwned(s, "parkingLot"), true);
+  assert.equal(isStructureActive(s, "parkingLot"), true);
+  assert.match(validatePlan(moves, s), /Otopark|çakışıyor/);
+  assert.match(checkDraft(s, moves).error, /Otopark|çakışıyor/);
+
+  const bus = new EventBus();
+  const bays = LANES.map((_, i) => new Bay(i));
+  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const fleet = new DeliveryFleet(s, bus);
+  const op = new Operations(s, bus, bays);
+  const initialNet = network({}, 1, s);
+  const tx = applyLayoutTransaction({
+    state: s,
+    bus,
+    bays,
+    visits,
+    fleet,
+    op,
+    plan: { current: { moves, paint: {} }, templates: [] },
+    currentNet: initialNet,
+  });
+  assert.equal(tx.ok, false);
+  assert.match(tx.error ?? "", /Otopark|çakışıyor/);
+
+  // Paket 9B.3-B candidate readiness: even while parkingLot=0, candidateId/extraOwnedIds catches overlap!
+  s.upgrades.parkingLot = 0;
+  assert.equal(validatePlan(moves, s), "");
+  assert.match(
+    validatePlan(moves, s, undefined, { candidateId: "parkingLot" }),
+    /Otopark|çakışıyor/,
+  );
+  assert.match(
+    checkDraft(s, moves, { extraOwnedIds: ["parkingLot"] }).error,
+    /Otopark|çakışıyor/,
+  );
+});
+
+test("Paket 9B.3-A TEST 3: zero invisible parcel reservations across all unowned purchasable structures (even on unlocked land)", () => {
+  const s = createRuntimeState(createInitialSaveData("AllUnowned"), false);
+  // Unlocking Rear Land & East Wing alone does NOT own buildings on them!
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  // Buying a decoration into inventory without placing it in a slot does NOT occupy a parcel!
+  s.ownedDecorations = ["park_bench", "stone_fountain"];
+
+  const unownedPurchasables = [
+    "pump1",
+    "pump2",
+    "pump3",
+    "pump4",
+    "pump5",
+    "freight",
+    "highwayCafe",
+    "carWash",
+    "tireService",
+    "evCharger",
+    "parkingLot",
+    "airWater",
+    "motel",
+    "diner",
+    "helipad",
+    "greenPark",
+    "driverRest",
+    "fuelSilo",
+    "detailGarage",
+    ...Object.keys(slots),
+  ];
+
+  const occupied = new Set(getOccupiedParcels(s, {}).map((p) => p.id));
+  for (const id of unownedPurchasables) {
+    assert.equal(isStructureOwned(s, id), false, id + " must not be owned");
+    assert.equal(isStructureActive(s, id), false, id + " must not be active");
+    assert.equal(occupied.has(id), false, id + " must not reserve a parcel");
+  }
+
+  // Core starter structures remain protected
+  for (const coreId of ["pump0", "office", "depot", "board", "market"]) {
+    assert.equal(isStructureActive(s, coreId), true, coreId + " must stay active");
+    assert.equal(occupied.has(coreId), true, coreId + " must occupy its parcel");
+  }
+
+  // Owned structures can freely move onto the default spots of unowned buildings!
+  assert.equal(validatePlan({ office: [-11, -18, 0] }, s), ""); // over unowned carWash ([-10, -18])
+  assert.equal(validatePlan({ office: [-28, -22, 0] }, s), ""); // over unowned evCharger
+  assert.equal(validatePlan({ office: [46, -18, 0] }, s), ""); // over unowned motel on unlocked eastWing
+  assert.equal(validatePlan({ office: [-30, -41, 0] }, s), ""); // over unowned detailGarage on unlocked rearLand
+  assert.equal(validatePlan({ office: [26, 30, 0] }, s), ""); // over unowned airWater
+  assert.equal(validatePlan({ office: [12, 19, 0] }, s), ""); // over unowned pump4/pump5
+
+  // heavyTruckBay requires BOTH investment >= 1 AND stationExpansion >= 3
+  s.investments.heavyTruckBay = 1;
+  s.stationExpansion = 2;
+  assert.equal(isStructureActive(s, "freight"), false);
+  s.stationExpansion = 3;
+  assert.equal(isStructureActive(s, "freight"), true);
+});
+
+test("Paket 9B.3-A TEST 4: unowned structures create zero collision boxes, zero customerHitTest occlusion walls, zero night pools, and invalidate caches on purchase", () => {
+  const s = createRuntimeState(createInitialSaveData("NoGhostPhysics"), false);
+  s.eastWingUnlocked = true;
+  s.rearLandUnlocked = true;
+
+  // 1. Zero collision boxes for unowned structures
+  const boxes = obstacles({}, s);
+  for (const id of [
+    "highwayCafe",
+    "carWash",
+    "tireService",
+    "evCharger",
+    "parkingLot",
+    "airWater",
+    "motel",
+    "diner",
+    "helipad",
+    "fuelSilo",
+    "driverRest",
+    "detailGarage",
+    "greenPark",
+    "pump1",
+    "freight",
+  ]) {
+    assert.equal(
+      boxes.some((b: any) => b.id === id),
+      false,
+      "unowned " + id + " must not create collision box",
+    );
+  }
+
+  // 2. Zero customerHitTest invisible wall occlusion behind unowned highwayCafe & motel
+  const cafePos = resolve({}, "highwayCafe");
+  const custBehindCafe = {
+    id: "park:ghost-wall:m0",
+    token: "tok-gw",
+    name: "Selin Arslan",
+    profileId: "regular",
+    profileLabel: "Düzenli Müşteri",
+    ageGroup: "adult",
+    isLeader: true,
+    groupId: "grp:gw",
+    groupSize: 1,
+    memberIndex: 0,
+    sourceKind: "parking",
+    linkedVehicleKey: "park:gw",
+    vehicleModel: "sedan",
+    vehicleColorHex: 0x357ac5,
+    destination: "market",
+    activity: "Yürüyor",
+    spentAmount: 0,
+    purchaseSuccess: false,
+    fuelLiters: 0,
+    fuelType: "",
+    fuelSpentAmount: 0,
+    carrying: "none",
+    leftItem: "none",
+    rightItem: "none",
+    micro: "none",
+    benchSlotId: null,
+    x: cafePos.x,
+    y: 0,
+    z: cafePos.z - 5.0,
+    yaw: 0,
+    height: 1.72,
+  };
+  const camCafe = new Vector3(cafePos.x, 2.5, cafePos.z + 16);
+  const targetCafe = new Vector3(custBehindCafe.x, 1.0, custBehindCafe.z);
+  const rayCafe = new Ray(camCafe, targetCafe.clone().sub(camCafe).normalize());
+  const distCafe = camCafe.distanceTo(targetCafe);
+
+  assert.equal(isOccludedByBuilding(rayCafe, camCafe, distCafe, s, {}, 4), false);
+  assert.ok(
+    hitTestCustomers(rayCafe, camCafe, [custBehindCafe], s, {}, 4),
+    "customer behind unowned highwayCafe must be selectable",
+  );
+
+  // Same for unowned motel on unlocked East Wing
+  const motelPos = resolve({}, "motel");
+  const camMotel = new Vector3(motelPos.x, 2.5, motelPos.z + 16);
+  const targetMotel = new Vector3(motelPos.x, 1.0, motelPos.z - 7.0);
+  const rayMotel = new Ray(camMotel, targetMotel.clone().sub(camMotel).normalize());
+  assert.equal(
+    isOccludedByBuilding(rayMotel, camMotel, camMotel.distanceTo(targetMotel), s, {}, 4),
+    false,
+  );
+
+  // Once purchased, real occlusion and real collision box appear AND trafficLayoutKey invalidates!
+  const keyBefore = trafficLayoutKey({}, s);
+  const sigBefore = ownershipSignature(s);
+  const nScene = new Scene();
+  const nightFx = createNightEffects(nScene);
+  nightFx.setAtmosphere(1, "high", false, "warm");
+  nightFx.rebuildPools({}, s, "high", "warm", 1);
+  const poolsBefore = nightFx.counts().lightPools;
+
+  s.facilities.highwayCafe = 1;
+  s.hospitality.motel = 1;
+  assert.notEqual(trafficLayoutKey({}, s), keyBefore);
+  assert.notEqual(ownershipSignature(s), sigBefore);
+  assert.equal(isOccludedByBuilding(rayCafe, camCafe, distCafe, s, {}, 4), true);
+  assert.equal(hitTestCustomers(rayCafe, camCafe, [custBehindCafe], s, {}, 4), null);
+  assert.equal(
+    isOccludedByBuilding(rayMotel, camMotel, camMotel.distanceTo(targetMotel), s, {}, 4),
+    true,
+  );
+  assert.equal(obstacles({}, s).some((b: any) => b.id === "highwayCafe"), true);
+  assert.equal(obstacles({}, s).some((b: any) => b.id === "motel"), true);
+
+  nightFx.rebuildPools({}, s, "high", "warm", 2);
+  assert.ok(nightFx.counts().lightPools > poolsBefore);
+  nightFx.dispose();
+
+  // Upgrading an already-owned building level (1 -> 2) does NOT unnecessarily churn trafficLayoutKey
+  const keyLv1 = trafficLayoutKey({}, s);
+  s.facilities.highwayCafe = 2;
+  assert.equal(trafficLayoutKey({}, s), keyLv1);
+});
+
+test("Paket 9B.3-A TEST 5: unowned structure service approaches never block valid placements", () => {
+  const s = createRuntimeState(createInitialSaveData("NoGhostRoads"), false);
+  s.facilities.highwayCafe = 1;
+
+  // Office placed across unowned evCharger's approach & unowned carWash pad: allowed!
+  assert.equal(checkDraft(s, { office: [-27, -11, 0] }).error, "");
+  assert.equal(network({ office: [-27, -11, 0] }, 1, s).error, "");
+  assert.equal(checkDraft(s, { office: [-11, -18, 0] }).error, "");
+
+  // Cafe placed onto unowned airWater's default site & approach: allowed!
+  assert.equal(checkDraft(s, { highwayCafe: [26, 30, 0] }).error, "");
+  assert.equal(network({ highwayCafe: [26, 30, 0] }, 1, s).error, "");
+
+  // Once evCharger IS owned, placing office across evCharger's real entrance is properly rejected!
+  s.facilities.evCharger = 1;
+  assert.match(checkDraft(s, { office: [-27, -11, 0] }).error, /kapalı/);
+});
+
+test("Paket 9B.3-A TEST 6: owned structures with zero stock or broken pump remain physically solid and protected", () => {
+  const s = createRuntimeState(createInitialSaveData("OutOfStockSolid"), false);
+  s.facilities.market = 1;
+  s.facilities.highwayCafe = 1;
+  s.eastWingUnlocked = true;
+  s.hospitality.diner = 1;
+  // Drain every stock and fuel tank to 0
+  s.supplies.marketStock = 0;
+  s.supplies.cafeStock = 0;
+  s.supplies.dinerStock = 0;
+  s.fuels = { benzin: 0, dizel: 0, lpg: 0 };
+
+  for (const id of ["market", "highwayCafe", "diner", "pump0"]) {
+    assert.equal(isStructureOwned(s, id), true, id + " stays owned when empty");
+    assert.equal(isStructureActive(s, id), true, id + " stays physically active when empty");
+  }
+
+  const boxes = obstacles({}, s);
+  for (const id of ["market", "highwayCafe", "diner", "pump0"]) {
+    assert.ok(boxes.some((b: any) => b.id === id), id + " keeps collision box when empty");
+  }
+
+  // Cannot place another building on top of out-of-stock Market or Cafe
+  assert.match(validatePlan({ office: [30, -12, 0] }, s), /Market|çakışıyor/);
+  assert.match(validatePlan({ office: [34, 3, 0] }, s), /Kafe|çakışıyor/);
+
+  // Out-of-stock Cafe still occludes customers behind its wall
+  const cafePos = resolve({}, "highwayCafe");
+  const cam = new Vector3(cafePos.x, 2.5, cafePos.z + 16);
+  const behind = new Vector3(cafePos.x, 1.0, cafePos.z - 5.0);
+  const ray = new Ray(cam, behind.clone().sub(cam).normalize());
+  assert.equal(isOccludedByBuilding(ray, cam, cam.distanceTo(behind), s, {}, 4), true);
+});
+
+test("Paket 9B.3-A TEST 7: cafe moved onto unowned parking lot survives POT6 save/load, export/import, hydration order, and single-bad-entry recovery", () => {
+  const s = createRuntimeState(createInitialSaveData("Pot6CafeLot"), false);
+  s.upgrades.parkingLot = 0;
+  s.facilities.highwayCafe = 1;
+  s.rearLandUnlocked = true;
+  s.rearFacilities.driverRest = 1;
+  s.decorations.forecourt_sw_1 = "park_bench";
+  s.layout3d = {
+    current: {
+      moves: {
+        highwayCafe: [31, 16, 0],
+        forecourt_sw_1: [-25, 11, 1],
+      },
+      paint: { "31,15": "brick" },
+    },
+    templates: [],
+  };
+
+  // 1. Atomic save -> load round-trip (POT6 version unchanged)
+  const extracted = extractSaveData(s);
+  assert.equal(extracted.version, 6);
+  assert.deepEqual(extracted.layout3d?.current.moves.highwayCafe, [31, 16, 0]);
+  assert.deepEqual(extracted.layout3d?.current.moves.forecourt_sw_1, [-25, 11, 1]);
+
+  const storage = makeMemoryStorage9B3A();
+  assert.equal(saveGameAtomic(extracted, storage), true);
+  const loaded = loadGameSafe(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.data.version, 6);
+  assert.deepEqual(loaded.data.layout3d?.current.moves.highwayCafe, [31, 16, 0]);
+  assert.deepEqual(loaded.data.layout3d?.current.moves.forecourt_sw_1, [-25, 11, 1]);
+  assert.deepEqual(loaded.data.layout3d?.current.paint, { "31,15": "brick" });
+
+  // 2. POT6 exportSaveCode -> importSaveCode round-trip
+  const code = exportSaveCode(extracted);
+  assert.ok(code.startsWith(SAVE_CODE_PREFIX));
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.deepEqual(imported.data.layout3d?.current.moves.highwayCafe, [31, 16, 0]);
+    const runtime = createRuntimeState(imported.data, true);
+    assert.deepEqual(runtime.layout3d?.current.moves.highwayCafe, [31, 16, 0]);
+  }
+
+  // 3. Single corrupt/NaN/out-of-bounds move does NOT wipe the rest of the valid station layout
+  const partiallyCorrupt = normalizeLayout(
+    {
+      current: {
+        moves: {
+          highwayCafe: [31, 16, 0],
+          office: [Number.NaN, 0, 0],
+          pump0: [0, 0, 0], // on highway -> dropped individually
+        },
+        paint: { "31,15": "brick" },
+      },
+      templates: [],
+    },
+    s,
+  );
+  assert.ok(partiallyCorrupt);
+  assert.deepEqual(partiallyCorrupt!.current.moves, { highwayCafe: [31, 16, 0] });
+  assert.deepEqual(partiallyCorrupt!.current.paint, { "31,15": "brick" });
+});
+
+test("Paket 9B.3-A TEST 8: custom layout template saves, reloads across POT6, and re-validates under changed ownership", () => {
+  const s = createRuntimeState(createInitialSaveData("TplOwnership"), false);
+  s.started = true;
+  s.upgrades.parkingLot = 0;
+  s.facilities.highwayCafe = 1;
+
+  const tpl = {
+    moves: { highwayCafe: [31, 16, 0] as [number, number, number] },
+    paint: { "31,15": "concrete" },
+  };
+  s.layout3d = {
+    current: { moves: { highwayCafe: [31, 16, 0] }, paint: {} },
+    templates: [tpl],
+  };
+
+  // Save & reload while parkingLot=0: both current and template survive intact
+  const saved1 = extractSaveData(s);
+  const imported1 = importSaveCode(exportSaveCode(saved1));
+  assert.equal(imported1.ok, true);
+  assert.equal(imported1.ok && imported1.data.layout3d?.templates.length, 1);
+  assert.deepEqual(
+    imported1.ok ? imported1.data.layout3d?.templates[0].moves.highwayCafe : null,
+    [31, 16, 0],
+  );
+
+  // Now player buys parkingLot=1 (at default [30, 16]) and resets current moves:
+  // saved template MUST still be preserved in POT6 save, and re-validating it against
+  // the new ownership state catches the real Cafe vs ParkingLot conflict!
+  s.upgrades.parkingLot = 1;
+  s.layout3d = {
+    current: { moves: {}, paint: {} },
+    templates: [tpl],
+  };
+  const saved2 = extractSaveData(s);
+  const imported2 = importSaveCode(exportSaveCode(saved2));
+  assert.equal(imported2.ok, true);
+  if (imported2.ok) {
+    assert.equal(imported2.data.layout3d?.templates.length, 1);
+    const loadedTpl = imported2.data.layout3d!.templates[0];
+    assert.deepEqual(loadedTpl.moves.highwayCafe, [31, 16, 0]);
+    // Re-validate under current ownership (parkingLot=1): real conflict rejected!
+    assert.match(validatePlan(loadedTpl.moves, s), /Otopark|çakışıyor/);
+    assert.match(checkDraft(s, loadedTpl.moves).error, /Otopark|çakışıyor/);
+    // If parkingLot=0 again, same template is valid!
+    s.upgrades.parkingLot = 0;
+    assert.equal(validatePlan(loadedTpl.moves, s), "");
+    assert.equal(checkDraft(s, loadedTpl.moves).error, "");
+  }
 });

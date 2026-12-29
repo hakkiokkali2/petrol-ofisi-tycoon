@@ -1,4 +1,4 @@
-import { transform, resolve } from "./layout";
+import { transform, ownershipSignature } from "./layout";
 import { marketMeta } from "./market.js";
 import { officeMeta } from "./models/office.js";
 import { getActiveFestivalTheme, getCurrentSeason } from "../../core/economy";
@@ -123,6 +123,7 @@ export const ornaments = {
 export function mapKey(s) {
   return JSON.stringify([
     s.layout3d?.current,
+    ownershipSignature(s),
     s.stationExpansion,
     s.officeLevel,
     s.staff.ledSign,

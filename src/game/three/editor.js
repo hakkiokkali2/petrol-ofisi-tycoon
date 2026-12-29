@@ -1,8 +1,6 @@
-import { items, slots, resolve, validatePlan } from "./layout";
+import { items, slots, resolve, validatePlan, isStructureActive } from "./layout";
 import { checkDraft, placement } from "./placement.js";
 import { DECORATION_LABELS } from "./models/decorations.js";
-import { level, places } from "./operations";
-import { SHOPS } from "./sites";
 
 const empty = () => ({ moves: {}, paint: {} });
 export function editor(host, s, bus, apply, layer) {
@@ -37,18 +35,7 @@ export function editor(host, s, bus, apply, layer) {
     draftRev = 0,
     validatedRev = -1,
     validatedNet = null;
-  const active = (id) =>
-    slots[id]
-      ? !!s.decorations[id]
-      : id.startsWith("pump")
-        ? +id[4] < s.upgrades.pumps
-        : id === "freight"
-          ? !!s.investments.heavyTruckBay
-          : places[id]
-            ? !!level(s, id)
-            : SHOPS[id]
-              ? !!s.facilities[id] || id === "market"
-              : true;
+  const active = (id) => isStructureActive(s, id);
   function remember() {
     history.push(structuredClone(draft));
     if (history.length > 45) history.shift();
