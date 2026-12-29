@@ -1,0 +1,487 @@
+import { editor } from "./editor";
+import { resolve, transform, laneId } from "./layout";
+import { network } from "./network";
+import { nearZoom, groundShift, framing, offset } from "./camera";
+import { createRain } from "./rain";
+import { kit } from "./kit";
+import { mapKey, landscape, slots } from "./environment";
+import { places, level, sites } from "./operations";
+import { animate } from "./animate";
+import { moveTruck } from "./routes";
+import { LANES, SHOPS } from "./sites";
+import { updateGuest } from "./routes";
+import { RenderBudget } from "./budget";
+import * as T from "three";
+import { buildWorld } from "./world.js";
+export function createView(
+  canvas,
+  host,
+  bays,
+  visits,
+  fleet,
+  op,
+  onTap,
+  onShop,
+  onPanel,
+) {
+  const r = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  const cv = r.domElement;
+  host.prepend(cv);
+  const budget = new RenderBudget();
+  let activeQuality,
+    rendered = false;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  r.shadowMap.enabled = true;
+  r.shadowMap.type = T.PCFSoftShadowMap;
+  const {
+    scene,
+    labels,
+    move,
+    paint,
+    lighting,
+    identity,
+    priceBoard,
+    freight,
+    pads,
+    plots,
+    markers,
+    guests,
+    trucks,
+    market,
+  } = buildWorld(r);
+  const fixed = kit(scene, true),
+    live = kit(scene),
+    draw = animate();
+  let branding = "";
+  const rain = createRain(scene);
+  let lastLight = "",
+    raining = false;
+  const cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 300);
+  const shift = new T.Vector3();
+  let overview = false;
+  let goal = 1,
+    zoom = 1,
+    dirty = true,
+    night = false;
+  const anchor = { x: 0, y: 0 };
+  function translate(dx, dy, unit) {
+    const delta = groundShift(dx, dy, unit);
+    shift.x = T.MathUtils.clamp(shift.x + delta.x, -62, 62);
+    shift.z = T.MathUtils.clamp(shift.z + delta.z, -60, 60);
+  }
+  function camera() {
+    let w = host.clientWidth || 1,
+      h = host.clientHeight || 1;
+    const { width, x, z } = framing(fleet.state, w, h, overview);
+    const v = (width * h) / w / (2 * zoom);
+    Object.assign(cam, {
+      left: (-v * w) / h,
+      right: (v * w) / h,
+      top: v,
+      bottom: -v,
+    });
+    cam.position.set(x + offset.x, 1 + offset.y, z + offset.z);
+    cam.lookAt(x, 1, z);
+    cam.position.add(shift);
+    cam.updateProjectionMatrix();
+    dirty = true;
+  }
+  function size() {
+    r.setPixelRatio(
+      budget.pixelRatio(devicePixelRatio, host.clientWidth, host.clientHeight),
+    );
+    r.setSize(host.clientWidth, host.clientHeight, false);
+    camera();
+  }
+  const samples = new Float32Array(120);
+  let frames = 0;
+  function timings() {
+    const sorted = samples.slice(0, Math.min(frames, samples.length)).sort();
+    return {
+      samples: sorted.length,
+      medianMs: sorted[Math.floor(sorted.length * 0.5)],
+      p95Ms: sorted[Math.floor(sorted.length * 0.95)],
+    };
+  }
+  let contextLost = false;
+  fleet.bus.on("scene:giftReveal", () => {
+    if (!op.reveal || zoom <= 1.1) return;
+    const f = framing(
+      fleet.state,
+      host.clientWidth,
+      host.clientHeight,
+      overview,
+    );
+    shift.set(op.reveal.x - f.x, 0, op.reveal.z - f.z);
+    camera();
+  });
+  cv.addEventListener("webglcontextlost", () => {
+    contextLost = true;
+  });
+  cv.addEventListener("webglcontextrestored", () => {
+    contextLost = false;
+    activeQuality = undefined;
+    budget.resetSamples();
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = true;
+    dirty = true;
+  });
+  new ResizeObserver(size).observe(host);
+  size();
+  function magnify(f, x, y) {
+    const rect = cv.getBoundingClientRect();
+    anchor.x = x === undefined ? 0 : x - rect.left - rect.width / 2;
+    anchor.y = y === undefined ? 0 : y - rect.top - rect.height / 2;
+    goal = T.MathUtils.clamp(goal * f, 0.68, 6);
+  }
+  const fingers = new Map();
+  const dist = () => {
+    let [a, b] = fingers.values();
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  };
+  let tap;
+  cv.onpointerup = (e) => {
+    if (
+      tap &&
+      Math.hypot(tap.clientX - e.clientX, tap.clientY - e.clientY) < 8
+    ) {
+      const rect = cv.getBoundingClientRect();
+      const ray = new T.Raycaster();
+      ray.setFromCamera(
+        new T.Vector2(
+          (2 * (e.clientX - rect.left)) / rect.width - 1,
+          1 - (2 * (e.clientY - rect.top)) / rect.height,
+        ),
+        cam,
+      );
+      const s = fleet.state;
+      const m = s.layout3d?.current.moves ?? {};
+      const hits = (x, z, w, h, d) =>
+        ray.ray.intersectsBox(
+          new T.Box3().setFromCenterAndSize(
+            new T.Vector3(x, h / 2, z),
+            new T.Vector3(w, h, d),
+          ),
+        );
+      const plotHit = (id, h) => {
+        const p = resolve(m, id);
+        return hits(p.x, p.z, 2 * p.w, h, 2 * p.h);
+      };
+      const panel = (params) =>
+        fleet.bus.emit("scene:focusUpgrade", {
+          tab: "station",
+          selector: "",
+          ...params,
+        });
+      if (
+        op.spill &&
+        hits(...transform(m, "pump0", 13.5, 3).slice(0, 2), 2, 1, 2)
+      ) {
+        op.clean();
+        return;
+      }
+      for (const bay of bays) {
+        if (bay.broken) {
+          const p = LANES[bay.index];
+          if (plotHit(laneId(bay.index), 3)) {
+            op.repair(bay.pump);
+            return;
+          }
+        }
+        if (bay.phase !== "fill") continue;
+        const p = LANES[bay.index];
+        const [u, v] = transform(m, laneId(bay.index), p.stop, p.z);
+        const center = new T.Vector3(u, 1, v);
+        if (
+          ray.ray.intersectsBox(
+            new T.Box3().setFromCenterAndSize(center, new T.Vector3(4.6, 3, 5)),
+          )
+        ) {
+          onTap(bay.index);
+          return;
+        }
+      }
+
+      if (plotHit("board", 6.6)) {
+        onPanel("prices");
+        return;
+      }
+      for (const [j, pad] of pads.entries()) {
+        if (!pad.visible) continue;
+        if (plotHit("pump" + j, 2.6)) {
+          onPanel("pumps");
+          return;
+        }
+      }
+      const point = new T.Vector3();
+      let nearest = Infinity,
+        target = null;
+      for (const [id, site] of Object.entries(SHOPS)) {
+        const pl = resolve(m, id);
+        const h = id === "market" ? Math.max(site.height, 11.5) : site.height;
+        const center = new T.Vector3(pl.x, h / 2, pl.z);
+        const bounds = new T.Box3().setFromCenterAndSize(
+          center,
+          (id === "highwayCafe") !== !!(pl.r % 2)
+            ? new T.Vector3(6.9, h, site.width)
+            : new T.Vector3(site.width, h, 6.9),
+        );
+        if (ray.ray.intersectBox(bounds, point)) {
+          const d = point.distanceTo(cam.position);
+          if (d < nearest) {
+            target = id;
+            nearest = d;
+          }
+        }
+      }
+      if (plotHit("office", 7.4)) {
+        panel({ openOffice: true });
+        return;
+      }
+      if (target) {
+        onShop(target);
+        return;
+      }
+      for (const id of sites) {
+        const { x, z } = resolve(m, id);
+        if (
+          !level(s, id) ||
+          !hits(
+            x,
+            z,
+            9,
+            id === "motel" ? 4 + 3 * Math.ceil(level(s, id) / 2) : 4,
+            8,
+          )
+        )
+          continue;
+        if (id === "airWater" || id === "parkingLot")
+          panel({ selector: '[data-card-id="upgrade-' + id + '"]' });
+        else
+          panel(
+            places[id][0] < 0 ? { openRearLand: true } : { openEastWing: true },
+          );
+        return;
+      }
+      for (const id of Object.keys(slots))
+        if (s.decorations[id] && plotHit(id, 2)) {
+          panel({ openDecorSlot: id });
+          return;
+        }
+    }
+    tap = null;
+  };
+  cv.onpointerdown = (e) => {
+    tap = fingers.size ? null : e;
+    cv.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, e);
+  };
+  cv.onlostpointercapture = (e) => fingers.delete(e.pointerId);
+  cv.onpointermove = (e) => {
+    let prev = fingers.get(e.pointerId);
+    if (!prev) return;
+    const before = fingers.size === 2 ? dist() : 0;
+    fingers.set(e.pointerId, e);
+    if (before > 1) {
+      const [a, b] = fingers.values();
+      magnify(
+        dist() / before,
+        (a.clientX + b.clientX) / 2,
+        (a.clientY + b.clientY) / 2,
+      );
+      return;
+    }
+    translate(
+      prev.clientX - e.clientX,
+      prev.clientY - e.clientY,
+      (2 * cam.right) / cv.clientWidth,
+    );
+    camera();
+  };
+  cv.onwheel = (e) => {
+    e.preventDefault();
+    magnify(e.deltaY > 0 ? 0.88 : 1.14, e.clientX, e.clientY);
+  };
+  let net, customerRoutes, depot;
+  let signature = "",
+    map = "",
+    check = 0;
+  function update(dt, dark, employees, state) {
+    if (contextLost) return;
+    const reduced = motion.matches || state.settings.reduceMotion;
+    check -= dt;
+    if (check <= 0) {
+      check = 0.2;
+      const token = mapKey(state);
+      if (map !== token) {
+        map = token;
+        const current = state.layout3d?.current;
+        const m = current?.moves ?? {};
+        move(m);
+        paint(current?.paint ?? {});
+        net = network(m);
+        customerRoutes = net.shops;
+        depot = net.depot;
+        landscape(fixed, state, labels);
+        camera();
+        r.shadowMap.needsUpdate = true;
+      }
+    }
+    const nameKey =
+      state.stationName +
+      "|" +
+      state.brandColor +
+      "|" +
+      state.settings.nightLightTone;
+    if (nameKey !== branding) {
+      identity(
+        state.stationName,
+        state.brandColor,
+        state.settings.nightLightTone,
+      );
+      branding = nameKey;
+      dirty = true;
+    }
+    if (priceBoard(state)) dirty = true;
+    budget.configure(state.settings.quality, state.settings.autoQuality);
+    if (rendered) {
+      samples[frames++ % samples.length] = dt * 1000;
+      budget.record(dt * 1000);
+    }
+    rendered = false;
+    if (activeQuality !== budget.preset) {
+      activeQuality = budget.preset;
+      r.shadowMap.enabled = activeQuality !== "battery";
+      r.shadowMap.needsUpdate = true;
+
+      size();
+    }
+    if (market.setLevel(state.facilities.market)) {
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    }
+    const key =
+      Number(bays[12].enabled(state)) * 10 +
+      state.upgrades.pumps +
+      ":" +
+      visits.map((v) => Number(state.facilities[v.id] > 0)).join("");
+    if (signature !== key) {
+      signature = key;
+      camera();
+      freight.visible = bays[12].enabled(state);
+      pads.forEach((group, j) => {
+        group.visible = j < state.upgrades.pumps;
+      });
+      for (const { id } of visits) {
+        plots[id].visible = id === "market" || state.facilities[id] > 0;
+        if (markers[id]) markers[id].visible = !plots[id].visible;
+      }
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    }
+    if (moveTruck(trucks.fuel, depot.fuel, fleet.fuel, fleet.fuelTime))
+      dirty = true;
+    if (moveTruck(trucks.supply, depot.supply, fleet.supply, fleet.supplyTime))
+      dirty = true;
+    for (const visit of visits) {
+      if (
+        updateGuest(guests[visit.id], visit, customerRoutes[visit.id], reduced)
+      )
+        dirty = true;
+    }
+    raining = state.activeWeather === "rain";
+    night = dark >= 0.5;
+    const lightKey = dark + ":" + raining + ":" + activeQuality;
+    if (lightKey !== lastLight) {
+      lastLight = lightKey;
+      lighting(dark, activeQuality, raining);
+      dirty = true;
+    }
+    if (rain(dt, raining && !reduced, activeQuality)) dirty = true;
+    if (zoom !== goal) {
+      const previous = zoom;
+      zoom =
+        reduced || Math.abs(goal - zoom) < 0.003
+          ? goal
+          : goal + (zoom - goal) * Math.exp(-dt * 12);
+      translate(
+        anchor.x,
+        anchor.y,
+        ((2 * cam.right) / (cv.clientWidth || 1)) * (1 - previous / zoom),
+      );
+      camera();
+    }
+    if (state.started || dirty) {
+      draw(
+        live,
+        op,
+        employees,
+        visits,
+        guests,
+        net,
+        dt * state.settings.gameSpeed,
+        reduced,
+        activeQuality,
+        cam.right,
+      );
+      dirty = true;
+    }
+    if (dirty) {
+      r.render(scene, cam);
+      rendered = true;
+      dirty = false;
+    }
+  }
+  return {
+    edit: (fn) => editor(host, fleet.state, fleet.bus, fn),
+    update,
+    reset(all = true, near = false) {
+      check = 0;
+      overview = all;
+      goal = 1;
+      anchor.x = anchor.y = 0;
+      shift.set(0, 0, 0);
+      if (near) {
+        const frame = framing(
+          fleet.state,
+          host.clientWidth || 1,
+          host.clientHeight || 1,
+        );
+        goal = nearZoom(frame.width, host.clientWidth, host.clientHeight);
+        const home = resolve(
+          fleet.state.layout3d?.current.moves ?? {},
+          "pump0",
+        );
+        shift.set(home.x - frame.x, 0, home.z - frame.z);
+      }
+      camera();
+    },
+    frameMs: (fps) => (budget.frameMs === 32 ? 32 : fps === "120" ? 7 : 14),
+    resetSamples: () => {
+      frames = 0;
+      budget.resetSamples();
+    },
+    magnify,
+    diagnostics: () => ({
+      timing: timings(),
+      contextLost,
+      parts: live.counts(),
+      fixedParts: fixed.counts(),
+      sites: sites.filter((id) => level(fleet.state, id)),
+      quality: budget.preset,
+      pixelRatio: r.getPixelRatio(),
+      geometries: r.info.memory.geometries,
+      textures: r.info.memory.textures,
+      drawCalls: r.info.render.calls,
+      triangles: r.info.render.triangles,
+      trucks: [trucks.fuel.visible, trucks.supply.visible],
+      activeLanes: bays.filter((b) => b.enabled(fleet.state)).length,
+      freight: freight.visible,
+      visiblePumps: pads.filter((o) => o.visible).length,
+      visibleShops: Object.keys(plots).filter((id) => plots[id].visible),
+      zoom,
+      raining,
+      night,
+    }),
+  };
+}
