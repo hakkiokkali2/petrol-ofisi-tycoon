@@ -247,7 +247,11 @@ export function createStationGame(
           timer -= stepDt;
           if (timer <= 0) {
             const sent = dispatchNext(state, bays, next, (idx) => ({
-              route: net.lanes[idx]?.exit.routeMeta?.blocked ? net.lanes[idx].exit : net.lanes[idx]?.arrival,
+              route: net.lanes[idx]?.arrival,
+              blocked: Boolean(
+                net.lanes[idx]?.arrival?.routeMeta?.blocked ||
+                  net.lanes[idx]?.exit?.routeMeta?.blocked,
+              ),
               layoutRevision: rev,
             }));
             if (sent >= 0) {

@@ -35,6 +35,7 @@ export interface BayTickOptions {
   trafficFactor?: number;
   layoutRevision?: number;
   net?: SpliceNetworkLike | null;
+  blocked?: boolean;
 }
 
 export function nextOrder(s: RuntimeGameState) {
@@ -328,8 +329,8 @@ export function dispatchNext(
   for (let offset = 0; offset < bays.length; offset++) {
     const b = bays[(next + offset) % bays.length];
     if (b.phase !== "idle" || !b.enabled(s)) continue;
-    const options=getStartOptions?.(b.index);
-    if (options?.route?.routeMeta?.blocked) continue;
+    const options = getStartOptions?.(b.index);
+    if (options?.blocked || options?.route?.routeMeta?.blocked) continue;
     b.start(s, options);
     if (b.order) return b.index;
   }

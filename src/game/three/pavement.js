@@ -209,8 +209,11 @@ export function createPavementLayer(scene) {
 
   function rebuild(net, moves = {}, paint = {}, state = null) {
     const rev = net?.revision ?? 0;
+    const movesKey = net?.topologyKey ?? JSON.stringify(moves || {});
     const sig =
       rev +
+      "|" +
+      movesKey +
       "|" +
       JSON.stringify(paint || {}) +
       "|" +

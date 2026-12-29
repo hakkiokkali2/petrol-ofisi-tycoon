@@ -172,6 +172,7 @@ export function attach(scene, objects) {
 
 // Gates never move. Two shared batches survive every layout rebuild.
 function addGatePaint(scene) {
+  if (typeof document === "undefined" || !document.createElement) return;
   const group = new T.Group();
   group.name = "gate-paint";
   scene.add(group);
@@ -222,6 +223,7 @@ function addGatePaint(scene) {
         .multiply(new T.Matrix4().makeRotationX(-Math.PI / 2));
       mesh.setMatrixAt(side > 0 ? 1 : 0, matrix.setPosition(x, 0.085, z));
     }
+    mesh.instanceMatrix.needsUpdate = true;
     group.add(mesh);
   }
   group.userData.dispose = () => {

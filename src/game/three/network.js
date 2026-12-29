@@ -10,15 +10,26 @@ export function trafficLayoutKey(moves = {}, state) {
     .filter((id) => Object.hasOwn(items, id))
     .sort();
   return (
-    (state
-      ? JSON.stringify([state.decorations, state.facilities?.market])
-      : "") + keys.map((id) => id + ":" + moves[id].join(",")).join("|")
+    (state ? JSON.stringify(state.decorations ?? {}) : "") +
+    keys.map((id) => id + ":" + moves[id].join(",")).join("|")
   );
 }
 
-// Only cache successful static curves for identical obstacle layouts.
+// Cache verified static curves independently per highway side (west vs east) so
+// moving a building on one side never invalidates the opposite side's routes.
 // No journey progress or transient splices are retained.
-const layouts = new Map();
+const sideLayouts = { "-1": new Map(), "1": new Map() };
+function getSideCache(sideKey, sideBoxes) {
+  const store = sideLayouts[sideKey];
+  const sig = JSON.stringify(sideBoxes);
+  let cache = store.get(sig);
+  if (!cache) {
+    if (store.size >= 8) store.delete(store.keys().next().value);
+    cache = new Map();
+    store.set(sig, cache);
+  }
+  return cache;
+}
 const path = (points, routeMeta) => {
   const clean = points.filter(
     ([x, z], i) =>
@@ -71,12 +82,14 @@ function smoothCorners(points, keep) {
 // Build the pedestrian mask and vehicle planner on layout change, never in the render loop.
 export function network(moves, revision = 0, state) {
   const boxes = obstacles(moves, state);
-  const signature = JSON.stringify(boxes);
-  if (!layouts.has(signature)) {
-    if (layouts.size >= 4) layouts.delete(layouts.keys().next().value);
-    layouts.set(signature, new Map());
-  }
-  const curves = layouts.get(signature);
+  const westCurves = getSideCache(
+    "-1",
+    boxes.filter((b) => b.x - b.w < 5),
+  );
+  const eastCurves = getSideCache(
+    "1",
+    boxes.filter((b) => b.x + b.w > -5),
+  );
   const used = new Uint8Array(120 * 112),
     index = (x, z) => x + 60 + (z + 55) * 120;
   const inBounds = (x, z) => x >= -59 && x <= 59 && z >= -54 && z <= 55;
@@ -137,7 +150,14 @@ export function network(moves, revision = 0, state) {
     mode = "arrival",
     model = "sedan",
   ) {
-    if (!target || Math.sign(x) !== side) return null;
+    if (
+      !target ||
+      target.routeMeta?.blocked ||
+      !target.points ||
+      target.points.length < 2 ||
+      Math.sign(x) !== side
+    )
+      return null;
     const meta = {
       ...target.routeMeta,
       mode,
@@ -147,16 +167,32 @@ export function network(moves, revision = 0, state) {
     // Rejoin a previously checked final approach, preserving its tangent.
     const tail = target.points.slice(-6).map((p) => [p.x, p.z]);
     const goal = tail.shift();
-    return drive(
-      [x, z],
-      goal,
-      yaw,
-      Math.atan2(tail[0][0] - goal[0], tail[0][1] - goal[1]),
-      model,
-      meta,
-      [],
-      tail,
-    );
+    if (!goal || !tail.length) return null;
+    const endYaw = Math.atan2(tail[0][0] - goal[0], tail[0][1] - goal[1]);
+    const limit = side < 0 ? 50 : 40;
+    // Vehicle still on the highway approaching the entry gate: enter cleanly through gate.
+    if (Math.abs(x) < 7 || Math.abs(z) > limit) {
+      const g = gate(side, true);
+      if ((z - g[1]) * side > 4) return null;
+      const entryYaw = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      const hwPrefix = [
+        [x, z],
+        [4 * side, g[1] - 2 * side],
+      ];
+      return drive(
+        g,
+        goal,
+        entryYaw,
+        endYaw,
+        model,
+        { ...meta, hasHighway: true, gatePoint: g },
+        hwPrefix,
+        tail,
+        false,
+        false,
+      );
+    }
+    return drive([x, z], goal, yaw, endYaw, model, meta, [], tail, false, false);
   }
   function spliceExit(x, z, yaw, side, model = "sedan") {
     const g = gate(side, false);
@@ -182,7 +218,7 @@ export function network(moves, revision = 0, state) {
       );
       return firstHit(curve, boxes, model) ? null : curve;
     }
-    return drive([x, z], g, yaw, null, model, meta, [], ends);
+    return drive([x, z], g, yaw, null, model, meta, [], ends, false, false);
   }
   const plan = planner(boxes);
   function drive(
@@ -195,9 +231,11 @@ export function network(moves, revision = 0, state) {
     prefix,
     suffix,
     reverse = false,
+    cacheable = true,
   ) {
+    const curves = (meta?.side ?? Math.sign(goal[0])) < 0 ? westCurves : eastCurves;
     const key =
-      prefix.length || reverse
+      cacheable && (prefix.length || reverse)
         ? JSON.stringify([
             start,
             goal,
@@ -219,7 +257,7 @@ export function network(moves, revision = 0, state) {
         endYaw,
         model,
         margin,
-        prefix.length === 2,
+        cacheable && prefix.length === 2,
       );
       if (!middle) continue;
       const points = [...prefix, ...middle, ...suffix];

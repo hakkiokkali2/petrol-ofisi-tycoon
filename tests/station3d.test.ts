@@ -4070,3 +4070,72 @@ test("Paket 7: moving the pump across the road does not strand a parking transfe
   assert.equal(firstHit(pair.arrival, net.boxes, "utility"), null);
   assert.equal(net.error, "");
 });
+
+import { grounds } from "../src/game/three/grounds.js";
+
+test("Paket 7 fix: consistent Market clearance across L1->L2, safe highway spliceArrival, and pavement/grounds/dispatch guards", () => {
+  // 1. Market L1 and L2 share identical obstacle clearance so upgrading never silently blocks a pump
+  const s1 = createRuntimeState(createInitialSaveData("MktL1"), false);
+  s1.facilities.market = 1;
+  const s2 = createRuntimeState(createInitialSaveData("MktL2"), false);
+  s2.facilities.market = 2;
+  const tightMoves: Record<string, [number, number, number]> = {
+    market: [-42, 13, 1],
+    pump0: [-29, 19, 1],
+    office: [-34, 4, 0],
+  };
+  assert.equal(network(tightMoves, 1, s1).error, network(tightMoves, 1, s2).error);
+  assert.equal(trafficLayoutKey(tightMoves, s1), trafficLayoutKey(tightMoves, s2));
+
+  // 2. Highway-origin spliceArrival (z = +65, beyond A* grid bounds) routes cleanly through west entry gate
+  const net0 = network({}, 1, s1);
+  const hwSplice = net0.spliceArrival(
+    -4,
+    65,
+    Math.PI,
+    net0.lanes[2].arrival,
+    -1,
+    "arrival",
+    "sedan",
+  );
+  assert.ok(hwSplice, "expected valid highway-to-yard splice through entry gate");
+  assert.equal(firstHit(hwSplice, net0.boxes, "sedan"), null);
+  // Blocked target returns null instead of splicing onto a blocked curve
+  const blockedCurve = Object.assign(net0.lanes[2].arrival.clone(), {
+    routeMeta: { ...net0.lanes[2].arrival.routeMeta, blocked: true },
+  });
+  assert.equal(
+    net0.spliceArrival(-10, 40, Math.PI, blockedCurve, -1, "arrival", "sedan"),
+    null,
+  );
+
+  // 3. pavement.rebuild detects moves change even if revision stays 0
+  const pavScene = new Scene();
+  const pav = createPavementLayer(pavScene);
+  assert.equal(pav.rebuild(net0, {}, {}, s1), true);
+  const netMoved = network({ pump0: [-29, 19, 1] }, 1, s1);
+  assert.equal(pav.rebuild(netMoved, { pump0: [-29, 19, 1] }, {}, s1), true);
+  pav.dispose();
+
+  // 4. grounds() works safely without document defined (headless safety)
+  const oldDoc = globalThis.document;
+  delete (globalThis as any).document;
+  try {
+    const gScene = new Scene();
+    const paintFn = grounds(gScene, () => {});
+    paintFn({});
+    assert.ok(gScene.children.length >= 1);
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // 5. dispatchNext respects explicit blocked flag cleanly
+  const bays = [new Bay(0)];
+  const sent = dispatchNext(s1, bays, 0, () => ({
+    route: net0.lanes[0].arrival,
+    blocked: true,
+    layoutRevision: 1,
+  }));
+  assert.equal(sent, -1);
+  assert.equal(bays[0].phase, "idle");
+});
