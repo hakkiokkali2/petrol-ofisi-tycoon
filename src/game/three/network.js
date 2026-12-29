@@ -653,7 +653,7 @@ export function network(moves, revision = 0, state, opts) {
         [ax, az],
         [bx, bz],
       ]);
-      pedestrianCache.set(cacheKey, direct);
+      if (cacheKey) pedestrianCache.set(cacheKey, direct);
       return direct;
     }
 
@@ -666,7 +666,8 @@ export function network(moves, revision = 0, state, opts) {
         [ax, az],
         [bx, bz],
       ]);
-      pedestrianCache.set(cacheKey, fallback);
+      fallback.blocked = true;
+      if (cacheKey) pedestrianCache.set(cacheKey, fallback);
       return fallback;
     }
 
@@ -704,14 +705,15 @@ export function network(moves, revision = 0, state, opts) {
         [ax, az],
         [bx, bz],
       ]);
-      pedestrianCache.set(cacheKey, fallback);
+      fallback.blocked = true;
+      if (cacheKey) pedestrianCache.set(cacheKey, fallback);
       return fallback;
     }
 
     const raw = traceFromCell(prev, startCell, [ax, az]);
     raw.push([bx, bz]);
     const built = makePedPath(smoothCorners(raw));
-    pedestrianCache.set(cacheKey, built);
+    if (cacheKey) pedestrianCache.set(cacheKey, built);
     return built;
   }
 
