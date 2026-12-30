@@ -458,10 +458,13 @@ export function createWorkshop({
 
   const nav = createWorkshopNavigation({
     isOpen: () => openState,
-    isDirty: () => history.isDirty(),
+    isDirty: () => isDirty(),
     isConfirmOpen,
     onBackClean: () => closeNow({ fromPopState: true }),
-    onBackDirty: () => showUnsavedConfirm(),
+    onBackDirty: () => {
+      flushPendingTextEdits();
+      showUnsavedConfirm();
+    },
     onBackDismissConfirm: () => hideConfirm({ restoreFocus: true }),
   });
 
@@ -556,8 +559,47 @@ export function createWorkshop({
     return [target];
   }
 
+  function getPendingStationNameChange() {
+    if (!openState || !history.identity || !nameInputEl) return null;
+    const cleaned = normalizeStationName(nameInputEl.value);
+    if (!cleaned || cleaned === history.identity.stationName) return null;
+    return cleaned;
+  }
+
+  function getPendingPresetRenameChange() {
+    if (!openState || renamingSlot === null || !history.draft) return null;
+    const preset = getPresetAtSlot(history.draft, renamingSlot);
+    if (!preset) return null;
+    const rInput = presetsListEl?.querySelector(
+      `[data-ws-rename-input="${renamingSlot}"]`,
+    );
+    if (!rInput) return null;
+    const clean = String(rInput.value || "").trim().slice(0, 24);
+    if (!clean || clean === preset.name) return null;
+    return { slot: renamingSlot, name: clean };
+  }
+
+  function flushPendingTextEdits() {
+    if (getPendingStationNameChange() !== null) {
+      commitStationNameInput(true);
+    } else if (liveNamePreview !== null) {
+      liveNamePreview = null;
+      if (nameInputEl && history.identity) {
+        nameInputEl.value = history.identity.stationName;
+      }
+    }
+    const pendingRename = getPendingPresetRenameChange();
+    if (pendingRename) {
+      commitPresetRename(pendingRename.slot, pendingRename.name);
+    }
+  }
+
   function isDirty() {
-    return history.isDirty();
+    return (
+      history.isDirty() ||
+      getPendingStationNameChange() !== null ||
+      getPendingPresetRenameChange() !== null
+    );
   }
 
   function setStatus(msg = "", isError = false) {
@@ -1232,8 +1274,12 @@ export function createWorkshop({
             } else if (ev.key === "Escape") {
               ev.preventDefault();
               ev.stopPropagation();
-              renamingSlot = null;
-              syncUI();
+              if (getPendingPresetRenameChange() !== null) {
+                requestClose();
+              } else {
+                renamingSlot = null;
+                syncUI();
+              }
             }
           });
           const okBtn = document.createElement("button");
@@ -1592,6 +1638,7 @@ export function createWorkshop({
       hideConfirm({ restoreFocus: true });
       return;
     }
+    flushPendingTextEdits();
     if (!isDirty()) {
       closeNow();
       afterClose?.();
@@ -1602,9 +1649,7 @@ export function createWorkshop({
 
   function applyDraft() {
     if (!history.draft || applying || isConfirmOpen()) return false;
-    if (liveNamePreview !== null) {
-      commitStationNameInput(true);
-    }
+    flushPendingTextEdits();
     applying = true;
     const architecture = normalizeArchitecture(history.draft);
     const unlocked = unlockedBrandColors();
@@ -1710,9 +1755,7 @@ export function createWorkshop({
     if (!btn || !openState) return;
 
     if (btn.dataset.wsTab) {
-      if (activeTab === "identity" && liveNamePreview !== null) {
-        commitStationNameInput(true);
-      }
+      flushPendingTextEdits();
       if (btn.dataset.wsTab !== "identity" && previewLockedBrand) {
         previewLockedBrand = null;
       }
@@ -1778,6 +1821,7 @@ export function createWorkshop({
     }
 
     if (btn.dataset.wsDecorShop) {
+      flushPendingTextEdits();
       const slotId = pickRecommendedDecorSlot();
       const goDecorShop = () => {
         bus.emit("scene:focusUpgrade", {
@@ -2010,18 +2054,42 @@ export function createWorkshop({
         syncUI();
         return;
       case "buy-preview-brand": {
-        if (!previewLockedBrand) return;
+        if (!previewLockedBrand || applying) return;
         const cid = previewLockedBrand;
         const theme = getBrandColorTheme(cid);
+        const prevCash = state.cash;
+        const prevExpenseTotal = state.dailyTracker
+          ? state.dailyTracker.expenseTotal
+          : undefined;
+        const prevBrandColor = state.brandColor;
+        const prevUnlocked = Array.isArray(state.unlockedBrandColors)
+          ? [...state.unlockedBrandColors]
+          : undefined;
         const res = selectOrBuyBrandColor(state, cid);
         if (!res.ok) {
           setStatus(`${theme.name} için ${formatTL(theme.cost)} gerekiyor.`, true);
           return;
         }
+        let saved = false;
         try {
-          saveGameAtomic(extractSaveData(state));
+          saved = saveGameAtomic(extractSaveData(state));
         } catch {
-          /* Best effort persist after economy purchase */
+          saved = false;
+        }
+        if (!saved) {
+          state.cash = prevCash;
+          if (state.dailyTracker && prevExpenseTotal !== undefined) {
+            state.dailyTracker.expenseTotal = prevExpenseTotal;
+          }
+          state.brandColor = prevBrandColor;
+          if (prevUnlocked) state.unlockedBrandColors = prevUnlocked;
+          else delete state.unlockedBrandColors;
+          setStatus(
+            "Kaydedilemedi. Renk satın alınmadı; alan açıp tekrar dene.",
+            true,
+          );
+          syncUI();
+          return;
         }
         previewLockedBrand = null;
         history.syncCommittedBrandColor(cid);
@@ -2032,6 +2100,7 @@ export function createWorkshop({
         return;
       }
       case "open-brand-settings": {
+        flushPendingTextEdits();
         const goSettings = () => {
           bus.emit("scene:focusUpgrade", { tab: "settings" });
         };

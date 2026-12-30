@@ -154,6 +154,24 @@ try {
   assert.equal(page.url(), gameUrl);
   assert.equal(await page.evaluate(() => window.__POT_DEBUG__.getState().architecture.style), "urban");
 
+  // Scenario 7B (9I.4.1): Uncommitted station name edit while input is focused -> mobile Back opens confirm & preserves draft
+  await openWorkshop();
+  await page.locator('[data-ws-tab="identity"]').scrollIntoViewIfNeeded();
+  await page.tap('[data-ws-tab="identity"]');
+  const mobileNameInput = page.locator('[data-ws-role="station-name-input"]');
+  await mobileNameInput.focus();
+  await mobileNameInput.fill("Mobil Geri Testi");
+  await page.goBack();
+  await page.waitForSelector(".ws-confirm:not([hidden])");
+  assert.equal(page.url(), gameUrl);
+  await page.tap('[data-ws-confirm="stay"]');
+  await page.waitForSelector(".ws-confirm[hidden]", { state: "attached" });
+  assert.equal(await mobileNameInput.inputValue(), "Mobil Geri Testi");
+  await page.tap('.ws-footer [data-ws="close"]');
+  await page.waitForSelector(".ws-confirm:not([hidden])");
+  await page.tap('[data-ws-confirm="discard"]');
+  await page.waitForSelector(".plan-open");
+
   // Scenario 8: 20x open/close cycle -> zero history bloat, then real browser back leaves to prevUrl
   for (let i = 0; i < 20; i++) {
     await openWorkshop();

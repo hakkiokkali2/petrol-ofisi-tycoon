@@ -123,10 +123,17 @@ try {
   assert.equal(await page.inputValue('[data-ws-role="station-name-input"]'), "Çanakkale Boğazı Petrol");
 
   // Locked brand color preview (amber): cash untouched, banner shown, cannot persist for free
-  const cashBeforePreview = await page.evaluate(() => window.__POT_DEBUG__.getState().cash);
+  const econBeforePreview = await page.evaluate(() => {
+    const s = window.__POT_DEBUG__.getState();
+    return {
+      cash: s.cash,
+      totalEarned: s.stats.totalEarned,
+      expenseTotal: s.dailyTracker?.expenseTotal ?? 0,
+    };
+  });
   await page.click('[data-ws-brand="amber"]');
   await page.waitForSelector('[data-ws-role="locked-brand-banner"]:not([hidden])');
-  assert.equal(await page.evaluate(() => window.__POT_DEBUG__.getState().cash), cashBeforePreview);
+  assert.equal(await page.evaluate(() => window.__POT_DEBUG__.getState().cash), econBeforePreview.cash);
   assert.equal(await page.evaluate(() => window.__POT_DEBUG__.getState().brandColor), "crimson");
 
   // Select emblem (mountain) & cool night light tone, then apply while amber is still preview-locked -> amber MUST NOT apply!
@@ -144,6 +151,8 @@ try {
       emblem: s.architecture.emblem,
       nightLightTone: s.settings.nightLightTone,
       cash: s.cash,
+      totalEarned: s.stats.totalEarned,
+      expenseTotal: s.dailyTracker?.expenseTotal ?? 0,
     };
   });
   assert.equal(afterIdentity.stationName, "Çanakkale Boğazı Petrol");
@@ -151,7 +160,11 @@ try {
   assert.deepEqual(afterIdentity.unlocked, ["crimson"]);
   assert.equal(afterIdentity.emblem, "mountain");
   assert.equal(afterIdentity.nightLightTone, "cool");
-  assert.equal(afterIdentity.cash, cashBeforePreview);
+  assert.equal(afterIdentity.expenseTotal, econBeforePreview.expenseTotal, "zero expense incurred on locked preview apply");
+  assert.ok(
+    Math.abs((afterIdentity.cash - econBeforePreview.cash) - (afterIdentity.totalEarned - econBeforePreview.totalEarned)) < 1e-6,
+    "exact cash accounting: zero hidden deduction on apply",
+  );
 
   // Bidirectional consistency with Settings screen
   await page.click('[data-tab="settings"]');
@@ -167,22 +180,70 @@ try {
     if (await closeBtn.count()) await closeBtn.first().click();
   });
 
-  // Atomic brand color purchase inside workshop: Undo/Cancel must NEVER refund or re-lock
+  // Atomic brand color purchase inside workshop:
+  // 1) Quota failure rolls back cash, dailyTracker.expenseTotal, brandColor & unlockedBrandColors completely
+  // 2) Retry after storage clears charges exactly once; Undo/Cancel never refunds or re-locks
   await openWorkshop();
   await page.click('[data-ws-tab="identity"]');
-  const cashBeforeBuy = await page.evaluate(() => window.__POT_DEBUG__.getState().cash);
+  const econBeforeBuy = await page.evaluate(() => {
+    const s = window.__POT_DEBUG__.getState();
+    return {
+      cash: s.cash,
+      totalEarned: s.stats.totalEarned,
+      expenseTotal: s.dailyTracker?.expenseTotal ?? 0,
+    };
+  });
   await page.click('[data-ws-brand="navy"]');
   await page.waitForSelector('[data-ws-role="locked-brand-banner"]:not([hidden])');
+
+  // Force storage quota failure during brand purchase -> MUST rollback atomically!
+  await page.evaluate(() => {
+    window.__origSetItemBuy = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new DOMException("QuotaExceededError", "QuotaExceededError");
+    };
+  });
+  await page.click('[data-ws="buy-preview-brand"]');
+  const afterQuotaBuy = await page.evaluate(() => {
+    const s = window.__POT_DEBUG__.getState();
+    return {
+      cash: s.cash,
+      expenseTotal: s.dailyTracker?.expenseTotal ?? 0,
+      brandColor: s.brandColor,
+      unlocked: [...s.unlockedBrandColors],
+      status: document.querySelector(".ws-status")?.textContent || "",
+      bannerVisible: !document.querySelector('[data-ws-role="locked-brand-banner"]')?.hidden,
+    };
+  });
+  assert.equal(afterQuotaBuy.cash, econBeforeBuy.cash, "quota failure rolls back cash");
+  assert.equal(afterQuotaBuy.expenseTotal, econBeforeBuy.expenseTotal, "quota failure rolls back expenseTotal");
+  assert.equal(afterQuotaBuy.brandColor, "crimson", "quota failure keeps previous brandColor");
+  assert.equal(afterQuotaBuy.unlocked.includes("navy"), false, "quota failure keeps navy locked");
+  assert.equal(afterQuotaBuy.bannerVisible, true, "locked preview banner remains available for retry");
+  assert.ok(afterQuotaBuy.status.includes("Kaydedilemedi"), "shows storage error instead of success");
+
+  // Restore storage and retry -> charges exactly 25_000 once!
+  await page.evaluate(() => {
+    Storage.prototype.setItem = window.__origSetItemBuy;
+    delete window.__origSetItemBuy;
+  });
   await page.click('[data-ws="buy-preview-brand"]');
   const afterBuy = await page.evaluate(() => {
     const s = window.__POT_DEBUG__.getState();
-    return { cash: s.cash, brandColor: s.brandColor, unlocked: [...s.unlockedBrandColors] };
+    return {
+      cash: s.cash,
+      totalEarned: s.stats.totalEarned,
+      expenseTotal: s.dailyTracker?.expenseTotal ?? 0,
+      brandColor: s.brandColor,
+      unlocked: [...s.unlockedBrandColors],
+    };
   });
   assert.equal(afterBuy.brandColor, "navy");
   assert.ok(afterBuy.unlocked.includes("navy"));
-  assert.equal(afterBuy.cash, cashBeforeBuy - 25_000);
+  assert.equal(afterBuy.cash, econBeforeBuy.cash - 25_000);
+  assert.equal(afterBuy.expenseTotal, econBeforeBuy.expenseTotal + 25_000);
 
-  // Make an unsaved edit then Discard -> bought navy color & cash deduction remain permanent!
+  // Make an unsaved edit then Discard -> bought navy color & expense remain permanent!
   await page.click('[data-ws-emblem="drop"]');
   await page.click('.ws-footer [data-ws="close"]');
   await page.waitForSelector(".ws-confirm:not([hidden])");
@@ -190,14 +251,43 @@ try {
   await page.waitForSelector(".workshop-root[hidden]", { state: "attached" });
   const afterDiscard = await page.evaluate(() => {
     const s = window.__POT_DEBUG__.getState();
-    return { cash: s.cash, brandColor: s.brandColor, unlocked: [...s.unlockedBrandColors], emblem: s.architecture.emblem };
+    return {
+      cash: s.cash,
+      totalEarned: s.stats.totalEarned,
+      expenseTotal: s.dailyTracker?.expenseTotal ?? 0,
+      brandColor: s.brandColor,
+      unlocked: [...s.unlockedBrandColors],
+      emblem: s.architecture.emblem,
+    };
   });
+  assert.equal(afterDiscard.expenseTotal, afterBuy.expenseTotal, "discard never refunds expenseTotal");
   assert.ok(
-    afterDiscard.cash >= afterBuy.cash && afterDiscard.cash < afterBuy.cash + 500,
-    `discard never refunds purchased brand color (${afterBuy.cash} -> ${afterDiscard.cash})`,
+    Math.abs((afterDiscard.cash - afterBuy.cash) - (afterDiscard.totalEarned - afterBuy.totalEarned)) < 1e-6,
+    "exact cash accounting: discard never refunds purchased brand color",
   );
   assert.equal(afterDiscard.brandColor, "navy", "purchased brand color stays active");
   assert.equal(afterDiscard.emblem, "mountain", "unsaved emblem reverted on discard");
+
+  // --- 2A.2 (9I.4.1): Uncommitted station name edit triggers confirm on Escape & keeps single-undo draft ---
+  await openWorkshop();
+  await page.click('[data-ws-tab="identity"]');
+  const nameInput = page.locator('[data-ws-role="station-name-input"]');
+  await nameInput.focus();
+  await nameInput.fill("Ege Rüzgarı Petrol");
+  // Do NOT blur or click Tamam — press Escape directly while focused!
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".ws-confirm:not([hidden])");
+  await page.click('[data-ws-confirm="stay"]');
+  await page.waitForSelector(".ws-confirm[hidden]", { state: "attached" });
+  assert.equal(await nameInput.inputValue(), "Ege Rüzgarı Petrol", "uncommitted name preserved after Düzenlemeye dön");
+  // Single Undo reverts entire name edit cleanly
+  await page.click('[data-ws="undo"]');
+  assert.equal(await nameInput.inputValue(), "Çanakkale Boğazı Petrol", "single undo reverts uncommitted station name");
+  // Unchanged / blank input must NOT trigger false unsaved confirm on Escape
+  await nameInput.focus();
+  await nameInput.fill("   ");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".workshop-root[hidden]", { state: "attached" });
 
   // --- 2B. Environment tab & Decor suggestions safe navigation ---
   await openWorkshop();
@@ -326,13 +416,13 @@ try {
   await page.click('[data-ws="apply"]');
   await page.waitForSelector(".workshop-root[hidden]", { state: "attached" });
 
-  // Rename-only edit MUST trigger unsaved changes warning on close!
+  // Rename-only edit: uncommitted rename triggers confirm on Escape & tab switch preserves draft!
   await openWorkshop();
   await page.click('[data-ws-tab="presets"]');
   await page.click('[data-ws-preset-rename="0"]');
   await page.fill('[data-ws-rename-input="0"]', "Ege Yazlık");
-  await page.click('[data-ws-preset-rename-ok="0"]');
-  await page.click('.ws-footer [data-ws="close"]');
+  // Press Escape directly inside rename input -> MUST show unsaved confirm instead of silently dropping!
+  await page.keyboard.press("Escape");
   await page.waitForSelector(".ws-confirm:not([hidden])");
   await page.click('[data-ws-confirm="apply-exit"]');
   await page.waitForSelector(".workshop-root[hidden]", { state: "attached" });
