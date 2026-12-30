@@ -6212,7 +6212,17 @@ test('9F reserve protects automatic orders and fallback priority respects afford
   assert.equal(selectAutoSupplyOrder(s),'all');
 });
 
-import { normalizeArchitecture, styleFor } from "../src/core/architecture.ts";
+import {
+  normalizeArchitecture,
+  styleFor,
+  partStyleFor,
+  resolveBuildingArchitecture,
+  compatiblePartsFor,
+  applyStyleToAll,
+  resetStructureArchitecture,
+  countCustomStructures,
+  architectureEqual,
+} from "../src/core/architecture.ts";
 test("9I.1 architecture is optional, bounded, isolated and POT6 safe",()=>{
   const base=createInitialSaveData("Ege");
   const s=createRuntimeState(base,true);
@@ -6231,4 +6241,88 @@ test("9I.1 architecture is optional, bounded, isolated and POT6 safe",()=>{
   loaded.architecture!.presets[0].name="Değişti";
   assert.equal(save.architecture?.presets[0].name,"Sahil");
   assert.equal(normalizeArchitecture({version:999,style:"aegean"}).style,"classic");
+});
+
+test("9I.2-A four families, part overrides, level compatibility, POT6 & branch rollover", () => {
+  const base = createInitialSaveData("Anadolu");
+  const s = createRuntimeState(base, true);
+  // Legacy POT6 without architecture defaults safely to classic
+  assert.equal(s.architecture?.style, "classic");
+  assert.equal(styleFor(s.architecture, "office"), "classic");
+  assert.equal(styleFor(s.architecture, "freight"), "classic");
+
+  // 4-style validation + partial corruption isolation (invalid override/part must not wipe valid ones)
+  s.architecture = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    emblem: "mountain",
+    overrides: {
+      pump0: "urban",
+      pump1: "invalid_style",
+      freight: "anatolia",
+      market: "anatolia",
+      office: "urban",
+      unknownSite: "aegean",
+    },
+    partOverrides: {
+      market: { facade: "urban", awning: "broken", fakePart: "anatolia", plinth: "aegean" },
+      office: { cladding: "anatolia", windows: "aegean" },
+      board: { crown: "urban", logoFrame: "anatolia" },
+    },
+    presets: [{ name: "Karışık", style: "urban", overrides: { market: "anatolia" } }],
+  });
+
+  // Resolution priority: compatible part override > structure override > global style > classic
+  assert.equal(styleFor(s.architecture, "pump0"), "urban");
+  assert.equal(styleFor(s.architecture, "pump1"), "aegean"); // invalid override dropped, falls back to global
+  assert.equal(styleFor(s.architecture, "freight"), "anatolia");
+  assert.equal(styleFor(s.architecture, "market"), "anatolia");
+  assert.equal(styleFor(s.architecture, "board"), "aegean");
+
+  // Market part overrides
+  const mkt = resolveBuildingArchitecture(s.architecture, "market", 4);
+  assert.equal(mkt.style, "anatolia");
+  assert.equal(mkt.parts.facade, "urban");
+  assert.equal(mkt.parts.plinth, "aegean");
+  assert.equal(mkt.parts.awning, "anatolia"); // corrupted part fell back to structure style
+  assert.equal(mkt.parts.entrance, "anatolia");
+
+  // Office level compatibility: cladding requires level >= 2
+  assert.equal(compatiblePartsFor("office", 1).some((p) => p.key === "cladding"), false);
+  assert.equal(compatiblePartsFor("office", 2).some((p) => p.key === "cladding"), true);
+  assert.equal(partStyleFor(s.architecture, "office", "cladding", 1), "urban"); // incompatible at L1 -> falls back to office style
+  assert.equal(partStyleFor(s.architecture, "office", "cladding", 2), "anatolia"); // compatible at L2+
+  assert.equal(partStyleFor(s.architecture, "office", "windows", 1), "aegean");
+
+  // Custom structure counting, reset single structure & apply-to-all
+  assert.equal(countCustomStructures(s.architecture), 5); // pump0, freight, market, office, board (part override)
+  const resetMarket = resetStructureArchitecture(s.architecture, "market");
+  assert.equal(styleFor(resetMarket, "market"), "aegean");
+  assert.equal(partStyleFor(resetMarket, "market", "facade", 4), "aegean");
+  assert.equal(styleFor(resetMarket, "office"), "urban"); // untouched
+  assert.equal(architectureEqual(s.architecture, resetMarket), false);
+
+  const allUrban = applyStyleToAll(s.architecture, "urban");
+  assert.equal(allUrban.style, "urban");
+  assert.deepEqual(allUrban.overrides, {});
+  assert.equal(allUrban.partOverrides, undefined);
+  assert.equal(countCustomStructures(allUrban), 0);
+
+  // POT6 export/import round-trip preserves 4 styles and part overrides
+  const save = extractSaveData(s);
+  const imported = importSaveCode(exportSaveCode(save));
+  assert.ok(imported.ok);
+  const loaded = createRuntimeState(imported.data, true);
+  assert.equal(architectureEqual(loaded.architecture, s.architecture), true);
+  assert.equal(partStyleFor(loaded.architecture, "board", "logoFrame", 1), "anatolia");
+
+  // Branch rollover keeps global style & presets, clears local overrides AND partOverrides
+  loaded.started = true;
+  addCash(loaded, 50_000);
+  const branchRes = expandToNextBranch(loaded);
+  assert.equal(branchRes.ok, true);
+  assert.equal(loaded.architecture?.style, "aegean");
+  assert.deepEqual(loaded.architecture?.overrides, {});
+  assert.equal(loaded.architecture?.partOverrides, undefined);
+  assert.equal(loaded.architecture?.presets[0]?.name, "Karışık");
 });

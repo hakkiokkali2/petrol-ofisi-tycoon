@@ -48,6 +48,12 @@ export interface BuildingController {
   maxLevel: number;
   standalone: boolean;
   getLevel(): number;
+  getArchitecture?(): string;
+  setArchitecture?(
+    style:
+      | string
+      | { style: string; parts?: Record<string, string>; signature?: string },
+  ): boolean;
   getQuality(): QualityTier;
   getMeta(): BuildingMeta;
   setLevel(level: number): boolean;

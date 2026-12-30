@@ -1,61 +1,361 @@
-export const styles = { classic: "Klasik", aegean: "Ege" } as const;
+export const styles = {
+  classic: "Klasik",
+  aegean: "Ege",
+  urban: "Kent",
+  anatolia: "Anadolu",
+} as const;
+
 export type Style = keyof typeof styles;
+export const styleIds = ["classic", "aegean", "urban", "anatolia"] as const;
+
+export interface StyleMeta {
+  id: Style;
+  label: string;
+  subtitle: string;
+  swatch: readonly [string, string, string];
+}
+
+export const STYLE_META: Readonly<Record<Style, StyleMeta>> = {
+  classic: {
+    id: "classic",
+    label: "Klasik",
+    subtitle: "Kurumsal standart görünüm",
+    swatch: ["#efe7d8", "#41505c", "#c83c35"],
+  },
+  aegean: {
+    id: "aegean",
+    label: "Ege",
+    subtitle: "Krem taş, ahşap lamel, turkuaz",
+    swatch: ["#ffedcb", "#267c78", "#b67a47"],
+  },
+  urban: {
+    id: "urban",
+    label: "Kent",
+    subtitle: "Grafit, alüminyum, düz saçak",
+    swatch: ["#dfe4e8", "#2d3740", "#95a3af"],
+  },
+  anatolia: {
+    id: "anatolia",
+    label: "Anadolu",
+    subtitle: "Doğal taş, tuğla, kademeli saçak",
+    swatch: ["#e6d3b5", "#8f4d36", "#5b3b27"],
+  },
+};
+
 export const prototypeIds = ["pump0", "market", "board"] as const;
 export type PrototypeId = (typeof prototypeIds)[number];
+
+export const normalPumpIds = [
+  "pump0",
+  "pump1",
+  "pump2",
+  "pump3",
+  "pump4",
+  "pump5",
+] as const;
+export type NormalPumpId = (typeof normalPumpIds)[number];
+
+export const architectureTargetIds = [
+  "pump0",
+  "pump1",
+  "pump2",
+  "pump3",
+  "pump4",
+  "pump5",
+  "freight",
+  "market",
+  "office",
+  "board",
+] as const;
+export type ArchitectureTargetId = (typeof architectureTargetIds)[number];
+
+export type StructureCategory = "pump" | "freight" | "market" | "office" | "board";
+
+export interface PartDef {
+  key: string;
+  label: string;
+  minLevel?: number;
+  maxLevel?: number;
+}
+
+export const CATEGORY_PARTS: Readonly<Record<StructureCategory, readonly PartDef[]>> = {
+  pump: [
+    { key: "cap", label: "Üst kenar profili" },
+    { key: "cladding", label: "Gövde kaplaması" },
+  ],
+  freight: [
+    { key: "cap", label: "Üst kenar profili" },
+    { key: "cladding", label: "Gövde kaplaması" },
+  ],
+  market: [
+    { key: "facade", label: "Cephe kaplaması" },
+    { key: "entrance", label: "Giriş çerçevesi" },
+    { key: "awning", label: "Tente ve saçak" },
+    { key: "windows", label: "Pencere doğraması" },
+    { key: "plinth", label: "Alt kaide" },
+  ],
+  office: [
+    { key: "windows", label: "Pencere çerçevesi" },
+    { key: "entrance", label: "Giriş çevresi" },
+    { key: "facade", label: "Cephe vurguları" },
+    { key: "cladding", label: "Dış kaplama", minLevel: 2 },
+    { key: "cornice", label: "Üst kenar detayı" },
+  ],
+  board: [
+    { key: "body", label: "Gövde kaplaması" },
+    { key: "legs", label: "Taşıyıcı ayaklar" },
+    { key: "plinth", label: "Alt kaide" },
+    { key: "crown", label: "Üst taç" },
+    { key: "logoFrame", label: "Logo çerçevesi" },
+  ],
+};
+
+// Backward-compatible summary map of parts by structure id
 export const parts = {
-  pump0: ["cap", "soffit"],
-  market: ["entrance", "awning"],
-  board: ["plinth", "crown"],
+  pump0: ["cap", "cladding"],
+  freight: ["cap", "cladding"],
+  market: ["facade", "entrance", "awning", "windows", "plinth"],
+  office: ["windows", "entrance", "facade", "cladding", "cornice"],
+  board: ["body", "legs", "plinth", "crown", "logoFrame"],
 } as const;
-type Emblem = "drop" | "road" | "mountain";
-type Design = {
+
+export type Emblem = "drop" | "road" | "mountain";
+export type PartOverrides = Partial<
+  Record<ArchitectureTargetId, Record<string, Style>>
+>;
+
+export type Design = {
   emblem?: Emblem;
   style: Style;
-  overrides: Partial<Record<PrototypeId, Style>>;
+  overrides: Partial<Record<ArchitectureTargetId, Style>>;
+  partOverrides?: PartOverrides;
 };
+
 export type Architecture = Design & {
   version: 1;
   presets: (Design & { name: string })[];
 };
 
-const valid = (value: unknown): value is Style =>
-  value === "classic" || value === "aegean";
+export interface ResolvedBuildingArchitecture {
+  style: Style;
+  parts: Record<string, Style>;
+  signature: string;
+}
 
-function design(raw: unknown): Design {
-  const data = raw as Partial<Design> | null;
+const TARGET_SET: ReadonlySet<string> = new Set(architectureTargetIds);
+
+export function isValidStyle(value: unknown): value is Style {
+  return (
+    value === "classic" ||
+    value === "aegean" ||
+    value === "urban" ||
+    value === "anatolia"
+  );
+}
+
+export function isArchitectureTarget(id: string): id is ArchitectureTargetId {
+  return TARGET_SET.has(id);
+}
+
+export function structureCategory(id: string): StructureCategory | null {
+  if (id === "freight") return "freight";
+  if (id === "market" || id === "office" || id === "board") return id;
+  if (
+    id === "pump0" ||
+    id === "pump1" ||
+    id === "pump2" ||
+    id === "pump3" ||
+    id === "pump4" ||
+    id === "pump5"
+  ) {
+    return "pump";
+  }
+  return null;
+}
+
+export function compatiblePartsFor(
+  id: ArchitectureTargetId,
+  level = 1,
+): readonly PartDef[] {
+  const cat = structureCategory(id);
+  if (!cat) return [];
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
+  return CATEGORY_PARTS[cat].filter(
+    (p) =>
+      (p.minLevel === undefined || lv >= p.minLevel) &&
+      (p.maxLevel === undefined || lv <= p.maxLevel),
+  );
+}
+
+export function isPartKnown(id: ArchitectureTargetId, partKey: string): boolean {
+  const cat = structureCategory(id);
+  if (!cat) return false;
+  return CATEGORY_PARTS[cat].some((p) => p.key === partKey);
+}
+
+export function isPartCompatible(
+  id: ArchitectureTargetId,
+  partKey: string,
+  level = 1,
+): boolean {
+  return compatiblePartsFor(id, level).some((p) => p.key === partKey);
+}
+
+function normalizeDesign(raw: unknown): Design {
+  const data =
+    raw && typeof raw === "object" ? (raw as Partial<Design>) : null;
   const overrides: Design["overrides"] = {};
-  for (const id of prototypeIds) {
-    const value = data?.overrides?.[id];
-    if (valid(value)) overrides[id] = value;
+  if (data?.overrides && typeof data.overrides === "object") {
+    for (const id of architectureTargetIds) {
+      const value = (data.overrides as Record<string, unknown>)[id];
+      if (isValidStyle(value)) overrides[id] = value;
+    }
+  }
+  const partOverrides: PartOverrides = {};
+  if (data?.partOverrides && typeof data.partOverrides === "object") {
+    for (const id of architectureTargetIds) {
+      const rawParts = (data.partOverrides as Record<string, unknown>)[id];
+      if (!rawParts || typeof rawParts !== "object") continue;
+      const clean: Record<string, Style> = {};
+      const cat = structureCategory(id);
+      if (!cat) continue;
+      for (const def of CATEGORY_PARTS[cat]) {
+        const val = (rawParts as Record<string, unknown>)[def.key];
+        if (isValidStyle(val)) clean[def.key] = val;
+      }
+      if (Object.keys(clean).length > 0) partOverrides[id] = clean;
+    }
   }
   const emblem = data?.emblem;
   return {
     ...(emblem === "drop" || emblem === "road" || emblem === "mountain"
       ? { emblem }
       : {}),
-    style: valid(data?.style) ? data.style : "classic",
+    style: isValidStyle(data?.style) ? data.style : "classic",
     overrides,
+    ...(Object.keys(partOverrides).length > 0 ? { partOverrides } : {}),
   };
 }
 
 export function normalizeArchitecture(raw: unknown): Architecture {
-  const data = raw as Partial<Architecture> | null;
-  if (data?.version !== 1) return { version: 1, ...design(null), presets: [] };
+  const data =
+    raw && typeof raw === "object" ? (raw as Partial<Architecture>) : null;
+  if (data?.version !== 1) {
+    return { version: 1, ...normalizeDesign(null), presets: [] };
+  }
   const presets: Architecture["presets"] = [];
   if (Array.isArray(data.presets)) {
     for (const item of data.presets.slice(0, 3)) {
       const name =
         typeof item?.name === "string" ? item.name.trim().slice(0, 36) : "";
-      if (name) presets.push({ name, ...design(item) });
+      if (name) presets.push({ name, ...normalizeDesign(item) });
     }
   }
-  return { version: 1, ...design(data), presets };
+  return { version: 1, ...normalizeDesign(data), presets };
 }
 
-export function styleFor(data: Design | undefined, id: PrototypeId): Style {
-  return valid(data?.overrides?.[id])
-    ? data.overrides[id]
-    : valid(data?.style)
-      ? data.style
-      : "classic";
+export function styleFor(
+  data: Design | undefined,
+  id: ArchitectureTargetId,
+): Style {
+  const ov = data?.overrides?.[id];
+  if (isValidStyle(ov)) return ov;
+  return isValidStyle(data?.style) ? data.style : "classic";
+}
+
+export function partStyleFor(
+  data: Design | undefined,
+  id: ArchitectureTargetId,
+  partKey: string,
+  level = 1,
+): Style {
+  const base = styleFor(data, id);
+  if (!isPartCompatible(id, partKey, level)) return base;
+  const pv = data?.partOverrides?.[id]?.[partKey];
+  return isValidStyle(pv) ? pv : base;
+}
+
+export function resolveBuildingArchitecture(
+  data: Design | undefined,
+  id: ArchitectureTargetId,
+  level = 1,
+): ResolvedBuildingArchitecture {
+  const base = styleFor(data, id);
+  const cat = structureCategory(id);
+  const resolvedParts: Record<string, Style> = {};
+  const diffs: string[] = [];
+  if (cat) {
+    for (const def of CATEGORY_PARTS[cat]) {
+      const ps = partStyleFor(data, id, def.key, level);
+      resolvedParts[def.key] = ps;
+      if (ps !== base) diffs.push(`${def.key}=${ps}`);
+    }
+  }
+  const signature = diffs.length ? `${base}|${diffs.join(",")}` : base;
+  return { style: base, parts: resolvedParts, signature };
+}
+
+export function hasCustomSelection(
+  data: Design | undefined,
+  id: ArchitectureTargetId,
+): boolean {
+  if (!data) return false;
+  if (isValidStyle(data.overrides?.[id])) return true;
+  const po = data.partOverrides?.[id];
+  return Boolean(po && Object.keys(po).length > 0);
+}
+
+export function countCustomStructures(
+  data: Design | undefined,
+  activeIds: readonly ArchitectureTargetId[] = architectureTargetIds,
+): number {
+  let count = 0;
+  for (const id of activeIds) {
+    if (hasCustomSelection(data, id)) count++;
+  }
+  return count;
+}
+
+export function cloneArchitecture(data: Architecture | undefined): Architecture {
+  return normalizeArchitecture(data ? structuredClone(data) : undefined);
+}
+
+export function architectureEqual(
+  a: Design | undefined,
+  b: Design | undefined,
+): boolean {
+  return (
+    JSON.stringify(normalizeDesign(a)) === JSON.stringify(normalizeDesign(b))
+  );
+}
+
+export function applyStyleToAll(data: Architecture, style: Style): Architecture {
+  const next = cloneArchitecture(data);
+  next.style = isValidStyle(style) ? style : "classic";
+  next.overrides = {};
+  delete next.partOverrides;
+  return next;
+}
+
+export function resetStructureArchitecture(
+  data: Architecture,
+  ids: ArchitectureTargetId | readonly ArchitectureTargetId[],
+): Architecture {
+  const next = cloneArchitecture(data);
+  const list: readonly ArchitectureTargetId[] =
+    typeof ids === "string" ? [ids] : ids;
+  for (const id of list) {
+    delete next.overrides[id];
+    if (next.partOverrides) {
+      delete next.partOverrides[id];
+    }
+  }
+  if (next.partOverrides && Object.keys(next.partOverrides).length === 0) {
+    delete next.partOverrides;
+  }
+  return next;
+}
+
+export function resetAllArchitecture(data: Architecture): Architecture {
+  return applyStyleToAll(data, "classic");
 }

@@ -741,7 +741,16 @@ export function createBuilding(config) {
     activeSigns = [];
   }
 
-  let architecture = config.architecture ?? "classic";
+  function normalizeArchArg(arch) {
+    if (!arch) return { style: "classic", parts: {}, signature: "classic" };
+    if (typeof arch === "string") return { style: arch, parts: {}, signature: arch };
+    const style = arch.style || "classic";
+    const parts = arch.parts && typeof arch.parts === "object" ? { ...arch.parts } : {};
+    const signature = typeof arch.signature === "string" ? arch.signature : style;
+    return { style, parts, signature };
+  }
+
+  let archSpec = normalizeArchArg(config.architecture);
   function rebuild(level, quality, force = false) {
     if (disposed) return false;
     const clamped = Math.max(1, Math.min(maxLevel, Math.floor(Number(level) || 1)));
@@ -755,7 +764,9 @@ export function createBuilding(config) {
 
     const builder = createPartBuilder(nextQ);
     builder.level = clamped;
-    builder.architecture = architecture;
+    builder.architecture = archSpec.style;
+    builder.arch = archSpec;
+    builder.partStyle = (partKey) => archSpec.parts[partKey] || archSpec.style;
     const tierResult =
       tiers[clamped - 1](builder, {
         level: clamped,
@@ -809,9 +820,12 @@ export function createBuilding(config) {
     maxLevel,
     standalone,
     getLevel: () => activeLevel,
-    setArchitecture(style) {
-      if (disposed || architecture === style) return false;
-      architecture = style;
+    getArchitecture: () => archSpec.signature,
+    setArchitecture(nextArch) {
+      if (disposed) return false;
+      const resolved = normalizeArchArg(nextArch);
+      if (resolved.signature === archSpec.signature) return false;
+      archSpec = resolved;
       return rebuild(activeLevel, activeQuality, true);
     },
     getQuality: () => activeQuality,

@@ -2449,7 +2449,10 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   state.hospitality = createInitialHospitalityState();
   state.decorations = {};
   state.supplies = createInitialSupplyState();
-  if (state.architecture) state.architecture.overrides = {};
+  if (state.architecture) {
+    state.architecture.overrides = {};
+    delete state.architecture.partOverrides;
+  }
   state.layout3d=undefined;
   state.staffRoster = [];
   state.motelGuestsCheckedIn = 0;
