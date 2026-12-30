@@ -64,6 +64,52 @@ try {
   await page.waitForSelector(".ws-confirm[hidden]", { state: "attached" });
   assert.equal(await page.getAttribute('[data-ws-style="urban"]', "aria-pressed"), "true");
 
+  // Scenario 3B (9I.3-A): Open confirm via Escape -> Tab & Shift+Tab MUST stay trapped inside .ws-confirm,
+  // never reaching background [data-ws="apply"], and Enter on safe default must NOT save!
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".ws-confirm:not([hidden])");
+  const initialFocusInConfirm = await page.evaluate(() => {
+    const a = document.activeElement;
+    return {
+      inside: Boolean(a?.closest?.(".ws-confirm")),
+      confirmId: a?.getAttribute?.("data-ws-confirm") || null,
+    };
+  });
+  assert.equal(initialFocusInConfirm.inside, true, "Focus must move into confirm dialog on open");
+  assert.equal(initialFocusInConfirm.confirmId, "stay", "Initial focus should land on safe option (Düzenlemeye dön)");
+
+  // Cycle Tab 10 times and Shift+Tab 10 times -> focus must NEVER escape .ws-confirm
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press("Tab");
+    const inside = await page.evaluate(() => Boolean(document.activeElement?.closest?.(".ws-confirm")));
+    assert.equal(inside, true, `Tab #${i + 1} escaped confirm dialog!`);
+  }
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press("Shift+Tab");
+    const inside = await page.evaluate(() => Boolean(document.activeElement?.closest?.(".ws-confirm")));
+    assert.equal(inside, true, `Shift+Tab #${i + 1} escaped confirm dialog!`);
+  }
+  // Background controls must be inert and clicking background apply programmatically must not save
+  const bgLocked = await page.evaluate(() => {
+    const footer = document.querySelector(".ws-footer");
+    const body = document.querySelector(".ws-body");
+    const applyBtn = document.querySelector('[data-ws="apply"]');
+    applyBtn?.click();
+    return {
+      inert: Boolean(footer?.inert && body?.inert),
+      style: window.__POT_DEBUG__.getState().architecture.style,
+      confirmStillOpen: !document.querySelector(".ws-confirm")?.hidden,
+    };
+  });
+  assert.equal(bgLocked.inert, true, "Background workshop regions must be inert while confirm is open");
+  assert.equal(bgLocked.style, "classic", "Programmatic click on background apply must be blocked while confirm is open");
+  assert.equal(bgLocked.confirmStillOpen, true, "Confirm dialog must remain open after blocked background click");
+  // Pressing Enter while focused on safe default (stay) must close confirm without saving
+  await page.evaluate(() => document.querySelector('[data-ws-confirm="stay"]')?.focus());
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".ws-confirm[hidden]", { state: "attached" });
+  assert.equal(await page.evaluate(() => window.__POT_DEBUG__.getState().architecture.style), "classic", "Enter on stay must NOT save");
+
   // Scenario 4: Press Back while confirm dialog is ALREADY open -> closes ONLY confirm dialog
   await page.goBack();
   await page.waitForSelector(".ws-confirm:not([hidden])");

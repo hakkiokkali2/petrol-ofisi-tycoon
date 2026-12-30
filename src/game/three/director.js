@@ -841,6 +841,7 @@ export function director({
     },
     drag(dx, dy) {
       if (mode === "appearance") {
+        if (workshop.isConfirmOpen) return;
         angle -= dx * 0.0075;
         tilt = T.MathUtils.clamp(tilt + dy * 0.0055, 0.22, 1.35);
         return;
@@ -858,6 +859,7 @@ export function director({
       }
     },
     zoom(f) {
+      if (mode === "appearance" && workshop.isConfirmOpen) return;
       width = T.MathUtils.clamp(width / f, workshop.isOpen ? 3.2 : 10, 155);
     },
   };

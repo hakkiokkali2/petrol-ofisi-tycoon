@@ -134,7 +134,7 @@ export function createWorkshop({
           </div>
         </section>
       </div>
-      <div class="ws-confirm" hidden role="alertdialog" aria-live="polite">
+      <div class="ws-confirm" hidden role="alertdialog" aria-modal="true" aria-live="polite" tabindex="-1">
         <p data-ws-role="confirm-msg"></p>
         <div class="ws-confirm-actions" data-ws-role="confirm-actions"></div>
       </div>
@@ -164,14 +164,27 @@ export function createWorkshop({
   const confirmEl = $(".ws-confirm");
   const confirmTitleEl = document.createElement("strong");
   confirmTitleEl.className = "ws-confirm-title";
+  confirmTitleEl.id = "ws-confirm-title";
   confirmEl.prepend(confirmTitleEl);
   const confirmMsgEl = $('[data-ws-role="confirm-msg"]');
+  confirmMsgEl.id = "ws-confirm-msg";
+  confirmEl.setAttribute("aria-labelledby", "ws-confirm-title");
+  confirmEl.setAttribute("aria-describedby", "ws-confirm-msg");
   const confirmActionsEl = $('[data-ws-role="confirm-actions"]');
   const statusEl = $(".ws-status");
   const lightBtn = $('[data-ws="light"]');
   const viewModeBtn = $('[data-ws="view-mode"]');
   const compareBtn = $('[data-ws="compare"]');
   const collapseBtn = $(".ws-collapse-btn");
+  const sheetHandle = $(".ws-sheet-handle");
+  const bgLockEls = [
+    stageBar,
+    sheetHandle,
+    $(".ws-header"),
+    $(".ws-tabs"),
+    bodyEl,
+    $(".ws-footer"),
+  ].filter(Boolean);
 
   // Prevent panel/toolbar scroll & touch gestures from moving the 3D camera.
   for (const el of [panel, stageBar]) {
@@ -179,8 +192,8 @@ export function createWorkshop({
       el.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev !== "wheel" });
     }
   }
-  const sheetHandle = $(".ws-sheet-handle");
   sheetHandle.addEventListener("keydown", (e) => {
+    if (isConfirmOpen()) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       collapsed = !collapsed;
@@ -196,17 +209,81 @@ export function createWorkshop({
   let overviewMode = false;
   let collapsed = false;
   let pendingConfirm = null;
+  let lastFocusedBeforeConfirm = null;
   let lastStructSig = "";
   let lastThumbBrand = "";
   let applying = false;
 
+  function isConfirmOpen() {
+    return Boolean(pendingConfirm && !confirmEl.hidden);
+  }
+
+  function setBackgroundLocked(locked) {
+    for (const el of bgLockEls) {
+      el.inert = locked;
+      if (locked) el.setAttribute("aria-hidden", "true");
+      else el.removeAttribute("aria-hidden");
+    }
+  }
+
+  function confirmFocusables() {
+    return Array.from(
+      confirmActionsEl.querySelectorAll("button:not([disabled]):not([hidden])"),
+    );
+  }
+
+  function focusSafeConfirmButton() {
+    const btns = confirmFocusables();
+    if (!btns.length) {
+      confirmEl.focus?.();
+      return;
+    }
+    const safe =
+      btns.find((b) =>
+        ["stay", "cancel-all", "cancel-reset-all"].includes(b.dataset.wsConfirm),
+      ) || btns[btns.length - 1];
+    safe.focus?.();
+  }
+
+  const onConfirmKeydown = (e) => {
+    if (!openState || !isConfirmOpen()) return;
+    if (e.key !== "Tab") return;
+    const btns = confirmFocusables();
+    if (!btns.length) {
+      e.preventDefault();
+      confirmEl.focus?.();
+      return;
+    }
+    const active = document.activeElement;
+    const idx = btns.indexOf(active);
+    e.preventDefault();
+    if (idx === -1) {
+      (e.shiftKey ? btns[btns.length - 1] : btns[0]).focus?.();
+      return;
+    }
+    const nextIdx = e.shiftKey
+      ? (idx - 1 + btns.length) % btns.length
+      : (idx + 1) % btns.length;
+    btns[nextIdx].focus?.();
+  };
+
+  const onConfirmFocusIn = (e) => {
+    if (!openState || !isConfirmOpen()) return;
+    if (!confirmEl.contains(e.target)) {
+      focusSafeConfirmButton();
+    }
+  };
+
+  document.addEventListener("keydown", onConfirmKeydown, true);
+  document.addEventListener("focusin", onConfirmFocusIn, true);
+
   const nav = createWorkshopNavigation({
     isOpen: () => openState,
     isDirty: () => history.isDirty(),
-    isConfirmOpen: () => Boolean(pendingConfirm && !confirmEl.hidden),
+    isConfirmOpen,
     onBackClean: () => closeNow({ fromPopState: true }),
     onBackDirty: () => showUnsavedConfirm(),
-    onBackDismissConfirm: () => hideConfirm(),
+    onBackDismissConfirm: () => hideConfirm({ restoreFocus: true }),
   });
 
   function activeTargets() {
@@ -282,12 +359,30 @@ export function createWorkshop({
     else statusEl.removeAttribute("data-error");
   }
 
-  function hideConfirm() {
+  function hideConfirm(opts = {}) {
+    const wasOpen = Boolean(pendingConfirm) || !confirmEl.hidden;
+    const prevFocus = lastFocusedBeforeConfirm;
     pendingConfirm = null;
+    lastFocusedBeforeConfirm = null;
     confirmEl.hidden = true;
     root.classList.remove("is-confirming");
+    setBackgroundLocked(false);
     confirmTitleEl.textContent = "";
     confirmActionsEl.replaceChildren();
+    if (
+      wasOpen &&
+      opts.restoreFocus !== false &&
+      openState &&
+      prevFocus &&
+      document.contains(prevFocus) &&
+      typeof prevFocus.focus === "function"
+    ) {
+      try {
+        prevFocus.focus();
+      } catch {
+        /* Focus target may no longer be focusable */
+      }
+    }
   }
 
   function showConfirm(message, buttons, title = "") {
@@ -296,6 +391,10 @@ export function createWorkshop({
       panel.classList.remove("is-collapsed");
       collapseBtn.setAttribute("aria-expanded", "true");
       collapseBtn.textContent = "▾";
+    }
+    if (!isConfirmOpen()) {
+      lastFocusedBeforeConfirm =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
     pendingConfirm = { buttons };
     confirmTitleEl.textContent = title;
@@ -308,14 +407,17 @@ export function createWorkshop({
       b.textContent = def.label;
       b.className = def.className || "ws-btn-secondary";
       b.dataset.wsConfirm = def.id;
-      b.onclick = () => {
-        hideConfirm();
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        hideConfirm({ restoreFocus: def.restoreFocus !== false });
         def.onClick();
       };
       confirmActionsEl.append(b);
     }
+    setBackgroundLocked(true);
     confirmEl.hidden = false;
     root.classList.add("is-confirming");
+    focusSafeConfirmButton();
   }
 
   function showUnsavedConfirm(afterClose) {
@@ -636,7 +738,7 @@ export function createWorkshop({
     openState = false;
     applying = false;
     history.clear();
-    hideConfirm();
+    hideConfirm({ restoreFocus: false });
     setStatus("");
     root.hidden = true;
     nav.exit(opts);
@@ -645,8 +747,8 @@ export function createWorkshop({
 
   function requestClose(afterClose) {
     if (!openState) return;
-    if (pendingConfirm && !confirmEl.hidden) {
-      hideConfirm();
+    if (isConfirmOpen()) {
+      hideConfirm({ restoreFocus: true });
       return;
     }
     if (!isDirty()) {
@@ -658,7 +760,7 @@ export function createWorkshop({
   }
 
   function applyDraft() {
-    if (!history.draft || applying) return false;
+    if (!history.draft || applying || isConfirmOpen()) return false;
     applying = true;
     const architecture = normalizeArchitecture(history.draft);
     let saved = false;
@@ -679,7 +781,7 @@ export function createWorkshop({
   }
 
   function selectTarget(targetId, opts = {}) {
-    if (pendingConfirm && !confirmEl.hidden) return;
+    if (isConfirmOpen()) return;
     const active = activeTargets();
     if (targetId !== "allPumps" && !active.includes(targetId)) return;
     selectedTarget = targetId;
@@ -689,6 +791,7 @@ export function createWorkshop({
   }
 
   root.addEventListener("change", (e) => {
+    if (isConfirmOpen() && !confirmEl.contains(e.target)) return;
     const sel = e.target.closest("select[data-ws-part]");
     if (!sel || !history.draft) return;
     const partKey = sel.dataset.wsPart;
@@ -717,6 +820,11 @@ export function createWorkshop({
   });
 
   root.addEventListener("click", (e) => {
+    if (isConfirmOpen() && !confirmEl.contains(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const btn = e.target.closest("button, [data-ws]");
     if (!btn || !openState) return;
 
@@ -946,6 +1054,9 @@ export function createWorkshop({
     setLightLabel,
     get isOpen() {
       return openState;
+    },
+    get isConfirmOpen() {
+      return isConfirmOpen();
     },
     get selectedTarget() {
       return selectedTarget;

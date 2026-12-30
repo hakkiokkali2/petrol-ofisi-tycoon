@@ -1,6 +1,10 @@
 # 9I devam noktası
 
-Dal `update/paket-9i-2`. Yedek dal `backup/pre-paket9i21` (`652da96`). Ana plan `docs/superpowers/plans/2026-12-29-paket-9i.md`. **9I.1**, **9I.2** ve **9I.2.1** tamamlandı ve doğrulandı. 9I.3–5, 9H ve iç mekânlar bekliyor. `dist` ve `node_modules` kaynak commitlerine girmez. Yayınlama yok.
+Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `backup/pre-paket9i3` (`b24a78d`). Ana planlar: `docs/superpowers/plans/2026-12-29-paket-9i.md` ve `docs/superpowers/plans/paket-9i-3.md`. **9I.1**, **9I.2** ve **9I.2.1** tamamlandı. **Paket 9I.3** geliştirme aşamasında. `dist` ve `node_modules` kaynak commitlerine girmez. Yayınlama yok.
+
+## Tamamlanan işler (Paket 9I.3)
+
+- **9I.3-A (devam eden commit)**: Onay penceresi (`ws-confirm`) için `aria-modal="true"`, arka plan `inert` + `aria-hidden` kilidi, `Tab`/`Shift+Tab` + `focusin` odak tuzağı, güvenli başlangıç odağı (`Düzenlemeye dön` / `Vazgeç`), kapanışta önceki odağın geri yüklenmesi, işlem seviyesi (`click`/`change`/`applyDraft`/`drag`/`zoom`) kilidi ve `tests/workshop-back.mjs` Senaryo 3B regresyon testi eklendi.
 
 ## Tamamlanan işler (Paket 9I.2.1)
 

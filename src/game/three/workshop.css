@@ -433,8 +433,13 @@
 .ws-confirm-actions button {
   flex: 1 1 100%;
 }
+.ws-confirm-actions button:focus-visible {
+  outline: 2px solid #ffe3a3;
+  outline-offset: 2px;
+}
 /* Lock background controls while a confirmation dialog is active */
 .workshop-root.is-confirming .ws-stage-bar,
+.workshop-root.is-confirming .ws-sheet-handle,
 .workshop-root.is-confirming .ws-header,
 .workshop-root.is-confirming .ws-tabs,
 .workshop-root.is-confirming .ws-body,
