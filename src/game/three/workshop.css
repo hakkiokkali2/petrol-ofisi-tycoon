@@ -402,6 +402,15 @@
   border-top: 1px solid #f5c76e66;
   flex-shrink: 0;
 }
+.ws-confirm-title {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  color: #ffe3a3;
+}
+.ws-confirm-title[hidden] {
+  display: none;
+}
 .ws-confirm p {
   margin: 0 0 8px;
   font-size: 12.5px;
@@ -414,7 +423,16 @@
   gap: 6px;
 }
 .ws-confirm-actions button {
-  flex: 1 1 auto;
+  flex: 1 1 100%;
+}
+/* Lock background controls while a confirmation dialog is active */
+.workshop-root.is-confirming .ws-stage-bar,
+.workshop-root.is-confirming .ws-header,
+.workshop-root.is-confirming .ws-tabs,
+.workshop-root.is-confirming .ws-body,
+.workshop-root.is-confirming .ws-footer {
+  pointer-events: none;
+  opacity: 0.55;
 }
 
 /* Footer */

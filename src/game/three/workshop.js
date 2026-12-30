@@ -20,6 +20,7 @@ import { getBrandColorTheme } from "../../core/config";
 import { isStructureActive, items } from "./layout";
 import { computePumpTier } from "./models/pump.js";
 import { renderStyleThumbnail } from "./previews.js";
+import { createWorkshopNavigation } from "./workshopNavigation.js";
 import "./workshop.css";
 
 const MAX_HISTORY = 20;
@@ -160,6 +161,9 @@ export function createWorkshop({
   const quickPartsEl = $('[data-ws-role="quick-parts"]');
   const partsListEl = $('[data-ws-role="parts-list"]');
   const confirmEl = $(".ws-confirm");
+  const confirmTitleEl = document.createElement("strong");
+  confirmTitleEl.className = "ws-confirm-title";
+  confirmEl.prepend(confirmTitleEl);
   const confirmMsgEl = $('[data-ws-role="confirm-msg"]');
   const confirmActionsEl = $('[data-ws-role="confirm-actions"]');
   const statusEl = $(".ws-status");
@@ -197,6 +201,16 @@ export function createWorkshop({
   let pendingConfirm = null;
   let lastStructSig = "";
   let lastThumbBrand = "";
+  let applying = false;
+
+  const nav = createWorkshopNavigation({
+    isOpen: () => openState,
+    isDirty: () => isDirty(),
+    isConfirmOpen: () => Boolean(pendingConfirm && !confirmEl.hidden),
+    onBackClean: () => closeNow({ fromPopState: true }),
+    onBackDirty: () => showUnsavedConfirm(),
+    onBackDismissConfirm: () => hideConfirm(),
+  });
 
   function activeTargets() {
     return architectureTargetIds.filter(
@@ -274,10 +288,12 @@ export function createWorkshop({
   function hideConfirm() {
     pendingConfirm = null;
     confirmEl.hidden = true;
+    root.classList.remove("is-confirming");
+    confirmTitleEl.textContent = "";
     confirmActionsEl.replaceChildren();
   }
 
-  function showConfirm(message, buttons) {
+  function showConfirm(message, buttons, title = "") {
     if (collapsed) {
       collapsed = false;
       panel.classList.remove("is-collapsed");
@@ -285,6 +301,8 @@ export function createWorkshop({
       collapseBtn.textContent = "▾";
     }
     pendingConfirm = { buttons };
+    confirmTitleEl.textContent = title;
+    confirmTitleEl.hidden = !title;
     confirmMsgEl.textContent = message;
     confirmActionsEl.replaceChildren();
     for (const def of buttons) {
@@ -300,6 +318,39 @@ export function createWorkshop({
       confirmActionsEl.append(b);
     }
     confirmEl.hidden = false;
+    root.classList.add("is-confirming");
+  }
+
+  function showUnsavedConfirm(afterClose) {
+    showConfirm(
+      "İstasyon tasarımında yaptığın değişiklikler henüz kaydedilmedi.",
+      [
+        {
+          id: "apply-exit",
+          label: "Uygula ve çık",
+          className: "ws-btn-apply",
+          onClick: () => {
+            if (applyDraft()) afterClose?.();
+          },
+        },
+        {
+          id: "discard",
+          label: "Değişikliklerden vazgeç",
+          className: "ws-btn-danger",
+          onClick: () => {
+            closeNow();
+            afterClose?.();
+          },
+        },
+        {
+          id: "stay",
+          label: "Düzenlemeye dön",
+          className: "ws-btn-secondary",
+          onClick: () => {},
+        },
+      ],
+      "Kaydedilmemiş değişiklikler",
+    );
   }
 
   function pushEdit(mutator) {
@@ -549,7 +600,9 @@ export function createWorkshop({
           ? "market"
           : active[0];
     openState = true;
+    applying = false;
     root.hidden = false;
+    nav.enter();
     onOpen?.();
     renderStyleThumbnails();
     syncUI();
@@ -557,9 +610,10 @@ export function createWorkshop({
     return true;
   }
 
-  function closeNow() {
+  function closeNow(opts = {}) {
     if (!openState) return;
     openState = false;
+    applying = false;
     draft = null;
     savedSnapshot = null;
     undoStack = [];
@@ -568,6 +622,7 @@ export function createWorkshop({
     hideConfirm();
     setStatus("");
     root.hidden = true;
+    nav.exit(opts);
     onClose?.();
   }
 
@@ -582,27 +637,12 @@ export function createWorkshop({
       afterClose?.();
       return;
     }
-    showConfirm("Kaydedilmemiş mimari değişiklikler var. Ne yapmak istersin?", [
-      {
-        id: "discard",
-        label: "Değişikliklerden vazgeç",
-        className: "ws-btn-danger",
-        onClick: () => {
-          closeNow();
-          afterClose?.();
-        },
-      },
-      {
-        id: "stay",
-        label: "Düzenlemeye dön",
-        className: "ws-btn-secondary",
-        onClick: () => {},
-      },
-    ]);
+    showUnsavedConfirm(afterClose);
   }
 
   function applyDraft() {
-    if (!draft) return false;
+    if (!draft || applying) return false;
+    applying = true;
     const architecture = normalizeArchitecture(draft);
     let saved = false;
     try {
@@ -611,6 +651,7 @@ export function createWorkshop({
       /* Storage disabled or quota exceeded; keep draft open and persistent state intact. */
     }
     if (!saved) {
+      applying = false;
       setStatus("Kaydedilemedi. Alan açıp tekrar dene.", true);
       return false;
     }

@@ -10104,3 +10104,112 @@ test("9I.2-F architecture changes are purely cosmetic: zero economy, delivery or
   assert.equal(sCustom.stats.playTimeSec, sClassic.stats.playTimeSec);
   assert.equal(sCustom.stats.carsServed, sClassic.stats.carsServed);
 });
+
+import { createWorkshopNavigation } from "../src/game/three/workshopNavigation.js";
+test("9I.2.1-A workshopNavigation handles popstate loop guards, rapid open/close, beforeunload and listener cleanup", () => {
+  const listeners = new Map();
+  const stack = [{ url: "http://127.0.0.1/?prev=1", state: { prev: true } }, { url: "http://127.0.0.1/?view=3d", state: { keep: 42 } }];
+  let idx = 1;
+  const pendingPops = [];
+  const win = {
+    location: { href: "http://127.0.0.1/?view=3d" },
+    history: {
+      get state() { return stack[idx]?.state ?? null; },
+      pushState(state, _t, url) {
+        stack.splice(idx + 1);
+        stack.push({ url, state });
+        idx = stack.length - 1;
+      },
+      replaceState(state, _t, url) {
+        stack[idx] = { url, state };
+      },
+      back() {
+        idx = Math.max(0, idx - 1);
+        pendingPops.push(() => {
+          for (const fn of listeners.get("popstate") || []) fn({});
+        });
+      },
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  const flushPops = () => {
+    while (pendingPops.length) pendingPops.shift()();
+  };
+
+  let open = false;
+  let dirty = false;
+  let confirmOpen = false;
+  const events = [];
+  const nav = createWorkshopNavigation({
+    win,
+    isOpen: () => open,
+    isDirty: () => dirty,
+    isConfirmOpen: () => confirmOpen,
+    onBackClean: () => { open = false; events.push("clean"); },
+    onBackDirty: () => { confirmOpen = true; events.push("dirty"); },
+    onBackDismissConfirm: () => { confirmOpen = false; events.push("dismiss"); },
+  });
+
+  // Rapid 20x open/close with deferred popstate flush must never grow stack or fire user back callbacks
+  for (let i = 0; i < 20; i++) {
+    open = true;
+    nav.enter();
+    open = false;
+    nav.exit();
+    flushPops();
+  }
+  assert.equal(idx, 1);
+  assert.equal(stack.length, 3); // bounded: forward sentinel slot reused, never grows to 22
+  assert.equal(win.history.state.keep, 42);
+  assert.deepEqual(events, []);
+
+  // Rapid re-open BEFORE async popstate from previous close arrives
+  open = true;
+  nav.enter();
+  open = false;
+  nav.exit(); // queues popstate without flushing yet
+  open = true;
+  nav.enter(); // deferred push
+  flushPops(); // lands on base, then pushes fresh sentinel
+  assert.equal(idx, 2);
+  assert.deepEqual(events, []);
+
+  // Dirty beforeunload prevents default, clean does not
+  dirty = true;
+  let prevented = false;
+  for (const fn of listeners.get("beforeunload")) fn({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  dirty = false;
+  prevented = false;
+  for (const fn of listeners.get("beforeunload")) fn({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+
+  // User back while dirty -> confirm -> second back dismisses confirm only
+  dirty = true;
+  win.history.back();
+  flushPops();
+  assert.deepEqual(events, ["dirty"]);
+  assert.equal(confirmOpen, true);
+  assert.equal(idx, 2); // sentinel re-armed
+
+  win.history.back();
+  flushPops();
+  assert.deepEqual(events, ["dirty", "dismiss"]);
+  assert.equal(confirmOpen, false);
+  assert.equal(idx, 2); // still protected
+
+  // Clean up and verify destroy removes listeners completely
+  open = false;
+  nav.exit();
+  flushPops();
+  assert.equal(idx, 1);
+  nav.destroy();
+  assert.equal(listeners.get("popstate").size, 0);
+  assert.equal(listeners.get("beforeunload").size, 0);
+});
