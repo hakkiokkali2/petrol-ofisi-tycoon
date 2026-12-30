@@ -10884,3 +10884,87 @@ test("9I.3-E 7 utility facilities (fuelSilo, driverRest, detailGarage, greenPark
   assert.equal(previewSpec({ cardId: "upgrade-parkingLot" }, s, "#c83c35")?.opts.architecture.style, "anatolia");
   assert.equal(previewSpec({ cardId: "upgrade-airWater" }, s, "#c83c35")?.opts.architecture.style, "urban");
 });
+
+import { renamePresetAtSlot, savePresetToSlot, deletePresetAtSlot } from "../src/core/architecture.ts";
+test("9I.4-A workshopHistory tracks preset-only edits & identity session without triggering 3D model rebuilds on preset rename", () => {
+  const h = createWorkshopHistory(20);
+  const initialArch = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: {},
+    presets: [{ name: "Ege Sahili", slot: 0, style: "aegean", overrides: {} }],
+  });
+  h.reset(initialArch, {
+    stationName: "Yıldız Petrol",
+    brandColor: "crimson",
+    nightLightTone: "warm",
+  });
+  assert.equal(h.isDirty(), false);
+
+  // 1. Renaming ONLY a preset marks session dirty, is undoable/redoable, and triggers 0 3D rebuilds!
+  const sync = createArchitectureSync();
+  let rebuilds = 0;
+  const targets = [
+    { id: "market" as const, level: 3, visible: true, apply: () => { rebuilds++; return true; } },
+  ];
+  sync.sync(h.draft, "high", targets);
+  assert.equal(rebuilds, 1);
+
+  assert.equal(
+    h.edit((d) => {
+      const next = renamePresetAtSlot(d, 0, "Ege Kıyısı");
+      d.presets = next.presets;
+    }),
+    true,
+  );
+  assert.equal(h.isDirty(), true);
+  assert.equal(h.draft.presets[0].name, "Ege Kıyısı");
+  // Architecture sync must NOT rebuild any 3D model on preset-only rename!
+  const syncRes = sync.sync(h.draft, "high", targets);
+  assert.equal(syncRes.resolvedCount, 0);
+  assert.equal(rebuilds, 1);
+
+  // Undo & Redo work cleanly on preset rename
+  assert.equal(h.undo(), true);
+  assert.equal(h.isDirty(), false);
+  assert.equal(h.draft.presets[0].name, "Ege Sahili");
+  assert.equal(h.redo(), true);
+  assert.equal(h.isDirty(), true);
+  assert.equal(h.draft.presets[0].name, "Ege Kıyısı");
+
+  // 2. Identity edits (stationName, brandColor, nightLightTone) work with Before/After & Undo/Redo
+  assert.equal(
+    h.editSession((_d, id) => {
+      id.stationName = "Boğaz Enerji";
+      id.nightLightTone = "cool";
+    }),
+    true,
+  );
+  assert.equal(h.getActiveIdentity(null).stationName, "Boğaz Enerji");
+  assert.equal(h.getActiveIdentity(null).nightLightTone, "cool");
+  h.toggleCompare();
+  assert.equal(h.getActiveIdentity(null).stationName, "Yıldız Petrol");
+  assert.equal(h.getActiveIdentity(null).nightLightTone, "warm");
+  h.toggleCompare();
+
+  // 3. Preset create & delete are undoable
+  assert.equal(
+    h.edit((d) => {
+      const next = savePresetToSlot(d, 2, "Anadolu", { style: "anatolia", overrides: {} });
+      d.presets = next.presets;
+    }),
+    true,
+  );
+  assert.equal(h.draft.presets.length, 2);
+  assert.equal(
+    h.edit((d) => {
+      const next = deletePresetAtSlot(d, 0);
+      d.presets = next.presets;
+    }),
+    true,
+  );
+  assert.equal(h.draft.presets.length, 1);
+  assert.equal(h.draft.presets[0].slot, 2);
+  assert.equal(h.undo(), true);
+  assert.equal(h.draft.presets.length, 2);
+});

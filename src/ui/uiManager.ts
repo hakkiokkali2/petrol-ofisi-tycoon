@@ -1,4 +1,5 @@
 import { iconSvg } from '../assets/svgIcons';
+import { normalizeStationName } from '../core/architecture';
 import {
   checkPurchaseEligibility,
   findPendingFreePlacements,
@@ -1894,8 +1895,8 @@ export class UIManager {
         }
       } else if (action === 'save-station-name') {
         const input = this.tabContentEl.querySelector<HTMLInputElement>('#settings-station-name');
-        const nextName = (input?.value ?? '').trim().slice(0, 24);
-        if (nextName.length >= 2) {
+        const nextName = normalizeStationName(input?.value ?? '');
+        if (nextName) {
           this.state.stationName = nextName;
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic(10);

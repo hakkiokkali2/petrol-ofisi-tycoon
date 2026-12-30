@@ -1,6 +1,10 @@
 # 9I devam noktası
 
-Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `backup/pre-paket9i3` (`b24a78d`). Ana planlar: `docs/superpowers/plans/2026-12-29-paket-9i.md` ve `docs/superpowers/plans/paket-9i-3.md`. **9I.1**, **9I.2**, **9I.2.1** ve **9I.3** tamamlandı ve doğrulandı. 9I.4, 9I.5, 9H ve iç mekânlar bekliyor. `dist` ve `node_modules` kaynak commitlerine girmez. Yayınlama yok.
+Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `backup/pre-paket9i3` (`b24a78d`), `backup/pre-paket9i4` (`7d97482`). Ana planlar: `docs/superpowers/plans/2026-12-29-paket-9i.md`, `docs/superpowers/plans/paket-9i-3.md` ve `docs/superpowers/plans/paket-9i-4.md`. **9I.1–9I.3** tamamlandı; **Paket 9I.4** geliştirme aşamasında. `dist` ve `node_modules` kaynak commitlerine girmez. Yayınlama yok.
+
+## Tamamlanan işler (Paket 9I.4)
+
+- **9I.4-A (devam eden commit)**: `architecture.ts` içinde `architectureEqual()` artık `presets` alanını da karşılaştırır (`designEqual()` model eşitliği ayrı kaldı); sabit 3 tasarım yuvası (`slot: 0|1|2`, `getPresetAtSlot`, `savePresetToSlot`, `renamePresetAtSlot`, `deletePresetAtSlot`, `applyPresetToDesign`), `curbTone`/`walkwayTone` çevre tonları, `EMBLEM_META`, `SURFACE_TONE_META`, `STYLE_DECOR_SUGGESTIONS`, tek kaynak `normalizeStationName()` eklendi; `workshopHistory.js` oturum kimliğini (`stationName`, kilitsiz `brandColor`, `nightLightTone`) 20 adımlık FIFO + Önce/Sonra ile birleştirdi; `workshop.js` `applyDraft()` tüm alanları tek atomik `saveGameAtomic` çağrısıyla yazar.
 
 ## Tamamlanan işler (Paket 9I.3)
 

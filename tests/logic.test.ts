@@ -6218,6 +6218,7 @@ import {
   packBuildingArchKey,
   cloneArchitecture,
   normalizeArchitecture,
+  normalizeStationName,
   styleFor,
   partStyleFor,
   resolveBuildingArchitecture,
@@ -6228,7 +6229,13 @@ import {
   resetAllArchitecture,
   countCustomStructures,
   describeStructureSelection,
+  designEqual,
   architectureEqual,
+  getPresetAtSlot,
+  savePresetToSlot,
+  renamePresetAtSlot,
+  deletePresetAtSlot,
+  applyPresetToDesign,
   type Style,
 } from "../src/core/architecture.ts";
 test("9I.1 architecture is optional, bounded, isolated and POT6 safe",()=>{
@@ -6635,4 +6642,108 @@ test("9I.3-E all 24 targets (10 core + 14 facilities) satisfy SMI budget, POT6 r
   const imp = importSaveCode(exportSaveCode(save));
   assert.equal(imp.ok, true);
   assert.equal(architectureEqual(imp.data?.architecture, fullArch), true);
+});
+
+test("9I.4-A architectureEqual detects preset-only changes, fixed 3 slots preserve indices, and POT6 legacy compatibility holds", () => {
+  const a = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: { market: "anatolia" },
+    curbTone: "warmSand",
+    walkwayTone: "lightStone",
+    presets: [
+      { name: "Ege Sahili", style: "aegean", overrides: {} },
+      { name: "İstanbul Premium", style: "urban", overrides: { office: "urban" }, brandColor: "navy", nightLightTone: "cool" },
+      { name: "Anadolu Dinlenme", style: "anatolia", overrides: { diner: "anatolia" }, curbTone: "warmSand", walkwayTone: "warmSand" },
+    ],
+  });
+  // Legacy sequential presets map to fixed slots 0, 1, 2
+  assert.equal(getPresetAtSlot(a, 0)?.name, "Ege Sahili");
+  assert.equal(getPresetAtSlot(a, 1)?.name, "İstanbul Premium");
+  assert.equal(getPresetAtSlot(a, 2)?.name, "Anadolu Dinlenme");
+
+  // Renaming ONLY preset 0 triggers architectureEqual=false while designEqual=true (no 3D rebuild needed!)
+  const renamed = renamePresetAtSlot(a, 0, "Ege Yazlık");
+  assert.equal(architectureEqual(a, renamed), false);
+  assert.equal(designEqual(a, renamed), true);
+  assert.equal(getPresetAtSlot(renamed, 0)?.name, "Ege Yazlık");
+
+  // Deleting middle slot (slot 1) MUST keep slot 2 at index 2 (never shifts!)
+  const afterDel = deletePresetAtSlot(renamed, 1);
+  assert.equal(getPresetAtSlot(afterDel, 0)?.name, "Ege Yazlık");
+  assert.equal(getPresetAtSlot(afterDel, 1), null);
+  assert.equal(getPresetAtSlot(afterDel, 2)?.name, "Anadolu Dinlenme");
+
+  // Saving into slot 1 isolates copy from later draft mutations and rejects non-cosmetic fields
+  const savedSlot1 = savePresetToSlot(afterDel, 1, "Özel Kent", {
+    style: "urban",
+    emblem: "road",
+    curbTone: "graphite",
+    walkwayTone: "lightStone",
+    overrides: { market: "urban" },
+    brandColor: "emerald",
+    nightLightTone: "cool",
+  });
+  assert.equal(getPresetAtSlot(savedSlot1, 1)?.name, "Özel Kent");
+  assert.equal(getPresetAtSlot(savedSlot1, 1)?.brandColor, "emerald");
+  assert.equal(getPresetAtSlot(savedSlot1, 2)?.name, "Anadolu Dinlenme");
+
+  // Applying a preset updates active targets while preserving hidden targets' overrides & presets
+  const withHidden = cloneArchitecture(savedSlot1);
+  withHidden.overrides.helipad = "anatolia"; // hidden target
+  const preset1 = getPresetAtSlot(withHidden, 1)!;
+  const loaded = applyPresetToDesign(withHidden, preset1, ["market", "office", "pump0"]);
+  assert.equal(loaded.style, "urban");
+  assert.equal(loaded.emblem, "road");
+  assert.equal(loaded.curbTone, "graphite");
+  assert.equal(loaded.walkwayTone, "lightStone");
+  assert.equal(loaded.overrides.market, "urban");
+  assert.equal(loaded.overrides.helipad, "anatolia", "hidden structure override preserved when loading preset");
+  assert.equal(getPresetAtSlot(loaded, 2)?.name, "Anadolu Dinlenme", "presets remain intact");
+
+  // Duplicate slot IDs & corrupted tone/brand only drop the corrupted field
+  const dirty = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    curbTone: "neon-invalid" as unknown as "standard",
+    walkwayTone: "warmSand",
+    overrides: {},
+    presets: [
+      { name: "İlk", slot: 0, style: "aegean", overrides: {}, brandColor: "bad" as unknown as "crimson" },
+      { name: "Yinelenen", slot: 0, style: "urban", overrides: {} },
+      { name: "Üçüncü", slot: 2, style: "anatolia", overrides: {}, nightLightTone: "cool" },
+    ],
+  });
+  assert.equal(dirty.curbTone, undefined);
+  assert.equal(dirty.walkwayTone, "warmSand");
+  assert.equal(getPresetAtSlot(dirty, 0)?.name, "İlk");
+  assert.equal(getPresetAtSlot(dirty, 0)?.brandColor, undefined);
+  assert.equal(getPresetAtSlot(dirty, 1), null);
+  assert.equal(getPresetAtSlot(dirty, 2)?.name, "Üçüncü");
+  assert.equal(getPresetAtSlot(dirty, 2)?.nightLightTone, "cool");
+
+  // normalizeStationName matches Settings rules (2..24 chars, Turkish safe)
+  assert.equal(normalizeStationName("  Çanakkale Boğazı Petrol İstasyonu  "), "Çanakkale Boğazı Petrol");
+  assert.equal(normalizeStationName("A"), null);
+  assert.equal(normalizeStationName("  "), null);
+
+  // POT6 export/import round-trip preserves curbTone, walkwayTone, fixed slots & brandColor/nightLightTone
+  const save = createInitialSaveData("Galeri POT6");
+  save.architecture = savedSlot1;
+  const imp = importSaveCode(exportSaveCode(save));
+  assert.equal(imp.ok, true);
+  assert.equal(architectureEqual(imp.data?.architecture, savedSlot1), true);
+  assert.equal(getPresetAtSlot(imp.data?.architecture, 2)?.name, "Anadolu Dinlenme");
+
+  // Branch expansion preserves gallery & general tones/emblem, clears local overrides
+  const st = createRuntimeState(save, true);
+  st.cash = 1_000_000;
+  st.stats.totalEarned = 1_000_000;
+  st.upgrades.pumps = 6;
+  st.stationExpansion = 4;
+  expandToNextBranch(st);
+  assert.equal(st.architecture.curbTone, "warmSand");
+  assert.equal(st.architecture.walkwayTone, "lightStone");
+  assert.equal(st.architecture.overrides.market, undefined);
+  assert.equal(getPresetAtSlot(st.architecture, 2)?.name, "Anadolu Dinlenme");
 });

@@ -9,6 +9,7 @@ import {
   structureGroupOf,
   compatiblePartsFor,
   normalizeArchitecture,
+  normalizeStationName,
   styleFor,
   describeStructureSelection,
   countCustomStructures,
@@ -766,7 +767,11 @@ export function createWorkshop({
   function open(initialTarget) {
     const active = activeTargets();
     if (!active.length || state.editing3d || !state.started) return false;
-    history.reset(state.architecture);
+    history.reset(state.architecture, {
+      stationName: state.stationName,
+      brandColor: state.brandColor,
+      nightLightTone: state.settings.nightLightTone,
+    });
     const hasTarget = active.includes(initialTarget);
     activeTab = hasTarget ? "structures" : "styles";
     overviewMode = false;
@@ -824,9 +829,31 @@ export function createWorkshop({
     if (!history.draft || applying || isConfirmOpen()) return false;
     applying = true;
     const architecture = normalizeArchitecture(history.draft);
+    const unlocked = Array.isArray(state.unlockedBrandColors)
+      ? state.unlockedBrandColors
+      : ["crimson"];
+    const idDraft = history.identity;
+    const nextName =
+      normalizeStationName(idDraft?.stationName) ?? state.stationName;
+    const nextBrand =
+      idDraft?.brandColor && unlocked.includes(idDraft.brandColor)
+        ? idDraft.brandColor
+        : state.brandColor;
+    const nextTone =
+      idDraft?.nightLightTone === "cool" ? "cool" : "warm";
+    const baseSave = extractSaveData(state);
     let saved = false;
     try {
-      saved = saveGameAtomic({ ...extractSaveData(state), architecture });
+      saved = saveGameAtomic({
+        ...baseSave,
+        stationName: nextName,
+        brandColor: nextBrand,
+        settings: {
+          ...baseSave.settings,
+          nightLightTone: nextTone,
+        },
+        architecture,
+      });
     } catch {
       /* Storage disabled or quota exceeded; keep draft open and persistent state intact. */
     }
@@ -835,8 +862,17 @@ export function createWorkshop({
       setStatus("Kaydedilemedi. Alan açıp tekrar dene.", true);
       return false;
     }
+    const nameChanged = state.stationName !== nextName;
+    const brandChanged = state.brandColor !== nextBrand;
+    const toneChanged = state.settings.nightLightTone !== nextTone;
     state.architecture = architecture;
+    state.stationName = nextName;
+    state.brandColor = nextBrand;
+    state.settings.nightLightTone = nextTone;
     closeNow();
+    if (nameChanged) bus.emit("station:nameChanged", nextName);
+    if (brandChanged) bus.emit("station:brandColorChanged", { brandColor: nextBrand });
+    if (toneChanged) bus.emit("settings:changed");
     bus.emit("state:changed");
     return true;
   }

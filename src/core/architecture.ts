@@ -238,7 +238,114 @@ export const parts = {
   airWater: ["cabinet"],
 } as const;
 
-export type Emblem = "drop" | "road" | "mountain";
+export const emblemIds = ["drop", "road", "mountain"] as const;
+export type Emblem = (typeof emblemIds)[number];
+
+export interface EmblemMeta {
+  id: Emblem | "none";
+  label: string;
+  subtitle: string;
+}
+
+export const EMBLEM_META: Readonly<Record<Emblem | "none", EmblemMeta>> = {
+  none: {
+    id: "none",
+    label: "Amblemsiz",
+    subtitle: "Mevcut sade tabela",
+  },
+  drop: {
+    id: "drop",
+    label: "Damla",
+    subtitle: "Enerji ve akaryakıt simgesi",
+  },
+  road: {
+    id: "road",
+    label: "Yol",
+    subtitle: "Otoyol ve yolculuk çizgisi",
+  },
+  mountain: {
+    id: "mountain",
+    label: "Dağ",
+    subtitle: "Anadolu ve zirve silueti",
+  },
+};
+
+export const surfaceToneIds = [
+  "standard",
+  "lightStone",
+  "warmSand",
+  "graphite",
+] as const;
+export type SurfaceTone = (typeof surfaceToneIds)[number];
+
+export interface SurfaceToneMeta {
+  id: SurfaceTone;
+  label: string;
+  subtitle: string;
+  curbHex: number;
+  plazaHex: number;
+  apronHex: number;
+  swatch: string;
+}
+
+export const SURFACE_TONE_META: Readonly<Record<SurfaceTone, SurfaceToneMeta>> = {
+  standard: {
+    id: "standard",
+    label: "Standart",
+    subtitle: "Mevcut doğal beton",
+    curbHex: 0xbeb9ae,
+    plazaHex: 0xd9d6cc,
+    apronHex: 0xd0cec5,
+    swatch: "#cfc9be",
+  },
+  lightStone: {
+    id: "lightStone",
+    label: "Açık taş",
+    subtitle: "Ferah kireçtaşı tonu",
+    curbHex: 0xdad4c6,
+    plazaHex: 0xe7e1d4,
+    apronHex: 0xdcd6c8,
+    swatch: "#e5dfd1",
+  },
+  warmSand: {
+    id: "warmSand",
+    label: "Sıcak kum",
+    subtitle: "Doğal kumtaşı ve toprak",
+    curbHex: 0xc2ab8d,
+    plazaHex: 0xdecbb0,
+    apronHex: 0xd4c1a5,
+    swatch: "#d9c2a2",
+  },
+  graphite: {
+    id: "graphite",
+    label: "Grafit",
+    subtitle: "Koyu bazalt ve şehir taşı",
+    curbHex: 0x5c646c,
+    plazaHex: 0x899199,
+    apronHex: 0x9aa1a8,
+    swatch: "#6c747c",
+  },
+};
+
+export const BRAND_COLOR_KEYS = [
+  "crimson",
+  "navy",
+  "emerald",
+  "amber",
+] as const;
+export type ArchitectureBrandColor = (typeof BRAND_COLOR_KEYS)[number];
+export type ArchitectureNightLightTone = "warm" | "cool";
+
+export const STYLE_DECOR_SUGGESTIONS: Readonly<Record<Style, readonly string[]>> = {
+  classic: ["flag_trio", "retro_pump", "billboard_led", "security_kiosk"],
+  aegean: ["olive_tree", "flower_beds", "water_fountain", "park_bench"],
+  urban: ["solar_lamp", "modern_sculpture", "billboard_led", "park_bench"],
+  anatolia: ["pine_grove", "wooden_gazebo", "rock_garden", "water_fountain"],
+};
+
+export const DESIGN_SLOT_COUNT = 3;
+export type DesignSlotIndex = 0 | 1 | 2;
+
 export type PartOverrides = Partial<
   Record<ArchitectureTargetId, Record<string, Style>>
 >;
@@ -248,17 +355,68 @@ export type Design = {
   style: Style;
   overrides: Partial<Record<ArchitectureTargetId, Style>>;
   partOverrides?: PartOverrides;
+  curbTone?: SurfaceTone;
+  walkwayTone?: SurfaceTone;
+};
+
+export type DesignPreset = Design & {
+  name: string;
+  slot?: DesignSlotIndex;
+  brandColor?: ArchitectureBrandColor;
+  nightLightTone?: ArchitectureNightLightTone;
 };
 
 export type Architecture = Design & {
   version: 1;
-  presets: (Design & { name: string })[];
+  presets: DesignPreset[];
 };
 
 export interface ResolvedBuildingArchitecture {
   style: Style;
   parts: Record<string, Style>;
   signature: string;
+}
+
+export function isValidEmblem(value: unknown): value is Emblem {
+  return value === "drop" || value === "road" || value === "mountain";
+}
+
+export function isValidSurfaceTone(value: unknown): value is SurfaceTone {
+  return (
+    value === "standard" ||
+    value === "lightStone" ||
+    value === "warmSand" ||
+    value === "graphite"
+  );
+}
+
+export function isValidBrandColorId(
+  value: unknown,
+): value is ArchitectureBrandColor {
+  return (
+    value === "crimson" ||
+    value === "navy" ||
+    value === "emerald" ||
+    value === "amber"
+  );
+}
+
+export function isValidNightLightTone(
+  value: unknown,
+): value is ArchitectureNightLightTone {
+  return value === "warm" || value === "cool";
+}
+
+export function normalizeStationName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/\s+/g, " ").slice(0, 24).trim();
+  return cleaned.length >= 2 ? cleaned : null;
+}
+
+export function normalizePresetName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/\s+/g, " ").slice(0, 36).trim();
+  return cleaned.length >= 1 ? cleaned : null;
 }
 
 const TARGET_SET: ReadonlySet<string> = new Set(architectureTargetIds);
@@ -378,14 +536,26 @@ function normalizeDesign(raw: unknown): Design {
     }
   }
   const emblem = data?.emblem;
+  const curbTone =
+    isValidSurfaceTone(data?.curbTone) && data.curbTone !== "standard"
+      ? data.curbTone
+      : undefined;
+  const walkwayTone =
+    isValidSurfaceTone(data?.walkwayTone) && data.walkwayTone !== "standard"
+      ? data.walkwayTone
+      : undefined;
   return {
-    ...(emblem === "drop" || emblem === "road" || emblem === "mountain"
-      ? { emblem }
-      : {}),
+    ...(isValidEmblem(emblem) ? { emblem } : {}),
     style: isValidStyle(data?.style) ? data.style : "classic",
     overrides,
     ...(Object.keys(partOverrides).length > 0 ? { partOverrides } : {}),
+    ...(curbTone ? { curbTone } : {}),
+    ...(walkwayTone ? { walkwayTone } : {}),
   };
+}
+
+function isValidSlotIndex(value: unknown): value is DesignSlotIndex {
+  return value === 0 || value === 1 || value === 2;
 }
 
 export function normalizeArchitecture(raw: unknown): Architecture {
@@ -394,15 +564,138 @@ export function normalizeArchitecture(raw: unknown): Architecture {
   if (data?.version !== 1) {
     return { version: 1, ...normalizeDesign(null), presets: [] };
   }
-  const presets: Architecture["presets"] = [];
+  const bySlot: (DesignPreset | null)[] = [null, null, null];
+  const legacyQueue: DesignPreset[] = [];
   if (Array.isArray(data.presets)) {
-    for (const item of data.presets.slice(0, 3)) {
-      const name =
-        typeof item?.name === "string" ? item.name.trim().slice(0, 36) : "";
-      if (name) presets.push({ name, ...normalizeDesign(item) });
+    for (const item of data.presets) {
+      if (!item || typeof item !== "object") continue;
+      const name = normalizePresetName((item as { name?: unknown }).name);
+      if (!name) continue;
+      const rawSlot = (item as { slot?: unknown }).slot;
+      const rawBrand = (item as { brandColor?: unknown }).brandColor;
+      const rawTone = (item as { nightLightTone?: unknown }).nightLightTone;
+      const cleaned: DesignPreset = {
+        name,
+        ...normalizeDesign(item),
+        ...(isValidBrandColorId(rawBrand) ? { brandColor: rawBrand } : {}),
+        ...(isValidNightLightTone(rawTone) ? { nightLightTone: rawTone } : {}),
+      };
+      if (isValidSlotIndex(rawSlot)) {
+        // Reject duplicate slot IDs without wiping other valid slots.
+        if (!bySlot[rawSlot]) {
+          cleaned.slot = rawSlot;
+          bySlot[rawSlot] = cleaned;
+        }
+      } else if (rawSlot === undefined && legacyQueue.length < DESIGN_SLOT_COUNT) {
+        // Legacy sequential presets (9I.1–9I.3) map sequentially to fixed slots 0..2.
+        legacyQueue.push(cleaned);
+      }
     }
   }
+  for (const legacy of legacyQueue) {
+    const emptyIdx = bySlot.findIndex((p) => p === null);
+    if (emptyIdx === -1) break;
+    legacy.slot = emptyIdx as DesignSlotIndex;
+    bySlot[emptyIdx] = legacy;
+  }
+  const presets = bySlot.filter((p): p is DesignPreset => p !== null);
   return { version: 1, ...normalizeDesign(data), presets };
+}
+
+export function getPresetAtSlot(
+  data: Architecture | undefined,
+  slot: DesignSlotIndex,
+): DesignPreset | null {
+  if (!data?.presets || !isValidSlotIndex(slot)) return null;
+  const found = data.presets.find((p, i) => (p.slot ?? i) === slot);
+  return found ?? null;
+}
+
+export function savePresetToSlot(
+  data: Architecture,
+  slot: DesignSlotIndex,
+  name: string,
+  snapshot: Design & {
+    brandColor?: ArchitectureBrandColor;
+    nightLightTone?: ArchitectureNightLightTone;
+  },
+): Architecture {
+  const cleanName = normalizePresetName(name);
+  if (!isValidSlotIndex(slot) || !cleanName) return cloneArchitecture(data);
+  const next = cloneArchitecture(data);
+  const entry: DesignPreset = {
+    name: cleanName,
+    slot,
+    ...normalizeDesign(structuredClone(snapshot)),
+    ...(isValidBrandColorId(snapshot.brandColor)
+      ? { brandColor: snapshot.brandColor }
+      : {}),
+    ...(isValidNightLightTone(snapshot.nightLightTone)
+      ? { nightLightTone: snapshot.nightLightTone }
+      : {}),
+  };
+  const rest = next.presets.filter((p, i) => (p.slot ?? i) !== slot);
+  rest.push(entry);
+  rest.sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
+  next.presets = rest;
+  return normalizeArchitecture(next);
+}
+
+export function renamePresetAtSlot(
+  data: Architecture,
+  slot: DesignSlotIndex,
+  nextName: string,
+): Architecture {
+  const cleanName = normalizePresetName(nextName);
+  if (!isValidSlotIndex(slot) || !cleanName) return cloneArchitecture(data);
+  const next = cloneArchitecture(data);
+  const target = next.presets.find((p, i) => (p.slot ?? i) === slot);
+  if (!target) return next;
+  target.name = cleanName;
+  return normalizeArchitecture(next);
+}
+
+export function deletePresetAtSlot(
+  data: Architecture,
+  slot: DesignSlotIndex,
+): Architecture {
+  if (!isValidSlotIndex(slot)) return cloneArchitecture(data);
+  const next = cloneArchitecture(data);
+  next.presets = next.presets.filter((p, i) => (p.slot ?? i) !== slot);
+  return normalizeArchitecture(next);
+}
+
+export function applyPresetToDesign(
+  current: Architecture,
+  preset: DesignPreset,
+  activeIds: readonly ArchitectureTargetId[] = architectureTargetIds,
+): Architecture {
+  const next = cloneArchitecture(current);
+  const src = normalizeDesign(preset);
+  next.style = src.style;
+  if (src.emblem) next.emblem = src.emblem;
+  else delete next.emblem;
+  if (src.curbTone) next.curbTone = src.curbTone;
+  else delete next.curbTone;
+  if (src.walkwayTone) next.walkwayTone = src.walkwayTone;
+  else delete next.walkwayTone;
+
+  // Apply saved overrides/partOverrides to active targets; preserve hidden targets' existing overrides!
+  for (const id of activeIds) {
+    if (isValidStyle(src.overrides[id])) next.overrides[id] = src.overrides[id];
+    else delete next.overrides[id];
+    const srcParts = src.partOverrides?.[id];
+    if (srcParts && Object.keys(srcParts).length > 0) {
+      if (!next.partOverrides) next.partOverrides = {};
+      next.partOverrides[id] = { ...srcParts };
+    } else if (next.partOverrides) {
+      delete next.partOverrides[id];
+    }
+  }
+  if (next.partOverrides && Object.keys(next.partOverrides).length === 0) {
+    delete next.partOverrides;
+  }
+  return normalizeArchitecture(next);
 }
 
 export function styleFor(
@@ -575,13 +868,28 @@ export function cloneArchitecture(data: Architecture | undefined): Architecture 
   return normalizeArchitecture(data ? structuredClone(data) : undefined);
 }
 
-export function architectureEqual(
+export function designEqual(
   a: Design | undefined,
   b: Design | undefined,
 ): boolean {
   return (
     JSON.stringify(normalizeDesign(a)) === JSON.stringify(normalizeDesign(b))
   );
+}
+
+export function architectureEqual(
+  a: Architecture | Design | undefined,
+  b: Architecture | Design | undefined,
+): boolean {
+  const hasArchA = Boolean(a && "version" in a);
+  const hasArchB = Boolean(b && "version" in b);
+  if (hasArchA || hasArchB) {
+    return (
+      JSON.stringify(normalizeArchitecture(a)) ===
+      JSON.stringify(normalizeArchitecture(b))
+    );
+  }
+  return designEqual(a, b);
 }
 
 export function applyStyleToTargets(
