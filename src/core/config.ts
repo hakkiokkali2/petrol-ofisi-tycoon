@@ -955,6 +955,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9I.4',
+    date: '30 Aralık 2026',
+    title: 'Marka Kimliği, Çevre Tonları ve Tasarımlarım Galerisi',
+    items: [
+      'İstasyon Tasarım Atölyesi beş sekmeye genişletildi: Stiller, Yapılar, Kimlik, Çevre ve Tasarımlarım (mobilde yatay kaydırılabilir sekme şeridi).',
+      'Kimlik sekmesinde canlı istasyon adı düzenleme, 4 marka rengi için güvenli kilitli önizleme/satın alma, 3 özgün geometrik amblem (Damla, Yol, Dağ) + Amblemsiz seçenek ve kalıcı sıcak/soğuk gece ışığı tonu eklendi.',
+      'Çevre sekmesinde bordür ve yaya zemini tonları (Standart, Açık taş, Sıcak kum, Grafit) bağımsız seçilebilir hale getirildi; elle boyanan zemin hücreleri, ana asfalt ve yol çizgileri korundu.',
+      'Gerçek 12 dekorasyon kataloğundan mimari aileye uygun dekorasyon önerileri ve mevcut dekor mağazasına 3 seçenekli güvenli geçiş eklendi.',
+      'Tasarımlarım sekmesinde 3 sabit tasarım yuvası, paylaşılan 3D kart önizlemeleri, geçici Önizle, tek adımlı Taslağa yükle, yeniden adlandırma, üzerine yazma ve orta yuvayı güvenle silme eklendi.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9I.3',
     date: '30 Aralık 2026',
     title: 'Tüm Tesislerin Mimari Dönüşümü (14 Yeni Tesis)',

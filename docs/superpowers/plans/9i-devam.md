@@ -1,13 +1,31 @@
 # 9I devam noktası
 
-Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `backup/pre-paket9i3` (`b24a78d`), `backup/pre-paket9i4` (`7d97482`). Ana planlar: `docs/superpowers/plans/2026-12-29-paket-9i.md`, `docs/superpowers/plans/paket-9i-3.md` ve `docs/superpowers/plans/paket-9i-4.md`. **9I.1–9I.3** tamamlandı; **Paket 9I.4** geliştirme aşamasında. `dist` ve `node_modules` kaynak commitlerine girmez. Yayınlama yok.
+Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `backup/pre-paket9i3` (`b24a78d`), `backup/pre-paket9i4` (`7d97482`). Ana planlar: `docs/superpowers/plans/2026-12-29-paket-9i.md`, `docs/superpowers/plans/paket-9i-3.md` ve `docs/superpowers/plans/paket-9i-4.md`. **Paket 9I.1–9I.4 tamamlandı.** `dist` ve `node_modules` kaynak commitlerine girmez. Yayınlama yok.
 
 ## Tamamlanan işler (Paket 9I.4)
 
 - **9I.4-A (`9c664ba`)**: `architecture.ts` içinde `architectureEqual()` artık `presets` alanını da karşılaştırır (`designEqual()` model eşitliği ayrı kaldı); sabit 3 tasarım yuvası (`slot: 0|1|2`, `getPresetAtSlot`, `savePresetToSlot`, `renamePresetAtSlot`, `deletePresetAtSlot`, `applyPresetToDesign`), `curbTone`/`walkwayTone` çevre tonları, `EMBLEM_META`, `SURFACE_TONE_META`, `STYLE_DECOR_SUGGESTIONS`, tek kaynak `normalizeStationName()` eklendi; `workshopHistory.js` oturum kimliğini (`stationName`, kilitsiz `brandColor`, `nightLightTone`) 20 adımlık FIFO + Önce/Sonra ile birleştirdi; `workshop.js` `applyDraft()` tüm alanları tek atomik `saveGameAtomic` çağrısıyla yazar.
 - **9I.4-B (`328f651`)**: Yatay kaydırılabilir sekme şeridi ve **Kimlik** sekmesi eklendi (istasyon adı canlı önizleme + tek undo işlemi, 4 marka renginde kilitli geçici deneme + `selectOrBuyBrandColor` güvenli açma / Ayarlar'a 3 seçenekli geçiş, 3 özgün geometrik amblem `Damla`/`Yol`/`Dağ` + `Amblemsiz`, kalıcı sıcak/soğuk aydınlatma tonu); `shared.js` `drawEmblemGlyph` ve `priceBoard.js`/`world.js`/`view.js`/`previews.js` in-place `CanvasTexture` yeniden boyaması (0 ek GPU doku) tamamlandı.
 - **9I.4-C (`79819a7`)**: **Çevre** sekmesi eklendi (bağımsız `curbTone`/`walkwayTone` seçicileri `Standart`/`Açık taş`/`Sıcak kum`/`Grafit`, `pavement.js` yaya plazası + `y = 0.072` bordür şeridi + `landParcels.js` çevre bordür kaidesi; elle boyanan hücreler, asfalt, yol çizgileri ve rota revizyonu %100 korundu; tekrarlı seçimde 0 rebuild); `STYLE_DECOR_SUGGESTIONS` gerçek 12 `DECORATION_IDS` ile eşleştirilip mevcut dekorasyon mağazasına 3 seçenekli güvenli geçiş eklendi (`259/259` test + `layout.mjs` geçti).
-- **9I.4-D (commitleniyor)**: **Tasarımlarım** 5. sekmesi eklendi (3 sabit yuva `0|1|2`, `previews.js` paylaşılan WebGL renderer + `presetPreviewSpec`/`renderPresetThumbnail` sınırlı LRU önbellek ve stale-render token koruması; `Taslağı kaydet`, geçici `Önizle`, tek undo adımlı `Taslağa yükle` [gizli yapıları korur, kilitli marka rengini uyarıyla atlar], `Adını değiştir`, güvenli odaklı `Üzerine yaz` ve `Sil` onay pencereleri); `tests/workshop-brand-gallery.mjs` 6 ekran boyutu + tam 9I.4 uçtan uca tarayıcı testi eklendi (`260/260` birim testi + `workshop-brand-gallery.mjs` geçti).
+- **9I.4-D (`50749c5`)**: **Tasarımlarım** 5. sekmesi eklendi (3 sabit yuva `0|1|2`, `previews.js` paylaşılan WebGL renderer + `presetPreviewSpec`/`renderPresetThumbnail` sınırlı LRU önbellek ve stale-render token koruması; `Taslağı kaydet`, geçici `Önizle`, tek undo adımlı `Taslağa yükle` [gizli yapıları korur, kilitli marka rengini uyarıyla atlar], `Adını değiştir`, güvenli odaklı `Üzerine yaz` ve `Sil` onay pencereleri); `tests/workshop-brand-gallery.mjs` 6 ekran boyutu + tam 9I.4 uçtan uca tarayıcı testi eklendi.
+- **9I.4-E (son commit)**: Tüm zorunlu regresyon testleri, 6 ekran boyutu doğrulaması, 30× tasarım geçişi + 20× aç/kapa sızıntı denetimi, aynı sahne önce/sonra performans ölçümleri, `src/core/config.ts` `PATCH_NOTES` (`3D Beta · Paket 9I.4`) ve `ANTIGRAVITY_HANDOFF.md` güncellemeleri tamamlandı.
+
+## Doğrulama sonuçları (9I.4-E)
+
+- `npx tsc --noEmit`: Geçti (0 hata).
+- `npm test`: **260 / 260** geçti (0 hata).
+- Geçici klasöre `npx vite build --outDir $env:TEMP\pot-build-9i4-check`: Geçti (362 ms; mevcut `dist` korundu).
+- `git diff --check -- src tests`: Geçti (0 uyarı/hata).
+- `npm run test:3d`: Geçti (`390/844/768/1280`: `119/119/117/115` draw call).
+- `node tests/layout.mjs`: Geçti.
+- `node tests/workshop-back.mjs`: Geçti (10 gerçek tarayıcı geçmişi senaryosu + onay odak tuzağı / `inert` kilidi).
+- `node tests/architecture.mjs`: Geçti (6 ekran boyutu + tam 24 hedefli istasyon + 30× döngü).
+  - **10 ana yapı referans sahnesi (`1280×800`, Sv.8 Market + Sv.5 Ofis + 6 Pompa + TIR):** Klasik `87 draw call / 46.086 üçgen / 89 geo / 22 doku` → Anadolu `87 draw call (+0) / 48.166 üçgen (+%4,51) / 91 geo / 22 doku`.
+  - **Tam 24 hedefli istasyon (`1280×800`, 14 tesis maksimum seviye):** Klasik `181 dc / 68.592 tri / 159 geo / 34 tex`, Ege `180 dc (-1) / 73.408 tri (+%7,02)`, Kent `184 dc (+3) / 68.244 tri (-%0,51)`, Anadolu `180 dc (-1) / 72.012 tri (+%4,99)`.
+- `node tests/workshop-brand-gallery.mjs`: Geçti (6 ekran boyutu, Kimlik, Çevre, Dekor önerileri güvenli geçiş, 3 sabit tasarım yuvası, orta yuva silme, kota hatası, POT6 reload, 2D dönüş, aktif teslimat duraklatma, 30× tasarım + 20× aç/kapa: `80 → 78` draw call, `37.422 → 37.180` üçgen, `71 → 72` geo, `13 → 12` doku).
+- `node tests/atmosphere.mjs`: Geçti (`390/844/768/1280`).
+- `node tests/classic-expansion.mjs`: Geçti.
+- 9F `director` PNG üretmeyen kontrolleri (`cinema`, `site`, `road`, `free`, `photo` duraklatma/ışık, `data`, `heat`, `rules`, `pick`/`follow`): Geçti (`istasyon.png` indirmesi ekran görüntüsü yasağı nedeniyle atlandı).
 
 ## Tamamlanan işler (Paket 9I.3)
 
@@ -42,10 +60,8 @@ Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `back
 
 - Tüm tarayıcı doğrulamaları masaüstü Chromium/Edge Playwright emülasyonu (SwiftShader) üzerinden yapılmıştır; fiziksel Android/iOS cihazlarda donanımsal GPU FPS ve dokunmatik geri kaydırma ölçümü yapılmamıştır.
 - `tests/director.mjs` içindeki `istasyon.png` indirme adımı görevdeki ekran görüntüsü yasağı gereği atlanmıştır; diğer tüm 9F kontrolleri doğrulanmıştır.
-- 9I.4 (marka, çevre, kayıtlı tasarımlar) ve 9I.5 kapsam gereği başlatılmamıştır.
+- 9I.5 (performans ve kapsamlı final kalite kontrolü) kapsam gereği başlatılmamıştır.
 
 ## Bir sonraki yapılacak işlem
 
-9I.3 seçim düzeltmesi tamamlandı. Yerleşimde seçilen tesis doğrudan, uygulayarak veya vazgeçerek geçişte Yapılar sekmesine taşınıyor. 254 test, TypeScript, layout, workshop-back ve architecture geçti. 390×844 emülasyonda yalnız oto yıkamaya Kent uygulandığı doğrulandı.
-
-- Oyuncu onayı ve yeni talimat bekleniyor; ardından **Paket 9I.4 — Marka, çevre ve kayıtlı tasarımlar** başlatılabilir.
+- **Paket 9I.4 tamamlandı.** Oyuncu onayı ve yeni talimat bekleniyor; ardından **Paket 9I.5** başlatılabilir.
