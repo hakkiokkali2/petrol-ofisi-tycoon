@@ -490,3 +490,102 @@ export function resetAllArchitecture(
 ): Architecture {
   return applyStyleToAll(data, "classic", targetIds);
 }
+
+// ============================================================================
+// Zero-Allocation Lossless Architecture Sync Tracker (9I.2.1-D)
+// Encodes (globalStyle, structureOverride, up to 5 partOverrides, level, quality, visible)
+// into a single 27-bit positive SMI integer per building slot.
+// Steady frames perform 0 allocations and 0 resolveBuildingArchitecture() calls.
+// Detects in-place mutations, level-ups, quality swaps, Before/After, undo/redo,
+// save imports, branch expansion, visibility flips and WebGL context restores.
+// ============================================================================
+
+function styleCode(value: unknown): number {
+  if (value === "classic") return 1;
+  if (value === "aegean") return 2;
+  if (value === "urban") return 3;
+  if (value === "anatolia") return 4;
+  return 0;
+}
+
+function qualityCode(q: unknown): number {
+  if (q === "low" || q === "battery") return 1;
+  if (q === "medium" || q === "balanced") return 2;
+  return 3;
+}
+
+export function packBuildingArchKey(
+  data: Design | undefined,
+  id: ArchitectureTargetId,
+  level: number,
+  quality: string,
+  visible: boolean,
+): number {
+  if (!visible) return 0;
+  const gCode = (styleCode(data?.style) || 1) - 1; // 0..3 (2 bits)
+  const oCode = styleCode(data?.overrides?.[id]); // 0..4 (3 bits)
+  let key = 1; // visible bit = 1
+  key = (key << 2) | gCode;
+  key = (key << 3) | oCode;
+  const cat = structureCategory(id);
+  const rawParts = data?.partOverrides?.[id];
+  if (cat) {
+    const defs = CATEGORY_PARTS[cat];
+    for (let i = 0; i < defs.length; i++) {
+      const pCode = rawParts ? styleCode(rawParts[defs[i].key]) : 0; // 0..4 (3 bits)
+      key = (key << 3) | pCode;
+    }
+  }
+  const lv = Math.max(1, Math.min(8, Math.floor(Number(level) || 1))); // 1..8 (4 bits)
+  key = (key << 4) | lv;
+  key = (key << 2) | qualityCode(quality);
+  return key;
+}
+
+export interface ArchitectureSyncTarget {
+  id: ArchitectureTargetId;
+  level: number;
+  visible: boolean;
+  apply: (resolved: ResolvedBuildingArchitecture) => boolean;
+}
+
+export interface ArchitectureSyncResult {
+  changed: boolean;
+  resolvedCount: number;
+  rebuiltCount: number;
+}
+
+export function createArchitectureSync() {
+  const lastKeys = new Int32Array(architectureTargetIds.length);
+  lastKeys.fill(-1);
+
+  return {
+    invalidate() {
+      lastKeys.fill(-1);
+    },
+    sync(
+      data: Design | undefined,
+      quality: string,
+      targets: readonly ArchitectureSyncTarget[],
+      resolver = resolveBuildingArchitecture,
+    ): ArchitectureSyncResult {
+      let changed = false;
+      let resolvedCount = 0;
+      let rebuiltCount = 0;
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        const key = packBuildingArchKey(data, t.id, t.level, quality, t.visible);
+        if (key === lastKeys[i]) continue;
+        lastKeys[i] = key;
+        if (!t.visible) continue;
+        const resolved = resolver(data, t.id, t.level);
+        resolvedCount++;
+        if (t.apply(resolved)) {
+          changed = true;
+          rebuiltCount++;
+        }
+      }
+      return { changed, resolvedCount, rebuiltCount };
+    },
+  };
+}

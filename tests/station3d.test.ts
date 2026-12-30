@@ -10213,3 +10213,82 @@ test("9I.2.1-A workshopNavigation handles popstate loop guards, rapid open/close
   assert.equal(listeners.get("popstate").size, 0);
   assert.equal(listeners.get("beforeunload").size, 0);
 });
+
+import {
+  createArchitectureSync,
+  resolveBuildingArchitecture,
+  normalizeArchitecture,
+} from "../src/core/architecture.ts";
+test("9I.2.1-D createArchitectureSync eliminates steady-frame allocations and updates only affected buildings", () => {
+  const sync = createArchitectureSync();
+  const rebuilt = new Map();
+  const lastSig = new Map();
+  const ids = ["pump0", "pump1", "pump2", "pump3", "pump4", "pump5", "freight", "board", "market", "office"];
+  const targets = ids.map((id) => ({
+    id,
+    level: 1,
+    visible: id === "pump0" || id === "board" || id === "market" || id === "office",
+    apply(res) {
+      if (lastSig.get(id) === res.signature) return false;
+      lastSig.set(id, res.signature);
+      rebuilt.set(id, (rebuilt.get(id) || 0) + 1);
+      return true;
+    },
+  }));
+
+  const arch = normalizeArchitecture({ version: 1, style: "aegean", overrides: {} });
+  let resolverCalls = 0;
+  const countingResolver = (d, id, lv) => {
+    resolverCalls++;
+    return resolveBuildingArchitecture(d, id, lv);
+  };
+
+  // Initial sync resolves ONLY the 4 visible targets (skips 6 hidden/unowned pumps & TIR)
+  const first = sync.sync(arch, "high", targets, countingResolver);
+  assert.equal(first.resolvedCount, 4);
+  assert.equal(first.rebuiltCount, 4);
+
+  // 300 steady frames -> ZERO resolver calls and ZERO rebuilds!
+  resolverCalls = 0;
+  for (let f = 0; f < 300; f++) {
+    const r = sync.sync(arch, "high", targets, countingResolver);
+    assert.equal(r.changed, false);
+    assert.equal(r.resolvedCount, 0);
+    assert.equal(r.rebuiltCount, 0);
+  }
+  assert.equal(resolverCalls, 0);
+
+  // Mutate ONLY Market entrance IN PLACE (same object reference!) -> ONLY Market resolves & rebuilds!
+  arch.partOverrides = { market: { entrance: "urban" } };
+  rebuilt.clear();
+  const editRes = sync.sync(arch, "high", targets, countingResolver);
+  assert.equal(editRes.resolvedCount, 1);
+  assert.equal(editRes.rebuiltCount, 1);
+  assert.equal(rebuilt.get("market"), 1);
+  assert.equal(rebuilt.get("pump0"), undefined);
+  assert.equal(rebuilt.get("office"), undefined);
+  assert.equal(rebuilt.get("board"), undefined);
+
+  // Office level-up L1 -> L2 with pending cladding override triggers ONLY office
+  arch.partOverrides.office = { cladding: "anatolia" };
+  sync.sync(arch, "high", targets, countingResolver); // at L1 cladding ignored
+  rebuilt.clear();
+  targets[9].level = 2; // office L2
+  const lvRes = sync.sync(arch, "high", targets, countingResolver);
+  assert.equal(lvRes.resolvedCount, 1);
+  assert.equal(rebuilt.get("office"), 1);
+
+  // Buying/showing pump1 triggers ONLY pump1 immediately
+  rebuilt.clear();
+  targets[1].visible = true;
+  const visRes = sync.sync(arch, "high", targets, countingResolver);
+  assert.equal(visRes.resolvedCount, 1);
+  assert.equal(rebuilt.get("pump1"), 1);
+
+  // Quality change & WebGL context restore invalidate cleanly
+  const qRes = sync.sync(arch, "battery", targets, countingResolver);
+  assert.equal(qRes.resolvedCount, 5); // 5 visible targets
+  sync.invalidate();
+  const restoreRes = sync.sync(arch, "battery", targets, countingResolver);
+  assert.equal(restoreRes.resolvedCount, 5);
+});

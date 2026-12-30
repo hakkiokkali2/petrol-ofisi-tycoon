@@ -1,4 +1,4 @@
-import { resolveBuildingArchitecture } from "../../core/architecture";
+import { createArchitectureSync } from "../../core/architecture";
 import { createSoundField } from "./atmosphere.js";
 import { director } from "./director.js";
 import { frozen } from "../../core/stationPolicy";
@@ -154,9 +154,43 @@ export function createView(
     e.preventDefault();
     contextLost = true;
   });
+  const archSync = createArchitectureSync();
+  const archTargets = [
+    ...pumps.map((p, j) => ({
+      id: "pump" + j,
+      level: 1,
+      visible: false,
+      apply: (resolved) => p.setArchitecture(resolved),
+    })),
+    {
+      id: "freight",
+      level: 1,
+      visible: false,
+      apply: (resolved) => freightPump.setArchitecture(resolved),
+    },
+    {
+      id: "board",
+      level: 1,
+      visible: true,
+      apply: (resolved) => board.setArchitecture(resolved),
+    },
+    {
+      id: "market",
+      level: 1,
+      visible: true,
+      apply: (resolved) => market.setArchitecture(resolved),
+    },
+    {
+      id: "office",
+      level: 1,
+      visible: true,
+      apply: (resolved) => office.setArchitecture(resolved),
+    },
+  ];
   cv.addEventListener("webglcontextrestored", () => {
     contextLost = false;
     activeQuality = undefined;
+    archSync.invalidate();
     budget.resetSamples();
     r.shadowMap.autoUpdate = false;
     r.shadowMap.needsUpdate = true;
@@ -747,57 +781,6 @@ export function createView(
 
       size();
     }
-    const design = studio.architecture;
-    let archChanged = false;
-    for (let j = 0; j < pumps.length; j++) {
-      if (
-        pumps[j].setArchitecture(
-          resolveBuildingArchitecture(design, "pump" + j, pumps[j].getLevel()),
-        )
-      ) {
-        archChanged = true;
-      }
-    }
-    if (
-      freightPump.setArchitecture(
-        resolveBuildingArchitecture(design, "freight", freightPump.getLevel()),
-      )
-    ) {
-      archChanged = true;
-    }
-    if (
-      board.setArchitecture(
-        resolveBuildingArchitecture(design, "board", 1),
-      )
-    ) {
-      archChanged = true;
-    }
-    if (
-      market.setArchitecture(
-        resolveBuildingArchitecture(
-          design,
-          "market",
-          Math.max(1, state.facilities.market || 1),
-        ),
-      )
-    ) {
-      archChanged = true;
-    }
-    if (
-      office.setArchitecture(
-        resolveBuildingArchitecture(
-          design,
-          "office",
-          Math.max(1, state.officeLevel || 1),
-        ),
-      )
-    ) {
-      archChanged = true;
-    }
-    if (archChanged) {
-      r.shadowMap.needsUpdate = true;
-      dirty = true;
-    }
     if (market.setLevel(state.facilities.market)) {
       r.shadowMap.needsUpdate = true;
       dirty = true;
@@ -849,6 +832,24 @@ export function createView(
     for (const p of pumps) if (p.setUpgrades(pumpUpgrades)) pumpChanged = true;
     if (freightPump.setUpgrades(pumpUpgrades)) pumpChanged = true;
     if (pumpChanged) {
+      r.shadowMap.needsUpdate = true;
+      dirty = true;
+    }
+    const design = studio.architecture;
+    const archQuality = activeQuality || state.settings.quality;
+    for (let j = 0; j < pumps.length; j++) {
+      archTargets[j].level = pumps[j].getLevel();
+      archTargets[j].visible = pads[j].visible;
+    }
+    archTargets[6].level = freightPump.getLevel();
+    archTargets[6].visible = freight.visible;
+    archTargets[7].level = 1;
+    archTargets[7].visible = board.group.visible;
+    archTargets[8].level = Math.max(1, state.facilities.market || 1);
+    archTargets[8].visible = plots.market.visible;
+    archTargets[9].level = Math.max(1, state.officeLevel || 1);
+    archTargets[9].visible = office.group.visible;
+    if (archSync.sync(design, archQuality, archTargets).changed) {
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
@@ -1101,6 +1102,7 @@ export function createView(
     getDeliveryTrucks() { return { fuel: trucks.fuel, supply: trucks.supply }; },
     setSelectedCustomerId(id) { draw.setSelectedCustomerId?.(id); },
     clearTransientVisuals() {
+      archSync.invalidate();
       draw.setSelectedCustomerId?.(null);
       trucks.fuel.visible = false;
       trucks.supply.visible = false;
