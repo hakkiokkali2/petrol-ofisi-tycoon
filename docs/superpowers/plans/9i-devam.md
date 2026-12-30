@@ -8,33 +8,31 @@ Dal `update/paket-9i-2`. Başlangıç `2274580` (`update/paket-9i-1`). Ana plan 
 - **9I.2-A (`9154d4c`)**: 4 mimari aile, 10 ana yapı hedefi, parça uyumluluğu, öncelik zinciri, bozuk veri izolasyonu ve şube geçişi temizliği.
 - **9I.2-B (`af89ea6`)**: İstasyon Tasarım Atölyesi (`workshop.js`, `workshop.css`), masaüstü yan panel + mobil daraltılabilir alt panel, 3 seçenekli Yerleşim→Görünüm geçişi, paylaşımlı tek WebGL önizleme, 20 adımlı geri al/ileri al, Önce/Sonra ve atölye tıklama izolasyonu.
 - **9I.2-C (`7332108`)**: Normal pompalar (4 teknoloji seviyesi) ve TIR pompası için 4 mimari aile + `cap`/`cladding` 3D parça geometrisi.
-- **9I.2-D**:
-  - `src/game/three/market.js`: Marketin 8 seviyesinin tamamında Klasik, Ege, Kent ve Anadolu aileleri + 5 bağımsız parça (`facade`, `entrance`, `awning`, `windows`, `plinth`), seviye yükseltmede stil koruması ve pil modunda lamel/güneş kırıcı sadeleştirmesi.
-  - `src/game/three/models/office.js`: Yönetim ofisinin 5 seviyesinin tamamında 4 mimari aile + 5 parça (`windows`, `entrance`, `facade`, Sv.2–5 uyumlu `cladding`, `cornice`); kurumsal kimlik, bayrak/güneş paneli yükseklikleri ve tabelalar korundu.
-  - `src/game/three/models/priceBoard.js`: Fiyat toteminde 4 mimari aile + 5 parça (`body`, `legs`, `plinth`, `crown`, `logoFrame`); canlı fiyat tuvali, Türkçe istasyon ismi, gece görünürlüğü ve yol açıklığı korundu.
-  - `tests/station3d.test.ts`: Market (8 seviye), Ofis (5 seviye, L1/L2 `cladding` uyumluluğu), Fiyat Totemi ve 30× tam döngü (`classic → aegean → urban → anatolia → classic`) regresyon testi eklendi; tüm yapılarda ek draw call `+0`.
+- **9I.2-D (`eb3f4e8`)**: Market (8 seviye), Yönetim Ofisi (5 seviye, Sv.2+ `cladding` uyumluluğu) ve Fiyat Totemi 4 mimari aile + parça bazlı özelleştirmeler.
+- **9I.2-E**:
+  - `src/game/three/workshop.js`, `workshop.css`, `director.js`: Canvas-göreli panel/toolbar boşluk hesabı (`getInsets(canvasRect)`), yönelim/boyut değişiminde anlık kamera yeniden kadrajlama, kompakt mobil üst araç çubuğu ve `44dvh` daraltılabilir alt panel, onay penceresinde otomatik genişletme ve klavye erişilebilirliği (`Enter`/`Space`/`Escape`).
+  - `tests/architecture.mjs`: 5 ekran boyutunda (`390×844`, `844×390`, `768×1024`, `1280×800`, `1920×1080`) tam tarayıcı doğrulaması, döndürme testi, 3 seçenekli Yerleşim→Görünüm geçişi, 90° döndürülmüş ofis, toplu/tekil pompa + TIR, parça uyumluluğu, tıklama izolasyonu, 30× döngü sızıntı testi ve tam L8/L5/6-pompa performans ölçümü (`+0` draw call, `+%4.15` üçgen).
 
-## Değiştirilen dosyalar (9I.2-D)
+## Değiştirilen dosyalar (9I.2-E)
 
-- `src/game/three/market.js`
-- `src/game/three/models/office.js`
-- `src/game/three/models/priceBoard.js`
-- `tests/station3d.test.ts`
+- `src/game/three/director.js`
+- `src/game/three/workshop.js`
+- `src/game/three/workshop.css`
+- `tests/architecture.mjs`
 - `docs/superpowers/plans/9i-devam.md`
 
 ## Son başarılı commit
 
-- `7332108` (9I.2-C) — 9I.2-D şimdi commite alınıyor.
+- `eb3f4e8` (9I.2-D) — 9I.2-E şimdi commite alınıyor.
 
 ## Test sonuçları
 
-- `npx tsc --noEmit`: Geçti (0 hata).
-- `npm test`: 241/241 geçti.
+- `node tests/architecture.mjs`: 5/5 ekran boyutu + gelişmiş senaryo + 30× döngü + performans bütçesi geçti (emülasyon; fiziksel mobil cihaz testi yapılmadı).
 
 ## Bilinen sorunlar
 
-- Yok (9I.2-E–F devam ediyor).
+- Yok (9I.2-F son doğrulamaları ve sürüm notları sırada).
 
 ## Bir sonraki yapılacak işlem
 
-- **9I.2-E**: Kamera kadrajlama, yönelim değişimi (`ResizeObserver`/orientationchange), mobil alt panel ergonomisi ve Önce/Sonra + atölye tarayıcı doğrulama iyileştirmeleri.
+- **9I.2-F**: Oyun içi Ayarlar güncelleme arşivine (`src/core/config.ts`) Paket 9I.2 sürüm notlarını ekle, `ANTIGRAVITY_HANDOFF.md` ve devam dosyasını güncelle, tüm zorunlu test paketini (`tsc`, `npm test`, geçici dizine `vite build`, `test:3d`, `layout.mjs`, `director.mjs`, `atmosphere.mjs`, `classic-expansion.mjs`, `architecture.mjs`) çalıştır ve son commiti al.

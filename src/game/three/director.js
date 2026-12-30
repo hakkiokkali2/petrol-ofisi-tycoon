@@ -185,6 +185,7 @@ export function director({
   let appearanceHalf = 14;
   let appearanceCx = 0;
   let appearanceCy = 0;
+  let lastViewportKey = "";
   const workshop = createWorkshop({
     zone,
     host,
@@ -677,9 +678,9 @@ export function director({
     let cx = 0;
     let cy = 0;
     if (workshop.isOpen) {
-      const insets = workshop.getInsets(cw, ch);
+      const insets = workshop.getInsets(canvas.getBoundingClientRect());
       const usableW = Math.max(0.32, (cw - insets.left - insets.right) / cw);
-      const usableH = Math.max(0.3, (ch - insets.top - insets.bottom) / ch);
+      const usableH = Math.max(0.28, (ch - insets.top - insets.bottom) / ch);
       cx = (((insets.left + (cw - insets.right)) / 2) / cw) * 2 - 1;
       cy = 1 - (((insets.top + (ch - insets.bottom)) / 2) / ch) * 2;
       if (workshop.overview) {
@@ -727,11 +728,21 @@ export function director({
     cam.getWorldDirection(point);
     cam.position.copy(wanted).addScaledVector(point, -CAMERA_DISTANCE);
     if (workshop.isOpen) {
-      const safeMax = fitGround(half * (1 + Math.max(Math.abs(cx), Math.abs(cy))), aspect, -point.y) / (1 + Math.max(Math.abs(cx), Math.abs(cy)));
+      const vpKey = cw + "x" + ch;
+      const resized = lastViewportKey !== "" && lastViewportKey !== vpKey;
+      lastViewportKey = vpKey;
+      const safeMax =
+        fitGround(
+          half * (1 + Math.max(Math.abs(cx), Math.abs(cy))),
+          aspect,
+          -point.y,
+        ) /
+        (1 + Math.max(Math.abs(cx), Math.abs(cy)));
       const targetHalf = Math.min(half, safeMax);
-      appearanceHalf = appearanceHalf + (targetHalf - appearanceHalf) * blend;
-      appearanceCx = appearanceCx + (cx - appearanceCx) * blend;
-      appearanceCy = appearanceCy + (cy - appearanceCy) * blend;
+      const snap = resized || reduced ? 1 : blend;
+      appearanceHalf = appearanceHalf + (targetHalf - appearanceHalf) * snap;
+      appearanceCx = appearanceCx + (cx - appearanceCx) * snap;
+      appearanceCy = appearanceCy + (cy - appearanceCy) * snap;
       const halfW = appearanceHalf;
       const halfH = halfW / aspect;
       cam.left = -halfW - appearanceCx * halfW;
@@ -739,6 +750,7 @@ export function director({
       cam.top = halfH - appearanceCy * halfH;
       cam.bottom = -halfH - appearanceCy * halfH;
     } else {
+      lastViewportKey = "";
       const nextRight = fitGround(cam.right + (half - cam.right) * blend, aspect, -point.y);
       appearanceHalf = nextRight;
       appearanceCx = 0;

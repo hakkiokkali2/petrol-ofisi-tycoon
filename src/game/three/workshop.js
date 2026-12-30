@@ -174,6 +174,15 @@ export function createWorkshop({
       el.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev !== "wheel" });
     }
   }
+  const sheetHandle = $(".ws-sheet-handle");
+  sheetHandle.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      collapsed = !collapsed;
+      syncUI();
+      onFocusChange?.({ target: selectedTarget, overview: overviewMode, refitOnly: true });
+    }
+  });
 
   let openState = false;
   let draft = null;
@@ -269,6 +278,12 @@ export function createWorkshop({
   }
 
   function showConfirm(message, buttons) {
+    if (collapsed) {
+      collapsed = false;
+      panel.classList.remove("is-collapsed");
+      collapseBtn.setAttribute("aria-expanded", "true");
+      collapseBtn.textContent = "▾";
+    }
     pendingConfirm = { buttons };
     confirmMsgEl.textContent = message;
     confirmActionsEl.replaceChildren();
@@ -558,6 +573,10 @@ export function createWorkshop({
 
   function requestClose(afterClose) {
     if (!openState) return;
+    if (pendingConfirm && !confirmEl.hidden) {
+      hideConfirm();
+      return;
+    }
     if (!isDirty()) {
       closeNow();
       afterClose?.();
@@ -793,26 +812,31 @@ export function createWorkshop({
     }
   });
 
-  // Expose layout geometry insets so camera framing never places the building behind the panel.
-  function getInsets(viewportW, viewportH) {
-    if (!openState || root.hidden) return { top: 0, right: 0, bottom: 0, left: 0 };
+  // Expose layout geometry insets relative to the 3D canvas rect so camera framing
+  // centers the building in the exact open canvas area (clear of panel & stage bar).
+  function getInsets(canvasRect) {
+    if (!openState || root.hidden || !canvasRect) {
+      return { top: 0, right: 0, bottom: 0, left: 0 };
+    }
     const pRect = panel.getBoundingClientRect();
     const sRect = stageBar.getBoundingClientRect();
+    const cw = Math.max(1, canvasRect.width);
+    const ch = Math.max(1, canvasRect.height);
     const isSidePanel =
-      (viewportW >= 900 && viewportH >= 520) ||
-      (viewportH <= 450 && !collapsed);
+      (window.innerWidth >= 900 && window.innerHeight >= 520) ||
+      (window.innerHeight <= 450 && !collapsed);
     if (isSidePanel) {
       return {
-        top: Math.max(12, sRect.bottom + 8),
-        right: Math.max(0, viewportW - pRect.left + 12),
-        bottom: 16,
-        left: 16,
+        top: Math.max(10, Math.min(ch * 0.35, sRect.bottom - canvasRect.top + 8)),
+        right: Math.max(10, Math.min(cw * 0.65, canvasRect.right - pRect.left + 10)),
+        bottom: 14,
+        left: 14,
       };
     }
     return {
-      top: Math.max(12, sRect.bottom + 8),
+      top: Math.max(10, Math.min(ch * 0.35, sRect.bottom - canvasRect.top + 8)),
       right: 12,
-      bottom: Math.max(12, viewportH - pRect.top + 8),
+      bottom: Math.max(10, Math.min(ch * 0.62, canvasRect.bottom - pRect.top + 8)),
       left: 12,
     };
   }

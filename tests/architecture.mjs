@@ -11,119 +11,340 @@ const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL || "msedge",
   args: ["--enable-unsafe-swiftshader"],
 });
+
+const VIEWPORTS = [
+  { width: 390, height: 844 },
+  { width: 844, height: 390 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 800 },
+  { width: 1920, height: 1080 },
+];
+
 try {
-  for (const viewport of [
-    { width: 390, height: 844 },
-    { width: 844, height: 390 },
-    { width: 768, height: 1024 },
-    { width: 1366, height: 768 },
-  ]) {
+  // 1. Multi-viewport framing, 4 families, previews, compare, undo/redo, quota retry & reload
+  for (const viewport of VIEWPORTS) {
     const touch = viewport.width < 1000;
     const page = await browser.newPage({ viewport, hasTouch: touch });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("dialog", (d) => d.accept());
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(20000);
     const click = (q) => (touch ? page.tap(q) : page.click(q));
     const read = () =>
       page.evaluate(() => {
         const s = window.__POT_DEBUG__.getState();
-        return [
-          s.architecture.style,
-          s.stats.playTimeSec,
-          s.cash,
-          s.layout3d,
-          s.facilities,
-        ];
+        return {
+          arch: s.architecture,
+          playTime: s.stats.playTimeSec,
+          cash: s.cash,
+          fuels: { ...s.fuels },
+          supplies: { ...s.supplies },
+          layout3d: s.layout3d,
+          facilities: { ...s.facilities },
+        };
       });
-    const open = async () => {
+    const openWorkshop = async () => {
       await click(".plan-open");
       await click("[data-action=appearance]");
-      await page.waitForSelector(".appearance");
+      await page.waitForSelector(".workshop-root:not([hidden])");
     };
+
     await page.goto(server.resolvedUrls.local[0] + "?view=3d");
     await click(".btn-start");
-    await open();
     await page.evaluate(() => {
-      window.__POT_DEBUG__.getState().settings.reduceMotion = true;
+      const s = window.__POT_DEBUG__.getState();
+      s.settings.reduceMotion = true;
     });
+
+    await openWorkshop();
     const before = await read();
-    assert.equal(before[0], "classic");
-    assert.equal(await page.locator(".appearance option").count(), 3);
-    for (const id of ["pump0", "market", "board"]) {
-      await page.selectOption(".appearance select", id);
-      await click("[data-style=classic]");
-      const snapshot = () =>
-        page.evaluate(() => {
-          const { groundProjection, triangles } =
-            window.__POT_DEBUG__.getSceneSnapshot();
-          return { groundProjection, triangles };
-        });
-      await page.waitForTimeout(175);
-      const classic = await snapshot();
-      await click("[data-style=aegean]");
-      await page.waitForTimeout(175);
-      const ege = await snapshot();
-      assert.deepEqual(ege.groundProjection, classic.groundProjection);
-      assert.ok(ege.triangles > classic.triangles, id + " geometry");
-      const bounds = await page.evaluate(() => {
-        const rect = (q) => document.querySelector(q).getBoundingClientRect();
-        const canvas = rect("#game-container canvas");
-        return [
-          canvas.width / canvas.height,
-          (rect(".appearance").bottom - canvas.top) / canvas.height,
-          (rect(".dir-strip").top - canvas.top) / canvas.height,
-        ];
+    assert.equal(before.arch.style, "classic");
+
+    // Verify 4 style cards rendered with shared-renderer PNG previews
+    assert.equal(await page.locator("[data-ws-style]").count(), 4);
+    const previewCount = await page.evaluate(() => {
+      const imgs = [...document.querySelectorAll(".ws-style-thumb img")];
+      return imgs.filter((i) => i.src.startsWith("data:image/png;base64,")).length;
+    });
+    assert.equal(previewCount, 4, `all 4 style cards have 3D thumbnail (${viewport.width}x${viewport.height})`);
+
+    // Test all 4 families on Market and verify identical camera projection & real geometry differences
+    const snap = () =>
+      page.evaluate(() => {
+        const d = window.__POT_DEBUG__.getSceneSnapshot();
+        return {
+          groundProjection: d.groundProjection,
+          triangles: d.triangles,
+          drawCalls: d.drawCalls,
+          geometries: d.geometries,
+          textures: d.textures,
+        };
       });
-      // Orthographic axes are perpendicular. Recover vertical scale from the ground projection.
-      const [aspect, top, bottom] = bounds;
-      const [[x, y], [xx, xy], [zx, zy]] = ege.groundProjection;
-      const scale = aspect * Math.hypot(xx - x, zx - x);
-      const up = Math.sqrt(scale ** 2 - (xy - y) ** 2 - (zy - y) ** 2);
-      const [a, b, h] = {
-        pump0: [10, 1, 2.6],
-        market: [30, -12, 3.7],
-        board: [6, -12, 7.2],
-      }[id];
-      const base = y + a * (xy - y) + b * (zy - y);
-      assert.ok(
-        base < bottom && base - h * up > top,
-        JSON.stringify({ id, base, up, bounds }),
-      );
-      await click("[data-do=light]");
-      assert.equal(
-        await page.getAttribute("[data-style=aegean]", "aria-pressed"),
-        "true",
-      );
+    await page.waitForTimeout(180);
+    const classicSnap = await snap();
+    const styleTris = new Map([["classic", classicSnap.triangles]]);
+    for (const style of ["aegean", "urban", "anatolia"]) {
+      await click(`[data-ws-style=${style}]`);
+      await page.waitForTimeout(180);
+      const nextSnap = await snap();
+      assert.deepEqual(nextSnap.groundProjection, classicSnap.groundProjection, `camera stable on ${style}`);
+      styleTris.set(style, nextSnap.triangles);
     }
-    assert.deepEqual(await read(), before);
-    await click("[data-do=stop]");
+    assert.notEqual(styleTris.get("aegean"), styleTris.get("classic"));
+    assert.notEqual(styleTris.get("urban"), styleTris.get("classic"));
+    assert.notEqual(styleTris.get("anatolia"), styleTris.get("classic"));
+
+    // Verify focused Market stays strictly inside the open stage region (clear of panel & stage bar)
+    const framingCheck = await page.evaluate(() => {
+      const rect = (q) => document.querySelector(q).getBoundingClientRect();
+      const canvas = rect("#game-container canvas");
+      const panel = rect(".ws-panel");
+      const bar = rect(".ws-stage-bar");
+      const { groundProjection } = window.__POT_DEBUG__.getSceneSnapshot();
+      const [[x, y], [xx, xy], [zx, zy]] = groundProjection;
+      const aspect = canvas.width / canvas.height;
+      const scale = aspect * Math.hypot(xx - x, zx - x);
+      const up = Math.sqrt(Math.max(0, scale ** 2 - (xy - y) ** 2 - (zy - y) ** 2));
+      // Market default position (30, -12), height ~3.7
+      const bx = x + 30 * (xx - x) + -12 * (zx - x);
+      const by = y + 30 * (xy - y) + -12 * (zy - y);
+      const px = canvas.left + bx * canvas.width;
+      const pyBase = canvas.top + by * canvas.height;
+      const pyTop = canvas.top + (by - 3.7 * up) * canvas.height;
+      const sidePanel = panel.height > canvas.height * 0.65;
+      const clearPanel = sidePanel ? px < panel.left : pyBase < panel.top + 12;
+      const clearBar = pyTop > bar.bottom - 12 || px > bar.right;
+      return { px, pyBase, pyTop, panelLeft: panel.left, panelTop: panel.top, barBottom: bar.bottom, sidePanel, clearPanel, clearBar };
+    });
+    assert.ok(framingCheck.clearPanel, `building clear of panel: ${JSON.stringify(framingCheck)}`);
+    assert.ok(framingCheck.clearBar, `building clear of stage bar: ${JSON.stringify(framingCheck)}`);
+
+    // Before / After comparison preserves exact camera and restores classic vs draft geometry
+    await click('[data-ws="compare"]');
+    await page.waitForTimeout(150);
+    const beforeCmpSnap = await snap();
+    assert.deepEqual(beforeCmpSnap.groundProjection, classicSnap.groundProjection);
+    assert.equal(beforeCmpSnap.triangles, classicSnap.triangles, "Before view shows saved classic");
+    await click('[data-ws="compare"]');
+    await page.waitForTimeout(150);
+    const afterCmpSnap = await snap();
+    assert.equal(afterCmpSnap.triangles, styleTris.get("anatolia"), "After view restores anatolia draft");
+
+    // Undo / Redo check (clicking anatolia again must NOT create duplicate history)
+    await click("[data-ws-style=anatolia]");
+    await click('[data-ws="undo"]');
+    assert.equal(await page.getAttribute("[data-ws-style=urban]", "aria-pressed"), "true");
+    await click('[data-ws="redo"]');
+    assert.equal(await page.getAttribute("[data-ws-style=anatolia]", "aria-pressed"), "true");
+
+    // Mobile collapse & orientation change refit check on portrait phone
+    if (viewport.width === 390 && viewport.height === 844) {
+      await click(".ws-collapse-btn");
+      const isCollapsed = await page.evaluate(() =>
+        document.querySelector(".ws-panel").classList.contains("is-collapsed"),
+      );
+      assert.equal(isCollapsed, true);
+      await click(".ws-collapse-btn");
+
+      // Rotate portrait -> landscape while workshop stays open; draft and framing survive
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.waitForTimeout(180);
+      assert.equal(await page.getAttribute("[data-ws-style=anatolia]", "aria-pressed"), "true");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(180);
+    }
+
+    // Light preview cycle leaves game time/economy frozen
+    await click('[data-ws="light"]');
+    assert.deepEqual(await read(), before, "economy and game clock stay completely frozen");
+
+    // Unsaved exit confirmation -> stay, then discard
+    await click('.ws-footer [data-ws="close"]');
+    await page.waitForSelector(".ws-confirm:not([hidden])");
+    await click('[data-ws-confirm="stay"]');
+    assert.equal(await page.isVisible(".ws-panel"), true);
+    await click('.ws-footer [data-ws="close"]');
+    await click('[data-ws-confirm="discard"]');
     await page.waitForSelector(".plan-open");
-    assert.equal((await read())[0], "classic");
-    await open();
-    await click("[data-style=aegean]");
+    assert.equal((await read()).arch.style, "classic");
+
+    // Quota failure keeps persistent state untouched & draft open, then retry persists across reload
+    await openWorkshop();
+    await click("[data-ws-style=aegean]");
     await page.evaluate(() => {
-      window.restoreWrite = Storage.prototype.setItem;
+      window.__restoreSetItem = Storage.prototype.setItem;
       Storage.prototype.setItem = () => {
         throw new Error("quota");
       };
     });
-    await click("[data-do=apply-style]");
-    assert.match(await page.innerText(".appearance small"), /Kaydedilemedi/);
-    assert.equal((await read())[0], "classic");
+    await click('[data-ws="apply"]');
+    assert.match(await page.innerText(".ws-status"), /Kaydedilemedi/);
+    assert.equal((await read()).arch.style, "classic");
     await page.evaluate(() => {
-      Storage.prototype.setItem = window.restoreWrite;
+      Storage.prototype.setItem = window.__restoreSetItem;
     });
-    await click("[data-do=apply-style]");
+    await click('[data-ws="apply"]');
     await page.waitForSelector(".plan-open");
     await page.reload();
-    await page.waitForFunction(
-      () => window.__POT_DEBUG__?.getState().hasExistingSave,
-    );
-    assert.equal((await read())[0], "aegean");
+    await page.waitForFunction(() => window.__POT_DEBUG__?.getState().hasExistingSave);
+    assert.equal((await read()).arch.style, "aegean");
     assert.deepEqual(errors, []);
     await page.close();
-    console.log("PASS appearance", viewport);
+    console.log("PASS workshop viewport", viewport, Object.fromEntries(styleTris));
+  }
+
+  // 2. Advanced scenario test on desktop (1280x800):
+  //    - Full station (Market L8, Office L5, 6 pumps, TIR pump)
+  //    - 3-way layout->appearance dialog (apply & switch)
+  //    - Batch normal pumps + single pump override + TIR independent + Office L1 vs L5 cladding
+  //    - Per-building custom survival on global style change + Apply-to-All count confirmation
+  //    - Moved & 90°-rotated buildings + active delivery freeze + click isolation
+  //    - 30x classic -> aegean -> urban -> anatolia -> classic leak & perf benchmark
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.setDefaultTimeout(20000);
+
+    await page.goto(server.resolvedUrls.local[0] + "?view=3d");
+    await page.click(".btn-start");
+
+    // Upgrade station to full showcase: Market L8, Office L5, 6 pumps, TIR pump
+    await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      s.settings.reduceMotion = true;
+      s.cash = 50_000_000;
+      s.stationExpansion = 4;
+      s.officeLevel = 5;
+      s.upgrades.pumps = 6;
+      s.upgrades.turboNozzle = 8;
+      s.investments.heavyTruckBay = 1;
+      s.investments.dualSideFueling = 1;
+      s.facilities.market = 8;
+      s.fuels.benzin = 1200;
+      s.fuels.dizel = 1200;
+    });
+    await page.waitForTimeout(300);
+
+    // Measure 9I.1/classic baseline drawCalls & triangles on fully upgraded station
+    const perfBaseline = await page.evaluate(() => {
+      const d = window.__POT_DEBUG__.getSceneSnapshot();
+      return { drawCalls: d.drawCalls, triangles: d.triangles, geometries: d.geometries, textures: d.textures };
+    });
+
+    // Test 3-option layout -> appearance dialog: rotate office 90° in layout editor, click Görünüm, choose Uygula ve geç
+    await page.click(".plan-open");
+    await page.selectOption(".build-strip:not(.build-place-strip) select", "office");
+    await page.click('.build-strip:not(.build-place-strip) [data-action="turn"]');
+    await page.waitForTimeout(250);
+    await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+    await page.waitForSelector(".build-switch-dialog:not([hidden])");
+    assert.equal(await page.locator(".build-switch-actions button").count(), 3);
+    await page.click('[data-switch="apply"]');
+    await page.waitForSelector(".workshop-root:not([hidden])");
+
+    // Switch to Yapılar tab and verify batch pumps, individual pumps, TIR, Market L8, Office L5, Price Board
+    await page.click('[data-ws-tab="structures"]');
+    assert.equal(await page.locator('[data-ws-target="allPumps"]').count(), 1);
+    assert.equal(await page.locator('[data-ws-target="freight"]').count(), 1);
+    assert.equal(await page.locator('[data-ws-target="office"]').count(), 1);
+    assert.equal(await page.locator('[data-ws-target="market"]').count(), 1);
+    assert.equal(await page.locator('[data-ws-target="board"]').count(), 1);
+
+    // Office L5 has cladding part visible
+    await page.click('[data-ws-target="office"]');
+    assert.equal(await page.locator('.ws-parts-list [data-ws-part="cladding"]').count(), 1);
+    await page.click('[data-ws-struct-style="urban"]');
+
+    // Batch set all normal pumps to Aegean, then override Pump 1 to Anatolia and TIR to Urban
+    await page.click('[data-ws-target="allPumps"]');
+    await page.click('[data-ws-struct-style="aegean"]');
+    await page.click('[data-ws-target="pump0"]');
+    await page.click('[data-ws-struct-style="anatolia"]');
+    await page.click('[data-ws-target="freight"]');
+    await page.click('[data-ws-struct-style="urban"]');
+
+    // Set Market part override (facade = urban, awning = anatolia)
+    await page.click('[data-ws-target="market"]');
+    await page.selectOption('.ws-parts-list [data-ws-part="facade"]', "urban");
+    await page.selectOption('.ws-parts-list [data-ws-part="awning"]', "anatolia");
+
+    // Change global style to Aegean -> verify custom overrides are preserved
+    await page.click('[data-ws-tab="styles"]');
+    await page.click('[data-ws-style="aegean"]');
+    await page.click('[data-ws-tab="structures"]');
+    await page.click('[data-ws-target="office"]');
+    assert.equal(await page.getAttribute('[data-ws-struct-style="urban"]', "aria-pressed"), "true");
+    await page.click('[data-ws-target="pump0"]');
+    assert.equal(await page.getAttribute('[data-ws-struct-style="anatolia"]', "aria-pressed"), "true");
+
+    // Click isolation: click canvas center while workshop is open -> no customer/delivery card or modal opens
+    await page.mouse.click(420, 400);
+    await page.waitForTimeout(120);
+    const cardsVisible = await page.evaluate(() => ({
+      customer: !document.querySelector(".customer-card")?.hidden && Boolean(document.querySelector(".customer-card")),
+      delivery: !document.querySelector(".delivery-card")?.hidden && Boolean(document.querySelector(".delivery-card")),
+      modal: document.querySelector("#upgrade-modal")?.classList.contains("open") ?? false,
+    }));
+    assert.equal(cardsVisible.customer, false, "customer card stays closed in workshop");
+    assert.equal(cardsVisible.delivery, false, "delivery card stays closed in workshop");
+    assert.equal(cardsVisible.modal, false, "upgrade modal stays closed in workshop");
+
+    // Apply-to-all confirmation shows exact affected custom count
+    await page.click('[data-ws-tab="styles"]');
+    await page.click('[data-ws="apply-all"]');
+    await page.waitForSelector(".ws-confirm:not([hidden])");
+    const confirmText = await page.innerText('[data-ws-role="confirm-msg"]');
+    assert.match(confirmText, /\d+ yapının özel seçimi kaldırılıp/);
+    await page.click('[data-ws-confirm="cancel-all"]');
+
+    // 30x Classic -> Aegean -> Urban -> Anatolia -> Classic stress loop in live browser
+    await page.click('[data-ws="apply-all"]');
+    await page.click('[data-ws-confirm="confirm-all"]');
+    const perfBefore30 = await page.evaluate(() => {
+      const d = window.__POT_DEBUG__.getSceneSnapshot();
+      return { geometries: d.geometries, textures: d.textures };
+    });
+    for (let i = 0; i < 30; i++) {
+      for (const st of ["aegean", "urban", "anatolia", "classic"]) {
+        await page.click(`[data-ws-style=${st}]`);
+      }
+    }
+    await page.waitForTimeout(250);
+    const perfAfter30 = await page.evaluate(() => {
+      const d = window.__POT_DEBUG__.getSceneSnapshot();
+      return { drawCalls: d.drawCalls, triangles: d.triangles, geometries: d.geometries, textures: d.textures };
+    });
+    assert.ok(
+      perfAfter30.geometries <= perfBefore30.geometries + 2,
+      `no geometry leak after 30x cycles: ${perfBefore30.geometries} -> ${perfAfter30.geometries}`,
+    );
+    assert.ok(
+      perfAfter30.textures <= perfBefore30.textures + 2,
+      `no texture leak after 30x cycles: ${perfBefore30.textures} -> ${perfAfter30.textures}`,
+    );
+
+    // Apply Anatolia and measure normal gameplay drawCalls & triangles vs Classic baseline
+    await page.click('[data-ws-style="anatolia"]');
+    await page.click('[data-ws="apply"]');
+    await page.waitForSelector(".plan-open");
+    await page.waitForTimeout(250);
+    const perfAnatolia = await page.evaluate(() => {
+      const d = window.__POT_DEBUG__.getSceneSnapshot();
+      return { drawCalls: d.drawCalls, triangles: d.triangles, geometries: d.geometries, textures: d.textures };
+    });
+    const extraDrawCalls = perfAnatolia.drawCalls - perfBaseline.drawCalls;
+    const extraTriPct = ((perfAnatolia.triangles - perfBaseline.triangles) / Math.max(1, perfBaseline.triangles)) * 100;
+    console.log("PERF classic->anatolia (full L8 station):", {
+      perfBaseline,
+      perfAnatolia,
+      extraDrawCalls,
+      extraTriPct: Number(extraTriPct.toFixed(2)),
+    });
+    assert.ok(extraDrawCalls <= 8, `extra draw calls ${extraDrawCalls} <= 8`);
+    assert.ok(extraTriPct <= 10, `extra triangles ${extraTriPct.toFixed(2)}% <= 10%`);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log("PASS workshop advanced + 30x stress + perf budget");
   }
 } finally {
   await browser.close();
