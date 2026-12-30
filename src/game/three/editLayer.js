@@ -162,11 +162,14 @@ export function editLayer({
     if (!state.eastWingUnlocked)
       for (let x = EAST_WING_MIN_X; x <= WORLD_OUTER_X; x += 2)
         line(x, -limit, x, limit, 0xba6656, 0.11);
+    if (state.westSouthUnlocked === false)
+      for (let z = 0; z <= limit; z += 2)
+        line(-WORLD_OUTER_X, z, -ROAD_HALF_WIDTH, z, 0xba6656, 0.11);
     if (!state.rearLandUnlocked)
-      for (let z = -limit; z <= REAR_LAND_MAX_Z; z += 2)
+      for (let z = -limit; z <= (state.westSouthUnlocked === undefined ? REAR_LAND_MAX_Z : 0); z += 2)
         line(-WORLD_OUTER_X, z, -ROAD_HALF_WIDTH, z, 0xba6656, 0.11);
     gridCount = n;
-    gridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}`;
+    gridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}:${state.westSouthUnlocked}`;
   }
 
   function route(curve, c) {
@@ -264,7 +267,7 @@ export function editLayer({
     activeMoves = m;
     const p = resolve(m, id);
     const wasVisible = group.visible;
-    const nextGridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}`;
+    const nextGridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}:${state.westSouthUnlocked}`;
     if (!wasVisible || nextGridKey !== gridKey) grid();
     group.visible = true;
     n = gridCount;

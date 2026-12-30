@@ -247,6 +247,7 @@ export function createPavementLayer(scene) {
       "|" +
       ownershipSignature(state, opts) +
       "|" +
+      state?.westSouthUnlocked + ":" +
       Number(Boolean(state?.rearLandUnlocked)) +
       ":" +
       Number(Boolean(state?.eastWingUnlocked)) +

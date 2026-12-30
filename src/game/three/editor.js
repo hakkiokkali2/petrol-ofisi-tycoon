@@ -1,3 +1,4 @@
+import { starterLayout, westLock } from "./layout";
 import {
   BUILD_HALF_LENGTH,
   ROAD_HALF_WIDTH,
@@ -241,6 +242,13 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
       opts,
     );
     if (error) return show({ error, hit }, rev);
+    if (!moving && s.westSouthUnlocked !== undefined) {
+      for (const key of Object.keys(draft.paint)) {
+        const [x, z] = key.split(",").map(Number);
+        const locked = westLock(s, x, z);
+        if (locked) return show({ error: locked }, rev);
+      }
+    }
     if (!moving) return show(checkDraft(s, draft.moves, opts), rev);
     show({ error: "" }, rev);
     frame = requestAnimationFrame(() => {
@@ -269,6 +277,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     if (brush) {
       const { x, z } = pos;
       if (
+        westLock(s, x, z) ||
         Math.abs(x) < ROAD_HALF_WIDTH ||
         Math.abs(x) >= WORLD_OUTER_X ||
         Math.abs(z) >= BUILD_HALF_LENGTH
@@ -505,7 +514,10 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
         break;
       case "reset":
         remember();
-        draft = empty();
+        draft = s.westSouthUnlocked === undefined ? empty() : {
+          moves: { ...draft.moves, ...starterLayout().current.moves },
+          paint: {},
+        };
         brush = "";
         break;
       case "save":

@@ -1,3 +1,4 @@
+import { WEST_NORTH_COST, WEST_SOUTH_COST } from "./config";
 import { availableCash, policies } from "./stationPolicy";
 import {
   ACHIEVEMENTS,
@@ -132,6 +133,11 @@ export function getCurrentSeason(state: RuntimeGameState): SeasonDef {
 export function isDecorSlotUnlocked(state: RuntimeGameState, slotId: DecorSlotId): boolean {
   const slot = DECOR_SLOT_DEFS[slotId];
   if (!slot) return false;
+  if (state.westSouthUnlocked !== undefined) {
+    if (slotId === 'forecourt_sw_1') return state.westSouthUnlocked;
+    if (slotId === 'forecourt_mid_w') return state.rearLandUnlocked;
+    if (slot.zone === 'rearLand') return state.rearLandUnlocked;
+  }
   if (slot.zone === 'forecourt') return true;
   if (slot.zone === 'rearLand') return Boolean(state.rearLandUnlocked) || isGodMode(state);
   return Boolean(state.eastWingUnlocked) || isGodMode(state);
@@ -171,6 +177,7 @@ export function buyOrPlaceDecoration(
   const alreadyOwned = state.ownedDecorations.includes(decorId);
   if (!isDecorSlotUnlocked(state, slotId)) {
     const reason =
+      slot.zone === 'forecourt' ? 'Önce ilgili karşı parseli satın almalısın.' :
       slot.zone === 'rearLand'
         ? 'Bu alan için önce Arka Araziyi satın almalısın.'
         : 'Bu alan için önce Konaklama Plazasını açmalısın.';
@@ -553,6 +560,23 @@ export function canBuyRearLand(state: RuntimeGameState): { ok: boolean; reason?:
     return { ok: false, reason: 'Yetersiz bakiye.' };
   }
   return { ok: true };
+}
+
+export function buyWestParcel(state: RuntimeGameState, side: 'north' | 'south') {
+  if (state.westSouthUnlocked === undefined) return false;
+  const north = side === 'north';
+  if (north ? state.rearLandUnlocked : state.westSouthUnlocked) return false;
+  const cost = north ? WEST_NORTH_COST : WEST_SOUTH_COST;
+  if (!isGodMode(state) && state.cash < cost) return false;
+  spendCash(state, cost);
+  if (north) {
+    state.rearLandUnlocked = true;
+    adjustStarRating(state, 0.2);
+    adjustMarketShare(state, 2.5);
+  } else {
+    state.westSouthUnlocked = true;
+  }
+  return true;
 }
 
 export function buyRearLand(state: RuntimeGameState): { ok: boolean; reason?: string } {

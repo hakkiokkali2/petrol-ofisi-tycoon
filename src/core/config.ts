@@ -614,6 +614,8 @@ export function getOfficeLevelDef(level: number): OfficeLevelDef {
   return OFFICE_LEVEL_DEFS[clamped - 1];
 }
 
+export const WEST_NORTH_COST = 60_000;
+export const WEST_SOUTH_COST = 25_000;
 export const REAR_LAND_COST = 2_500_000;
 export const REAR_LAND_REQUIRED_OFFICE = 3;
 
@@ -955,6 +957,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta v1.0',
+    date: '30 Aralık 2026',
+    title: 'Tek taraftan başlayan istasyon',
+    items: ['Yeni istasyonda ofis, depo, fiyat tabelası ve ilk pompa aynı tarafta.', 'Karşı yakadaki iki eşit parseli ayrı ayrı satın alabilirsin.', 'Marketin yerini ilk inşaatta seçebilirsin.'],
+  },
+  {
+    version: '3D Beta · Paket 9I.4.1',
+    date: '30 Aralık 2026',
+    title: 'Atölye kayıt güvenliği',
+    items: ['Renk satın alımı ve tamamlanmamış isim değişiklikleri koruma altına alındı.'],
+  },
+  {
     version: '3D Beta · Paket 9I.4',
     date: '30 Aralık 2026',
     title: 'Marka Kimliği, Çevre Tonları ve Tasarımlarım Galerisi',
@@ -1054,6 +1068,42 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9E.6',
+    date: '29 Aralık 2026',
+    title: 'Teslimatlar',
+    items: ['Gece teslimatlarının görünümü iyileştirildi.'],
+  },
+  {
+    version: '3D Beta · Paket 9E.5',
+    date: '29 Aralık 2026',
+    title: 'Teslimatlar',
+    items: ['Kamyonlara dokunarak teslimat bilgilerini inceleyebilirsin.'],
+  },
+  {
+    version: '3D Beta · Paket 9E.4',
+    date: '29 Aralık 2026',
+    title: 'Teslimatlar',
+    items: ['Yükleme alanı ve stok görünümü depo seviyesine göre değişiyor.'],
+  },
+  {
+    version: '3D Beta · Paket 9E.3',
+    date: '29 Aralık 2026',
+    title: 'Teslimatlar',
+    items: ['Depo çalışanı teslimat sırasında kasa taşımaya başladı.'],
+  },
+  {
+    version: '3D Beta · Paket 9E.2',
+    date: '29 Aralık 2026',
+    title: 'Teslimatlar',
+    items: ['Tedarik kamyonunun kapıları ve kasa boşaltma hareketleri yenilendi.'],
+  },
+  {
+    version: '3D Beta · Paket 9E.1',
+    date: '29 Aralık 2026',
+    title: 'Teslimatlar',
+    items: ['Yakıt tankerinde hortum bağlantısı ve dolum hareketleri eklendi.'],
+  },
+  {
     version: '3D Beta · Paket 9E',
     date: '29 Aralık 2026',
     title: 'Yaşayan Lojistik ve Gerçekçi Teslimatlar',
@@ -1106,6 +1156,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9B.2',
+    date: '29 Aralık 2026',
+    title: 'Müşteriler',
+    items: ['Müşteri kartları ve dokunma algılama iyileştirildi.'],
+  },
+  {
+    version: '3D Beta · Paket 9B.1',
+    date: '29 Aralık 2026',
+    title: 'Müşteriler',
+    items: ['Müşterilere farklı profiller, aile grupları ve yürüyüşler eklendi.'],
+  },
+  {
     version: '3D Beta · Paket 9B',
     date: '29 Aralık 2026',
     title: '3D Yaşayan Müşteriler, Aile Grupları ve Müşteri İnceleme Kartı',
@@ -1115,6 +1177,12 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
       'Gerçek satış sonucuna bağlı market poşeti ve kahve bardağı, yağmurda şemsiye, mesafeye bağlı yürüyüş, bekleme mikro davranışları ve taşınabilir park bankında oturma eklendi.',
       'Görünür müşterilere tıklama/dokunma ile açılan kompakt Müşteri İnceleme Kartı eklendi; duvar arkası AABB gizleme koruması, canlı faaliyet ve gerçek harcama takibi, ESC/dışarı tıklama ve ayrılışta otomatik kapanma desteklenir.',
     ],
+  },
+  {
+    version: '3D Beta · Paket 9A.1',
+    date: '29 Aralık 2026',
+    title: 'Araçlar',
+    items: ['Park eden araçların görünümü, tekerlekleri ve kapı hareketleri düzeltildi.'],
   },
   {
     version: '3D Beta · Paket 9A',
@@ -1127,6 +1195,36 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
       'Pompa dolumu sırasında araca uygun tarafta açılıp kapanan yakıt kapağı, elektrikli araç şarj göstergesi ve otoparkta yolcu iniş-binişine bağlı kapı animasyonu eklendi.',
       'Araçlara deterministik yol kiri ve yağmur tonu eklendi; oto yıkama araçları hizmet ilerledikçe kademeli olarak temizlenip parlak biçimde çıkış yapar.',
     ],
+  },
+  {
+    version: '3D Beta · Paket 8',
+    date: '29 Aralık 2026',
+    title: 'Satılık araziler',
+    items: ['İstasyon zemini birleştirildi. Satılık arazilere çit ve tabela eklendi.'],
+  },
+  {
+    version: '3D Beta · Paket 7',
+    date: '29 Aralık 2026',
+    title: 'Araç geçişleri',
+    items: ['Bina ve tank çevresindeki araç rotaları ile giriş ve çıkış işaretleri yenilendi.'],
+  },
+  {
+    version: '3D Beta · Paket 6',
+    date: '29 Aralık 2026',
+    title: 'İstasyonda vardiya',
+    items: ['Çalışanların görevleri, müşterilerin yürüyüşleri, gece aydınlatması ve zemin detayları yenilendi.'],
+  },
+  {
+    version: '3D Beta · Paket 5',
+    date: '29 Aralık 2026',
+    title: 'Trafik ve düzenleme',
+    items: ['Araç hızları eşitlendi. Yapıları anında taşıma ve döndürme eklendi.'],
+  },
+  {
+    version: '3D Beta · Paket 1–4',
+    date: '29 Aralık 2026',
+    title: 'İlk 3D istasyon',
+    items: ['Ofis, market, pompalar ve hizmet tesisleri üç boyutlu modellere kavuştu.', 'Zemini boyama, üç yerleşim planı kaydetme ve kamera yakınlaştırma eklendi.'],
   },
   {
     version: 'v22.3',
@@ -3533,6 +3631,7 @@ export function createRuntimeState(
   return {
     ...save,
     architecture: normalizeArchitecture("architecture" in save ? save.architecture : undefined),
+    westSouthUnlocked: maybeV5.westSouthUnlocked,
     layout3d:'layout3d' in save?save.layout3d:undefined,editing3d:false,
     version: SAVE_VERSION,
     stationExpansion,

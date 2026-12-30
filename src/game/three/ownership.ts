@@ -12,6 +12,7 @@ export interface StructureOwnershipState {
   stationExpansion?: number;
   officeLevel?: number;
   rearLandUnlocked?: boolean;
+  westSouthUnlocked?: boolean;
   eastWingUnlocked?: boolean;
   upgrades?: Partial<Record<string, number>>;
   facilities?: Partial<Record<string, number>>;
@@ -41,7 +42,6 @@ export const STARTER_STRUCTURE_IDS: ReadonlySet<string> = new Set([
   "depot",
   "board",
   "pump0",
-  "market",
 ]);
 
 const PUMP_INDEX: Readonly<Record<string, number>> = {
@@ -228,11 +228,6 @@ export function isStructureOwned(
  * its parcel, cast obstacles/occlusion, receive pavement/night pools, and be
  * editable.
  *
- * Matches `isStructureOwned` for all purchasable structures, plus treats the
- * starter 3D Market building shell (`market`) as physically present on the
- * station (rendered at Tier 1 from start, carrying station flags and clickable
- * in 3D view/edit mode).
- *
  * Out-of-stock or broken structures remain physically active.
  */
 export function isStructureActive(
@@ -242,7 +237,6 @@ export function isStructureActive(
 ): boolean {
   if (!KNOWN_STRUCTURE_SET.has(id)) return false;
   if (isOwnershipExcluded(id, opts)) return false;
-  if (id === "market") return true;
   return isStructureOwned(state, id, opts);
 }
 

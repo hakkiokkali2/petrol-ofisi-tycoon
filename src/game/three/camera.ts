@@ -58,7 +58,7 @@ export function framing(
       if (s.upgrades.pumps > j) include(p.x, p.z, 7, 10, 3);
     if (s.investments.heavyTruckBay) include(-12, 19, 14, 16, 4);
     for (const [id, site] of Object.entries(SHOPS)) {
-      if (id !== "market" && !s.facilities[id as keyof typeof s.facilities])
+      if (!s.facilities[id as keyof typeof s.facilities])
         continue;
       const cafe = id === "highwayCafe";
       include(

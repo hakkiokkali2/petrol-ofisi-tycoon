@@ -1,7 +1,8 @@
+import { westLock } from "./layout";
 import { StaffPresence } from "./staffPresence";
 import { checkVehicleYield } from "./customers.js";
 import { staffRecord } from "./staffCard";
-import { transform, slots, EAST_WING_MIN_X, REAR_LAND_MAX_Z } from "./layout";
+import { transform, slots, EAST_WING_MIN_X } from "./layout";
 import { LANES } from "./sites";
 import { connection } from "./staff";
 import { destination } from "./walkways";
@@ -483,7 +484,7 @@ export function crew() {
         const p = presence.step(member.id,w && {x:wx,z:wz,yaw:wyaw},rest,
           w?.phase === "idle" && !w.moving && !reduced,goal,dt,
           (a,b)=>net.pedestrianPath(null,[a.x,a.z],[b.x,b.z]),
-          (x,z)=> (x<0 && z<REAR_LAND_MAX_Z && !op.state.rearLandUnlocked) ||
+          (x,z)=> Boolean(westLock(op.state,x,z)) ||
             (x>EAST_WING_MIN_X && !op.state.eastWingUnlocked) ||
             checkVehicleYield(x,z,poses),
           Boolean(rest && !bench));

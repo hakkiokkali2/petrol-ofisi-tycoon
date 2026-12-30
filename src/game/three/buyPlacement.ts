@@ -56,7 +56,6 @@ import type { StationNetwork } from "./traffic";
 // ============================================================================
 // Paket 9B.3-B — Buy-to-Place Construction & Atomic Economy Transaction Module
 // - Uses Paket 9B.3-A `{ candidateId, excludeIds }` API directly (zero temp mutations).
-// - Starter `market` shell (`isStructureActive === true`) upgrades in-place.
 // - Smart initial position suggester finds the nearest valid open cell when
 //   a building's default slot is occupied by another moved structure.
 // - Single authoritative purchase execution via `src/core/economy.ts`.
@@ -134,7 +133,6 @@ function titleForStructure(structureId: string): string {
  * interactive Buy-to-Place workflow.
  *
  * Returns `null` when the item should be purchased/upgraded immediately in-place:
- * - Starter `market` shell (`isStructureActive(state, "market") === true`)
  * - Level upgrades (`level >= 1`) of already-placed buildings
  * - Non-building upgrades (`turboNozzle`, `fuelQuality`, `tankCapacity`, `solarRoof`, `autoTanker`)
  * - Non-building investments (`dualSideFueling`, `smartAutomation`, `vipLounge`, `megaReserve`, etc.)
@@ -145,7 +143,6 @@ export function resolveBuyPlacementRequest(
   economyId: string,
 ): PurchasePlacementRequest | null {
   if (category === "facility") {
-    if (economyId === "market") return null;
     if (!Object.hasOwn(items, economyId)) return null;
     if (isStructureActive(state, economyId)) return null;
     return {
@@ -446,7 +443,7 @@ export function findInitialPlacement(
   const origZ = spec[2];
   const origSide = Math.sign(origX) || 1;
   const maxEastX = state.eastWingUnlocked ? WORLD_OUTER_X : EAST_WING_MIN_X;
-  const minWestZ = state.rearLandUnlocked ? -BUILD_HALF_LENGTH : REAR_LAND_MAX_Z;
+  const minWestZ = state.rearLandUnlocked ? -BUILD_HALF_LENGTH : state.westSouthUnlocked === undefined ? REAR_LAND_MAX_Z : 0;
 
   const candidates: Array<{
     move: [number, number, number];

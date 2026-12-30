@@ -1,3 +1,5 @@
+import { WEST_NORTH_COST, WEST_SOUTH_COST } from "../core/config";
+import { buyWestParcel } from "../core/economy";
 import { iconSvg } from '../assets/svgIcons';
 import { normalizeStationName } from '../core/architecture';
 import {
@@ -1214,6 +1216,17 @@ export class UIManager {
           soundEngine.playError();
           this.showToast(res.reason ?? 'Yönetim ofisi yükseltilemedi.', 'warn');
         }
+      } else if (action === 'buy-west-north' || action === 'buy-west-south') {
+        const north = action === 'buy-west-north';
+        if (!buyWestParcel(this.state, north ? 'north' : 'south')) {
+          this.showToast('Parsel satın alınamadı. Bakiyeni kontrol et.', 'warn');
+          return;
+        }
+        this.closeModal();
+        soundEngine.playUpgradeBuy();
+        if (north) this.bus.emit('rearLand:unlocked');
+        this.bus.emit('state:changed');
+        this.showToast(north ? 'Kuzey parseli açıldı.' : 'Güney parseli açıldı.', 'gold');
       } else if (action === 'buy-rear-land') {
         const res = buyRearLand(this.state);
         if (res.ok) {
@@ -2913,7 +2926,7 @@ export class UIManager {
             ? '1'
             : '0';
       const rearLandCheck = canBuyRearLand(s);
-      const rearLandSig = `${s.rearLandUnlocked ? 1 : 0}:${rearLandCheck.ok ? 1 : 0}`;
+      const rearLandSig = `${s.westSouthUnlocked}:${s.cash >= WEST_NORTH_COST}:${s.cash >= WEST_SOUTH_COST}:${s.rearLandUnlocked ? 1 : 0}:${rearLandCheck.ok ? 1 : 0}`;
       const rearFacSig = REAR_FACILITY_IDS.map((id) => {
         const check = canBuyRearFacilityUpgrade(s, id);
         const stateTag =
@@ -3025,9 +3038,15 @@ export class UIManager {
       case 'stats':
         this.tabContentEl.innerHTML = this.buildStatsTab();
         break;
-      case 'settings':
+      case 'settings': {
+        const selector = '.release-archive, .release-row';
+        const expanded = Array.from(this.tabContentEl.querySelectorAll<HTMLDetailsElement>(selector), el => el.open);
         this.tabContentEl.innerHTML = this.buildSettingsTab();
+        this.tabContentEl.querySelectorAll<HTMLDetailsElement>(selector).forEach((el, i) => {
+          if (expanded[i]) el.open = true;
+        });
         break;
+      }
     }
     if (this.state.activeTab === 'facilities' || this.state.activeTab === 'station') {
       // Reattach cached thumbnails before the browser paints the refreshed list.
@@ -3379,7 +3398,7 @@ export class UIManager {
             </div>
           </div>
 
-          <p class="card-desc office-hq-desc">${escapeHtml(officeDef.description)}</p>
+          <p class="card-desc office-hq-desc">${escapeHtml(this.splitWest && officeLevel === 3 ? 'Bölgesel tesis büyümesini yöneten iki katlı yönetim binası.' : officeDef.description)}</p>
 
           <div class="office-caps-row">
             <span class="office-cap-pill">Maks. Saha: <strong>T${officeDef.maxExpansionTier}</strong></span>
@@ -3398,6 +3417,7 @@ export class UIManager {
               </div>
               <div class="office-unlocks-list">
                 ${nextOfficeDef.unlocks
+                  .filter(u => !this.splitWest || u !== "Arka Arazi Satın Alma Kilidi")
                   .map((u) => `<span class="office-unlock-pill">${iconSvg('check', 11)} ${escapeHtml(u)}</span>`)
                   .join('')}
               </div>
@@ -4331,7 +4351,14 @@ export class UIManager {
     `;
   }
 
+  private get splitWest(): boolean {
+    return this.state.westSouthUnlocked !== undefined &&
+      new URLSearchParams(location.search).get('view') === '3d';
+  }
+
   private buildFacilitiesTab(): string {
+    const splitWest = this.splitWest;
+    const rearName = splitWest ? 'Kuzey parseli' : 'Arka Arazi';
     if (this.selectedShopId) {
       if ((this.state.facilities[this.selectedShopId] ?? 0) >= 1) {
         return this.buildShopDetailView(this.selectedShopId);
@@ -4365,7 +4392,7 @@ export class UIManager {
               <div class="card-effect">${def.effectText(lvl)}</div>
               ${
                 rearLandLocked
-                  ? `<div class="office-gate-pill is-rear-lock">${iconSvg('expand', 11)} <span>Arka Arazi Gerekli</span></div>`
+                  ? `<div class="office-gate-pill is-rear-lock">${iconSvg('expand', 11)} <span>${rearName} Gerekli</span></div>`
                   : officeLocked
                     ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
                     : ''
@@ -4380,7 +4407,7 @@ export class UIManager {
             >
               ${
                 rearLandLocked
-                  ? `<span class="buy-btn-label">Arka Arazi</span><span class="buy-btn-cost">Gerekli</span>`
+                  ? `<span class="buy-btn-label">${rearName}</span><span class="buy-btn-cost">Gerekli</span>`
                   : officeLocked
                     ? `<span class="buy-btn-label">Ofis Sv.${reqOffice}</span><span class="buy-btn-cost">Gerekli</span>`
                     : `<span class="buy-btn-label">${this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'facility', def.id) ? 'Konum Seç' : 'İnşa Et'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
@@ -4462,8 +4489,21 @@ export class UIManager {
       greenPark: 'sparkles',
     };
 
+    const parcelCard = (north: boolean) => {
+      const cost = north ? WEST_NORTH_COST : WEST_SOUTH_COST;
+      const owned = north ? this.state.rearLandUnlocked : this.state.westSouthUnlocked;
+      if (owned) return '';
+      return `<article class="rear-land-banner" data-card-id="${north ? 'rear-land-unlock' : 'south-land-unlock'}">
+        <h3 class="rear-land-title">${north ? 'Kuzey' : 'Güney'} parseli · %50</h3>
+        <p class="rear-land-desc">${north ? 'Arka araziyi açar. EV şarj ve arka tesisler için gereklidir.' : 'Yeni pompalar ve tesisler için bağımsız inşaat alanı.'}</p>
+        <button class="btn btn-gold rear-land-buy-btn" data-action="buy-west-${north ? 'north' : 'south'}"
+          ${god || this.state.cash >= cost ? '' : 'disabled'}>Satın al · ${formatTL(cost)}</button>
+      </article>`;
+    };
     let rearLandSectionContentHtml = '';
-    if (!this.state.rearLandUnlocked) {
+    if (splitWest && !this.state.rearLandUnlocked) {
+      rearLandSectionContentHtml = parcelCard(true);
+    } else if (!this.state.rearLandUnlocked) {
       const rearCheck = canBuyRearLand(this.state);
       const rearOfficeLocked = !god && officeLevel < REAR_LAND_REQUIRED_OFFICE;
       const rearPct = god ? 100 : Math.max(0, Math.min(100, (this.state.cash / Math.max(1, REAR_LAND_COST)) * 100));
@@ -4671,12 +4711,12 @@ export class UIManager {
         ? 100
         : Math.max(0, Math.min(100, (this.state.cash / Math.max(1, EAST_WING_UNLOCK_COST)) * 100));
       const lockBadgeHtml = needsRear
-        ? `<span class="office-gate-pill is-rear-lock">${iconSvg('expand', 11)} Arka Arazi Gerekli</span>`
+        ? `<span class="office-gate-pill is-rear-lock">${iconSvg('expand', 11)} ${rearName} Gerekli</span>`
         : needsOffice
           ? `<span class="office-gate-pill">${iconSvg('building', 11)} Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL} Gerekli</span>`
           : `<span class="office-unlock-pill">${iconSvg('check', 11)} Koşullar Hazır</span>`;
       const btnLabel = needsRear
-        ? 'Arka Arazi Gerekli'
+        ? rearName + ' Gerekli'
         : needsOffice
           ? `Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL} Gerekli`
           : `Aç (${formatTL(EAST_WING_UNLOCK_COST)})`;
@@ -4805,16 +4845,18 @@ export class UIManager {
 
       <div id="rear-land-section" class="panel-section">
         <div class="section-row">
-          <h2 class="section-title">${iconSvg('expand', 15)} Arka Arazi Kompleksi</h2>
-          <span class="section-hint">${this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
+          <h2 class="section-title">${iconSvg('expand', 15)} ${splitWest ? 'Karşı Yaka' : 'Arka Arazi Kompleksi'}</h2>
+          <span class="section-hint">${splitWest ? 'İki bağımsız parsel' : this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
         </div>
+        ${splitWest && this.state.rearLandUnlocked ? parcelCard(false) : ''}
         ${rearLandSectionContentHtml}
+        ${splitWest && !this.state.rearLandUnlocked ? parcelCard(false) : ''}
       </div>
 
       <div id="east-wing-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('crown', 15)} Konaklama &amp; Yaşam Plazası</h2>
-          <span class="section-hint">${this.state.eastWingUnlocked ? '3 Seviyeli Doğu Kanadı Tesisi' : `Arka Arazi + Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL}`}</span>
+          <span class="section-hint">${this.state.eastWingUnlocked ? '3 Seviyeli Doğu Kanadı Tesisi' : `${rearName} + Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL}`}</span>
         </div>
         ${eastWingBannerHtml}
         ${hospitalityCardsHtml}
@@ -4847,7 +4889,7 @@ export class UIManager {
     const zonesHtml = zoneGroups
       .map(({ zone, title, lockHint }) => {
         const slotIds = DECOR_SLOT_IDS.filter((sid) => DECOR_SLOT_DEFS[sid].zone === zone);
-        const zoneUnlocked = slotIds.length > 0 && isDecorSlotUnlocked(this.state, slotIds[0]);
+        const zoneUnlocked = slotIds.some(id => isDecorSlotUnlocked(this.state, id));
         const chipsHtml = slotIds
           .map((sid) => {
             const slot = DECOR_SLOT_DEFS[sid];
@@ -4858,7 +4900,7 @@ export class UIManager {
             const statusTagHtml = isOccupied
               ? `<span class="decor-slot-tag is-occupied">Dolu</span>`
               : !unlocked
-                ? `<span class="decor-slot-tag is-locked">${zone === 'rearLand' ? 'Arka Arazi' : 'Plaza'}</span>`
+                ? `<span class="decor-slot-tag is-locked">${zone === 'forecourt' ? (sid === 'forecourt_sw_1' ? 'Güney' : 'Kuzey') : zone === 'rearLand' ? 'Arka Arazi' : 'Plaza'}</span>`
                 : '';
             return `
               <button
@@ -4917,7 +4959,7 @@ export class UIManager {
             <span class="decor-active-slot-sep" aria-hidden="true">—</span>
             <span class="decor-active-slot-muted">${
               !selectedSlotUnlocked
-                ? selectedSlot.zone === 'rearLand'
+                ? selectedSlot.zone === 'forecourt' ? 'Önce ilgili karşı parseli satın al' : selectedSlot.zone === 'rearLand'
                   ? 'Bu alan için önce Arka Araziyi satın al'
                   : 'Bu alan için önce Konaklama Plazasını aç'
                 : 'Boş alan — aşağıdan bir dekorasyon seç'
@@ -5572,6 +5614,9 @@ export class UIManager {
   }
 
   private buildSettingsTab(): string {
+    const beta = new URLSearchParams(location.search).get('view') === '3d';
+    const releases = PATCH_NOTES.filter(note => beta !== note.version.startsWith('v'));
+    const currentVersion = beta ? releases[0].version : 'Klasik ' + releases[0].version;
     const st = this.state.settings;
     const god = isGodMode(this.state);
     const season = getCurrentSeason(this.state);
@@ -5633,6 +5678,15 @@ export class UIManager {
 
     return `
       <div class="panel-section settings-list">
+        <details class="release-archive" data-card-id="settings-patch-notes">
+          <summary>${iconSvg('clipboard', 17)} Güncelleme Notları <small>${escapeHtml(currentVersion)}</small></summary>
+          ${releases.map(entry => `
+            <details class="release-row">
+              <summary><strong>${escapeHtml(entry.version.replace('3D Beta · ', ''))}</strong><span>${escapeHtml(entry.date)}</span></summary>
+              <h4>${escapeHtml(entry.title)}</h4>
+              <ul>${entry.items.map(item => '<li>' + escapeHtml(item) + '</li>').join('')}</ul>
+            </details>`).join('')}
+        </details>
         <div class="setting-row god-mode-card ${god ? 'is-active' : ''}" data-card-id="settings-god-mode">
           <div class="setting-info">
             <h3 class="setting-heading-icon">
@@ -5984,41 +6038,6 @@ export class UIManager {
               ${iconSvg('upload', 17)}
               <span>Kayıt Kodu Yükle</span>
             </button>
-          </div>
-        </div>
-
-        <div class="setting-row setting-col patch-notes-card" data-card-id="settings-patch-notes">
-          <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('clipboard', 17)}<span>Güncelleme Notları</span></h3>
-            <p>Petrol Ofisi Tycoon son sürüm yenilikleri ve değişiklik özeti</p>
-          </div>
-          <div class="patch-notes-list">
-            <article class="patch-note-entry is-latest">
-              <div class="patch-note-head"><span class="patch-version-pill is-latest">3D · Yerel</span><span class="patch-note-date">29 Aralık 2026</span></div>
-              <h4 class="patch-note-title">İstasyonda vardiya başladı</h4>
-              <ul class="patch-note-items">
-                <li>Düzenle ile yapıları taşı, döndür, zemini boya ve üç yerleşim planı sakla. İki yol yönünde ayrı giriş ve çıkışları takip et.</li>
-                <li>Ofis artık kendi binasında. Pompa üstündeki sabit çatı kaldırıldı.</li>
-                <li>Dokuz görevde çalışan ekibi ve iki taraflı pompaları yakından izle.</li>
-                <li>Arka araziye ve doğu kanadına uğra. Motel misafirleri görünüm değiştirdiğinde odalarını korur.</li>
-                <li>Arızalı pompaya dokunarak onar. Döküntüleri temizle ve kaçan araçları yakala.</li>
-                <li>Tüm alan ile araziyi gör, Yakın ile pompalara dön. İki parmakla veya fare tekeriyle ölçeği değiştir.</li>
-              </ul>
-            </article>
-            ${PATCH_NOTES.map(
-              (entry, idx) => `
-                <article class="patch-note-entry ${idx === 0 ? 'is-latest' : ''}">
-                  <div class="patch-note-head">
-                    <span class="patch-version-pill ${idx === 0 ? 'is-latest' : ''}">${escapeHtml(entry.version)}</span>
-                    <span class="patch-note-date">${escapeHtml(entry.date)}</span>
-                  </div>
-                  <h4 class="patch-note-title">${escapeHtml(entry.title)}</h4>
-                  <ul class="patch-note-items">
-                    ${entry.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}
-                  </ul>
-                </article>
-              `
-            ).join('')}
           </div>
         </div>
 

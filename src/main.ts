@@ -1,3 +1,4 @@
+import { starterLayout } from "./game/three/layout";
 import { frozen } from "./core/stationPolicy";
 import './style.css';
 import { soundEngine } from './core/audio';
@@ -36,7 +37,15 @@ import {computeNightFactor} from './core/daylight';
 function bootstrap(createStationGame: StationFactory): void {
   const loaded = loadGameSafe();
   const state = createRuntimeState(loaded.data, loaded.found);
+  const beta = new URLSearchParams(location.search).get('view') === '3d';
+  function initializeSite() {
+    if (!beta) return;
+    state.westSouthUnlocked = false;
+    state.layout3d = starterLayout();
+  }
+  if (!loaded.found) initializeSite();
   const bus = new EventBus();
+  bus.on('game:branchExpanded', initializeSite);
 
   // Compute offline earnings only for genuinely played saves (never fresh reset saves)
   if (
@@ -220,6 +229,7 @@ function bootstrap(createStationGame: StationFactory): void {
         ftueCompleted: false,
       };
       Object.assign(state, createRuntimeState(fresh, false));
+      initializeSite();
       performSave();
       syncOrientation(true);
       soundEngine.configure(

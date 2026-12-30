@@ -21,6 +21,25 @@ export type Blueprint = { moves: Moves; paint: Record<string, string> };
 export type Layout = { current: Blueprint; templates: Blueprint[] };
 
 // Paket 9B.3-C — Symmetric East/West Station Map Constants (50 × 104 m = 5,200 m² per side)
+export function starterLayout(): Layout {
+  return {
+    current: {
+      moves: { depot: [29, -35, 3], office: [31, -15, 3], board: [7, -40, 0], pump0: [15, 3, 0] },
+      paint: {},
+    },
+    templates: [],
+  };
+}
+
+export function westLock(s: StructureOwnershipState, x: number, z: number, halfDepth = 0) {
+  if (x >= 0) return "";
+  if (!s.rearLandUnlocked && z - halfDepth < (s.westSouthUnlocked === undefined ? REAR_LAND_MAX_Z : 0))
+    return s.westSouthUnlocked === undefined ? "Önce arka araziyi aç" : "Önce kuzey parselini aç";
+  if (s.westSouthUnlocked === false && z + halfDepth > 0)
+    return "Önce güney parselini aç";
+  return "";
+}
+
 export const ROAD_HALF_WIDTH = 6;
 export const WORLD_OUTER_X = 56;
 export const WORLD_HALF_LENGTH = 52;
@@ -160,8 +179,8 @@ export function validatePlan(
     const moved = Boolean(m[p.id]);
     const isCandidate = hasOwnershipOverride(p.id, opts);
     if ((moved || isCandidate) && s) {
-      if (p.x < 0 && p.z - p.h < REAR_LAND_MAX_Z && !s.rearLandUnlocked)
-        return "Önce arka araziyi aç";
+      const locked = westLock(s, p.x, p.z, p.h);
+      if (locked) return locked;
       if (p.x + p.w > EAST_WING_MIN_X && !s.eastWingUnlocked)
         return "Önce doğu kanadını aç";
     }
@@ -248,7 +267,6 @@ export function findUnplacedDefaultConflicts(
   if (!state) return [];
   const active = getOccupiedParcels(state, moves);
   const movedParcels = active.filter((p) => Boolean(moves[p.id]));
-  if (movedParcels.length === 0) return [];
 
   const conflicts: string[] = [];
   for (const p of active) {
@@ -259,7 +277,7 @@ export function findUnplacedDefaultConflicts(
         Math.abs(p.x - q.x) < p.w + q.w &&
         Math.abs(p.z - q.z) < p.h + q.h,
     );
-    if (overlapsMoved) conflicts.push(p.id);
+    if (overlapsMoved || (state.westSouthUnlocked !== undefined && westLock(state, p.x, p.z, p.h))) conflicts.push(p.id);
   }
   return conflicts;
 }

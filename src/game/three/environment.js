@@ -131,6 +131,7 @@ export function mapKey(s) {
     s.upgrades,
     s.investments,
     s.rearLandUnlocked,
+    s.westSouthUnlocked,
     s.rearFacilities,
     s.eastWingUnlocked,
     s.hospitality,
@@ -258,7 +259,8 @@ export function landscape(k, s, labels, selected, tint, opts) {
     t(14.8 + j * 2.75, 3.4, -30.4, 2.49, 0.15, 2.49, cream);
   anchor("market");
   const mk = marketMeta(s.facilities.market);
-  if (v.vipLounge) {
+  const marketVisible = s.facilities.market > 0 && !excluded.has("market");
+  if (marketVisible && v.vipLounge) {
     r(30 + mk.vipX, mk.roofY + 0.82, -12 + mk.vipZ, 3.55, 1.58, 3.52, glass);
     b(30 + mk.vipX, mk.roofY + 1.66, -12 + mk.vipZ, 3.75, 0.19, 3.68, gold);
   }
@@ -282,6 +284,10 @@ export function landscape(k, s, labels, selected, tint, opts) {
   if (v.solarFarm)
     for (let i = 0; i < 5; i++)
       b(-30 + (i - 2) * 1.25, om.solarY, 0.9, 1.08, 0.11, 1.55, glass, 0.14);
+  if (!marketVisible) {
+    k.end();
+    return;
+  }
   anchor("market");
   for (const a of [-1, 1]) {
     const x = 30 + a * mk.flagX,

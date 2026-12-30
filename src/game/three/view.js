@@ -530,7 +530,7 @@ export function createView(
           return;
         }
       const lockedHit = landParcels.hitTest(ray.ray);
-      if (lockedHit === "rearLand") {
+      if (lockedHit === "rearLand" || lockedHit === "westNorth" || lockedHit === "westSouth") {
         panel({ openRearLand: true });
         return;
       }
