@@ -13,6 +13,7 @@ const browser = await chromium.launch({
 });
 
 const VIEWPORTS = [
+  { width: 360, height: 800 },
   { width: 390, height: 844 },
   { width: 844, height: 390 },
   { width: 768, height: 1024 },
@@ -117,6 +118,13 @@ try {
     });
     assert.ok(framingCheck.clearPanel, `building clear of panel: ${JSON.stringify(framingCheck)}`);
     assert.ok(framingCheck.clearBar, `building clear of stage bar: ${JSON.stringify(framingCheck)}`);
+
+    // Verify no horizontal overflow inside workshop panel even on 360x800 small phone
+    const panelOverflow = await page.evaluate(() => {
+      const p = document.querySelector(".ws-panel");
+      return p.scrollWidth - p.clientWidth;
+    });
+    assert.ok(panelOverflow <= 2, `panel horizontal overflow ${panelOverflow}px on ${viewport.width}x${viewport.height}`);
 
     // Before / After comparison preserves exact camera and restores classic vs draft geometry
     await click('[data-ws="compare"]');
@@ -263,10 +271,22 @@ try {
     await page.click('[data-ws-target="freight"]');
     await page.click('[data-ws-struct-style="urban"]');
 
-    // Set Market part override (facade = urban, awning = anatolia)
+    // Set Market main style = anatolia + 2 part overrides -> verify Düzeltme B states
     await page.click('[data-ws-target="market"]');
+    await page.click('[data-ws-struct-style="anatolia"]');
     await page.selectOption('.ws-parts-list [data-ws-part="facade"]', "urban");
     await page.selectOption('.ws-parts-list [data-ws-part="awning"]', "anatolia");
+    assert.equal(await page.getAttribute('[data-ws-role="detail-badge"]', "data-ws-state"), "custom-both");
+    // Inherit main style from station -> keeps 2 custom parts & switches badge to custom-parts!
+    await page.click('[data-ws="use-station-style"]');
+    assert.equal(await page.getAttribute('[data-ws-role="detail-badge"]', "data-ws-state"), "custom-parts");
+    assert.equal(await page.getAttribute('[data-ws="use-station-style"]', "aria-pressed"), "true");
+    assert.equal(await page.inputValue('.ws-parts-list [data-ws-part="facade"]'), "urban");
+    // Full structure reset clears BOTH style and parts -> station; Undo restores custom parts
+    await page.click('[data-ws="reset-structure"]');
+    assert.equal(await page.getAttribute('[data-ws-role="detail-badge"]', "data-ws-state"), "station");
+    await page.click('[data-ws="undo"]');
+    assert.equal(await page.getAttribute('[data-ws-role="detail-badge"]', "data-ws-state"), "custom-parts");
 
     // Change global style to Aegean -> verify custom overrides are preserved
     await page.click('[data-ws-tab="styles"]');

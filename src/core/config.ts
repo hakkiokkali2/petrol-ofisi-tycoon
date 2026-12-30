@@ -955,6 +955,17 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9I.2.1',
+    date: '30 Aralık 2026',
+    title: 'Tasarım Atölyesi Güvenilirlik ve Optimizasyon',
+    items: [
+      'Mobil ve tarayıcı geri tuşuna tam taslak koruması eklendi: kaydedilmemiş değişiklikte 3 seçenekli onay penceresi (Uygula ve çık, Vazgeç, Düzenlemeye dön) açılır.',
+      'Ana stili istasyondan alma ile yapıyı tamamen sıfırlama işlemleri ayrıldı; özel parça sayısı ve yapı durumu rozetleri netleştirildi.',
+      'Tümüne uygula ve Sıfırla işlemleri yalnızca aktif yapılara uygulanarak gizli veya henüz alınmamış yapıların kayıtlı tercihleri korundu.',
+      'Mimari çözümleyici sabit karelerde sıfır gereksiz hesaplama yapacak şekilde optimize edildi; 360×800 küçük ekranlar ve onay kilidi güçlendirildi.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9I.2',
     date: '30 Aralık 2026',
     title: 'İstasyon Tasarım Atölyesi ve Dört Mimari Aile',
