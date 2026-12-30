@@ -386,10 +386,13 @@
 .ws-part-label {
   font-size: 12.5px;
   color: #d7efe4;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ws-part-select {
-  min-width: 128px;
-  max-width: 146px;
+  min-width: 112px;
+  max-width: min(146px, 46vw);
   min-height: 36px !important;
   padding: 5px 8px !important;
   font-size: 12px !important;

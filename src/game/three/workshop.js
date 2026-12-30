@@ -6,11 +6,8 @@ import {
   architectureTargetIds,
   compatiblePartsFor,
   normalizeArchitecture,
-  cloneArchitecture,
-  architectureEqual,
   styleFor,
   describeStructureSelection,
-  hasCustomSelection,
   countCustomStructures,
   applyStyleToTargets,
   resetStructureArchitecture,
@@ -21,6 +18,7 @@ import { getBrandColorTheme } from "../../core/config";
 import { isStructureActive, items } from "./layout";
 import { computePumpTier } from "./models/pump.js";
 import { renderStyleThumbnail } from "./previews.js";
+import { createWorkshopHistory } from "./workshopHistory.js";
 import { createWorkshopNavigation } from "./workshopNavigation.js";
 import "./workshop.css";
 
@@ -191,15 +189,11 @@ export function createWorkshop({
     }
   });
 
+  const history = createWorkshopHistory(MAX_HISTORY);
   let openState = false;
-  let draft = null;
-  let savedSnapshot = null;
-  let undoStack = [];
-  let redoStack = [];
   let activeTab = "styles";
   let selectedTarget = "market"; // ArchitectureTargetId | "allPumps"
   let overviewMode = false;
-  let compareBefore = false;
   let collapsed = false;
   let pendingConfirm = null;
   let lastStructSig = "";
@@ -208,7 +202,7 @@ export function createWorkshop({
 
   const nav = createWorkshopNavigation({
     isOpen: () => openState,
-    isDirty: () => isDirty(),
+    isDirty: () => history.isDirty(),
     isConfirmOpen: () => Boolean(pendingConfirm && !confirmEl.hidden),
     onBackClean: () => closeNow({ fromPopState: true }),
     onBackDirty: () => showUnsavedConfirm(),
@@ -279,7 +273,7 @@ export function createWorkshop({
   }
 
   function isDirty() {
-    return Boolean(draft && savedSnapshot && !architectureEqual(draft, savedSnapshot));
+    return history.isDirty();
   }
 
   function setStatus(msg = "", isError = false) {
@@ -357,16 +351,7 @@ export function createWorkshop({
   }
 
   function pushEdit(mutator) {
-    if (!draft) return false;
-    const candidate = cloneArchitecture(draft);
-    mutator(candidate);
-    const normalized = normalizeArchitecture(candidate);
-    if (architectureEqual(draft, normalized)) return false;
-    undoStack.push(cloneArchitecture(draft));
-    if (undoStack.length > MAX_HISTORY) undoStack.shift();
-    redoStack = [];
-    draft = normalized;
-    compareBefore = false;
+    if (!history.edit(mutator)) return false;
     hideConfirm();
     setStatus("");
     syncUI();
@@ -432,6 +417,7 @@ export function createWorkshop({
         structListEl.append(b);
       }
     }
+    const draft = history.draft;
     for (const btn of structListEl.querySelectorAll("[data-ws-target]")) {
       const id = btn.dataset.wsTarget;
       const isSelected = id === selectedTarget;
@@ -493,6 +479,7 @@ export function createWorkshop({
     }
 
     // Update selected values without recreating selects (preserves focus & scroll).
+    const draft = history.draft;
     for (const sel of container.querySelectorAll("select[data-ws-part]")) {
       const key = sel.dataset.wsPart;
       const values = targets.map((id) => draft.partOverrides?.[id]?.[key] || "auto");
@@ -510,6 +497,7 @@ export function createWorkshop({
   }
 
   function syncUI() {
+    const draft = history.draft;
     if (!openState || !draft) return;
 
     // Ensure selectedTarget is still active.
@@ -596,8 +584,8 @@ export function createWorkshop({
     renderPartRows(partsListEl, selectedTarget, false);
 
     // Undo / Redo / Reset / Compare / View mode buttons
-    $('[data-ws="undo"]').disabled = undoStack.length === 0;
-    $('[data-ws="redo"]').disabled = redoStack.length === 0;
+    $('[data-ws="undo"]').disabled = !history.canUndo;
+    $('[data-ws="redo"]').disabled = !history.canRedo;
     const resetStructBtn = $('[data-ws="reset-structure"]');
     if (resetStructBtn) {
       resetStructBtn.disabled = !selInfo.hasAnyCustomization;
@@ -606,8 +594,8 @@ export function createWorkshop({
           ? "Tüm pompaları tamamen sıfırla"
           : "Bu yapıyı tamamen sıfırla";
     }
-    compareBtn.setAttribute("aria-pressed", String(compareBefore));
-    compareBtn.textContent = compareBefore ? "Önce (Kayıtlı)" : "Sonra (Taslak)";
+    compareBtn.setAttribute("aria-pressed", String(history.compareBefore));
+    compareBtn.textContent = history.compareBefore ? "Önce (Kayıtlı)" : "Sonra (Taslak)";
     viewModeBtn.setAttribute("aria-pressed", String(overviewMode));
     viewModeBtn.textContent = overviewMode ? "Yapıya odaklan" : "Tüm istasyon";
 
@@ -619,13 +607,9 @@ export function createWorkshop({
   function open(initialTarget) {
     const active = activeTargets();
     if (!active.length || state.editing3d || !state.started) return false;
-    savedSnapshot = cloneArchitecture(state.architecture);
-    draft = cloneArchitecture(state.architecture);
-    undoStack = [];
-    redoStack = [];
+    history.reset(state.architecture);
     activeTab = "styles";
     overviewMode = false;
-    compareBefore = false;
     collapsed = false;
     lastStructSig = "";
     hideConfirm();
@@ -651,11 +635,7 @@ export function createWorkshop({
     if (!openState) return;
     openState = false;
     applying = false;
-    draft = null;
-    savedSnapshot = null;
-    undoStack = [];
-    redoStack = [];
-    compareBefore = false;
+    history.clear();
     hideConfirm();
     setStatus("");
     root.hidden = true;
@@ -678,9 +658,9 @@ export function createWorkshop({
   }
 
   function applyDraft() {
-    if (!draft || applying) return false;
+    if (!history.draft || applying) return false;
     applying = true;
-    const architecture = normalizeArchitecture(draft);
+    const architecture = normalizeArchitecture(history.draft);
     let saved = false;
     try {
       saved = saveGameAtomic({ ...extractSaveData(state), architecture });
@@ -699,6 +679,7 @@ export function createWorkshop({
   }
 
   function selectTarget(targetId, opts = {}) {
+    if (pendingConfirm && !confirmEl.hidden) return;
     const active = activeTargets();
     if (targetId !== "allPumps" && !active.includes(targetId)) return;
     selectedTarget = targetId;
@@ -709,7 +690,7 @@ export function createWorkshop({
 
   root.addEventListener("change", (e) => {
     const sel = e.target.closest("select[data-ws-part]");
-    if (!sel || !draft) return;
+    if (!sel || !history.draft) return;
     const partKey = sel.dataset.wsPart;
     const val = sel.value;
     if (val === "__mixed__") return;
@@ -787,6 +768,7 @@ export function createWorkshop({
         return;
       }
       case "apply-all": {
+        const draft = history.draft;
         const targets = activeTargets();
         const affected = countCustomStructures(draft, targets);
         if (affected === 0) {
@@ -832,6 +814,7 @@ export function createWorkshop({
         return;
       }
       case "reset-all": {
+        const draft = history.draft;
         const targets = activeTargets();
         const affected = countCustomStructures(draft, targets);
         if (draft.style === "classic" && affected === 0) {
@@ -872,27 +855,21 @@ export function createWorkshop({
         return;
       }
       case "undo": {
-        if (!undoStack.length) return;
-        redoStack.push(cloneArchitecture(draft));
-        draft = undoStack.pop();
-        compareBefore = false;
+        if (!history.undo()) return;
         hideConfirm();
         setStatus("");
         syncUI();
         return;
       }
       case "redo": {
-        if (!redoStack.length) return;
-        undoStack.push(cloneArchitecture(draft));
-        draft = redoStack.pop();
-        compareBefore = false;
+        if (!history.redo()) return;
         hideConfirm();
         setStatus("");
         syncUI();
         return;
       }
       case "compare":
-        compareBefore = !compareBefore;
+        history.toggleCompare();
         syncUI();
         return;
       case "view-mode":
@@ -977,11 +954,11 @@ export function createWorkshop({
       return overviewMode;
     },
     get compareBefore() {
-      return compareBefore;
+      return history.compareBefore;
     },
     get architecture() {
-      if (!openState || !draft) return state.architecture;
-      return compareBefore ? savedSnapshot : draft;
+      if (!openState) return state.architecture;
+      return history.getActiveArchitecture(state.architecture);
     },
   };
 }

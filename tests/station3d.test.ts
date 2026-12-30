@@ -10292,3 +10292,74 @@ test("9I.2.1-D createArchitectureSync eliminates steady-frame allocations and up
   const restoreRes = sync.sync(arch, "battery", targets, countingResolver);
   assert.equal(restoreRes.resolvedCount, 5);
 });
+
+import { createWorkshopHistory } from "../src/game/three/workshopHistory.js";
+import { applyStyleToTargets, resetAllArchitecture } from "../src/core/architecture.ts";
+test("9I.2.1-E workshopHistory enforces 20-step FIFO cap, dedup, redo clear, single-step apply-all/reset and Before/After invariance", () => {
+  const h = createWorkshopHistory(20);
+  h.reset(normalizeArchitecture({ version: 1, style: "classic", overrides: {} }));
+  assert.equal(h.isDirty(), false);
+  assert.equal(h.canUndo, false);
+
+  // Duplicate click is a no-op
+  assert.equal(h.edit((d) => { d.style = "classic"; }), false);
+  assert.equal(h.undoCount, 0);
+
+  // 21 distinct edits -> cap stays at 20, oldest entry evicted
+  const cycle = ["aegean", "urban", "anatolia", "classic"];
+  for (let i = 0; i < 21; i++) {
+    const next = cycle[i % 4];
+    assert.equal(h.edit((d) => { d.style = next; }), true);
+  }
+  assert.equal(h.undoCount, 20);
+  // Undo all 20 steps -> stops at step 1 ("aegean"), NOT initial "classic" (evicted by 21st edit!)
+  for (let i = 0; i < 20; i++) assert.equal(h.undo(), true);
+  assert.equal(h.canUndo, false);
+  assert.equal(h.draft.style, "aegean");
+  assert.equal(h.redoCount, 20);
+
+  // New edit after Undo clears Redo stack
+  assert.equal(h.edit((d) => { d.overrides.market = "anatolia"; }), true);
+  assert.equal(h.canRedo, false);
+
+  // Before/After toggle never mutates draft or history
+  const beforeUndoCount = h.undoCount;
+  assert.equal(h.toggleCompare(), true);
+  assert.equal(h.getActiveArchitecture(null).style, "classic");
+  assert.equal(h.undoCount, beforeUndoCount);
+  assert.equal(h.toggleCompare(), false);
+  assert.equal(h.getActiveArchitecture(null).overrides.market, "anatolia");
+
+  // Apply-to-all & Reset-all are each a single undoable step
+  h.edit((d) => {
+    d.overrides.pump1 = "urban"; // hidden target
+    d.partOverrides = { market: { facade: "urban" } };
+  });
+  const preApplyCount = h.undoCount;
+  h.edit((d) => {
+    const res = applyStyleToTargets(d, "aegean", ["market", "office", "pump0"]);
+    d.style = res.style;
+    d.overrides = res.overrides;
+    if (res.partOverrides) d.partOverrides = res.partOverrides;
+    else delete d.partOverrides;
+  });
+  assert.equal(h.undoCount, preApplyCount + 1);
+  assert.equal(h.draft.overrides.market, undefined);
+  assert.equal(h.draft.overrides.pump1, "urban"); // hidden preserved
+  assert.equal(h.undo(), true);
+  assert.equal(h.draft.overrides.market, "anatolia");
+  assert.equal(h.draft.partOverrides.market.facade, "urban");
+
+  // Reset-all undoable
+  h.edit((d) => {
+    const res = resetAllArchitecture(d, ["market", "office", "pump0"]);
+    d.style = res.style;
+    d.overrides = res.overrides;
+    if (res.partOverrides) d.partOverrides = res.partOverrides;
+    else delete d.partOverrides;
+  });
+  assert.equal(h.draft.style, "classic");
+  assert.equal(h.undo(), true);
+  assert.equal(h.draft.style, "aegean");
+  assert.equal(h.draft.overrides.market, "anatolia");
+});
