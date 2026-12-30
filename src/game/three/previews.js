@@ -1,4 +1,5 @@
 import {
+  SURFACE_TONE_META,
   isArchitectureTarget,
   resolveBuildingArchitecture,
 } from "../../core/architecture";
@@ -73,7 +74,11 @@ export function previewSpec(card, s, brandHex) {
     opts.architecture = resolveBuildingArchitecture(s.architecture, archId, archLevel);
     if (s.architecture?.emblem) opts.emblem = s.architecture.emblem;
   }
-  return {id, opts, cacheKey:JSON.stringify([id,opts])};
+  const envKey = [
+    s.architecture?.curbTone || "standard",
+    s.architecture?.walkwayTone || "standard",
+  ];
+  return {id, opts, cacheKey:JSON.stringify([id,opts,envKey])};
 }
 
 // Fit visible geometry in camera space, including signs above the parcel.
@@ -158,11 +163,85 @@ function thumbnail(spec) {
     const sun = new T.DirectionalLight(0xfff2dd,2.15);
     sun.position.set(-4,8,5);
     scene.add(group,sun,new T.HemisphereLight(0xf5faff,0xd7cbbb,1.85));
-    renderer.render(scene,cam);
-    return renderer.domElement.toDataURL("image/png");
+    let pad = null;
+    if (spec.surfaceTones) {
+      const curbMeta =
+        SURFACE_TONE_META[spec.surfaceTones.curbTone] || SURFACE_TONE_META.standard;
+      const walkMeta =
+        SURFACE_TONE_META[spec.surfaceTones.walkwayTone] || SURFACE_TONE_META.standard;
+      pad = new T.Group();
+      const baseGeo = new T.BoxGeometry(11.6, 0.14, 9.6);
+      const baseMat = new T.MeshStandardMaterial({
+        color: walkMeta.plazaHex,
+        roughness: 0.9,
+      });
+      const baseMesh = new T.Mesh(baseGeo, baseMat);
+      baseMesh.position.set(0, -0.08, 0);
+      const curbGeo = new T.BoxGeometry(12.2, 0.16, 10.2);
+      const curbMat = new T.MeshStandardMaterial({
+        color: curbMeta.curbHex,
+        roughness: 0.86,
+      });
+      const curbMesh = new T.Mesh(curbGeo, curbMat);
+      curbMesh.position.set(0, -0.1, 0);
+      pad.add(curbMesh, baseMesh);
+      scene.add(pad);
+    }
+    try {
+      renderer.render(scene,cam);
+      return renderer.domElement.toDataURL("image/png");
+    } finally {
+      if (pad) {
+        scene.remove(pad);
+        disposeObject(pad);
+      }
+    }
   });
   if (gl.isContextLost()) return;
   return url;
+}
+
+export function presetPreviewSpec(preset, state, brandHex = "#c83c35") {
+  const level = Math.max(1, Math.min(8, state?.facilities?.market || 3));
+  const resolved = resolveBuildingArchitecture(preset, "market", level);
+  const emblem = preset?.emblem || "";
+  const curbTone = preset?.curbTone || "standard";
+  const walkwayTone = preset?.walkwayTone || "standard";
+  const tone = preset?.nightLightTone === "cool" ? "cool" : "warm";
+  const opts = {
+    standalone: true,
+    quality: "high",
+    brandHex,
+    tone,
+    level,
+    architecture: resolved,
+    ...(emblem ? { emblem } : {}),
+  };
+  return {
+    id: "market",
+    opts,
+    surfaceTones: { curbTone, walkwayTone },
+    cacheKey: JSON.stringify([
+      "preset-card-v1",
+      "market",
+      level,
+      resolved.signature,
+      brandHex,
+      emblem,
+      curbTone,
+      walkwayTone,
+      tone,
+    ]),
+  };
+}
+
+export function renderPresetThumbnail(preset, state, brandHex = "#c83c35") {
+  const spec = presetPreviewSpec(preset, state, brandHex);
+  try {
+    return cache.get(spec);
+  } catch {
+    return undefined;
+  }
 }
 
 export function renderStyleThumbnail(style, brandHex = "#c83c35", emblem = undefined) {

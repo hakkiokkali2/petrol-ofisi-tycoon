@@ -1826,7 +1826,7 @@ test("Paket 4: kit.js live buffer handles peak rush hour (13 bays + full staff +
   assert.ok(counts[3] < 420, "ball count within live budget: " + counts[3]);
 });
 
-import { previewSpec, withPreview, previewCache } from "../src/game/three/previews.js";
+import { previewSpec, presetPreviewSpec, withPreview, previewCache } from "../src/game/three/previews.js";
 
 test("catalogue reuses thumbnails across visits and bounds the image cache", () => {
   let calls = 0;
@@ -11142,4 +11142,50 @@ test("9I.4-C pavement & perimeter curb tones preserve painted cells, asphalt, Y-
 
   pavement.dispose();
   lp.dispose();
+});
+
+test("9I.4-D presetPreviewSpec busts cacheKey on style/parts/level/brand/emblem/surfaceTones/lightTone and previewCache stays bounded", () => {
+  const s = createRuntimeState(createInitialSaveData("Galeri Önizleme"), true);
+  s.facilities.market = 3;
+  const basePreset = {
+    name: "Ege Sahili",
+    slot: 0 as const,
+    style: "aegean" as const,
+    overrides: {},
+    emblem: "drop" as const,
+    curbTone: "lightStone" as const,
+    walkwayTone: "warmSand" as const,
+    brandColor: "crimson" as const,
+    nightLightTone: "warm" as const,
+  };
+  const kBase = presetPreviewSpec(basePreset, s, "#c83c35").cacheKey;
+  const kBrand = presetPreviewSpec(basePreset, s, "#1c5da6").cacheKey;
+  const kEmblem = presetPreviewSpec({ ...basePreset, emblem: "mountain" }, s, "#c83c35").cacheKey;
+  const kCurb = presetPreviewSpec({ ...basePreset, curbTone: "graphite" }, s, "#c83c35").cacheKey;
+  const kWalk = presetPreviewSpec({ ...basePreset, walkwayTone: "graphite" }, s, "#c83c35").cacheKey;
+  const kLight = presetPreviewSpec({ ...basePreset, nightLightTone: "cool" }, s, "#c83c35").cacheKey;
+  const kPart = presetPreviewSpec(
+    { ...basePreset, partOverrides: { market: { awning: "urban" } } },
+    s,
+    "#c83c35",
+  ).cacheKey;
+  s.facilities.market = 6;
+  const kLevel = presetPreviewSpec(basePreset, s, "#c83c35").cacheKey;
+
+  const keys = new Set([kBase, kBrand, kEmblem, kCurb, kWalk, kLight, kPart, kLevel]);
+  assert.equal(keys.size, 8, "every visual preset dimension must produce a distinct preview cacheKey");
+
+  // Bounded LRU cache respects max limit (64)
+  let rendered = 0;
+  const bounded = previewCache((spec: { cacheKey: string }) => {
+    rendered++;
+    return "data:image/png;base64," + spec.cacheKey;
+  }, 64);
+  for (let i = 0; i < 100; i++) {
+    bounded.get({ cacheKey: "k-" + i });
+  }
+  assert.equal(rendered, 100);
+  // Oldest key (k-0) was evicted, newest (k-99) is still cached
+  assert.equal(bounded.peek("k-0"), undefined);
+  assert.ok(bounded.peek("k-99"));
 });

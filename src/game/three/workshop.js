@@ -5,6 +5,7 @@ import {
   STYLE_DECOR_SUGGESTIONS,
   STRUCTURE_GROUP_LABELS,
   STRUCTURE_GROUP_ORDER,
+  DESIGN_SLOT_COUNT,
   styleIds,
   surfaceToneIds,
   styles,
@@ -20,6 +21,11 @@ import {
   applyStyleToTargets,
   resetStructureArchitecture,
   resetAllArchitecture,
+  getPresetAtSlot,
+  savePresetToSlot,
+  renamePresetAtSlot,
+  deletePresetAtSlot,
+  applyPresetToDesign,
 } from "../../core/architecture";
 import { extractSaveData, saveGameAtomic } from "../../core/saveSystem";
 import {
@@ -34,7 +40,7 @@ import { isDecorSlotUnlocked, selectOrBuyBrandColor } from "../../core/economy";
 import { formatTL } from "../../core/format";
 import { isStructureActive, items } from "./layout";
 import { computePumpTier } from "./models/pump.js";
-import { renderStyleThumbnail } from "./previews.js";
+import { renderPresetThumbnail, renderStyleThumbnail } from "./previews.js";
 import { createWorkshopHistory } from "./workshopHistory.js";
 import { createWorkshopNavigation } from "./workshopNavigation.js";
 import "./workshop.css";
@@ -102,6 +108,7 @@ export function createWorkshop({
         <button type="button" role="tab" data-ws-tab="structures" aria-selected="false">Yapılar</button>
         <button type="button" role="tab" data-ws-tab="identity" aria-selected="false">Kimlik</button>
         <button type="button" role="tab" data-ws-tab="environment" aria-selected="false">Çevre</button>
+        <button type="button" role="tab" data-ws-tab="presets" aria-selected="false">Tasarımlarım</button>
       </nav>
       <div class="ws-body">
         <section class="ws-pane" data-ws-pane="styles">
@@ -266,6 +273,17 @@ export function createWorkshop({
             <small class="ws-hint">Öneriler yalnızca mevcut dekorasyon mağazasına yönlendirir; otomatik satın alma veya yerleştirme yapmaz.</small>
           </div>
         </section>
+        <section class="ws-pane" data-ws-pane="presets" hidden>
+          <div class="ws-presets-note">
+            <strong>3 sabit tasarım yuvası</strong>
+            <small>Kaydetme, adlandırma, üzerine yazma ve silme işlemleri <b>Uygula</b> düğmesine bastığında kalıcı olarak kaydedilir.</small>
+          </div>
+          <div class="ws-preset-preview-bar" data-ws-role="preset-preview-bar" hidden>
+            <span data-ws-role="preset-preview-label"></span>
+            <button type="button" class="ws-btn-secondary" data-ws="stop-preset-preview">Önizlemeyi kapat</button>
+          </div>
+          <div class="ws-presets-list" data-ws-role="presets-list"></div>
+        </section>
       </div>
       <div class="ws-confirm" hidden role="alertdialog" aria-modal="true" aria-live="polite" tabindex="-1">
         <p data-ws-role="confirm-msg"></p>
@@ -316,6 +334,9 @@ export function createWorkshop({
   const decorHeadingEl = $('[data-ws-role="decor-heading"]');
   const decorSlotSummaryEl = $('[data-ws-role="decor-slot-summary"]');
   const decorListEl = $('[data-ws-role="decor-list"]');
+  const presetsListEl = $('[data-ws-role="presets-list"]');
+  const presetPreviewBarEl = $('[data-ws-role="preset-preview-bar"]');
+  const presetPreviewLabelEl = $('[data-ws-role="preset-preview-label"]');
   const sheetHandle = $(".ws-sheet-handle");
   const bgLockEls = [
     stageBar,
@@ -356,6 +377,19 @@ export function createWorkshop({
   let applying = false;
   let previewLockedBrand = null;
   let liveNamePreview = null;
+  let previewPresetSlot = null;
+  let previewPresetCache = null;
+  let previewPresetCacheDraft = null;
+  let previewPresetCacheSlot = null;
+  let renamingSlot = null;
+  const slotRenderTokens = [0, 0, 0];
+  const slotThumbKeys = ["", "", ""];
+  const slotDraftNames = ["", "", ""];
+  const PRESET_PLACEHOLDERS = [
+    "Örn: Ege Sahili",
+    "Örn: İstanbul Premium",
+    "Örn: Anadolu Dinlenme",
+  ];
 
   function isConfirmOpen() {
     return Boolean(pendingConfirm && !confirmEl.hidden);
@@ -625,7 +659,15 @@ export function createWorkshop({
     );
   }
 
+  function clearPresetPreview() {
+    previewPresetSlot = null;
+    previewPresetCache = null;
+    previewPresetCacheDraft = null;
+    previewPresetCacheSlot = null;
+  }
+
   function pushEdit(mutator) {
+    clearPresetPreview();
     if (!history.edit(mutator)) return false;
     hideConfirm();
     setStatus("");
@@ -634,11 +676,41 @@ export function createWorkshop({
   }
 
   function pushSessionEdit(mutator) {
+    clearPresetPreview();
     if (!history.editSession(mutator)) return false;
     hideConfirm();
     setStatus("");
     syncUI();
     return true;
+  }
+
+  function getActiveArchitectureObject() {
+    if (!openState) return state.architecture;
+    if (history.compareBefore) {
+      return history.saved || state.architecture;
+    }
+    if (previewPresetSlot !== null && history.draft) {
+      const preset = getPresetAtSlot(history.draft, previewPresetSlot);
+      if (preset) {
+        if (
+          previewPresetCache &&
+          previewPresetCacheDraft === history.draft &&
+          previewPresetCacheSlot === previewPresetSlot
+        ) {
+          return previewPresetCache;
+        }
+        previewPresetCache = applyPresetToDesign(
+          history.draft,
+          preset,
+          activeTargets(),
+        );
+        previewPresetCacheDraft = history.draft;
+        previewPresetCacheSlot = previewPresetSlot;
+        return previewPresetCache;
+      }
+      clearPresetPreview();
+    }
+    return history.getActiveArchitecture(state.architecture);
   }
 
   function unlockedBrandColors() {
@@ -686,6 +758,17 @@ export function createWorkshop({
         }),
         emblem: history.saved?.emblem,
       };
+    }
+    if (previewPresetSlot !== null && history.draft) {
+      const preset = getPresetAtSlot(history.draft, previewPresetSlot);
+      if (preset) {
+        return {
+          stationName: liveNamePreview ?? history.identity.stationName,
+          brandColor: preset.brandColor || history.identity.brandColor,
+          nightLightTone: preset.nightLightTone || history.identity.nightLightTone,
+          emblem: preset.emblem,
+        };
+      }
     }
     return {
       stationName: liveNamePreview ?? history.identity.stationName,
@@ -947,6 +1030,323 @@ export function createWorkshop({
     }
   }
 
+  function buildPresetPayloadFromDraft() {
+    const draft = history.draft;
+    const idState = history.identity;
+    const unlocked = unlockedBrandColors();
+    // Locked temporary brand preview is NEVER saved into a design slot.
+    const safeBrand =
+      idState?.brandColor && unlocked.includes(idState.brandColor)
+        ? idState.brandColor
+        : state.brandColor;
+    return {
+      style: draft.style,
+      overrides: draft.overrides,
+      partOverrides: draft.partOverrides,
+      emblem: draft.emblem,
+      curbTone: draft.curbTone,
+      walkwayTone: draft.walkwayTone,
+      brandColor: safeBrand,
+      nightLightTone: idState?.nightLightTone === "cool" ? "cool" : "warm",
+    };
+  }
+
+  function schedulePresetThumbnail(slot, preset, thumbBox, brandHex) {
+    const key = JSON.stringify([
+      preset.style,
+      preset.overrides?.market || "",
+      preset.partOverrides?.market || null,
+      preset.emblem || "",
+      preset.curbTone || "standard",
+      preset.walkwayTone || "standard",
+      preset.nightLightTone || "warm",
+      brandHex,
+      state.facilities.market || 1,
+    ]);
+    const existingImg = thumbBox.querySelector("img");
+    if (slotThumbKeys[slot] === key && existingImg) return;
+    slotThumbKeys[slot] = key;
+    const token = ++slotRenderTokens[slot];
+    const applyThumb = () => {
+      if (!openState || token !== slotRenderTokens[slot] || !thumbBox.isConnected) {
+        return;
+      }
+      const src = renderPresetThumbnail(preset, state, brandHex);
+      if (!openState || token !== slotRenderTokens[slot] || !thumbBox.isConnected) {
+        return;
+      }
+      if (!src) return;
+      let img = thumbBox.querySelector("img");
+      if (!img) {
+        img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        thumbBox.replaceChildren(img);
+      }
+      img.src = src;
+      thumbBox.classList.add("has-img");
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(applyThumb);
+    } else {
+      applyThumb();
+    }
+  }
+
+  function syncPresetsUI() {
+    if (!presetsListEl || !history.draft) return;
+    const draft = history.draft;
+    const unlocked = unlockedBrandColors();
+
+    // Update preview banner
+    if (presetPreviewBarEl) {
+      const activePreview =
+        previewPresetSlot !== null ? getPresetAtSlot(draft, previewPresetSlot) : null;
+      if (activePreview) {
+        presetPreviewBarEl.hidden = false;
+        if (presetPreviewLabelEl) {
+          presetPreviewLabelEl.textContent = `Önizleniyor: ${activePreview.name}`;
+        }
+      } else {
+        presetPreviewBarEl.hidden = true;
+      }
+    }
+
+    // Create 3 fixed slot card shells once (keeps fixed card geometry & scroll position)
+    if (presetsListEl.children.length !== DESIGN_SLOT_COUNT) {
+      presetsListEl.replaceChildren();
+      for (let slot = 0; slot < DESIGN_SLOT_COUNT; slot++) {
+        const card = document.createElement("article");
+        card.className = "ws-preset-card";
+        card.dataset.wsPresetSlot = String(slot);
+        presetsListEl.append(card);
+      }
+    }
+
+    for (let slot = 0; slot < DESIGN_SLOT_COUNT; slot++) {
+      const card = presetsListEl.children[slot];
+      const preset = getPresetAtSlot(draft, slot);
+      const isRenaming = renamingSlot === slot && Boolean(preset);
+      const isPreviewing = previewPresetSlot === slot && Boolean(preset);
+      card.classList.toggle("is-empty", !preset);
+      card.classList.toggle("is-previewing", isPreviewing);
+
+      if (!preset) {
+        slotThumbKeys[slot] = "";
+        slotRenderTokens[slot]++;
+        const emptyMode = card.dataset.wsCardMode === "empty";
+        if (!emptyMode) {
+          card.dataset.wsCardMode = "empty";
+          card.replaceChildren();
+          const top = document.createElement("div");
+          top.className = "ws-preset-top";
+          const thumb = document.createElement("div");
+          thumb.className = "ws-preset-thumb is-empty-thumb";
+          thumb.textContent = `Yuva ${slot + 1}`;
+          const info = document.createElement("div");
+          info.className = "ws-preset-info";
+          const title = document.createElement("strong");
+          title.textContent = `Boş tasarım yuvası ${slot + 1}`;
+          const sub = document.createElement("small");
+          sub.textContent = "Mevcut görünümü bağımsız kopya olarak sakla.";
+          info.append(title, sub);
+          top.append(thumb, info);
+
+          const row = document.createElement("div");
+          row.className = "ws-preset-save-row";
+          const input = document.createElement("input");
+          input.type = "text";
+          input.className = "ws-text-input";
+          input.maxLength = 24;
+          input.autocomplete = "off";
+          input.placeholder = PRESET_PLACEHOLDERS[slot] || `Tasarım ${slot + 1}`;
+          input.dataset.wsPresetInput = String(slot);
+          input.value = slotDraftNames[slot] || "";
+          input.addEventListener("input", () => {
+            slotDraftNames[slot] = input.value;
+          });
+          input.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              saveCurrentDraftToSlot(slot, input.value);
+            }
+          });
+          const saveBtn = document.createElement("button");
+          saveBtn.type = "button";
+          saveBtn.className = "ws-btn-apply ws-preset-save-btn";
+          saveBtn.dataset.wsPresetSave = String(slot);
+          saveBtn.textContent = "Taslağı kaydet";
+          row.append(input, saveBtn);
+          card.append(top, row);
+        }
+        continue;
+      }
+
+      const brandId = preset.brandColor || history.identity?.brandColor || state.brandColor;
+      const brandTheme = getBrandColorTheme(brandId);
+      const brandLocked = Boolean(preset.brandColor && !unlocked.includes(preset.brandColor));
+      const modeKey = isRenaming ? "rename" : "filled";
+
+      if (card.dataset.wsCardMode !== modeKey) {
+        card.dataset.wsCardMode = modeKey;
+        card.replaceChildren();
+        const top = document.createElement("div");
+        top.className = "ws-preset-top";
+        const thumb = document.createElement("div");
+        thumb.className = "ws-preset-thumb";
+        thumb.dataset.wsPresetThumb = String(slot);
+        const info = document.createElement("div");
+        info.className = "ws-preset-info";
+
+        const head = document.createElement("div");
+        head.className = "ws-preset-head";
+        const nameEl = document.createElement("strong");
+        nameEl.dataset.wsPresetName = String(slot);
+        const slotTag = document.createElement("span");
+        slotTag.className = "ws-slot-tag";
+        slotTag.textContent = `#${slot + 1}`;
+        head.append(nameEl, slotTag);
+
+        const chips = document.createElement("div");
+        chips.className = "ws-preset-chips";
+        chips.dataset.wsPresetChips = String(slot);
+
+        info.append(head, chips);
+        top.append(thumb, info);
+        card.append(top);
+
+        if (isRenaming) {
+          const renameRow = document.createElement("div");
+          renameRow.className = "ws-preset-save-row";
+          const rInput = document.createElement("input");
+          rInput.type = "text";
+          rInput.className = "ws-text-input";
+          rInput.maxLength = 24;
+          rInput.autocomplete = "off";
+          rInput.value = preset.name;
+          rInput.dataset.wsRenameInput = String(slot);
+          rInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              commitPresetRename(slot, rInput.value);
+            } else if (ev.key === "Escape") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              renamingSlot = null;
+              syncUI();
+            }
+          });
+          const okBtn = document.createElement("button");
+          okBtn.type = "button";
+          okBtn.className = "ws-btn-apply";
+          okBtn.dataset.wsPresetRenameOk = String(slot);
+          okBtn.textContent = "Kaydet";
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "ws-btn-secondary";
+          cancelBtn.dataset.wsPresetRenameCancel = String(slot);
+          cancelBtn.textContent = "İptal";
+          renameRow.append(rInput, okBtn, cancelBtn);
+          card.append(renameRow);
+          setTimeout(() => rInput.focus?.(), 0);
+        } else {
+          const actions = document.createElement("div");
+          actions.className = "ws-preset-actions";
+          const defs = [
+            { attr: "wsPresetPreview", label: "Önizle", cls: "ws-btn-secondary" },
+            { attr: "wsPresetLoad", label: "Taslağa yükle", cls: "ws-btn-apply" },
+            { attr: "wsPresetRename", label: "Adını değiştir", cls: "ws-btn-subtle" },
+            { attr: "wsPresetOverwrite", label: "Üzerine yaz", cls: "ws-btn-subtle" },
+            { attr: "wsPresetDelete", label: "Sil", cls: "ws-btn-danger-soft" },
+          ];
+          for (const d of defs) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = d.cls;
+            b.dataset[d.attr] = String(slot);
+            b.textContent = d.label;
+            actions.append(b);
+          }
+          card.append(actions);
+        }
+      }
+
+      // Refresh filled card content without destroying DOM
+      const nameEl = card.querySelector(`[data-ws-preset-name="${slot}"]`);
+      if (nameEl && nameEl.textContent !== preset.name) {
+        nameEl.textContent = preset.name;
+      }
+      const chipsEl = card.querySelector(`[data-ws-preset-chips="${slot}"]`);
+      if (chipsEl) {
+        const embLabel = EMBLEM_META[preset.emblem || "none"]?.label || "Amblemsiz";
+        const toneLabel = preset.nightLightTone === "cool" ? "Soğuk ışık" : "Sıcak ışık";
+        const chipSig = `${preset.style}|${brandId}|${brandLocked}|${embLabel}|${toneLabel}`;
+        if (chipsEl.dataset.sig !== chipSig) {
+          chipsEl.dataset.sig = chipSig;
+          chipsEl.replaceChildren();
+          const sChip = document.createElement("span");
+          sChip.className = "ws-chip";
+          sChip.textContent = styles[preset.style] || "Klasik";
+          const cChip = document.createElement("span");
+          cChip.className = "ws-chip";
+          const dot = document.createElement("i");
+          dot.className = "ws-chip-dot";
+          dot.style.background = brandTheme.primaryHex;
+          cChip.append(
+            dot,
+            document.createTextNode(
+              brandLocked ? `${brandTheme.name} (Kilitli)` : brandTheme.name,
+            ),
+          );
+          const eChip = document.createElement("span");
+          eChip.className = "ws-chip";
+          eChip.textContent = embLabel;
+          chipsEl.append(sChip, cChip, eChip);
+        }
+      }
+      const prevBtn = card.querySelector(`[data-ws-preset-preview="${slot}"]`);
+      if (prevBtn) {
+        prevBtn.setAttribute("aria-pressed", String(isPreviewing));
+        prevBtn.textContent = isPreviewing ? "Önizlemeyi kapat" : "Önizle";
+      }
+      const thumbBox = card.querySelector(`[data-ws-preset-thumb="${slot}"]`);
+      if (thumbBox) {
+        schedulePresetThumbnail(slot, preset, thumbBox, brandTheme.primaryHex);
+      }
+    }
+  }
+
+  function saveCurrentDraftToSlot(slot, rawName) {
+    const clean = String(rawName || "").trim().slice(0, 24) || `Tasarım ${slot + 1}`;
+    const payload = buildPresetPayloadFromDraft();
+    const hadLockedPreview = Boolean(previewLockedBrand);
+    previewLockedBrand = null;
+    slotDraftNames[slot] = "";
+    pushEdit((d) => {
+      const next = savePresetToSlot(d, slot, clean, payload);
+      d.presets = next.presets;
+    });
+    if (hadLockedPreview) {
+      setStatus(`"${clean}" kaydedildi (kilitli önizleme rengi dahil edilmedi).`);
+    } else {
+      setStatus(`"${clean}" Yuva ${slot + 1}'e kaydedildi. Kalıcı olması için Uygula'ya bas.`);
+    }
+  }
+
+  function commitPresetRename(slot, rawName) {
+    const clean = String(rawName || "").trim().slice(0, 24);
+    if (!clean) {
+      setStatus("Tasarım adı boş olamaz.", true);
+      return;
+    }
+    renamingSlot = null;
+    pushEdit((d) => {
+      const next = renamePresetAtSlot(d, slot, clean);
+      d.presets = next.presets;
+    });
+    setStatus(`Tasarım adı "${clean}" olarak güncellendi.`);
+  }
+
   function syncUI() {
     const draft = history.draft;
     if (!openState || !draft) return;
@@ -1103,6 +1503,7 @@ export function createWorkshop({
       btn.setAttribute("aria-pressed", String(btn.dataset.wsWalkwayTone === activeWalkway));
     }
     renderDecorSuggestions(draft.style);
+    syncPresetsUI();
     renderStyleThumbnails();
 
     // Undo / Redo / Reset / Compare / View mode buttons
@@ -1142,6 +1543,10 @@ export function createWorkshop({
     lastDecorSig = "";
     previewLockedBrand = null;
     liveNamePreview = null;
+    renamingSlot = null;
+    clearPresetPreview();
+    slotThumbKeys.fill("");
+    slotDraftNames.fill("");
     hideConfirm();
     setStatus("");
     selectedTarget =
@@ -1170,6 +1575,9 @@ export function createWorkshop({
     applying = false;
     previewLockedBrand = null;
     liveNamePreview = null;
+    renamingSlot = null;
+    clearPresetPreview();
+    for (let i = 0; i < DESIGN_SLOT_COUNT; i++) slotRenderTokens[i]++;
     history.clear();
     hideConfirm({ restoreFocus: false });
     setStatus("");
@@ -1211,6 +1619,8 @@ export function createWorkshop({
       idDraft?.nightLightTone === "cool" ? "cool" : "warm";
     // Locked preview color is NEVER persisted for free!
     previewLockedBrand = null;
+    renamingSlot = null;
+    clearPresetPreview();
     const baseSave = extractSaveData(state);
     let saved = false;
     try {
@@ -1305,6 +1715,10 @@ export function createWorkshop({
       }
       if (btn.dataset.wsTab !== "identity" && previewLockedBrand) {
         previewLockedBrand = null;
+      }
+      if (btn.dataset.wsTab !== "presets") {
+        renamingSlot = null;
+        clearPresetPreview();
       }
       activeTab = btn.dataset.wsTab;
       if (collapsed) collapsed = false;
@@ -1430,7 +1844,163 @@ export function createWorkshop({
       return;
     }
 
+    if (btn.dataset.wsPresetSave !== undefined) {
+      const slot = Number(btn.dataset.wsPresetSave);
+      const input = presetsListEl?.querySelector(`[data-ws-preset-input="${slot}"]`);
+      saveCurrentDraftToSlot(slot, input?.value ?? slotDraftNames[slot]);
+      return;
+    }
+
+    if (btn.dataset.wsPresetPreview !== undefined) {
+      const slot = Number(btn.dataset.wsPresetPreview);
+      if (previewPresetSlot === slot) {
+        clearPresetPreview();
+      } else {
+        previewPresetSlot = slot;
+        previewPresetCache = null;
+      }
+      syncUI();
+      return;
+    }
+
+    if (btn.dataset.wsPresetLoad !== undefined) {
+      const slot = Number(btn.dataset.wsPresetLoad);
+      const preset = getPresetAtSlot(history.draft, slot);
+      if (!preset) return;
+      const targets = activeTargets();
+      const unlocked = unlockedBrandColors();
+      let skippedLockedBrand = null;
+      previewLockedBrand = null;
+      renamingSlot = null;
+      clearPresetPreview();
+      pushSessionEdit((d, id) => {
+        const applied = applyPresetToDesign(d, preset, targets);
+        d.style = applied.style;
+        d.overrides = applied.overrides;
+        if (applied.partOverrides) d.partOverrides = applied.partOverrides;
+        else delete d.partOverrides;
+        if (applied.emblem) d.emblem = applied.emblem;
+        else delete d.emblem;
+        if (applied.curbTone) d.curbTone = applied.curbTone;
+        else delete d.curbTone;
+        if (applied.walkwayTone) d.walkwayTone = applied.walkwayTone;
+        else delete d.walkwayTone;
+        if (preset.nightLightTone) {
+          id.nightLightTone = preset.nightLightTone;
+        }
+        if (preset.brandColor) {
+          if (unlocked.includes(preset.brandColor)) {
+            id.brandColor = preset.brandColor;
+          } else {
+            skippedLockedBrand = preset.brandColor;
+          }
+        }
+      });
+      if (skippedLockedBrand) {
+        const theme = getBrandColorTheme(skippedLockedBrand);
+        setStatus(
+          `"${preset.name}" yüklendi. Kilitli marka rengi (${theme.name}) atlandı; mevcut rengin korundu.`,
+        );
+      } else {
+        setStatus(`"${preset.name}" taslağa yüklendi.`);
+      }
+      return;
+    }
+
+    if (btn.dataset.wsPresetRename !== undefined) {
+      renamingSlot = Number(btn.dataset.wsPresetRename);
+      syncUI();
+      return;
+    }
+
+    if (btn.dataset.wsPresetRenameOk !== undefined) {
+      const slot = Number(btn.dataset.wsPresetRenameOk);
+      const input = presetsListEl?.querySelector(`[data-ws-rename-input="${slot}"]`);
+      commitPresetRename(slot, input?.value ?? "");
+      return;
+    }
+
+    if (btn.dataset.wsPresetRenameCancel !== undefined) {
+      renamingSlot = null;
+      syncUI();
+      return;
+    }
+
+    if (btn.dataset.wsPresetOverwrite !== undefined) {
+      const slot = Number(btn.dataset.wsPresetOverwrite);
+      const preset = getPresetAtSlot(history.draft, slot);
+      if (!preset) return;
+      showConfirm(
+        `"${preset.name}" tasarımının üzerine mevcut taslak yazılacak. Eski içerik geri alma geçmişinde saklanır.`,
+        [
+          {
+            id: "confirm-overwrite",
+            label: "Üzerine yaz",
+            className: "ws-btn-apply",
+            onClick: () => {
+              const payload = buildPresetPayloadFromDraft();
+              const hadLocked = Boolean(previewLockedBrand);
+              previewLockedBrand = null;
+              pushEdit((d) => {
+                const next = savePresetToSlot(d, slot, preset.name, payload);
+                d.presets = next.presets;
+              });
+              setStatus(
+                hadLocked
+                  ? `"${preset.name}" güncellendi (kilitli önizleme rengi dahil edilmedi).`
+                  : `"${preset.name}" mevcut taslakla güncellendi.`,
+              );
+            },
+          },
+          {
+            id: "cancel-overwrite",
+            label: "Vazgeç",
+            className: "ws-btn-secondary",
+            onClick: () => {},
+          },
+        ],
+        "Tasarımın üzerine yaz",
+      );
+      return;
+    }
+
+    if (btn.dataset.wsPresetDelete !== undefined) {
+      const slot = Number(btn.dataset.wsPresetDelete);
+      const preset = getPresetAtSlot(history.draft, slot);
+      if (!preset) return;
+      showConfirm(
+        `"${preset.name}" tasarımı Yuva ${slot + 1}'den silinecek. Diğer tasarım yuvaları yerinde kalır.`,
+        [
+          {
+            id: "confirm-delete",
+            label: "Tasarımı sil",
+            className: "ws-btn-danger",
+            onClick: () => {
+              if (renamingSlot === slot) renamingSlot = null;
+              pushEdit((d) => {
+                const next = deletePresetAtSlot(d, slot);
+                d.presets = next.presets;
+              });
+              setStatus(`"${preset.name}" silindi.`);
+            },
+          },
+          {
+            id: "cancel-delete",
+            label: "Vazgeç",
+            className: "ws-btn-secondary",
+            onClick: () => {},
+          },
+        ],
+        "Tasarımı sil",
+      );
+      return;
+    }
+
     switch (btn.dataset.ws) {
+      case "stop-preset-preview":
+        clearPresetPreview();
+        syncUI();
+        return;
       case "commit-name":
         commitStationNameInput();
         return;
@@ -1606,6 +2176,8 @@ export function createWorkshop({
         return;
       }
       case "undo": {
+        clearPresetPreview();
+        renamingSlot = null;
         if (!history.undo()) return;
         hideConfirm();
         setStatus("");
@@ -1613,6 +2185,8 @@ export function createWorkshop({
         return;
       }
       case "redo": {
+        clearPresetPreview();
+        renamingSlot = null;
         if (!history.redo()) return;
         hideConfirm();
         setStatus("");
@@ -1620,6 +2194,7 @@ export function createWorkshop({
         return;
       }
       case "compare":
+        clearPresetPreview();
         history.toggleCompare();
         syncUI();
         return;
@@ -1711,8 +2286,7 @@ export function createWorkshop({
       return history.compareBefore;
     },
     get architecture() {
-      if (!openState) return state.architecture;
-      return history.getActiveArchitecture(state.architecture);
+      return getActiveArchitectureObject();
     },
     get identity() {
       return getActiveIdentityObject();
