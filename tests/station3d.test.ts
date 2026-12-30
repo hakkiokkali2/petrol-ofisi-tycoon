@@ -10968,3 +10968,82 @@ test("9I.4-A workshopHistory tracks preset-only edits & identity session without
   assert.equal(h.undo(), true);
   assert.equal(h.draft.presets.length, 2);
 });
+
+test("9I.4-B geometric brand emblems (drop, road, mountain, none) repaint in-place on PriceBoard/Market/Office with zero extra textures and preview parity", () => {
+  const oldDoc = globalThis.document;
+  const drawCallsLog: string[] = [];
+  const makeCtx = () =>
+    new Proxy(
+      {},
+      {
+        get(_t, prop) {
+          if (typeof prop === "string") {
+            return (...args: unknown[]) => {
+              if (prop === "fillText" || prop === "bezierCurveTo" || prop === "arc") {
+                drawCallsLog.push(prop + ":" + String(args[0] ?? ""));
+              }
+              return { addColorStop() {} };
+            };
+          }
+          return undefined;
+        },
+        set() {
+          return true;
+        },
+      },
+    );
+  let canvasesCreated = 0;
+  globalThis.document = {
+    createElement: () => {
+      canvasesCreated++;
+      return { width: 512, height: 96, getContext: () => makeCtx() };
+    },
+  } as unknown as Document;
+
+  try {
+    const pb = createPriceBoard(6, -12, { stationName: "Çanakkale Boğazı Petrol", brandHex: "#c83c35" });
+    const mkt = createMarket(30, -12, { level: 3, brandHex: "#c83c35" });
+    const off = createOffice(-30, 2, { level: 2, brandHex: "#c83c35" });
+    const baseCanvases = canvasesCreated;
+
+    // Cycle 30x across all 3 emblems + none and 4 brand colors -> ZERO new CanvasTexture allocations!
+    const emblems = ["drop", "road", "mountain", undefined] as const;
+    const themes = [
+      { primaryHex: "#c83c35", primaryNum: 0xc83c35 },
+      { primaryHex: "#1c5da6", primaryNum: 0x1c5da6 },
+      { primaryHex: "#1f7a58", primaryNum: 0x1f7a58 },
+      { primaryHex: "#c47d1e", primaryNum: 0xc47d1e },
+    ];
+    for (let i = 0; i < 30; i++) {
+      const emb = emblems[i % emblems.length];
+      const th = themes[i % themes.length];
+      pb.setStationName("Çanakkale Boğazı Petrol", th, i % 2 ? "cool" : "warm", emb);
+      mkt.setBrand(th, i % 2 ? "cool" : "warm", emb);
+      off.setBrand(th, i % 2 ? "cool" : "warm", emb);
+    }
+    assert.equal(canvasesCreated, baseCanvases, "30x emblem/brand/name repaints allocate 0 new canvases/textures");
+
+    // Verify emblem actually drew vector geometry (arc badge + bezier drop) alongside Turkish station name
+    assert.ok(drawCallsLog.some((l) => l.startsWith("arc:")), "emblem badge circle rendered");
+    assert.ok(drawCallsLog.some((l) => l.startsWith("bezierCurveTo:")), "drop emblem bezier path rendered");
+    assert.ok(
+      drawCallsLog.some((l) => l.includes("ÇANAKKALE BOĞAZI PETROL")),
+      "Turkish uppercase station name rendered cleanly",
+    );
+
+    pb.dispose();
+    mkt.dispose();
+    off.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // Catalog previewSpec cacheKey reflects emblem changes
+  const s = createRuntimeState(createInitialSaveData("Amblem Önizleme"), true);
+  s.facilities.market = 3;
+  const specNone = previewSpec({ cardId: "facility-market" }, s, "#c83c35");
+  s.architecture.emblem = "mountain";
+  const specMtn = previewSpec({ cardId: "facility-market" }, s, "#c83c35");
+  assert.notEqual(specNone?.cacheKey, specMtn?.cacheKey, "emblem must bust previewSpec cacheKey");
+  assert.equal(specMtn?.opts.emblem, "mountain");
+});

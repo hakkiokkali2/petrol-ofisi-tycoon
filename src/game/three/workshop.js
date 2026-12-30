@@ -1,5 +1,6 @@
 import {
   STYLE_META,
+  EMBLEM_META,
   STRUCTURE_GROUP_LABELS,
   STRUCTURE_GROUP_ORDER,
   styleIds,
@@ -18,7 +19,13 @@ import {
   resetAllArchitecture,
 } from "../../core/architecture";
 import { extractSaveData, saveGameAtomic } from "../../core/saveSystem";
-import { getBrandColorTheme } from "../../core/config";
+import {
+  BRAND_COLOR_IDS,
+  BRAND_COLOR_THEMES,
+  getBrandColorTheme,
+} from "../../core/config";
+import { selectOrBuyBrandColor } from "../../core/economy";
+import { formatTL } from "../../core/format";
 import { isStructureActive, items } from "./layout";
 import { computePumpTier } from "./models/pump.js";
 import { renderStyleThumbnail } from "./previews.js";
@@ -27,6 +34,13 @@ import { createWorkshopNavigation } from "./workshopNavigation.js";
 import "./workshop.css";
 
 const MAX_HISTORY = 20;
+
+const EMBLEM_SVGS = {
+  none: `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10" fill="none" stroke="currentColor" stroke-width="2.2" opacity="0.55"/><line x1="9" y1="23" x2="23" y2="9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/></svg>`,
+  drop: `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 C21.8 11.4 24.5 16.5 24.5 20.4 A8.5 8.5 0 1 1 7.5 20.4 C7.5 16.5 10.2 11.4 16 4 Z" fill="currentColor"/><path d="M13.5 17.5 C12.4 20.2 13.8 23.2 16.4 23.6" fill="none" stroke="#f5c76e" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  road: `<svg viewBox="0 0 32 32" aria-hidden="true"><polygon points="12.5,5 19.5,5 27,27 5,27" fill="currentColor"/><rect x="15.1" y="7.5" width="1.8" height="4.2" fill="#f5c76e"/><rect x="14.9" y="14" width="2.2" height="5" fill="#f5c76e"/><rect x="14.6" y="21.2" width="2.8" height="4.3" fill="#f5c76e"/></svg>`,
+  mountain: `<svg viewBox="0 0 32 32" aria-hidden="true"><polygon points="4,24.5 13.8,6.5 19.5,17.5 22.3,12 28,24.5" fill="currentColor"/><polygon points="13.8,6.5 16.6,13.2 14,11.9 11.4,13.2" fill="#f5c76e"/><rect x="4" y="25.6" width="24" height="2" rx="1" fill="#f5c76e"/></svg>`,
+};
 
 export function createWorkshop({
   zone,
@@ -80,6 +94,7 @@ export function createWorkshop({
       <nav class="ws-tabs" role="tablist" aria-label="Atölye sekmeleri">
         <button type="button" role="tab" data-ws-tab="styles" aria-selected="true">Stiller</button>
         <button type="button" role="tab" data-ws-tab="structures" aria-selected="false">Yapılar</button>
+        <button type="button" role="tab" data-ws-tab="identity" aria-selected="false">Kimlik</button>
       </nav>
       <div class="ws-body">
         <section class="ws-pane" data-ws-pane="styles">
@@ -137,6 +152,64 @@ export function createWorkshop({
             <button type="button" class="ws-btn-subtle" data-ws="reset-structure">Bu yapıyı tamamen sıfırla</button>
           </div>
         </section>
+        <section class="ws-pane" data-ws-pane="identity" hidden>
+          <div class="ws-section-card">
+            <label class="ws-kicker" for="ws-station-name">İstasyon adı</label>
+            <div class="ws-name-row">
+              <input id="ws-station-name" type="text" class="ws-text-input" maxlength="24" autocomplete="off" data-ws-role="station-name-input" placeholder="İstasyon adı" />
+              <button type="button" class="ws-btn-secondary" data-ws="commit-name">Tamam</button>
+            </div>
+            <small class="ws-hint">2–24 karakter, Türkçe destekli. Uygula ile Ayarlar kaydına işlenir.</small>
+          </div>
+
+          <div class="ws-section-card">
+            <span class="ws-kicker">Marka rengi</span>
+            <div class="ws-brand-grid" role="group" aria-label="Marka rengi">
+              ${BRAND_COLOR_IDS.map((cid) => {
+                const t = BRAND_COLOR_THEMES[cid];
+                return `<button type="button" class="ws-brand-card" data-ws-brand="${cid}" aria-pressed="false">
+                  <span class="ws-brand-dot" style="--bc:${t.primaryHex}"></span>
+                  <span class="ws-brand-info">
+                    <strong>${t.name}</strong>
+                    <small data-ws-brand-status="${cid}"></small>
+                  </span>
+                </button>`;
+              }).join("")}
+            </div>
+            <div class="ws-locked-banner" data-ws-role="locked-brand-banner" hidden>
+              <p data-ws-role="locked-brand-msg"></p>
+              <div class="ws-locked-actions">
+                <button type="button" class="ws-btn-apply" data-ws="buy-preview-brand">Rengi aç</button>
+                <button type="button" class="ws-btn-secondary" data-ws="cancel-preview-brand">Önizlemeyi bitir</button>
+                <button type="button" class="ws-btn-subtle" data-ws="open-brand-settings">Ayarlar'a git</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ws-section-card">
+            <span class="ws-kicker">Marka amblemi</span>
+            <div class="ws-emblem-grid" role="group" aria-label="Marka amblemi">
+              ${["none", "drop", "road", "mountain"]
+                .map((eid) => {
+                  const m = EMBLEM_META[eid];
+                  return `<button type="button" class="ws-emblem-card" data-ws-emblem="${eid}" aria-pressed="false">
+                    <span class="ws-emblem-icon">${EMBLEM_SVGS[eid]}</span>
+                    <span class="ws-emblem-name">${m.label}</span>
+                  </button>`;
+                })
+                .join("")}
+            </div>
+          </div>
+
+          <div class="ws-section-card">
+            <span class="ws-kicker">Gece aydınlatma tonu</span>
+            <div class="ws-tone-row" role="group" aria-label="Gece aydınlatma tonu">
+              <button type="button" data-ws-light-tone="warm" aria-pressed="false">Sıcak ışık</button>
+              <button type="button" data-ws-light-tone="cool" aria-pressed="false">Soğuk beyaz</button>
+            </div>
+            <small class="ws-hint">Kalıcı aydınlatma tercihi. Üstteki Işık düğmesi yalnız geçici saat önizlemesidir.</small>
+          </div>
+        </section>
       </div>
       <div class="ws-confirm" hidden role="alertdialog" aria-modal="true" aria-live="polite" tabindex="-1">
         <p data-ws-role="confirm-msg"></p>
@@ -180,6 +253,10 @@ export function createWorkshop({
   const viewModeBtn = $('[data-ws="view-mode"]');
   const compareBtn = $('[data-ws="compare"]');
   const collapseBtn = $(".ws-collapse-btn");
+  const nameInputEl = $('[data-ws-role="station-name-input"]');
+  const lockedBrandBannerEl = $('[data-ws-role="locked-brand-banner"]');
+  const lockedBrandMsgEl = $('[data-ws-role="locked-brand-msg"]');
+  const buyBrandBtnEl = $('[data-ws="buy-preview-brand"]');
   const sheetHandle = $(".ws-sheet-handle");
   const bgLockEls = [
     stageBar,
@@ -215,8 +292,10 @@ export function createWorkshop({
   let pendingConfirm = null;
   let lastFocusedBeforeConfirm = null;
   let lastStructSig = "";
-  let lastThumbBrand = "";
+  let lastThumbKey = "";
   let applying = false;
+  let previewLockedBrand = null;
+  let liveNamePreview = null;
 
   function isConfirmOpen() {
     return Boolean(pendingConfirm && !confirmEl.hidden);
@@ -243,8 +322,10 @@ export function createWorkshop({
       return;
     }
     const safe =
-      btns.find((b) =>
-        ["stay", "cancel-all", "cancel-reset-all"].includes(b.dataset.wsConfirm),
+      btns.find(
+        (b) =>
+          b.dataset.wsConfirm === "stay" ||
+          b.dataset.wsConfirm?.startsWith("cancel"),
       ) || btns[btns.length - 1];
     safe.focus?.();
   }
@@ -492,14 +573,97 @@ export function createWorkshop({
     return true;
   }
 
+  function pushSessionEdit(mutator) {
+    if (!history.editSession(mutator)) return false;
+    hideConfirm();
+    setStatus("");
+    syncUI();
+    return true;
+  }
+
+  function unlockedBrandColors() {
+    const raw = Array.isArray(state.unlockedBrandColors)
+      ? state.unlockedBrandColors
+      : ["crimson"];
+    return raw.includes("crimson") ? raw : ["crimson", ...raw];
+  }
+
+  function commitStationNameInput(silentIfSame = false) {
+    if (!nameInputEl || !history.identity) return true;
+    const cleaned = normalizeStationName(nameInputEl.value);
+    if (!cleaned) {
+      liveNamePreview = null;
+      nameInputEl.value = history.identity.stationName;
+      if (!silentIfSame) {
+        setStatus("İstasyon adı en az 2 karakter olmalı.", true);
+      }
+      return false;
+    }
+    liveNamePreview = null;
+    nameInputEl.value = cleaned;
+    if (cleaned === history.identity.stationName) return true;
+    pushSessionEdit((_d, id) => {
+      id.stationName = cleaned;
+    });
+    return true;
+  }
+
+  function getActiveIdentityObject() {
+    if (!openState || !history.identity) {
+      return {
+        stationName: state.stationName,
+        brandColor: state.brandColor,
+        nightLightTone: state.settings.nightLightTone || "warm",
+        emblem: state.architecture?.emblem,
+      };
+    }
+    if (history.compareBefore) {
+      return {
+        ...(history.savedIdentity || {
+          stationName: state.stationName,
+          brandColor: state.brandColor,
+          nightLightTone: state.settings.nightLightTone || "warm",
+        }),
+        emblem: history.saved?.emblem,
+      };
+    }
+    return {
+      stationName: liveNamePreview ?? history.identity.stationName,
+      brandColor: previewLockedBrand || history.identity.brandColor,
+      nightLightTone: history.identity.nightLightTone,
+      emblem: history.draft?.emblem,
+    };
+  }
+
+  if (nameInputEl) {
+    nameInputEl.addEventListener("input", () => {
+      if (isConfirmOpen()) return;
+      const cleaned = normalizeStationName(nameInputEl.value);
+      liveNamePreview = cleaned;
+    });
+    nameInputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitStationNameInput();
+      }
+    });
+    nameInputEl.addEventListener("blur", () => {
+      if (!openState || isConfirmOpen()) return;
+      commitStationNameInput(true);
+    });
+  }
+
   function renderStyleThumbnails() {
-    const brandHex = getBrandColorTheme(state.brandColor).primaryHex;
-    if (lastThumbBrand === brandHex) return;
-    lastThumbBrand = brandHex;
+    const activeId = getActiveIdentityObject();
+    const brandHex = getBrandColorTheme(activeId.brandColor).primaryHex;
+    const emblem = activeId.emblem || "";
+    const thumbKey = brandHex + "|" + emblem;
+    if (lastThumbKey === thumbKey) return;
+    lastThumbKey = thumbKey;
     for (const id of styleIds) {
       const box = root.querySelector(`[data-ws-thumb="${id}"]`);
       if (!box) continue;
-      const src = renderStyleThumbnail(id, brandHex);
+      const src = renderStyleThumbnail(id, brandHex, emblem || undefined);
       if (!src) continue;
       let img = box.querySelector("img");
       if (!img) {
@@ -743,6 +907,66 @@ export function createWorkshop({
     renderPartRows(quickPartsEl, selectedTarget, true);
     renderPartRows(partsListEl, selectedTarget, false);
 
+    // Identity tab sync (preserves text input focus & cursor while typing)
+    const idState = history.identity;
+    if (idState) {
+      if (nameInputEl && document.activeElement !== nameInputEl) {
+        const wantName = liveNamePreview ?? idState.stationName;
+        if (nameInputEl.value !== wantName) nameInputEl.value = wantName;
+      }
+      const unlocked = unlockedBrandColors();
+      if (previewLockedBrand && unlocked.includes(previewLockedBrand)) {
+        previewLockedBrand = null;
+      }
+      const displayedBrand = previewLockedBrand || idState.brandColor;
+      for (const card of root.querySelectorAll("[data-ws-brand]")) {
+        const cid = card.dataset.wsBrand;
+        const isUnlocked = unlocked.includes(cid);
+        const isSelected = displayedBrand === cid;
+        const isPreviewLocked = previewLockedBrand === cid && !isUnlocked;
+        card.setAttribute("aria-pressed", String(isSelected));
+        card.classList.toggle("is-locked", !isUnlocked);
+        card.classList.toggle("is-previewing", isPreviewLocked);
+        const stEl = card.querySelector(`[data-ws-brand-status="${cid}"]`);
+        if (stEl) {
+          const cost = BRAND_COLOR_THEMES[cid]?.cost || 0;
+          const nextText = isPreviewLocked
+            ? "Önizleme (Kilitli)"
+            : idState.brandColor === cid
+              ? "Aktif"
+              : isUnlocked
+                ? "Açık"
+                : `Kilitli · ${formatTL(cost)}`;
+          if (stEl.textContent !== nextText) stEl.textContent = nextText;
+        }
+      }
+      if (lockedBrandBannerEl) {
+        if (previewLockedBrand) {
+          const theme = getBrandColorTheme(previewLockedBrand);
+          lockedBrandBannerEl.hidden = false;
+          if (lockedBrandMsgEl) {
+            lockedBrandMsgEl.textContent = `${theme.name} kilitli (${formatTL(theme.cost)}). Yalnızca geçici önizleniyor; ücretsiz uygulanamaz.`;
+          }
+          if (buyBrandBtnEl) {
+            buyBrandBtnEl.textContent = `${formatTL(theme.cost)} ile aç`;
+          }
+        } else {
+          lockedBrandBannerEl.hidden = true;
+        }
+      }
+      const activeEmblem = draft.emblem || "none";
+      for (const card of root.querySelectorAll("[data-ws-emblem]")) {
+        card.setAttribute("aria-pressed", String(card.dataset.wsEmblem === activeEmblem));
+      }
+      for (const btn of root.querySelectorAll("[data-ws-light-tone]")) {
+        btn.setAttribute(
+          "aria-pressed",
+          String(btn.dataset.wsLightTone === idState.nightLightTone),
+        );
+      }
+    }
+    renderStyleThumbnails();
+
     // Undo / Redo / Reset / Compare / View mode buttons
     $('[data-ws="undo"]').disabled = !history.canUndo;
     $('[data-ws="redo"]').disabled = !history.canRedo;
@@ -777,6 +1001,8 @@ export function createWorkshop({
     overviewMode = false;
     collapsed = false;
     lastStructSig = "";
+    previewLockedBrand = null;
+    liveNamePreview = null;
     hideConfirm();
     setStatus("");
     selectedTarget =
@@ -803,6 +1029,8 @@ export function createWorkshop({
     if (!openState) return;
     openState = false;
     applying = false;
+    previewLockedBrand = null;
+    liveNamePreview = null;
     history.clear();
     hideConfirm({ restoreFocus: false });
     setStatus("");
@@ -827,11 +1055,12 @@ export function createWorkshop({
 
   function applyDraft() {
     if (!history.draft || applying || isConfirmOpen()) return false;
+    if (liveNamePreview !== null) {
+      commitStationNameInput(true);
+    }
     applying = true;
     const architecture = normalizeArchitecture(history.draft);
-    const unlocked = Array.isArray(state.unlockedBrandColors)
-      ? state.unlockedBrandColors
-      : ["crimson"];
+    const unlocked = unlockedBrandColors();
     const idDraft = history.identity;
     const nextName =
       normalizeStationName(idDraft?.stationName) ?? state.stationName;
@@ -841,6 +1070,8 @@ export function createWorkshop({
         : state.brandColor;
     const nextTone =
       idDraft?.nightLightTone === "cool" ? "cool" : "warm";
+    // Locked preview color is NEVER persisted for free!
+    previewLockedBrand = null;
     const baseSave = extractSaveData(state);
     let saved = false;
     try {
@@ -930,9 +1161,48 @@ export function createWorkshop({
     if (!btn || !openState) return;
 
     if (btn.dataset.wsTab) {
+      if (activeTab === "identity" && liveNamePreview !== null) {
+        commitStationNameInput(true);
+      }
+      if (btn.dataset.wsTab !== "identity" && previewLockedBrand) {
+        previewLockedBrand = null;
+      }
       activeTab = btn.dataset.wsTab;
       if (collapsed) collapsed = false;
       syncUI();
+      return;
+    }
+
+    if (btn.dataset.wsBrand) {
+      const cid = btn.dataset.wsBrand;
+      const unlocked = unlockedBrandColors();
+      if (unlocked.includes(cid)) {
+        previewLockedBrand = null;
+        pushSessionEdit((_d, id) => {
+          id.brandColor = cid;
+        });
+      } else {
+        previewLockedBrand = cid;
+        setStatus("");
+        syncUI();
+      }
+      return;
+    }
+
+    if (btn.dataset.wsEmblem) {
+      const eid = btn.dataset.wsEmblem;
+      pushEdit((d) => {
+        if (eid === "none") delete d.emblem;
+        else d.emblem = eid;
+      });
+      return;
+    }
+
+    if (btn.dataset.wsLightTone) {
+      const tone = btn.dataset.wsLightTone === "cool" ? "cool" : "warm";
+      pushSessionEdit((_d, id) => {
+        id.nightLightTone = tone;
+      });
       return;
     }
 
@@ -959,6 +1229,76 @@ export function createWorkshop({
     }
 
     switch (btn.dataset.ws) {
+      case "commit-name":
+        commitStationNameInput();
+        return;
+      case "cancel-preview-brand":
+        previewLockedBrand = null;
+        setStatus("");
+        syncUI();
+        return;
+      case "buy-preview-brand": {
+        if (!previewLockedBrand) return;
+        const cid = previewLockedBrand;
+        const theme = getBrandColorTheme(cid);
+        const res = selectOrBuyBrandColor(state, cid);
+        if (!res.ok) {
+          setStatus(`${theme.name} için ${formatTL(theme.cost)} gerekiyor.`, true);
+          return;
+        }
+        try {
+          saveGameAtomic(extractSaveData(state));
+        } catch {
+          /* Best effort persist after economy purchase */
+        }
+        previewLockedBrand = null;
+        history.syncCommittedBrandColor(cid);
+        bus.emit("station:brandColorChanged", { brandColor: cid });
+        bus.emit("state:changed");
+        setStatus(`${theme.name} açıldı ve uygulandı.`);
+        syncUI();
+        return;
+      }
+      case "open-brand-settings": {
+        const goSettings = () => {
+          bus.emit("scene:focusUpgrade", { tab: "settings" });
+        };
+        if (!isDirty()) {
+          closeNow();
+          goSettings();
+          return;
+        }
+        showConfirm(
+          "Ayarlar ekranına geçmeden önce tasarım taslağınla ne yapmak istersin?",
+          [
+            {
+              id: "apply-settings",
+              label: "Uygula ve geç",
+              className: "ws-btn-apply",
+              onClick: () => {
+                if (applyDraft()) goSettings();
+              },
+            },
+            {
+              id: "discard-settings",
+              label: "Vazgeç ve geç",
+              className: "ws-btn-danger",
+              onClick: () => {
+                closeNow();
+                goSettings();
+              },
+            },
+            {
+              id: "cancel-settings",
+              label: "Düzenlemeye dön",
+              className: "ws-btn-secondary",
+              onClick: () => {},
+            },
+          ],
+          "Kaydedilmemiş değişiklikler",
+        );
+        return;
+      }
       case "toggle-collapse":
         collapsed = !collapsed;
         syncUI();
@@ -1171,6 +1511,9 @@ export function createWorkshop({
     get architecture() {
       if (!openState) return state.architecture;
       return history.getActiveArchitecture(state.architecture);
+    },
+    get identity() {
+      return getActiveIdentityObject();
     },
   };
 }

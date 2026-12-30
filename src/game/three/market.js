@@ -1072,6 +1072,7 @@ export function createMarket(originX = 0, originZ = 0, optionsOrBrand = "#c83c35
     quality: opts.quality ?? "high",
     brandHex: opts.brandHex ?? "#c83c35",
     tone: opts.tone ?? "warm",
+    emblem: opts.emblem,
     pool: opts.pool ?? getSharedPool(),
   });
 

@@ -843,23 +843,27 @@ export function createView(
         r.shadowMap.needsUpdate = true;
       }
     }
+    const activeId = studio.identity;
     const nameKey =
-      state.stationName +
+      activeId.stationName +
       "|" +
-      state.brandColor +
+      activeId.brandColor +
       "|" +
-      state.settings.nightLightTone;
+      activeId.nightLightTone +
+      "|" +
+      (activeId.emblem || "");
     if (nameKey !== branding) {
       identity(
-        state.stationName,
-        state.brandColor,
-        state.settings.nightLightTone,
+        activeId.stationName,
+        activeId.brandColor,
+        activeId.nightLightTone,
+        activeId.emblem,
       );
       nightFx.rebuildPools(
         state.layout3d?.current.moves ?? {},
         state,
         activeQuality || state.settings.quality,
-        state.settings.nightLightTone,
+        activeId.nightLightTone,
         layoutRevision,
         visualOwnership,
       );
@@ -1059,10 +1063,10 @@ export function createView(
     countryside.update(op.time, season, dark, raining, activeQuality, reduced);
     night = dark >= 0.5;
     const lightKey =
-      season + ":" + dark + ":" + raining + ":" + activeQuality + ":" + state.settings.nightLightTone;
+      season + ":" + dark + ":" + raining + ":" + activeQuality + ":" + activeId.nightLightTone;
     if (lightKey !== lastLight) {
       lastLight = lightKey;
-      lighting(dark, activeQuality, raining, state.settings.nightLightTone, season);
+      lighting(dark, activeQuality, raining, activeId.nightLightTone, season);
       dirty = true;
     }
     if (rain(dt, raining && !reduced, activeQuality)) dirty = true;

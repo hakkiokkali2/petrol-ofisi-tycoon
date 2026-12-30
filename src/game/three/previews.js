@@ -71,6 +71,7 @@ export function previewSpec(card, s, brandHex) {
         ? Math.max(1, (u.tankCapacity || 0) + 1)
         : Math.max(1, opts.level || 1);
     opts.architecture = resolveBuildingArchitecture(s.architecture, archId, archLevel);
+    if (s.architecture?.emblem) opts.emblem = s.architecture.emblem;
   }
   return {id, opts, cacheKey:JSON.stringify([id,opts])};
 }
@@ -164,7 +165,7 @@ function thumbnail(spec) {
   return url;
 }
 
-export function renderStyleThumbnail(style, brandHex = "#c83c35") {
+export function renderStyleThumbnail(style, brandHex = "#c83c35", emblem = undefined) {
   const spec = {
     id: "market",
     opts: {
@@ -174,8 +175,9 @@ export function renderStyleThumbnail(style, brandHex = "#c83c35") {
       tone: "warm",
       level: 3,
       architecture: style,
+      ...(emblem ? { emblem } : {}),
     },
-    cacheKey: JSON.stringify(["style-card-v1", style, brandHex]),
+    cacheKey: JSON.stringify(["style-card-v2", style, brandHex, emblem || ""]),
   };
   try {
     return cache.get(spec);

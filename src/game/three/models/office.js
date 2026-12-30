@@ -721,6 +721,7 @@ export function createOffice(originX = -30, originZ = 2, options = {}) {
     quality: options.quality ?? "high",
     brandHex: options.brandHex ?? "#c83c35",
     tone: options.tone ?? "warm",
+    emblem: options.emblem,
     pool: options.pool ?? getSharedPool(),
   });
 }

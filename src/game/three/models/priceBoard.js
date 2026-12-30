@@ -3,6 +3,7 @@ import {
   GROUND_Y,
   PALETTE,
   createBuilding,
+  drawEmblemGlyph,
   getSharedPool,
 } from "./shared.js";
 import { FUEL_TYPES, FUEL_TYPE_LIST } from "../../../core/config";
@@ -53,6 +54,7 @@ export function createPriceBoard(originX = 6, originZ = -12, options = {}) {
   const pool = options.pool ?? getSharedPool();
   let stationTitle = options.stationName || "PETROL";
   let brandHex = options.brandHex || "#c83c35";
+  let currentEmblem = options.emblem || undefined;
   let lastPolicy = null;
 
   const tiers = [
@@ -268,11 +270,28 @@ export function createPriceBoard(originX = 6, originZ = -12, options = {}) {
   function paintHeader() {
     hCtx.fillStyle = brandHex;
     hCtx.fillRect(0, 0, 512, 96);
-    hCtx.fillStyle = "#ffffff";
-    hCtx.textAlign = "center";
-    hCtx.textBaseline = "middle";
-    hCtx.font = '900 58px "Segoe UI", Arial, sans-serif';
-    hCtx.fillText(stationTitle.toLocaleUpperCase("tr-TR"), 256, 50, 480);
+    if (currentEmblem) {
+      // Crisp geometric brand emblem badge on left; station name stays readable on right
+      const cx = 56;
+      const cy = 48;
+      const r = 30;
+      hCtx.beginPath();
+      hCtx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+      hCtx.fillStyle = "#1a262e";
+      hCtx.fill();
+      drawEmblemGlyph(hCtx, currentEmblem, cx, cy, r * 0.86, "#ffffff", "#f5c76e");
+      hCtx.fillStyle = "#ffffff";
+      hCtx.textAlign = "center";
+      hCtx.textBaseline = "middle";
+      hCtx.font = '900 52px "Segoe UI", Arial, sans-serif';
+      hCtx.fillText(stationTitle.toLocaleUpperCase("tr-TR"), 302, 50, 386);
+    } else {
+      hCtx.fillStyle = "#ffffff";
+      hCtx.textAlign = "center";
+      hCtx.textBaseline = "middle";
+      hCtx.font = '900 58px "Segoe UI", Arial, sans-serif';
+      hCtx.fillText(stationTitle.toLocaleUpperCase("tr-TR"), 256, 50, 480);
+    }
     headerTex.needsUpdate = true;
   }
   paintHeader();
@@ -368,16 +387,18 @@ export function createPriceBoard(originX = 6, originZ = -12, options = {}) {
   return {
     ...controller,
     updatePrices,
-    setStationName(name, theme, tone) {
+    setStationName(name, theme, tone, emblem = currentEmblem) {
       stationTitle = name || "PETROL";
       if (theme?.primaryHex) brandHex = theme.primaryHex;
+      currentEmblem = emblem || undefined;
       paintHeader();
-      if (theme) baseSetBrand(theme, tone);
+      if (theme) baseSetBrand(theme, tone, currentEmblem);
     },
-    setBrand(theme, tone) {
+    setBrand(theme, tone, emblem = currentEmblem) {
       if (theme?.primaryHex) brandHex = theme.primaryHex;
+      if (emblem !== undefined) currentEmblem = emblem || undefined;
       paintHeader();
-      baseSetBrand(theme, tone);
+      baseSetBrand(theme, tone, currentEmblem);
     },
     updateNightLight(dusk, opts) {
       baseUpdateNight(dusk, opts);

@@ -243,8 +243,65 @@ function buildBucketMesh(bucket, material, castShadow, receiveShadow) {
   return mesh;
 }
 
-// Clean Turkish architectural sign board using a cached CanvasTexture.
-export function createSignBoard(spec, brandHex = "#c83c35") {
+// Original geometric brand emblems (zero emoji, crisp at every canvas scale).
+export function drawEmblemGlyph(ctx, emblem, cx, cy, r, fg = "#ffffff", accent = "#f5c76e") {
+  if (!emblem || !ctx || typeof ctx.beginPath !== "function") return;
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (emblem === "drop") {
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.92);
+    ctx.bezierCurveTo(r * 0.56, -r * 0.18, r * 0.72, r * 0.34, 0, r * 0.9);
+    ctx.bezierCurveTo(-r * 0.72, r * 0.34, -r * 0.56, -r * 0.18, 0, -r * 0.92);
+    ctx.closePath();
+    ctx.fillStyle = fg;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.16, r * 0.08);
+    ctx.bezierCurveTo(-r * 0.3, r * 0.32, -r * 0.12, r * 0.58, r * 0.08, r * 0.62);
+    ctx.lineWidth = Math.max(2, r * 0.14);
+    ctx.lineCap = "round";
+    ctx.strokeStyle = accent;
+    ctx.stroke();
+  } else if (emblem === "road") {
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.24, -r * 0.78);
+    ctx.lineTo(r * 0.24, -r * 0.78);
+    ctx.lineTo(r * 0.84, r * 0.82);
+    ctx.lineTo(-r * 0.84, r * 0.82);
+    ctx.closePath();
+    ctx.fillStyle = fg;
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.fillRect(-r * 0.06, -r * 0.58, r * 0.12, r * 0.32);
+    ctx.fillRect(-r * 0.08, -r * 0.1, r * 0.16, r * 0.38);
+    ctx.fillRect(-r * 0.1, r * 0.44, r * 0.2, r * 0.32);
+  } else if (emblem === "mountain") {
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.88, r * 0.68);
+    ctx.lineTo(-r * 0.16, -r * 0.78);
+    ctx.lineTo(r * 0.28, r * 0.12);
+    ctx.lineTo(r * 0.48, -r * 0.34);
+    ctx.lineTo(r * 0.88, r * 0.68);
+    ctx.closePath();
+    ctx.fillStyle = fg;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.16, -r * 0.78);
+    ctx.lineTo(r * 0.05, -r * 0.24);
+    ctx.lineTo(-r * 0.14, -r * 0.34);
+    ctx.lineTo(-r * 0.34, -r * 0.24);
+    ctx.closePath();
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.fillRect(-r * 0.88, r * 0.76, r * 1.76, r * 0.12);
+  }
+  ctx.restore();
+}
+
+// Clean Turkish architectural sign board using a cached CanvasTexture (in-place repaint, 0 extra textures).
+export function createSignBoard(spec, brandHex = "#c83c35", initialEmblem = undefined) {
   const canvas = document.createElement("canvas");
   canvas.width = spec.cw || 512;
   canvas.height = spec.ch || 112;
@@ -253,41 +310,81 @@ export function createSignBoard(spec, brandHex = "#c83c35") {
   tex.colorSpace = T.SRGBColorSpace;
   tex.anisotropy = 4;
 
-  function paint(primaryHex) {
+  let lastBrand = brandHex;
+  let lastEmblem = initialEmblem;
+
+  function paint(primaryHex = lastBrand, emblem = lastEmblem) {
+    lastBrand = primaryHex;
+    lastEmblem = emblem;
     const W = canvas.width,
       H = canvas.height;
     ctx.clearRect(0, 0, W, H);
     const variant = spec.variant || "brand";
+    let textColor = "#ffffff";
+    let badgeBg = "#1c2830";
+    let badgeFg = "#ffffff";
+    let badgeAccent = "#f5c76e";
 
     if (variant === "dark") {
       ctx.fillStyle = "#222e37";
       ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = primaryHex;
       ctx.fillRect(0, H - 10, W, 10);
-      ctx.fillStyle = "#f9f3e6";
-    } else if (variant === "clean") {
+      textColor = "#f9f3e6";
+      badgeBg = primaryHex;
+      badgeFg = "#ffffff";
+      badgeAccent = "#ffe099";
+    } else if (variant === "clean" || variant === "light") {
       ctx.fillStyle = "#f7f2e8";
       ctx.fillRect(0, 0, W, H);
       ctx.strokeStyle = primaryHex;
       ctx.lineWidth = 8;
       ctx.strokeRect(6, 6, W - 12, H - 12);
-      ctx.fillStyle = "#222e37";
+      textColor = "#222e37";
+      badgeBg = primaryHex;
+      badgeFg = "#ffffff";
+      badgeAccent = "#ffe099";
     } else {
       ctx.fillStyle = primaryHex;
       ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = "#222e37";
       ctx.fillRect(0, H - 10, W, 10);
-      ctx.fillStyle = "#ffffff";
+      textColor = "#ffffff";
+      badgeBg = "#1c2830";
+      badgeFg = "#ffffff";
+      badgeAccent = "#f5c76e";
     }
 
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.font = `800 ${spec.fontSize || 50}px "Segoe UI", Arial, sans-serif`;
-    ctx.fillText(spec.text || "", W / 2, H * 0.48, W - 36);
+    const showEmblem =
+      Boolean(emblem) &&
+      (spec.showEmblem === true || (spec.showEmblem !== false && (spec.w || 0) >= 2.6));
+    if (showEmblem) {
+      const r = Math.min(H * 0.34, 34);
+      const cx = Math.max(r + 18, W * 0.095);
+      const cy = H * 0.46;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 5, 0, Math.PI * 2);
+      ctx.fillStyle = badgeBg;
+      ctx.fill();
+      drawEmblemGlyph(ctx, emblem, cx, cy, r * 0.86, badgeFg, badgeAccent);
+      const textLeft = cx + r + 18;
+      const availW = Math.max(80, W - textLeft - 22);
+      ctx.fillStyle = textColor;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = `800 ${spec.fontSize || 50}px "Segoe UI", Arial, sans-serif`;
+      ctx.fillText(spec.text || "", textLeft + availW / 2, H * 0.48, availW);
+    } else {
+      ctx.fillStyle = textColor;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = `800 ${spec.fontSize || 50}px "Segoe UI", Arial, sans-serif`;
+      ctx.fillText(spec.text || "", W / 2, H * 0.48, W - 36);
+    }
     tex.needsUpdate = true;
   }
 
-  paint(brandHex);
+  paint(brandHex, initialEmblem);
 
   const mat = new T.MeshStandardMaterial({
     map: tex,
@@ -704,6 +801,7 @@ export function createBuilding(config) {
   let activeMeta = { roofY: 3.2, height: 3.5 };
   let currentBrandHex = initialBrand;
   let currentTone = initialTone;
+  let currentEmblem = config.emblem;
   let currentDusk = 0;
   let disposed = false;
 
@@ -794,7 +892,7 @@ export function createBuilding(config) {
     }
 
     const builtSigns = builder.signs.map((s) => {
-      const board = createSignBoard(s, currentBrandHex);
+      const board = createSignBoard(s, currentBrandHex, currentEmblem);
       tierGroup.add(board.mesh);
       return board;
     });
@@ -839,16 +937,17 @@ export function createBuilding(config) {
     setQuality(quality) {
       return rebuild(activeLevel, quality);
     },
-    setBrand(theme, tone = currentTone) {
+    setBrand(theme, tone = currentTone, emblem = currentEmblem) {
       if (disposed) return;
       currentBrandHex = theme.primaryHex ?? currentBrandHex;
       currentTone = tone || "warm";
+      if (emblem !== undefined) currentEmblem = emblem || undefined;
       if (theme.primaryNum !== undefined) {
         brandMat.color.setHex(theme.primaryNum);
       } else {
         brandMat.color.set(currentBrandHex);
       }
-      for (const s of activeSigns) s.paint(currentBrandHex);
+      for (const s of activeSigns) s.paint(currentBrandHex, currentEmblem);
       applyNightLight();
     },
     updateNightLight(dusk, options = {}) {
@@ -881,12 +980,13 @@ export function createLightingHub() {
   let lastQuality = "high";
   let lastTone = "warm";
   let lastTheme = null;
+  let lastEmblem = undefined;
 
   return {
     register(building) {
       if (!building) return;
       buildings.add(building);
-      if (lastTheme) building.setBrand(lastTheme, lastTone);
+      if (lastTheme) building.setBrand(lastTheme, lastTone, lastEmblem);
       building.updateNightLight(lastDusk, {
         quality: lastQuality,
         tone: lastTone,
@@ -903,10 +1003,11 @@ export function createLightingHub() {
         b.updateNightLight(dusk, { quality: lastQuality, tone: lastTone });
       }
     },
-    setBrand(theme, tone = lastTone) {
+    setBrand(theme, tone = lastTone, emblem = lastEmblem) {
       lastTheme = theme;
       lastTone = tone;
-      for (const b of buildings) b.setBrand(theme, tone);
+      lastEmblem = emblem || undefined;
+      for (const b of buildings) b.setBrand(theme, tone, lastEmblem);
     },
     count: () => buildings.size,
   };

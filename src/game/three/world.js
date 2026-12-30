@@ -327,7 +327,7 @@ export function buildWorld(r) {
       ]),
     ),
   });
-  function identity(name, brand, tone) {
+  function identity(name, brand, tone, emblem) {
     const theme = getBrandColorTheme(brand);
     for (const surface of brandSurfaces)
       surface.material.color.setHex(theme.primaryNum);
@@ -344,8 +344,8 @@ export function buildWorld(r) {
       light.color.setHex(
         tone === "cool" ? 0xe0edff : light.position.y > 5 ? 0xffdea0 : 0xfff9ee,
       );
-    board.setStationName(name, theme, tone);
-    lightingHub.setBrand(theme, tone);
+    board.setStationName(name, theme, tone, emblem);
+    lightingHub.setBrand(theme, tone, emblem);
   }
   r.shadowMap.autoUpdate = false;
   r.shadowMap.needsUpdate = true;

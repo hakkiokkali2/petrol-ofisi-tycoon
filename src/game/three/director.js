@@ -861,6 +861,9 @@ export function director({
     get architecture() {
       return workshop.architecture;
     },
+    get identity() {
+      return workshop.identity;
+    },
     get mode() {
       return mode;
     },
