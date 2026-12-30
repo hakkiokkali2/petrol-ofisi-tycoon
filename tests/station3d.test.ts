@@ -9940,3 +9940,129 @@ test("9I.2-C normal and heavy TIR pumps support all 4 families and cap/cladding 
     globalThis.document = old;
   }
 });
+
+test("9I.2-D market (8 tiers), office (5 tiers), and price board support 4 families, part overrides, level compatibility, and 30x swap stability", () => {
+  const old = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  try {
+    const fingerprint = (group) => {
+      let draws = 0, vertices = 0, posHash = 0;
+      group.traverse((o) => {
+        if (!o.isMesh) return;
+        draws++;
+        const pos = o.geometry.attributes.position;
+        vertices += pos.count;
+        for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 19))) {
+          posHash += Math.round((pos.getX(i) + pos.getY(i) * 3 + pos.getZ(i) * 7) * 100);
+        }
+      });
+      return { draws, vertices, posHash };
+    };
+
+    // 1. Market: all 8 tiers x 4 families + mixed part overrides + level upgrade preserves style
+    const mkt = createMarket(0, 0);
+    for (let lv = 1; lv <= 8; lv++) {
+      mkt.setArchitecture("classic");
+      mkt.setLevel(lv);
+      const base = fingerprint(mkt.group);
+      const seen = new Set([`${base.vertices}:${base.posHash}`]);
+      for (const style of ["aegean", "urban", "anatolia"]) {
+        assert.ok(mkt.setArchitecture(style));
+        const st = fingerprint(mkt.group);
+        assert.equal(st.draws, base.draws, `market L${lv} ${style} draw count`);
+        seen.add(`${st.vertices}:${st.posHash}`);
+      }
+      assert.equal(seen.size, 4, `market L${lv} all 4 families have distinct 3D geometry`);
+      // Mixed part override
+      assert.ok(
+        mkt.setArchitecture({
+          style: "aegean",
+          parts: { facade: "urban", entrance: "anatolia", awning: "aegean", windows: "urban", plinth: "anatolia" },
+          signature: "aegean|facade=urban,entrance=anatolia,windows=urban,plinth=anatolia",
+        }),
+      );
+      assert.equal(fingerprint(mkt.group).draws, base.draws);
+      // Level upgrade preserves active architecture signature
+      if (lv < 8) {
+        assert.ok(mkt.setLevel(lv + 1));
+        assert.equal(mkt.getArchitecture(), "aegean|facade=urban,entrance=anatolia,windows=urban,plinth=anatolia");
+        mkt.setLevel(lv);
+      }
+      assert.ok(mkt.setArchitecture("classic"));
+      assert.deepEqual(fingerprint(mkt.group), base);
+    }
+
+    // 2. Office: all 5 tiers x 4 families + L1 vs L2+ cladding compatibility
+    const off = createOffice(-30, 2);
+    for (let lv = 1; lv <= 5; lv++) {
+      off.setArchitecture("classic");
+      off.setLevel(lv);
+      const base = fingerprint(off.group);
+      const seen = new Set([`${base.vertices}:${base.posHash}`]);
+      for (const style of ["aegean", "urban", "anatolia"]) {
+        assert.ok(off.setArchitecture(style));
+        const st = fingerprint(off.group);
+        assert.equal(st.draws, base.draws, `office L${lv} ${style} draw count`);
+        seen.add(`${st.vertices}:${st.posHash}`);
+      }
+      assert.equal(seen.size, 4, `office L${lv} all 4 families have distinct 3D geometry`);
+      assert.ok(off.setArchitecture("classic"));
+      assert.deepEqual(fingerprint(off.group), base);
+    }
+    // Verify cladding part adds geometry at L2+ while keeping L1 clean
+    off.setLevel(1);
+    off.setArchitecture("classic");
+    const offL1Classic = fingerprint(off.group);
+    off.setArchitecture({ style: "classic", parts: { cladding: "anatolia" }, signature: "classic|cladding=anatolia" });
+    assert.deepEqual(fingerprint(off.group), offL1Classic, "office L1 ignores cladding");
+    off.setLevel(2);
+    off.setArchitecture("classic");
+    const offL2Classic = fingerprint(off.group);
+    off.setArchitecture({ style: "classic", parts: { cladding: "anatolia" }, signature: "classic|cladding=anatolia" });
+    assert.ok(fingerprint(off.group).vertices > offL2Classic.vertices, "office L2 applies cladding");
+
+    // 3. Price Board: 4 families + 5 parts + Turkish name & price updates preserved
+    const board = createPriceBoard(6, -12, { stationName: "ŞİLE GÜNEŞ İSTASYONU" });
+    const bBase = fingerprint(board.group);
+    const bSeen = new Set([`${bBase.vertices}:${bBase.posHash}`]);
+    for (const style of ["aegean", "urban", "anatolia"]) {
+      assert.ok(board.setArchitecture(style));
+      const st = fingerprint(board.group);
+      assert.equal(st.draws, bBase.draws, `board ${style} draw count`);
+      bSeen.add(`${st.vertices}:${st.posHash}`);
+    }
+    assert.equal(bSeen.size, 4, "board all 4 families have distinct 3D geometry");
+    assert.ok(
+      board.setArchitecture({
+        style: "urban",
+        parts: { body: "anatolia", legs: "aegean", plinth: "anatolia", crown: "urban", logoFrame: "anatolia" },
+        signature: "urban|body=anatolia,legs=aegean,plinth=anatolia,logoFrame=anatolia",
+      }),
+    );
+    board.setStationName("ÇANAKKALE BOĞAZ", { primaryHex: "#1c5da6", primaryNum: 0x1c5da6 }, "warm");
+    assert.equal(fingerprint(board.group).draws, bBase.draws);
+    assert.ok(board.setArchitecture("classic"));
+    assert.deepEqual(fingerprint(board.group), bBase);
+
+    // 4. 30x classic -> aegean -> urban -> anatolia -> classic cycle stability
+    const p1 = createPump(0, 0);
+    const pTir = createPump(0, 0, { variant: "heavy", label: "TIR" });
+    const targets = [mkt, off, board, p1, pTir];
+    const startSnap = targets.map((t) => {
+      t.setArchitecture("classic");
+      return fingerprint(t.group);
+    });
+    for (let i = 0; i < 30; i++) {
+      for (const st of ["aegean", "urban", "anatolia", "classic"]) {
+        for (const t of targets) t.setArchitecture(st);
+      }
+    }
+    targets.forEach((t, idx) => {
+      assert.deepEqual(fingerprint(t.group), startSnap[idx], `target ${idx} unchanged after 30 cycles`);
+      t.dispose();
+    });
+  } finally {
+    globalThis.document = old;
+  }
+});

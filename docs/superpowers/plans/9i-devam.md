@@ -7,30 +7,34 @@ Dal `update/paket-9i-2`. Başlangıç `2274580` (`update/paket-9i-1`). Ana plan 
 - **9I.1 (`2274580`)**: Klasik/Ege prototipi, Pompa 1 + Market (8 seviye) + Fiyat Totemi mimari desteği, POT6 temel kayıt ve dört ekran doğrulaması.
 - **9I.2-A (`9154d4c`)**: 4 mimari aile, 10 ana yapı hedefi, parça uyumluluğu, öncelik zinciri, bozuk veri izolasyonu ve şube geçişi temizliği.
 - **9I.2-B (`af89ea6`)**: İstasyon Tasarım Atölyesi (`workshop.js`, `workshop.css`), masaüstü yan panel + mobil daraltılabilir alt panel, 3 seçenekli Yerleşim→Görünüm geçişi, paylaşımlı tek WebGL önizleme, 20 adımlı geri al/ileri al, Önce/Sonra ve atölye tıklama izolasyonu.
-- **9I.2-C**:
-  - `src/game/three/models/pump.js`: Tüm normal pompa adaları (4 teknoloji seviyesi) ve TIR pompası (`heavy`) için Klasik, Ege, Kent ve Anadolu mimari aileleri ile bağımsız `cap` (üst kenar profili) ve `cladding` (gövde/kaide kaplaması) 3D geometrisi eklendi.
-  - Sabit dev çatı (`roof(`) yok; pompa adaları bağımsız taşınabilir/döndürülebilir; hortum (±0.56), çalışan, TIR açıklığı ve teknoloji yükseltmeleri korundu; pil/düşük kalite modunda sadeleştirme eklendi; draw call artışı +0.
-  - `tests/station3d.test.ts`: Normal ve TIR pompalarının 4 seviye × 4 mimari aile + karma parça + pil modu + Klasik geri dönüş testi eklendi.
+- **9I.2-C (`7332108`)**: Normal pompalar (4 teknoloji seviyesi) ve TIR pompası için 4 mimari aile + `cap`/`cladding` 3D parça geometrisi.
+- **9I.2-D**:
+  - `src/game/three/market.js`: Marketin 8 seviyesinin tamamında Klasik, Ege, Kent ve Anadolu aileleri + 5 bağımsız parça (`facade`, `entrance`, `awning`, `windows`, `plinth`), seviye yükseltmede stil koruması ve pil modunda lamel/güneş kırıcı sadeleştirmesi.
+  - `src/game/three/models/office.js`: Yönetim ofisinin 5 seviyesinin tamamında 4 mimari aile + 5 parça (`windows`, `entrance`, `facade`, Sv.2–5 uyumlu `cladding`, `cornice`); kurumsal kimlik, bayrak/güneş paneli yükseklikleri ve tabelalar korundu.
+  - `src/game/three/models/priceBoard.js`: Fiyat toteminde 4 mimari aile + 5 parça (`body`, `legs`, `plinth`, `crown`, `logoFrame`); canlı fiyat tuvali, Türkçe istasyon ismi, gece görünürlüğü ve yol açıklığı korundu.
+  - `tests/station3d.test.ts`: Market (8 seviye), Ofis (5 seviye, L1/L2 `cladding` uyumluluğu), Fiyat Totemi ve 30× tam döngü (`classic → aegean → urban → anatolia → classic`) regresyon testi eklendi; tüm yapılarda ek draw call `+0`.
 
-## Değiştirilen dosyalar (9I.2-C)
+## Değiştirilen dosyalar (9I.2-D)
 
-- `src/game/three/models/pump.js`
+- `src/game/three/market.js`
+- `src/game/three/models/office.js`
+- `src/game/three/models/priceBoard.js`
 - `tests/station3d.test.ts`
 - `docs/superpowers/plans/9i-devam.md`
 
 ## Son başarılı commit
 
-- `af89ea6` (9I.2-B) — 9I.2-C şimdi commite alınıyor.
+- `7332108` (9I.2-C) — 9I.2-D şimdi commite alınıyor.
 
 ## Test sonuçları
 
 - `npx tsc --noEmit`: Geçti (0 hata).
-- `npm test`: 240/240 geçti.
+- `npm test`: 241/241 geçti.
 
 ## Bilinen sorunlar
 
-- Yok (9I.2-D–F devam ediyor).
+- Yok (9I.2-E–F devam ediyor).
 
 ## Bir sonraki yapılacak işlem
 
-- **9I.2-D**: `src/game/three/market.js` (8 seviye), `src/game/three/models/office.js` (5 seviye) ve `src/game/three/models/priceBoard.js` için 4 mimari aile ve tüm parça bazlı özelleştirmeler.
+- **9I.2-E**: Kamera kadrajlama, yönelim değişimi (`ResizeObserver`/orientationchange), mobil alt panel ergonomisi ve Önce/Sonra + atölye tarayıcı doğrulama iyileştirmeleri.
