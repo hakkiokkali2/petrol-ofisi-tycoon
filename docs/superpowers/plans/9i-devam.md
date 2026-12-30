@@ -4,7 +4,8 @@ Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `back
 
 ## Tamamlanan işler (Paket 9I.3)
 
-- **9I.3-A (devam eden commit)**: Onay penceresi (`ws-confirm`) için `aria-modal="true"`, arka plan `inert` + `aria-hidden` kilidi, `Tab`/`Shift+Tab` + `focusin` odak tuzağı, güvenli başlangıç odağı (`Düzenlemeye dön` / `Vazgeç`), kapanışta önceki odağın geri yüklenmesi, işlem seviyesi (`click`/`change`/`applyDraft`/`drag`/`zoom`) kilidi ve `tests/workshop-back.mjs` Senaryo 3B regresyon testi eklendi.
+- **9I.3-A (`e2b99df`)**: Onay penceresi (`ws-confirm`) için `aria-modal="true"`, arka plan `inert` + `aria-hidden` kilidi, `Tab`/`Shift+Tab` + `focusin` odak tuzağı, güvenli başlangıç odağı (`Düzenlemeye dön` / `Vazgeç`), kapanışta önceki odağın geri yüklenmesi, işlem seviyesi (`click`/`change`/`applyDraft`/`drag`/`zoom`) kilidi ve `tests/workshop-back.mjs` Senaryo 3B regresyon testi eklendi.
+- **9I.3-B (devam eden commit)**: `architecture.ts` içinde `highwayCafe` hedefi, 3 uyumlu parça (`facade`, `awning`, `signFrame`), kategori grupları (`STRUCTURE_GROUP_ORDER`) ve kimlik-anahtarlı (`TARGET_INDEX`) `createArchitectureSync()` kuruldu; `view.js` içindeki `archTargets[6..9]` sıra bağımlılığı kaldırıldı; `models/cafe.js` 8 seviye × 4 mimari aile (gerçek geometrik farklar, alt yükseltmeler ve `-Math.PI/2` yön koruması), `previews.js` genel hedef önizleme desteği, `director.js` boyut/yükseklik tabanlı dinamik kadraj ve `workshop.js` gruplu yapı listesi tamamlandı.
 
 ## Tamamlanan işler (Paket 9I.2.1)
 

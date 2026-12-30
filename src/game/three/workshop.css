@@ -326,9 +326,20 @@
   flex-direction: column;
   gap: 5px;
   margin-bottom: 10px;
-  max-height: 175px;
+  max-height: 220px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.ws-struct-group {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #88bda9;
+  padding: 6px 4px 2px;
+}
+.ws-struct-group:first-child {
+  padding-top: 1px;
 }
 .ws-struct-item {
   display: flex;

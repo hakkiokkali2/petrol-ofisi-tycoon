@@ -160,33 +160,68 @@ export function createView(
       id: "pump" + j,
       level: 1,
       visible: false,
+      getLevel: () => p.getLevel(),
+      isVisible: () => pads[j].visible,
       apply: (resolved) => p.setArchitecture(resolved),
     })),
     {
       id: "freight",
       level: 1,
       visible: false,
+      getLevel: () => freightPump.getLevel(),
+      isVisible: () => freight.visible,
       apply: (resolved) => freightPump.setArchitecture(resolved),
     },
     {
       id: "board",
       level: 1,
       visible: true,
+      getLevel: () => 1,
+      isVisible: () => board.group.visible,
       apply: (resolved) => board.setArchitecture(resolved),
     },
     {
       id: "market",
       level: 1,
       visible: true,
+      getLevel: (s) => Math.max(1, s.facilities.market || 1),
+      isVisible: () => plots.market.visible,
       apply: (resolved) => market.setArchitecture(resolved),
     },
     {
       id: "office",
       level: 1,
       visible: true,
+      getLevel: (s) => Math.max(1, s.officeLevel || 1),
+      isVisible: () => office.group.visible,
       apply: (resolved) => office.setArchitecture(resolved),
     },
+    {
+      id: "highwayCafe",
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.facilities.highwayCafe || 1),
+      isVisible: () => plots.highwayCafe.visible,
+      apply: (resolved) => shops.highwayCafe.setArchitecture(resolved),
+    },
   ];
+  const archControllerById = {
+    freight: freightPump,
+    board,
+    market,
+    office,
+    highwayCafe: shops.highwayCafe,
+    carWash: shops.carWash,
+    tireService: shops.tireService,
+    evCharger: shops.evCharger,
+    diner: hospitality.diner,
+    motel: hospitality.motel,
+    depot: depotBuilding,
+    ...extraSites,
+  };
+  pumps.forEach((p, j) => {
+    archControllerById["pump" + j] = p;
+  });
   cv.addEventListener("webglcontextrestored", () => {
     contextLost = false;
     activeQuality = undefined;
@@ -577,6 +612,10 @@ export function createView(
   }
   const soundField=createSoundField();
   const studio = director({ host,canvas:cv,cam,renderer:r,rendererScene:scene,draw,bays,visits,op,fleet,trucks,hidden:hiddenSet,
+    getTargetMeta(id) {
+      const ctrl = archControllerById[id];
+      return ctrl?.getMeta?.() ?? null;
+    },
     closeCards(){ onCustomer?.(null); onDelivery?.(null); draw.setSelectedCustomerId?.(null); },
     reset(){ camera(); }
   });
@@ -837,18 +876,11 @@ export function createView(
     }
     const design = studio.architecture;
     const archQuality = activeQuality || state.settings.quality;
-    for (let j = 0; j < pumps.length; j++) {
-      archTargets[j].level = pumps[j].getLevel();
-      archTargets[j].visible = pads[j].visible;
+    for (let i = 0; i < archTargets.length; i++) {
+      const entry = archTargets[i];
+      entry.level = entry.getLevel(state);
+      entry.visible = entry.isVisible();
     }
-    archTargets[6].level = freightPump.getLevel();
-    archTargets[6].visible = freight.visible;
-    archTargets[7].level = 1;
-    archTargets[7].visible = board.group.visible;
-    archTargets[8].level = Math.max(1, state.facilities.market || 1);
-    archTargets[8].visible = plots.market.visible;
-    archTargets[9].level = Math.max(1, state.officeLevel || 1);
-    archTargets[9].visible = office.group.visible;
     if (archSync.sync(design, archQuality, archTargets).changed) {
       r.shadowMap.needsUpdate = true;
       dirty = true;

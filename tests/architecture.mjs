@@ -388,9 +388,62 @@ try {
     assert.deepEqual(duringDeliveryLater, duringDeliveryStart, "active delivery and simulation freeze cleanly inside workshop");
     await page.click('.ws-footer [data-ws="close"]');
     await page.waitForSelector(".plan-open");
+
+    // 9I.3-B Cafe end-to-end: unowned hidden -> owned + moved/rotated 90° -> custom awning -> Before/After -> Undo/Redo -> Apply & reload
+    await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      s.facilities.highwayCafe = 0;
+    });
+    await page.waitForTimeout(120);
+    await page.click(".plan-open");
+    await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+    await page.waitForSelector(".workshop-root:not([hidden])");
+    await page.click('[data-ws-tab="structures"]');
+    assert.equal(
+      await page.locator('[data-ws-target="highwayCafe"]').count(),
+      0,
+      "unowned highwayCafe must not appear in workshop structure list",
+    );
+    await page.click('.ws-footer [data-ws="close"]');
+    await page.waitForSelector(".plan-open");
+
+    // Unlock cafe L5 + rotate 90° in layout moves
+    await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      s.facilities.highwayCafe = 5;
+      if (!s.layout3d) s.layout3d = { current: { moves: {}, paint: {} }, templates: [] };
+      s.layout3d.current.moves.highwayCafe = [34, 4, 1];
+    });
+    await page.waitForTimeout(180);
+    await page.click(".plan-open");
+    await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+    await page.waitForSelector(".workshop-root:not([hidden])");
+    await page.click('[data-ws-tab="structures"]');
+    await page.waitForSelector('[data-ws-target="highwayCafe"]');
+    await page.click('[data-ws-target="highwayCafe"]');
+    assert.match(await page.innerText('[data-ws-role="detail-title"]'), /Otoyol Kafe • Seviye 5/);
+    await page.selectOption('.ws-parts-list select[data-ws-part="awning"]', "aegean");
+    assert.equal(await page.getAttribute('[data-ws-role="detail-badge"]', "data-ws-state"), "custom-parts");
+    // Before/After & Undo/Redo on cafe awning
+    await page.click('[data-ws="compare"]');
+    assert.equal(await page.getAttribute('[data-ws="compare"]', "aria-pressed"), "true");
+    await page.click('[data-ws="compare"]');
+    await page.click('[data-ws="undo"]');
+    assert.equal(await page.inputValue('.ws-parts-list select[data-ws-part="awning"]'), "auto");
+    await page.click('[data-ws="redo"]');
+    assert.equal(await page.inputValue('.ws-parts-list select[data-ws-part="awning"]'), "aegean");
+    await page.click('[data-ws="apply"]');
+    await page.waitForSelector(".plan-open");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.__POT_DEBUG__?.getState().hasExistingSave);
+    const reloadedCafeAwning = await page.evaluate(
+      () => window.__POT_DEBUG__.getState().architecture.partOverrides?.highwayCafe?.awning,
+    );
+    assert.equal(reloadedCafeAwning, "aegean", "highwayCafe custom awning persists across reload");
+
     assert.deepEqual(errors, []);
     await page.close();
-    console.log("PASS workshop advanced + active delivery freeze + 30x stress + perf budget");
+    console.log("PASS workshop advanced + cafe 9I.3-B + active delivery freeze + 30x stress + perf budget");
   }
 } finally {
   await browser.close();

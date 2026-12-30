@@ -1,4 +1,7 @@
-import { resolveBuildingArchitecture } from "../../core/architecture";
+import {
+  isArchitectureTarget,
+  resolveBuildingArchitecture,
+} from "../../core/architecture";
 import * as T from "three";
 import { createMarket } from "./market.js";
 import { disposeObject } from "./models/shared.js";
@@ -42,17 +45,6 @@ export function previewSpec(card, s, brandHex) {
   if (!Object.hasOwn(factories,id)) return;
   const u = s.upgrades, v = s.investments;
   const opts = { standalone:true, quality:"high", brandHex, tone:"warm" };
-  if (id === "market") {
-    const lv = Math.max(1, s.facilities.market || 1);
-    opts.architecture = resolveBuildingArchitecture(s.architecture, "market", lv);
-  } else if (id === "office") {
-    const lv = Math.max(1, s.officeLevel || 1);
-    opts.architecture = resolveBuildingArchitecture(s.architecture, "office", lv);
-  } else if (id === "pump") {
-    opts.architecture = resolveBuildingArchitecture(s.architecture, "pump0", 1);
-  } else if (id === "freight") {
-    opts.architecture = resolveBuildingArchitecture(s.architecture, "freight", 1);
-  }
   if (decorId) opts.decorationId = decorId;
   else if (id === "pump" || id === "freight") {
     Object.assign(opts, {
@@ -71,6 +63,14 @@ export function previewSpec(card, s, brandHex) {
       for (const [name,value] of Object.entries(s.facilitySubUpgrades))
         if (name.startsWith(prefixes[id])) opts[name] = value;
     }
+  }
+  const archId = id === "pump" ? "pump0" : id;
+  if (!decorId && isArchitectureTarget(archId)) {
+    const archLevel =
+      archId === "depot"
+        ? Math.max(1, (u.tankCapacity || 0) + 1)
+        : Math.max(1, opts.level || 1);
+    opts.architecture = resolveBuildingArchitecture(s.architecture, archId, archLevel);
   }
   return {id, opts, cacheKey:JSON.stringify([id,opts])};
 }

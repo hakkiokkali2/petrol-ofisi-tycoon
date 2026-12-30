@@ -10363,3 +10363,140 @@ test("9I.2.1-E workshopHistory enforces 20-step FIFO cap, dedup, redo clear, sin
   assert.equal(h.draft.style, "aegean");
   assert.equal(h.draft.overrides.market, "anatolia");
 });
+
+test("9I.3-B ID-keyed architecture sync and Highway Cafe 8 tiers x 4 families, part overrides, sub-upgrades & catalog parity", () => {
+  // 1. ID-keyed sync isolation: reordering targets or hiding/showing never collides slots
+  const sync = createArchitectureSync();
+  const rebuilt = new Map<string, number>();
+  const arch = normalizeArchitecture({
+    version: 1,
+    style: "classic",
+    overrides: {},
+    partOverrides: {},
+  });
+  const tMarket = {
+    id: "market" as const,
+    level: 3,
+    visible: true,
+    apply: () => {
+      rebuilt.set("market", (rebuilt.get("market") || 0) + 1);
+      return true;
+    },
+  };
+  const tCafe = {
+    id: "highwayCafe" as const,
+    level: 4,
+    visible: false,
+    apply: () => {
+      rebuilt.set("highwayCafe", (rebuilt.get("highwayCafe") || 0) + 1);
+      return true;
+    },
+  };
+  // Initial sync with market first, cafe hidden
+  sync.sync(arch, "high", [tMarket, tCafe]);
+  assert.equal(rebuilt.get("market"), 1);
+  assert.equal(rebuilt.get("highwayCafe"), undefined);
+  // Reverse order + make cafe visible -> ONLY highwayCafe resolves, market untouched!
+  rebuilt.clear();
+  tCafe.visible = true;
+  const rShow = sync.sync(arch, "high", [tCafe, tMarket]);
+  assert.equal(rShow.resolvedCount, 1);
+  assert.equal(rebuilt.get("highwayCafe"), 1);
+  assert.equal(rebuilt.get("market"), undefined);
+  // Change ONLY cafe awning part -> ONLY highwayCafe resolves
+  rebuilt.clear();
+  arch.partOverrides = { highwayCafe: { awning: "aegean" } };
+  const rPart = sync.sync(arch, "high", [tMarket, tCafe]);
+  assert.equal(rPart.resolvedCount, 1);
+  assert.equal(rebuilt.get("highwayCafe"), 1);
+  assert.equal(rebuilt.get("market"), undefined);
+
+  // 2. Cafe 3D model across all 8 levels x 4 families + sub-upgrades + rotation + 30x stress
+  const oldDoc = globalThis.document;
+  const mockCtx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => mockCtx }) } as unknown as Document;
+  try {
+    const cafe = createCafe(34, 3, { level: 1, quality: "high" });
+    assert.ok(Math.abs(cafe.group.rotation.y + Math.PI / 2) < 1e-6, "live cafe faces highway (-PI/2)");
+    const standaloneCafe = createCafe(0, 0, { standalone: true, level: 4, architecture: "aegean" });
+    assert.equal(standaloneCafe.group.rotation.y, 0, "standalone preview cafe stays unrotated");
+
+    const meshCount = (g: T.Object3D) => {
+      let n = 0;
+      g.traverse((o) => {
+        if ((o as T.Mesh).isMesh) n++;
+      });
+      return n;
+    };
+    const triCount = (g: T.Object3D) => {
+      let t = 0;
+      g.traverse((o) => {
+        const m = o as T.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        const idx = m.geometry.index;
+        t += idx ? idx.count / 3 : (m.geometry.attributes.position?.count || 0) / 3;
+      });
+      return t;
+    };
+
+    for (const lv of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      cafe.setLevel(lv);
+      cafe.setArchitecture("classic");
+      const classicMeshes = meshCount(cafe.group);
+      const classicTris = triCount(cafe.group);
+      for (const st of ["aegean", "urban", "anatolia"] as const) {
+        cafe.setArchitecture(st);
+        const stTris = triCount(cafe.group);
+        assert.ok(stTris > 0, `cafe lv${lv} ${st} has geometry`);
+        assert.notEqual(stTris, classicTris, `cafe lv${lv} ${st} has real geometric difference from classic`);
+        assert.ok(
+          meshCount(cafe.group) <= classicMeshes + 2,
+          `cafe lv${lv} ${st} mesh bucket count stays tight`,
+        );
+      }
+    }
+    // Sub-upgrades & individual part overrides work cleanly together
+    assert.equal(
+      cafe.setUpgrades({ cafe_espresso: 1, cafe_bakery: 1, cafe_patioHeater: 2 }),
+      true,
+    );
+    const customArch = resolveBuildingArchitecture(
+      normalizeArchitecture({
+        version: 1,
+        style: "anatolia",
+        overrides: {},
+        partOverrides: { highwayCafe: { awning: "aegean", signFrame: "urban" } },
+      }),
+      "highwayCafe",
+      6,
+    );
+    assert.equal(cafe.setArchitecture(customArch), true);
+    assert.equal(cafe.setArchitecture(customArch), false, "identical signature is a no-op");
+    // 30x cycle returns cleanly to classic
+    for (let i = 0; i < 30; i++) {
+      for (const st of ["aegean", "urban", "anatolia", "classic"] as const) {
+        cafe.setArchitecture(st);
+      }
+    }
+    assert.equal(cafe.getArchitecture(), "classic");
+    cafe.dispose();
+    standaloneCafe.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // 3. Catalog previewSpec includes resolved highwayCafe architecture
+  const s = createRuntimeState(createInitialSaveData("PreviewCafe"), true);
+  s.facilities.highwayCafe = 5;
+  s.architecture = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: {},
+    partOverrides: { highwayCafe: { awning: "urban" } },
+  });
+  const spec = previewSpec({ cardId: "facility-highwayCafe" }, s, "#c83c35");
+  assert.ok(spec, "highwayCafe previewSpec resolves");
+  assert.equal(spec.opts.level, 5);
+  assert.equal(spec.opts.architecture.style, "aegean");
+  assert.equal(spec.opts.architecture.parts.awning, "urban");
+});

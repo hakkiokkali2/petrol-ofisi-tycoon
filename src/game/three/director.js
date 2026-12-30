@@ -52,6 +52,7 @@ export function director({
   reset,
   closeCards,
   hidden,
+  getTargetMeta,
 }) {
   const state = fleet.state,
     zone = host.parentElement;
@@ -186,6 +187,64 @@ export function director({
   let appearanceCx = 0;
   let appearanceCy = 0;
   let lastViewportKey = "";
+  function buildingHeightFor(id) {
+    if (id === "board") return 7.2;
+    if (id === "market") return marketMeta(state.facilities.market).roofY + 1.2;
+    if (id === "office") return officeMeta(state.officeLevel).height;
+    if (id === "freight") return 3.4;
+    if (id?.startsWith("pump")) return 2.9;
+    const meta = getTargetMeta?.(id);
+    if (meta && Number.isFinite(meta.height) && meta.height > 0.5) {
+      return meta.height;
+    }
+    return 4.5;
+  }
+
+  function buildingFocusFor(id) {
+    const h = buildingHeightFor(id);
+    if (id === "board") return { y: 3.6, bh: 7.8 };
+    if (id === "market") {
+      const mRoof = marketMeta(state.facilities.market).roofY;
+      return { y: mRoof / 2 + 0.35, bh: mRoof + 5.2 };
+    }
+    if (id === "office") {
+      const oRoof = officeMeta(state.officeLevel).roofY;
+      return { y: oRoof / 2 + 0.35, bh: oRoof + 4.8 };
+    }
+    if (id === "freight") return { y: 1.65, bh: 5.2 };
+    if (id?.startsWith("pump")) return { y: 1.35, bh: 4.3 };
+    return { y: Math.max(1.1, h * 0.44), bh: Math.max(4.4, h + 2.8) };
+  }
+
+  function buildingFramingFor(id) {
+    const p = resolve(state.layout3d?.current.moves ?? {}, id);
+    const span = Math.max(p.w, p.h) * 2;
+    const h = buildingHeightFor(id);
+    if (id === "board") return { angle: p.angle, tilt: 0.25, width: 9 };
+    if (id === "market") {
+      return {
+        angle: p.angle - 0.34,
+        tilt: 0.39,
+        width: 10.5 + marketMeta(state.facilities.market).roofY,
+      };
+    }
+    if (id === "office") {
+      return {
+        angle: p.angle - 0.34,
+        tilt: 0.36,
+        width: 9.5 + officeMeta(state.officeLevel).roofY,
+      };
+    }
+    if (id === "freight") return { angle: p.angle - 0.34, tilt: 0.39, width: 10.5 };
+    if (id?.startsWith("pump")) return { angle: p.angle - 0.34, tilt: 0.39, width: 6.4 };
+    const westFacing = id === "highwayCafe" || id === "diner" || id === "motel";
+    return {
+      angle: p.angle + (westFacing ? -1.12 : -0.38),
+      tilt: h <= 2.4 ? 0.56 : 0.38,
+      width: T.MathUtils.clamp(span * 1.15 + h * 0.65, 7.2, 28),
+    };
+  }
+
   const workshop = createWorkshop({
     zone,
     host,
@@ -227,20 +286,10 @@ export function director({
       }
       target = { kind: "site", id: nextId };
       if (!refitOnly) {
-        const p = resolve(state.layout3d?.current.moves ?? {}, nextId);
-        angle = p.angle + (nextId === "board" ? 0 : -0.34);
-        tilt =
-          nextId === "board" ? 0.25 : nextId === "office" ? 0.36 : 0.39;
-        width =
-          nextId === "board"
-            ? 9
-            : nextId === "market"
-              ? 10.5 + marketMeta(state.facilities.market).roofY
-              : nextId === "office"
-                ? 9.5 + officeMeta(state.officeLevel).roofY
-                : nextId === "freight"
-                  ? 10.5
-                  : 6.4;
+        const f = buildingFramingFor(nextId);
+        angle = f.angle;
+        tilt = f.tilt;
+        width = f.width;
       }
     },
     onCameraAction(cmd) {
@@ -273,16 +322,7 @@ export function director({
     for (const id of architectureTargetIds) {
       if (!isStructureActive(state, id) || hidden.has(id)) continue;
       const p = resolve(m, id);
-      const h =
-        id === "board"
-          ? 7.2
-          : id === "market"
-            ? marketMeta(state.facilities.market).roofY + 1.2
-            : id === "office"
-              ? officeMeta(state.officeLevel).height
-              : id === "freight"
-                ? 3.4
-                : 2.9;
+      const h = buildingHeightFor(id);
       const bounds = new T.Box3().setFromCenterAndSize(
         new T.Vector3(p.x, h / 2, p.z),
         new T.Vector3(p.w * 2, h, p.h * 2),
@@ -688,33 +728,18 @@ export function director({
         half = (width * Math.max(1 / usableW, (aspect * 0.72) / usableH)) / 2;
       } else {
         const id = target?.id;
-        const mRoof = marketMeta(state.facilities.market).roofY;
-        const oRoof = officeMeta(state.officeLevel).roofY;
-        focus.y =
-          id === "board"
-            ? 3.6
-            : id === "market"
-              ? mRoof / 2 + 0.35
-              : id === "office"
-                ? oRoof / 2 + 0.35
-                : id === "freight"
-                  ? 1.65
-                  : 1.35;
-        const bh =
-          id === "board"
-            ? 7.8
-            : id === "market"
-              ? mRoof + 5.2
-              : id === "office"
-                ? oRoof + 4.8
-                : id === "freight"
-                  ? 5.2
-                  : target?.kind === "pumpsCenter"
-                    ? 10.5
-                    : 4.3;
-        half =
-          (width * Math.max(1 / usableW, (aspect * (bh / Math.max(1, width))) / usableH)) /
-          2;
+        if (target?.kind === "pumpsCenter") {
+          focus.y = 1.35;
+          half =
+            (width * Math.max(1 / usableW, (aspect * (10.5 / Math.max(1, width))) / usableH)) /
+            2;
+        } else {
+          const bf = buildingFocusFor(id);
+          focus.y = bf.y;
+          half =
+            (width * Math.max(1 / usableW, (aspect * (bf.bh / Math.max(1, width))) / usableH)) /
+            2;
+        }
       }
     }
     const blend = reduced ? 1 : 1 - Math.exp(-dt * 5);

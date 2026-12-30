@@ -1,9 +1,12 @@
 import {
   STYLE_META,
+  STRUCTURE_GROUP_LABELS,
+  STRUCTURE_GROUP_ORDER,
   styleIds,
   styles,
   normalPumpIds,
   architectureTargetIds,
+  structureGroupOf,
   compatiblePartsFor,
   normalizeArchitecture,
   styleFor,
@@ -298,10 +301,39 @@ export function createWorkshop({
     );
   }
 
+  const TARGET_LABELS = {
+    allPumps: "Tüm Pompalar",
+    board: "Fiyat Totemi",
+    freight: "TIR Pompası",
+    office: "Yönetim Ofisi",
+    market: "Market",
+    highwayCafe: "Otoyol Kafe",
+    diner: "Lokanta",
+    motel: "Motel",
+    carWash: "Oto Yıkama",
+    tireService: "Lastikçi",
+    evCharger: "EV Şarj",
+    depot: "Yakıt Deposu",
+    fuelSilo: "Yakıt Silosu",
+    driverRest: "Şoför Dinlenme",
+    detailGarage: "Detay Garajı",
+    greenPark: "Yeşil Park",
+    helipad: "Helikopter Pisti",
+    parkingLot: "Otopark",
+    airWater: "Hava & Su",
+  };
+
   function levelForTarget(id) {
     if (id === "market") return Math.max(1, Math.min(8, state.facilities.market || 1));
     if (id === "office") return Math.max(1, Math.min(5, state.officeLevel || 1));
     if (id === "board") return 1;
+    if (id === "depot") return Math.max(1, Math.min(8, (state.upgrades.tankCapacity || 0) + 1));
+    if (id in state.facilities) return Math.max(1, Math.min(8, state.facilities[id] || 1));
+    if (id in state.hospitality) return Math.max(1, Math.min(5, state.hospitality[id] || 1));
+    if (id in state.rearFacilities) return Math.max(1, Math.min(5, state.rearFacilities[id] || 1));
+    if (id === "parkingLot" || id === "airWater") {
+      return Math.max(1, Math.min(5, state.upgrades[id] || 1));
+    }
     return computePumpTier({
       turboNozzle: state.upgrades.turboNozzle,
       fuelQuality: state.upgrades.fuelQuality,
@@ -310,11 +342,7 @@ export function createWorkshop({
   }
 
   function labelForTarget(id) {
-    if (id === "allPumps") return "Tüm Pompalar";
-    if (id === "board") return "Fiyat Totemi";
-    if (id === "freight") return "TIR Pompası";
-    if (id === "office") return "Yönetim Ofisi";
-    if (id === "market") return "Market";
+    if (TARGET_LABELS[id]) return TARGET_LABELS[id];
     if (id.startsWith("pump")) return "Pompa " + (Number(id.slice(4)) + 1);
     return items[id]?.[0] || id;
   }
@@ -333,10 +361,13 @@ export function createWorkshop({
     }
     if (id === "board") return "Fiyat Totemi";
     if (id === "freight") return "TIR Pompası";
+    if (id === "depot") {
+      return `Yakıt Deposu • Seviye ${levelForTarget(id)}`;
+    }
     if (id.startsWith("pump")) {
       return `${labelForTarget(id)} • Seviye ${levelForTarget(id)}`;
     }
-    return labelForTarget(id);
+    return `${labelForTarget(id)} • Seviye ${levelForTarget(id)}`;
   }
 
   function representativeId(target = selectedTarget) {
@@ -484,40 +515,66 @@ export function createWorkshop({
   function ensureStructureList() {
     const active = activeTargets();
     const pumps = activeNormalPumps();
-    const entries = [];
+    const grouped = new Map();
+    for (const g of STRUCTURE_GROUP_ORDER) grouped.set(g, []);
     if (pumps.length > 1) {
-      entries.push({ id: "allPumps", label: "Tüm Pompalar", meta: `${pumps.length} ada` });
+      grouped.get("pumps").push({
+        id: "allPumps",
+        label: "Tüm Pompalar",
+        meta: `${pumps.length} ada`,
+      });
     }
     for (const id of active) {
+      const group = structureGroupOf(id);
       const lv =
-        id === "market"
-          ? state.facilities.market > 0
-            ? `Sv.${state.facilities.market}`
-            : "Sv.1"
-          : id === "office"
-            ? `Sv.${Math.max(1, state.officeLevel || 1)}`
-            : "";
-      entries.push({ id, label: labelForTarget(id), meta: lv });
+        id === "board" || id === "freight" || id.startsWith("pump")
+          ? ""
+          : `Sv.${levelForTarget(id)}`;
+      grouped.get(group).push({ id, label: labelForTarget(id), meta: lv });
     }
-    const sig = entries.map((e) => `${e.id}:${e.meta}`).join("|");
+    const nonEmptyGroups = STRUCTURE_GROUP_ORDER.filter(
+      (g) => grouped.get(g).length > 0,
+    );
+    const sig = nonEmptyGroups
+      .map(
+        (g) =>
+          g +
+          ":" +
+          grouped
+            .get(g)
+            .map((e) => `${e.id}@${e.meta}`)
+            .join(","),
+      )
+      .join("|");
     if (sig !== lastStructSig) {
+      const prevScroll = structListEl.scrollTop;
       lastStructSig = sig;
       structListEl.replaceChildren();
-      for (const entry of entries) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "ws-struct-item";
-        b.setAttribute("role", "option");
-        b.dataset.wsTarget = entry.id;
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "ws-struct-name";
-        nameSpan.textContent = entry.label;
-        const rightSpan = document.createElement("span");
-        rightSpan.className = "ws-struct-tag";
-        rightSpan.textContent = entry.meta;
-        b.append(nameSpan, rightSpan);
-        structListEl.append(b);
+      for (const g of nonEmptyGroups) {
+        if (nonEmptyGroups.length > 1) {
+          const head = document.createElement("div");
+          head.className = "ws-struct-group";
+          head.setAttribute("role", "presentation");
+          head.textContent = STRUCTURE_GROUP_LABELS[g];
+          structListEl.append(head);
+        }
+        for (const entry of grouped.get(g)) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "ws-struct-item";
+          b.setAttribute("role", "option");
+          b.dataset.wsTarget = entry.id;
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "ws-struct-name";
+          nameSpan.textContent = entry.label;
+          const rightSpan = document.createElement("span");
+          rightSpan.className = "ws-struct-tag";
+          rightSpan.textContent = entry.meta;
+          b.append(nameSpan, rightSpan);
+          structListEl.append(b);
+        }
       }
+      structListEl.scrollTop = prevScroll;
     }
     const draft = history.draft;
     for (const btn of structListEl.querySelectorAll("[data-ws-target]")) {

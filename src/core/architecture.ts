@@ -66,10 +66,43 @@ export const architectureTargetIds = [
   "market",
   "office",
   "board",
+  "highwayCafe",
 ] as const;
 export type ArchitectureTargetId = (typeof architectureTargetIds)[number];
 
-export type StructureCategory = "pump" | "freight" | "market" | "office" | "board";
+export type StructureCategory =
+  | "pump"
+  | "freight"
+  | "market"
+  | "office"
+  | "board"
+  | "highwayCafe";
+
+export type StructureGroupId =
+  | "main"
+  | "pumps"
+  | "hospitality"
+  | "vehicle"
+  | "logistics"
+  | "utility";
+
+export const STRUCTURE_GROUP_LABELS: Readonly<Record<StructureGroupId, string>> = {
+  main: "Ana yapılar",
+  pumps: "Yakıt pompaları",
+  hospitality: "Yeme ve konaklama",
+  vehicle: "Araç hizmetleri",
+  logistics: "Depolama ve lojistik",
+  utility: "Yardımcı tesisler",
+};
+
+export const STRUCTURE_GROUP_ORDER: readonly StructureGroupId[] = [
+  "main",
+  "pumps",
+  "hospitality",
+  "vehicle",
+  "logistics",
+  "utility",
+];
 
 export interface PartDef {
   key: string;
@@ -108,6 +141,11 @@ export const CATEGORY_PARTS: Readonly<Record<StructureCategory, readonly PartDef
     { key: "crown", label: "Üst taç" },
     { key: "logoFrame", label: "Logo çerçevesi" },
   ],
+  highwayCafe: [
+    { key: "facade", label: "Cephe ve veranda" },
+    { key: "awning", label: "Tente ve pergola" },
+    { key: "signFrame", label: "Tabela çerçevesi" },
+  ],
 };
 
 // Backward-compatible summary map of parts by structure id
@@ -117,6 +155,7 @@ export const parts = {
   market: ["facade", "entrance", "awning", "windows", "plinth"],
   office: ["windows", "entrance", "facade", "cladding", "cornice"],
   board: ["body", "legs", "plinth", "crown", "logoFrame"],
+  highwayCafe: ["facade", "awning", "signFrame"],
 } as const;
 
 export type Emblem = "drop" | "road" | "mountain";
@@ -143,6 +182,9 @@ export interface ResolvedBuildingArchitecture {
 }
 
 const TARGET_SET: ReadonlySet<string> = new Set(architectureTargetIds);
+const TARGET_INDEX: ReadonlyMap<string, number> = new Map(
+  architectureTargetIds.map((id, i) => [id, i]),
+);
 
 export function isValidStyle(value: unknown): value is Style {
   return (
@@ -159,7 +201,9 @@ export function isArchitectureTarget(id: string): id is ArchitectureTargetId {
 
 export function structureCategory(id: string): StructureCategory | null {
   if (id === "freight") return "freight";
-  if (id === "market" || id === "office" || id === "board") return id;
+  if (id === "market" || id === "office" || id === "board" || id === "highwayCafe") {
+    return id;
+  }
   if (
     id === "pump0" ||
     id === "pump1" ||
@@ -171,6 +215,15 @@ export function structureCategory(id: string): StructureCategory | null {
     return "pump";
   }
   return null;
+}
+
+export function structureGroupOf(id: string): StructureGroupId {
+  if (id === "market" || id === "office" || id === "board") return "main";
+  if (id === "allPumps" || id === "freight" || id.startsWith("pump")) return "pumps";
+  if (id === "highwayCafe" || id === "diner" || id === "motel") return "hospitality";
+  if (id === "carWash" || id === "tireService" || id === "evCharger") return "vehicle";
+  if (id === "depot" || id === "fuelSilo") return "logistics";
+  return "utility";
 }
 
 export function compatiblePartsFor(
@@ -574,9 +627,11 @@ export function createArchitectureSync() {
       let rebuiltCount = 0;
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
+        const slot = TARGET_INDEX.get(t.id);
+        if (slot === undefined) continue;
         const key = packBuildingArchKey(data, t.id, t.level, quality, t.visible);
-        if (key === lastKeys[i]) continue;
-        lastKeys[i] = key;
+        if (key === lastKeys[slot]) continue;
+        lastKeys[slot] = key;
         if (!t.visible) continue;
         const resolved = resolver(data, t.id, t.level);
         resolvedCount++;

@@ -6213,6 +6213,10 @@ test('9F reserve protects automatic orders and fallback priority respects afford
 });
 
 import {
+  CATEGORY_PARTS,
+  isArchitectureTarget,
+  packBuildingArchKey,
+  cloneArchitecture,
   normalizeArchitecture,
   styleFor,
   partStyleFor,
@@ -6225,6 +6229,7 @@ import {
   countCustomStructures,
   describeStructureSelection,
   architectureEqual,
+  type Style,
 } from "../src/core/architecture.ts";
 test("9I.1 architecture is optional, bounded, isolated and POT6 safe",()=>{
   const base=createInitialSaveData("Ege");
@@ -6447,4 +6452,67 @@ test("9I.2.1-C applyStyleToTargets & scoped resetAllArchitecture preserve hidden
   assert.equal(resetScoped.style, "classic");
   assert.equal(resetScoped.overrides.pump1, "anatolia");
   assert.equal(resetScoped.overrides.freight, "urban");
+});
+
+test("9I.3-B highwayCafe architecture normalization, SMI key safety, POT6 round-trip, branch expansion and reset", () => {
+  // Verify every registered category fits safely within packBuildingArchKey 5-part 27-bit positive SMI budget
+  for (const [cat, defs] of Object.entries(CATEGORY_PARTS)) {
+    assert.ok(defs.length <= 5, `${cat} has ${defs.length} parts (max 5 for 27-bit SMI packing)`);
+  }
+  assert.equal(isArchitectureTarget("highwayCafe"), true);
+  assert.equal(compatiblePartsFor("highwayCafe", 1).length, 3);
+  assert.equal(compatiblePartsFor("highwayCafe", 8).length, 3);
+
+  // Precedence: partOverride -> structure override -> global -> classic
+  const arch = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: { highwayCafe: "anatolia", unknownFacility: "urban" } as unknown as Record<string, Style>,
+    partOverrides: {
+      highwayCafe: { awning: "urban", fakePart: "aegean" },
+      badId: { facade: "urban" },
+    } as unknown as Record<string, Record<string, Style>>,
+    presets: [{ name: "Ege Kafe", style: "aegean", overrides: { highwayCafe: "anatolia" } }],
+  });
+  assert.equal(arch.overrides.highwayCafe, "anatolia");
+  assert.equal((arch.overrides as Record<string, unknown>).unknownFacility, undefined);
+  assert.equal(arch.partOverrides?.highwayCafe?.awning, "urban");
+  assert.equal(arch.partOverrides?.highwayCafe?.fakePart, undefined);
+  assert.equal((arch.partOverrides as Record<string, unknown>)?.badId, undefined);
+  assert.equal(arch.presets[0]?.overrides.highwayCafe, "anatolia");
+
+  const resolved = resolveBuildingArchitecture(arch, "highwayCafe", 4);
+  assert.equal(resolved.style, "anatolia");
+  assert.equal(resolved.parts.awning, "urban");
+  assert.equal(resolved.parts.facade, "anatolia");
+  assert.equal(resolved.parts.signFrame, "anatolia");
+
+  // Lossless packBuildingArchKey distinguishes every individual cafe part without overflow
+  const kBase = packBuildingArchKey(arch, "highwayCafe", 4, "high", true);
+  assert.ok(kBase > 0 && kBase <= 0x7fffffff);
+  const archMod = cloneArchitecture(arch);
+  archMod.partOverrides!.highwayCafe!.signFrame = "aegean";
+  const kSign = packBuildingArchKey(archMod, "highwayCafe", 4, "high", true);
+  assert.notEqual(kSign, kBase);
+
+  // POT6 export / import round-trip preserves highwayCafe overrides & parts
+  const save = createInitialSaveData("Kafe Mimari Test");
+  save.facilities.highwayCafe = 4;
+  save.architecture = arch;
+  const code = exportSaveCode(save);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.data?.architecture?.overrides.highwayCafe, "anatolia");
+  assert.equal(imported.data?.architecture?.partOverrides?.highwayCafe?.awning, "urban");
+
+  // Branch expansion preserves global style and clears local highwayCafe overrides
+  const st = createRuntimeState(save, true);
+  st.cash = 1_000_000;
+  st.stats.totalEarned = 1_000_000;
+  st.upgrades.pumps = 6;
+  st.stationExpansion = 4;
+  expandToNextBranch(st);
+  assert.equal(st.architecture.style, "aegean");
+  assert.equal(st.architecture.overrides.highwayCafe, undefined);
+  assert.equal(st.architecture.partOverrides?.highwayCafe, undefined);
 });
