@@ -47,6 +47,22 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
   placeBar.innerHTML = `<div class="place-head"><strong data-role="title"></strong><span class="place-cost" data-role="cost"></span></div>
  <output aria-live="polite"></output>
  <div><button data-action="turn">↻ Döndür</button><button data-action="cancel">İptal</button><button data-action="confirm">İnşa Et</button></div>`;
+  const switchDialog = document.createElement("div");
+  switchDialog.className = "build-switch-dialog";
+  switchDialog.hidden = true;
+  switchDialog.innerHTML = `<div class="build-switch-card" role="alertdialog" aria-label="Kaydedilmemiş yerleşim değişiklikleri">
+    <strong>Kaydedilmemiş yerleşim değişiklikleri</strong>
+    <p data-role="switch-msg">Görünüm atölyesine geçmeden önce mevcut yerleşim değişikliklerinle ne yapmak istersin?</p>
+    <div class="build-switch-actions">
+      <button type="button" data-switch="apply">Uygula ve geç</button>
+      <button type="button" data-switch="discard">Değişikliklerden vazgeç</button>
+      <button type="button" data-switch="stay">Düzenlemeye dön</button>
+    </div>
+  </div>`;
+  if (host.parentElement?.append) host.parentElement.append(switchDialog);
+  else host.after(switchDialog);
+  const switchApplyBtn = switchDialog.querySelector?.('[data-switch="apply"]');
+  const switchMsgEl = switchDialog.querySelector?.('[data-role="switch-msg"]');
   const placeTitle = placeBar.querySelector('[data-role="title"]'),
     placeCost = placeBar.querySelector('[data-role="cost"]'),
     placeStatus = placeBar.querySelector("output"),
@@ -339,6 +355,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     s.editing3d = false;
     bar.hidden = true;
     placeBar.hidden = true;
+    switchDialog.hidden = true;
     host.parentElement.classList.remove("building-now");
     if (committed && layer.commit) layer.commit(draft);
     else layer.hide();
@@ -449,9 +466,19 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
       case "appearance": {
         const changed = JSON.stringify(draft) !== JSON.stringify(s.layout3d?.current ?? empty()) ||
           JSON.stringify(templates) !== JSON.stringify(s.layout3d?.templates ?? []);
-        if (changed && !window.confirm("Kaydedilmemiş yerleşim değişiklikleri silinsin mi? Korumak için İptal’e, ardından Uygula’ya bas.")) return;
-        close(false);
-        host.dispatchEvent(new Event("station-appearance"));
+        if (!changed) {
+          close(false);
+          host.dispatchEvent(new Event("station-appearance"));
+          return;
+        }
+        const canApply = !problem && !checking && !drag && validatedRev === draftRev && Boolean(validatedNet);
+        if (switchApplyBtn) switchApplyBtn.disabled = !canApply;
+        if (switchMsgEl) {
+          switchMsgEl.textContent = canApply
+            ? "Görünüm atölyesine geçmeden önce mevcut yerleşim değişikliklerinle ne yapmak istersin?"
+            : "Yerleşimde düzeltilmesi gereken bir sorun var. Düzenlemeye dönebilir veya değişikliklerden vazgeçip geçebilirsin.";
+        }
+        switchDialog.hidden = false;
         return;
       }
       case "more":
@@ -526,8 +553,41 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     bar.hidden = false;
     choose("pump0");
   };
+  switchDialog.onclick = (e) => {
+    const b = e.target.closest("button[data-switch]");
+    if (!b) return;
+    const action = b.dataset.switch;
+    switchDialog.hidden = true;
+    if (action === "stay") return;
+    if (action === "discard") {
+      close(false);
+      host.dispatchEvent(new Event("station-appearance"));
+      return;
+    }
+    if (action === "apply") {
+      if (problem || checking || drag || validatedRev !== draftRev || !validatedNet) return;
+      if (!confirmAccess()) return;
+      const committedPlan = { current: draft, templates };
+      const committedNet = validatedNet;
+      const excludeSnapshot = editExcludeIds;
+      const res = apply(committedPlan, committedNet, excludeSnapshot);
+      if (res && res.ok === false) return;
+      close(true);
+      host.dispatchEvent(new Event("station-appearance"));
+    }
+  };
+  host.addEventListener?.("station-layout-edit", () => {
+    if (!s.started || s.editing3d) return;
+    open.onclick();
+  });
   window.addEventListener("keydown", (e) => {
-    if (s.editing3d && e.key === "Escape") close(false);
+    if (s.editing3d && e.key === "Escape") {
+      if (!switchDialog.hidden) {
+        switchDialog.hidden = true;
+        return;
+      }
+      close(false);
+    }
   });
   bus.on("game:reset", () => close(false));
   bus.on("game:branchExpanded", () => close(false));

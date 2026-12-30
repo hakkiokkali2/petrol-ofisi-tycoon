@@ -1,6 +1,7 @@
 import { marketMeta } from "./market.js";
-import { normalizeArchitecture, styles, prototypeIds } from "../../core/architecture";
-import { extractSaveData, saveGameAtomic } from "../../core/saveSystem";
+import { officeMeta } from "./models/office.js";
+import { architectureTargetIds, normalPumpIds } from "../../core/architecture";
+import { createWorkshop } from "./workshop.js";
 import { mix } from "../../core/forecourtAudio";
 import { CAMERA_DISTANCE, fitGround } from "./camera";
 import * as T from "three";
@@ -91,14 +92,6 @@ export function director({
         <output></output>
       </form>
     </aside>
-    <section class="appearance" hidden aria-label="Mimari görünüm">
-      <select aria-label="Yapıya odaklan"></select>
-      <div role="group" aria-label="İstasyon stili">
-        ${Object.entries(styles).map(([id, label]) => '<button data-style="'+id+'">'+label+'</button>').join("")}
-      </div>
-      <button data-do="apply-style">Uygula</button>
-      <small aria-live="polite"></small>
-    </section>
     <div class="dir-strip" hidden><span></span><div class="dir-tools">
       <button data-do="left" aria-label="Sola dön">↶</button><button data-do="right" aria-label="Sağa dön">↷</button>
       <button data-do="up" aria-label="Yüksel">↑</button><button data-do="down" aria-label="Alçal">↓</button>
@@ -189,42 +182,134 @@ export function director({
         !id.startsWith("pump"),
     );
   }
-  const appearance = $(".appearance");
-  const sites = $(".appearance select");
-  let draft;
-  function chooseSite() {
-    const id = sites.value;
-    target = { kind: "site", id };
-    angle = resolve(state.layout3d?.current.moves ?? {}, id).angle + (id === "board" ? 0 : -0.32);
-    tilt = id === "board" ? 0.24 : 0.39;
-    width = id === "pump0" ? 5.8 : id === "market" ? 10 + marketMeta(state.facilities.market).roofY : 9;
-  }
-  sites.onchange = chooseSite;
-  function showStyle() {
-    for (const b of appearance.querySelectorAll("[data-style]"))
-      b.setAttribute("aria-pressed", String(draft.style === b.dataset.style));
-    $(".appearance small").removeAttribute("data-error");
-    $(".appearance small").textContent = "Pompa 1 · Market · Fiyat totemi — ücretsiz önizleme";
-  }
-  host.addEventListener("station-appearance", () => {
-    const ids = prototypeIds.filter(id => isStructureActive(state, id) && !hidden.has(id));
-    if (!ids.length || state.editing3d || !state.started) return;
-    start("appearance");
-    ui.hidden = appearance.hidden = false;
-    frozen.add(state);
-    draft = normalizeArchitecture(state.architecture);
-    sites.replaceChildren(...ids.map(id => new Option(id === "board" ? "Fiyat totemi" : items[id][0], id)));
-    chooseSite();
-    showStyle();
+  let appearanceHalf = 14;
+  let appearanceCx = 0;
+  let appearanceCy = 0;
+  const workshop = createWorkshop({
+    zone,
+    host,
+    state,
+    bus: fleet.bus,
+    hidden,
+    onOpen() {
+      start("appearance", null, true);
+      appearanceHalf = Math.max(4, (cam.right - cam.left) / 2);
+      appearanceCx = 0;
+      appearanceCy = 0;
+      ui.hidden = false;
+      strip.hidden = true;
+      frozen.add(state);
+      light = 0;
+      workshop.setLightLabel("Işık: Canlı");
+    },
+    onClose() {
+      if (mode === "appearance") end();
+    },
+    onFocusChange({ target: nextId, overview, refitOnly }) {
+      if (overview) {
+        target = { kind: "wide" };
+        if (!refitOnly) {
+          angle = -0.61;
+          tilt = 0.58;
+          width = 86;
+        }
+        return;
+      }
+      if (nextId === "allPumps") {
+        target = { kind: "pumpsCenter" };
+        if (!refitOnly) {
+          angle = -0.58;
+          tilt = 0.44;
+          width = 24;
+        }
+        return;
+      }
+      target = { kind: "site", id: nextId };
+      if (!refitOnly) {
+        const p = resolve(state.layout3d?.current.moves ?? {}, nextId);
+        angle = p.angle + (nextId === "board" ? 0 : -0.34);
+        tilt =
+          nextId === "board" ? 0.25 : nextId === "office" ? 0.36 : 0.39;
+        width =
+          nextId === "board"
+            ? 9
+            : nextId === "market"
+              ? 10.5 + marketMeta(state.facilities.market).roofY
+              : nextId === "office"
+                ? 9.5 + officeMeta(state.officeLevel).roofY
+                : nextId === "freight"
+                  ? 10.5
+                  : 6.4;
+      }
+    },
+    onCameraAction(cmd) {
+      if (cmd === "left" || cmd === "right")
+        angle += cmd === "left" ? -0.35 : 0.35;
+      else if (cmd === "up" || cmd === "down")
+        tilt = T.MathUtils.clamp(tilt + (cmd === "up" ? 0.13 : -0.13), 0.22, 1.35);
+      else if (cmd === "in" || cmd === "out")
+        width = T.MathUtils.clamp(width * (cmd === "in" ? 0.8 : 1.25), 3.2, 145);
+    },
+    onLightCycle() {
+      light = (light + 1) % 4;
+      return "Işık: " + ["Canlı", "Gündüz", "Akşam", "Gece"][light];
+    },
+    onRequestLayoutMode() {
+      host.dispatchEvent(new Event("station-layout-edit"));
+    },
   });
+
+  host.addEventListener("station-appearance", () => {
+    workshop.open();
+  });
+
+  function pickBuilding(ray) {
+    if (!workshop.isOpen) return false;
+    const m = state.layout3d?.current.moves ?? {};
+    let nearest = Infinity;
+    let picked = null;
+    const hitPt = new T.Vector3();
+    for (const id of architectureTargetIds) {
+      if (!isStructureActive(state, id) || hidden.has(id)) continue;
+      const p = resolve(m, id);
+      const h =
+        id === "board"
+          ? 7.2
+          : id === "market"
+            ? marketMeta(state.facilities.market).roofY + 1.2
+            : id === "office"
+              ? officeMeta(state.officeLevel).height
+              : id === "freight"
+                ? 3.4
+                : 2.9;
+      const bounds = new T.Box3().setFromCenterAndSize(
+        new T.Vector3(p.x, h / 2, p.z),
+        new T.Vector3(p.w * 2, h, p.h * 2),
+      );
+      if (ray.intersectBox(bounds, hitPt)) {
+        const d = hitPt.distanceTo(cam.position);
+        if (d < nearest) {
+          nearest = d;
+          picked = id;
+        }
+      }
+    }
+    if (picked) {
+      workshop.selectTarget(picked, { focus: true });
+      return true;
+    }
+    return false;
+  }
+
   function leave() {
-    if (draft && draft.style !== normalizeArchitecture(state.architecture).style &&
-        !window.confirm("Görünüm değişikliğinden vazgeçilsin mi?")) return;
+    if (workshop.isOpen) {
+      workshop.requestClose();
+      return;
+    }
     end();
   }
-  function end() {
-    draft = undefined;
-    appearance.hidden = true;
+  function end(keepWorkshop = false) {
+    if (!keepWorkshop && workshop.isOpen) workshop.closeNow();
     const restore = !!mode;
     mode = "";
     light = 0;
@@ -237,8 +322,8 @@ export function director({
     frozen.delete(state);
     if (restore) reset();
   }
-  function start(next, who = null) {
-    end();
+  function start(next, who = null, keepWorkshop = false) {
+    end(keepWorkshop);
     closeCards();
     mode = next;
     target = who;
@@ -291,6 +376,21 @@ export function director({
   }
   function pose(t) {
     if (!t) return null;
+    if (t.kind === "pumpsCenter") {
+      const m = state.layout3d?.current.moves ?? {};
+      const active = normalPumpIds.filter(
+        (id) => isStructureActive(state, id) && !hidden.has(id),
+      );
+      if (!active.length) return { x: 0, z: 0 };
+      let sx = 0,
+        sz = 0;
+      for (const id of active) {
+        const p = resolve(m, id);
+        sx += p.x;
+        sz += p.z;
+      }
+      return { x: sx / active.length, z: sz / active.length };
+    }
     if (t.kind === "site")
       return resolve(state.layout3d?.current.moves ?? {}, t.id);
     if (t.kind === "truck")
@@ -570,32 +670,84 @@ export function director({
       return;
     }
     if (target) focus.set(p?.x ?? 0, 1.3, p?.z ?? 0);
-    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    const cw = Math.max(1, canvas.clientWidth);
+    const ch = Math.max(1, canvas.clientHeight);
+    const aspect = cw / ch;
     let half = (width * Math.min(1, aspect * 1.3)) / 2;
-    if (draft) {
-      // Fit the full silhouette between both toolbars, including landscape phones.
-      const roof = marketMeta(state.facilities.market).roofY;
-      const board = target.id === "board", shop = target.id === "market";
-      focus.y = board ? 3.6 : shop ? roof / 2 + 0.35 : 1.3;
-      const inset = 16 + Math.max(appearance.offsetHeight, strip.offsetHeight);
-      const usable = Math.max(0.25, 1 - 2 * inset / canvas.clientHeight);
-      const ratio = board ? 7.5 / 9 : shop ? (roof + 5) / (roof + 10) : 4 / 5.8;
-      half = width * Math.max(1, aspect * ratio / usable) / 2;
+    let cx = 0;
+    let cy = 0;
+    if (workshop.isOpen) {
+      const insets = workshop.getInsets(cw, ch);
+      const usableW = Math.max(0.32, (cw - insets.left - insets.right) / cw);
+      const usableH = Math.max(0.3, (ch - insets.top - insets.bottom) / ch);
+      cx = (((insets.left + (cw - insets.right)) / 2) / cw) * 2 - 1;
+      cy = 1 - (((insets.top + (ch - insets.bottom)) / 2) / ch) * 2;
+      if (workshop.overview) {
+        focus.y = 1.2;
+        half = (width * Math.max(1 / usableW, (aspect * 0.72) / usableH)) / 2;
+      } else {
+        const id = target?.id;
+        const mRoof = marketMeta(state.facilities.market).roofY;
+        const oRoof = officeMeta(state.officeLevel).roofY;
+        focus.y =
+          id === "board"
+            ? 3.6
+            : id === "market"
+              ? mRoof / 2 + 0.35
+              : id === "office"
+                ? oRoof / 2 + 0.35
+                : id === "freight"
+                  ? 1.65
+                  : 1.35;
+        const bh =
+          id === "board"
+            ? 7.8
+            : id === "market"
+              ? mRoof + 5.2
+              : id === "office"
+                ? oRoof + 4.8
+                : id === "freight"
+                  ? 5.2
+                  : target?.kind === "pumpsCenter"
+                    ? 10.5
+                    : 4.3;
+        half =
+          (width * Math.max(1 / usableW, (aspect * (bh / Math.max(1, width))) / usableH)) /
+          2;
+      }
     }
     const blend = reduced ? 1 : 1 - Math.exp(-dt * 5);
     // Interpolate the ground target, not the distant camera eye.
     cam.getWorldDirection(point);
-    wanted.copy(cam.position).addScaledVector(point, CAMERA_DISTANCE).lerp(focus,blend);
+    wanted.copy(cam.position).addScaledVector(point, CAMERA_DISTANCE).lerp(focus, blend);
     cam.quaternion.slerp(
       rotation.setFromEuler(euler.set(-tilt, angle, 0, "YXZ")),
       blend,
     );
     cam.getWorldDirection(point);
-    cam.position.copy(wanted).addScaledVector(point,-CAMERA_DISTANCE);
-    cam.right = fitGround(cam.right + (half - cam.right) * blend, aspect, -point.y);
-    cam.left = -cam.right;
-    cam.top = cam.right / aspect;
-    cam.bottom = -cam.top;
+    cam.position.copy(wanted).addScaledVector(point, -CAMERA_DISTANCE);
+    if (workshop.isOpen) {
+      const safeMax = fitGround(half * (1 + Math.max(Math.abs(cx), Math.abs(cy))), aspect, -point.y) / (1 + Math.max(Math.abs(cx), Math.abs(cy)));
+      const targetHalf = Math.min(half, safeMax);
+      appearanceHalf = appearanceHalf + (targetHalf - appearanceHalf) * blend;
+      appearanceCx = appearanceCx + (cx - appearanceCx) * blend;
+      appearanceCy = appearanceCy + (cy - appearanceCy) * blend;
+      const halfW = appearanceHalf;
+      const halfH = halfW / aspect;
+      cam.left = -halfW - appearanceCx * halfW;
+      cam.right = halfW - appearanceCx * halfW;
+      cam.top = halfH - appearanceCy * halfH;
+      cam.bottom = -halfH - appearanceCy * halfH;
+    } else {
+      const nextRight = fitGround(cam.right + (half - cam.right) * blend, aspect, -point.y);
+      appearanceHalf = nextRight;
+      appearanceCx = 0;
+      appearanceCy = 0;
+      cam.right = nextRight;
+      cam.left = -cam.right;
+      cam.top = cam.right / aspect;
+      cam.bottom = -cam.top;
+    }
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
   }
@@ -610,27 +762,6 @@ export function director({
       return;
     }
     const cmd = btn.dataset.do;
-    if (draft && btn.dataset.style) {
-      draft.style = btn.dataset.style;
-      showStyle();
-      return;
-    }
-    if (draft && cmd === "apply-style") {
-      const architecture = normalizeArchitecture(draft);
-      let saved = false;
-      try {
-        saved = saveGameAtomic({ ...extractSaveData(state), architecture });
-      } catch { /* Storage may be disabled. Keep the draft for retry. */ }
-      if (!saved) {
-        $(".appearance small").setAttribute("data-error", "");
-        $(".appearance small").textContent = "Kaydedilemedi. Alan açıp tekrar dene.";
-        return;
-      }
-      state.architecture = architecture;
-      end();
-      fleet.bus.emit("state:changed");
-      return;
-    }
     if (cmd === "open") {
       closeCards();
       panel.hidden = !panel.hidden;
@@ -686,14 +817,22 @@ export function director({
     track,
     end,
     hit,
+    pickBuilding,
     lighting(actual) {
       return [actual, 0, 0.55, 1][light];
     },
-    get architecture() { return draft ?? state.architecture; },
+    get architecture() {
+      return workshop.architecture;
+    },
     get mode() {
       return mode;
     },
     drag(dx, dy) {
+      if (mode === "appearance") {
+        angle -= dx * 0.0075;
+        tilt = T.MathUtils.clamp(tilt + dy * 0.0055, 0.22, 1.35);
+        return;
+      }
       if (["free", "photo", "road"].includes(mode)) {
         const scale = (2 * cam.right) / canvas.clientWidth;
         focus.x +=
@@ -707,7 +846,7 @@ export function director({
       }
     },
     zoom(f) {
-      width = T.MathUtils.clamp(width / f, draft ? 3 : 10, 155);
+      width = T.MathUtils.clamp(width / f, workshop.isOpen ? 3.2 : 10, 155);
     },
   };
 }

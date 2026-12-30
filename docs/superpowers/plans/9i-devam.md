@@ -5,22 +5,28 @@ Dal `update/paket-9i-2`. Başlangıç `2274580` (`update/paket-9i-1`). Ana plan 
 ## Tamamlanan işler
 
 - **9I.1 (`2274580`)**: Klasik/Ege prototipi, Pompa 1 + Market (8 seviye) + Fiyat Totemi mimari desteği, POT6 temel kayıt ve dört ekran doğrulaması.
-- **9I.2-A**:
-  - `src/core/architecture.ts` genişletildi: 4 mimari aile (`classic`, `aegean`, `urban`, `anatolia`), `STYLE_META`, 10 ana yapı hedefi (`pump0`–`pump5`, `freight`, `market`, `office`, `board`), kategori bazlı parça tanımları (`CATEGORY_PARTS`) ve seviye uyumluluk kontrolü (`compatiblePartsFor`, `isPartCompatible`, örn. Ofis `cladding` Sv.2+).
-  - Öncelik zinciri uygulandı: yapıya özel uyumlu parça → yapıya özel mimari → genel istasyon stili → Klasik (`resolveBuildingArchitecture`, `partStyleFor`, `styleFor`).
-  - Bozuk yapı/parça verileri tekil olarak izole edilip geçerli diğer seçimler korunuyor; 9I.1 Ege ve eski POT6 kayıtları kayıpsız taşınıyor.
-  - `src/core/economy.ts`: Şube geçişinde (`expandToNextBranch`) genel mimari ve kayıtlı ön ayarlar korunurken yerel `overrides` ve `partOverrides` temizleniyor.
-  - `src/game/three/models/shared.js` + `.d.ts`: `createBuilding` ve `setArchitecture` hem düz stil metnini hem parça bazlı çözülmüş mimari nesnesini (`builder.partStyle`, `builder.arch`, imza bazlı gereksiz yeniden kurulum engeli) destekliyor.
-  - `tests/logic.test.ts`: 9I.2-A birim testi eklendi.
+- **9I.2-A (`9154d4c`)**: 4 mimari aile (`classic`, `aegean`, `urban`, `anatolia`), 10 ana yapı hedefi, parça uyumluluk sistemi, öncelik zinciri, bozuk veri izolasyonu, şube geçişinde `partOverrides` temizliği ve `models/shared.js` çoklu parça çözümlemesi.
+- **9I.2-B**:
+  - `src/game/three/workshop.js` + `workshop.css`: Masaüstünde sağ yan panel, mobil/tablette daraltılabilir alt panel, yatay telefonda yan panel uyarlaması; `Stiller` ve `Yapılar` sekmeleri; 2×2 mimari stil kartları (paylaşımlı `previews.js` WebGL renderer + önbellek); Tüm Pompalar (toplu) + tekil pompa/TIR/Market/Ofis/Totem seçimi; uyumlu parça seçimi; 20 adımlı Geri al/İleri al geçmişi; Tümüne uygula onaylı etki sayısı; Önce/Sonra karşılaştırması; atomik Uygula ve kota hatasında taslağı koruma; kaydırma/dokunma izolasyonu.
+  - `src/game/three/editor.js`: Kalemden Yerleşim ↔ Görünüm geçişi; kaydedilmemiş yerleşim değişikliğinde 3 seçenekli pencere (`Uygula ve geç`, `Değişikliklerden vazgeç`, `Düzenlemeye dön`).
+  - `src/game/three/director.js` + `director.css`: Atölye entegrasyonu, panel-duyarlı asimetrik ortografik kadrajlama, doğrudan 3D yapı tıklama seçimi (`pickBuilding`), sürükleyerek kamera döndürme ve tüm 9B/9D/9E/Paket 8 tıklama izolasyonu.
+  - `src/game/three/view.js`: Tüm 6 normal pompa (`pumps[0..5]`), TIR pompası (`freightPump`), Market, Ofis ve Fiyat Totemi canlı mimari çözümlemesine bağlandı.
+  - `src/game/three/previews.js`: Katalog 3D önizlemeleri market, ofis, pompa ve TIR için çözülmüş mimariyi kullanır; stil kartları için ortak tek-renderer `renderStyleThumbnail` eklendi.
 
-## Değiştirilen dosyalar (9I.2-A)
+## Değiştirilen dosyalar (9I.2-B)
 
-- `src/core/architecture.ts`
-- `src/core/economy.ts`
-- `src/game/three/models/shared.js`
-- `src/game/three/models/shared.d.ts`
-- `tests/logic.test.ts`
+- `src/game/three/workshop.js` (yeni)
+- `src/game/three/workshop.css` (yeni)
+- `src/game/three/director.js`
+- `src/game/three/director.css`
+- `src/game/three/editor.js`
+- `src/game/three/view.js`
+- `src/game/three/previews.js`
 - `docs/superpowers/plans/9i-devam.md`
+
+## Son başarılı commit
+
+- `9154d4c` (9I.2-A) — 9I.2-B şimdi commite alınıyor.
 
 ## Test sonuçları
 
@@ -29,8 +35,8 @@ Dal `update/paket-9i-2`. Başlangıç `2274580` (`update/paket-9i-1`). Ana plan 
 
 ## Bilinen sorunlar
 
-- Yok (9I.2-B–F devam ediyor).
+- Yok (9I.2-C–F devam ediyor; `tests/architecture.mjs` yeni atölye arayüzüne göre 9I.2-F aşamasında genişletilecek).
 
 ## Bir sonraki yapılacak işlem
 
-- **9I.2-B**: Tasarım atölyesi arayüzü (`workshop.js`, `workshop.css`), masaüstü yan panel + mobil daraltılabilir alt panel, kalem üzerinden 3 seçenekli Yerleşim→Görünüm geçişi, stil kartı 3D önizlemeleri (paylaşımlı `previews.js` renderer), taslak/geçmiş (20 adım geri al/ileri al), Önce/Sonra karşılaştırması ve atölye tıklama izolasyonu.
+- **9I.2-C**: `src/game/three/models/pump.js` — Tüm normal pompa adaları (4 teknoloji seviyesi) ve TIR pompası için Klasik, Ege, Kent ve Anadolu mimari aileleri ile `cap` (üst kenar profili) ve `cladding` (gövde/taşıyıcı kaplaması) 3D parça geometrisi.

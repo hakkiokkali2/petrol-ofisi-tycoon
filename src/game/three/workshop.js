@@ -1,0 +1,850 @@
+import {
+  STYLE_META,
+  styleIds,
+  styles,
+  normalPumpIds,
+  architectureTargetIds,
+  compatiblePartsFor,
+  normalizeArchitecture,
+  cloneArchitecture,
+  architectureEqual,
+  styleFor,
+  hasCustomSelection,
+  countCustomStructures,
+  applyStyleToAll,
+  resetStructureArchitecture,
+  resetAllArchitecture,
+} from "../../core/architecture";
+import { extractSaveData, saveGameAtomic } from "../../core/saveSystem";
+import { getBrandColorTheme } from "../../core/config";
+import { isStructureActive, items } from "./layout";
+import { computePumpTier } from "./models/pump.js";
+import { renderStyleThumbnail } from "./previews.js";
+import "./workshop.css";
+
+const MAX_HISTORY = 20;
+
+export function createWorkshop({
+  zone,
+  host,
+  state,
+  bus,
+  hidden,
+  onOpen,
+  onClose,
+  onFocusChange,
+  onCameraAction,
+  onLightCycle,
+  onRequestLayoutMode,
+}) {
+  const root = document.createElement("div");
+  root.className = "workshop-root";
+  root.hidden = true;
+  root.innerHTML = `
+    <div class="ws-stage-bar" role="toolbar" aria-label="Önizleme ve kamera kontrolleri">
+      <button type="button" data-ws="view-mode" aria-pressed="false">Tüm istasyon</button>
+      <button type="button" data-ws="compare" aria-pressed="false">Sonra (Taslak)</button>
+      <button type="button" data-ws="light">Işık: Canlı</button>
+      <div class="ws-cam-group">
+        <button type="button" data-ws="left" aria-label="Sola dön">↶</button>
+        <button type="button" data-ws="right" aria-label="Sağa dön">↷</button>
+        <button type="button" data-ws="up" aria-label="Yüksel">↑</button>
+        <button type="button" data-ws="down" aria-label="Alçal">↓</button>
+        <button type="button" data-ws="in" aria-label="Yakınlaştır">+</button>
+        <button type="button" data-ws="out" aria-label="Uzaklaştır">−</button>
+      </div>
+    </div>
+    <aside class="ws-panel" aria-label="İstasyon Tasarım Atölyesi">
+      <div class="ws-sheet-handle" data-ws="toggle-collapse" role="button" tabindex="0" aria-label="Paneli küçült veya genişlet">
+        <span class="ws-grabber"></span>
+      </div>
+      <header class="ws-header">
+        <div class="ws-title-row">
+          <div class="ws-title-stack">
+            <strong>İstasyon Tasarım Atölyesi</strong>
+            <div class="ws-mode-switch" role="group" aria-label="Düzenleme modu">
+              <button type="button" data-ws="to-layout">Yerleşim</button>
+              <button type="button" class="is-active" aria-pressed="true">Görünüm</button>
+            </div>
+          </div>
+          <div class="ws-head-btns">
+            <button type="button" class="ws-icon-btn ws-collapse-btn" data-ws="toggle-collapse" aria-label="Paneli daralt" aria-expanded="true">▾</button>
+            <button type="button" class="ws-icon-btn ws-close-btn" data-ws="close" aria-label="Kapat">×</button>
+          </div>
+        </div>
+      </header>
+      <nav class="ws-tabs" role="tablist" aria-label="Atölye sekmeleri">
+        <button type="button" role="tab" data-ws-tab="styles" aria-selected="true">Stiller</button>
+        <button type="button" role="tab" data-ws-tab="structures" aria-selected="false">Yapılar</button>
+      </nav>
+      <div class="ws-body">
+        <section class="ws-pane" data-ws-pane="styles">
+          <div class="ws-style-grid">
+            ${styleIds
+              .map((id) => {
+                const m = STYLE_META[id];
+                return `<button type="button" class="ws-style-card" data-ws-style="${id}" aria-pressed="false">
+                  <span class="ws-style-thumb" data-ws-thumb="${id}" style="--sw0:${m.swatch[0]};--sw1:${m.swatch[1]};--sw2:${m.swatch[2]}">
+                    <span class="ws-swatch-bars"><i></i><i></i><i></i></span>
+                  </span>
+                  <span class="ws-style-name">${m.label}</span>
+                  <span class="ws-style-sub">${m.subtitle}</span>
+                </button>`;
+              })
+              .join("")}
+          </div>
+          <div class="ws-global-row">
+            <button type="button" class="ws-btn-secondary" data-ws="apply-all">Tümüne uygula</button>
+          </div>
+          <div class="ws-selected-card">
+            <div class="ws-selected-head">
+              <span class="ws-kicker">Seçili yapı</span>
+              <button type="button" class="ws-link-btn" data-ws="open-structures">Parçaları düzenle ›</button>
+            </div>
+            <div class="ws-selected-meta">
+              <strong data-ws-role="selected-title">Market</strong>
+              <span class="ws-badge" data-ws-role="selected-badge">İstasyon stili</span>
+            </div>
+            <div class="ws-quick-parts" data-ws-role="quick-parts"></div>
+          </div>
+        </section>
+        <section class="ws-pane" data-ws-pane="structures" hidden>
+          <div class="ws-structure-list" role="listbox" aria-label="Yapı seç"></div>
+          <div class="ws-structure-detail">
+            <div class="ws-selected-meta">
+              <strong data-ws-role="detail-title">Market</strong>
+              <span class="ws-badge" data-ws-role="detail-badge">İstasyon stili</span>
+            </div>
+            <button type="button" class="ws-inherit-btn" data-ws="use-station-style">İstasyon stilini kullan</button>
+            <div class="ws-mini-styles" role="group" aria-label="Yapıya özel stil">
+              ${styleIds
+                .map(
+                  (id) =>
+                    `<button type="button" data-ws-struct-style="${id}" aria-pressed="false">${styles[id]}</button>`,
+                )
+                .join("")}
+            </div>
+            <div class="ws-parts-wrap">
+              <span class="ws-kicker">Uyumlu parçalar</span>
+              <div class="ws-parts-list" data-ws-role="parts-list"></div>
+            </div>
+            <button type="button" class="ws-btn-subtle" data-ws="reset-structure">Bu yapıyı sıfırla</button>
+          </div>
+        </section>
+      </div>
+      <div class="ws-confirm" hidden role="alertdialog" aria-live="polite">
+        <p data-ws-role="confirm-msg"></p>
+        <div class="ws-confirm-actions" data-ws-role="confirm-actions"></div>
+      </div>
+      <footer class="ws-footer">
+        <small class="ws-status" aria-live="polite"></small>
+        <div class="ws-footer-tools">
+          <button type="button" data-ws="undo" disabled>Geri al</button>
+          <button type="button" data-ws="redo" disabled>İleri al</button>
+          <button type="button" data-ws="reset-all">Sıfırla</button>
+        </div>
+        <div class="ws-footer-main">
+          <button type="button" class="ws-btn-cancel" data-ws="close">Vazgeç</button>
+          <button type="button" class="ws-btn-apply" data-ws="apply">Uygula</button>
+        </div>
+      </footer>
+    </aside>
+  `;
+  zone.append(root);
+
+  const $ = (sel) => root.querySelector(sel);
+  const panel = $(".ws-panel");
+  const stageBar = $(".ws-stage-bar");
+  const bodyEl = $(".ws-body");
+  const structListEl = $(".ws-structure-list");
+  const quickPartsEl = $('[data-ws-role="quick-parts"]');
+  const partsListEl = $('[data-ws-role="parts-list"]');
+  const confirmEl = $(".ws-confirm");
+  const confirmMsgEl = $('[data-ws-role="confirm-msg"]');
+  const confirmActionsEl = $('[data-ws-role="confirm-actions"]');
+  const statusEl = $(".ws-status");
+  const lightBtn = $('[data-ws="light"]');
+  const viewModeBtn = $('[data-ws="view-mode"]');
+  const compareBtn = $('[data-ws="compare"]');
+  const collapseBtn = $(".ws-collapse-btn");
+
+  // Prevent panel/toolbar scroll & touch gestures from moving the 3D camera.
+  for (const el of [panel, stageBar]) {
+    for (const ev of ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove"]) {
+      el.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev !== "wheel" });
+    }
+  }
+
+  let openState = false;
+  let draft = null;
+  let savedSnapshot = null;
+  let undoStack = [];
+  let redoStack = [];
+  let activeTab = "styles";
+  let selectedTarget = "market"; // ArchitectureTargetId | "allPumps"
+  let overviewMode = false;
+  let compareBefore = false;
+  let collapsed = false;
+  let pendingConfirm = null;
+  let lastStructSig = "";
+  let lastThumbBrand = "";
+
+  function activeTargets() {
+    return architectureTargetIds.filter(
+      (id) => isStructureActive(state, id) && !hidden.has(id),
+    );
+  }
+
+  function activeNormalPumps() {
+    return normalPumpIds.filter(
+      (id) => isStructureActive(state, id) && !hidden.has(id),
+    );
+  }
+
+  function levelForTarget(id) {
+    if (id === "market") return Math.max(1, Math.min(8, state.facilities.market || 1));
+    if (id === "office") return Math.max(1, Math.min(5, state.officeLevel || 1));
+    if (id === "board") return 1;
+    return computePumpTier({
+      turboNozzle: state.upgrades.turboNozzle,
+      fuelQuality: state.upgrades.fuelQuality,
+      smartAutomation: state.investments.smartAutomation,
+    });
+  }
+
+  function labelForTarget(id) {
+    if (id === "allPumps") return "Tüm Pompalar";
+    if (id === "board") return "Fiyat Totemi";
+    if (id === "freight") return "TIR Pompası";
+    if (id === "office") return "Yönetim Ofisi";
+    if (id === "market") return "Market";
+    if (id.startsWith("pump")) return "Pompa " + (Number(id.slice(4)) + 1);
+    return items[id]?.[0] || id;
+  }
+
+  function subtitleForTarget(id) {
+    if (id === "allPumps") {
+      const n = activeNormalPumps().length;
+      return `Tüm Pompalar • ${n} ada`;
+    }
+    if (id === "market") {
+      const lv = state.facilities.market;
+      return lv > 0 ? `Market • Seviye ${lv}` : "Market • Başlangıç";
+    }
+    if (id === "office") {
+      return `Yönetim Ofisi • Seviye ${Math.max(1, state.officeLevel || 1)}`;
+    }
+    if (id === "board") return "Fiyat Totemi";
+    if (id === "freight") return "TIR Pompası";
+    if (id.startsWith("pump")) {
+      return `${labelForTarget(id)} • Seviye ${levelForTarget(id)}`;
+    }
+    return labelForTarget(id);
+  }
+
+  function representativeId(target = selectedTarget) {
+    if (target === "allPumps") return activeNormalPumps()[0] || "pump0";
+    return target;
+  }
+
+  function targetIdsList(target = selectedTarget) {
+    if (target === "allPumps") return activeNormalPumps();
+    return [target];
+  }
+
+  function isDirty() {
+    return Boolean(draft && savedSnapshot && !architectureEqual(draft, savedSnapshot));
+  }
+
+  function setStatus(msg = "", isError = false) {
+    statusEl.textContent = msg;
+    if (isError) statusEl.setAttribute("data-error", "");
+    else statusEl.removeAttribute("data-error");
+  }
+
+  function hideConfirm() {
+    pendingConfirm = null;
+    confirmEl.hidden = true;
+    confirmActionsEl.replaceChildren();
+  }
+
+  function showConfirm(message, buttons) {
+    pendingConfirm = { buttons };
+    confirmMsgEl.textContent = message;
+    confirmActionsEl.replaceChildren();
+    for (const def of buttons) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = def.label;
+      b.className = def.className || "ws-btn-secondary";
+      b.dataset.wsConfirm = def.id;
+      b.onclick = () => {
+        hideConfirm();
+        def.onClick();
+      };
+      confirmActionsEl.append(b);
+    }
+    confirmEl.hidden = false;
+  }
+
+  function pushEdit(mutator) {
+    if (!draft) return false;
+    const candidate = cloneArchitecture(draft);
+    mutator(candidate);
+    const normalized = normalizeArchitecture(candidate);
+    if (architectureEqual(draft, normalized)) return false;
+    undoStack.push(cloneArchitecture(draft));
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack = [];
+    draft = normalized;
+    compareBefore = false;
+    hideConfirm();
+    setStatus("");
+    syncUI();
+    return true;
+  }
+
+  function renderStyleThumbnails() {
+    const brandHex = getBrandColorTheme(state.brandColor).primaryHex;
+    if (lastThumbBrand === brandHex) return;
+    lastThumbBrand = brandHex;
+    for (const id of styleIds) {
+      const box = root.querySelector(`[data-ws-thumb="${id}"]`);
+      if (!box) continue;
+      const src = renderStyleThumbnail(id, brandHex);
+      if (!src) continue;
+      let img = box.querySelector("img");
+      if (!img) {
+        img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        box.prepend(img);
+      }
+      img.src = src;
+      box.classList.add("has-img");
+    }
+  }
+
+  function ensureStructureList() {
+    const active = activeTargets();
+    const pumps = activeNormalPumps();
+    const entries = [];
+    if (pumps.length > 1) {
+      entries.push({ id: "allPumps", label: "Tüm Pompalar", meta: `${pumps.length} ada` });
+    }
+    for (const id of active) {
+      const lv =
+        id === "market"
+          ? state.facilities.market > 0
+            ? `Sv.${state.facilities.market}`
+            : "Sv.1"
+          : id === "office"
+            ? `Sv.${Math.max(1, state.officeLevel || 1)}`
+            : "";
+      entries.push({ id, label: labelForTarget(id), meta: lv });
+    }
+    const sig = entries.map((e) => `${e.id}:${e.meta}`).join("|");
+    if (sig !== lastStructSig) {
+      lastStructSig = sig;
+      structListEl.replaceChildren();
+      for (const entry of entries) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "ws-struct-item";
+        b.setAttribute("role", "option");
+        b.dataset.wsTarget = entry.id;
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "ws-struct-name";
+        nameSpan.textContent = entry.label;
+        const rightSpan = document.createElement("span");
+        rightSpan.className = "ws-struct-tag";
+        rightSpan.textContent = entry.meta;
+        b.append(nameSpan, rightSpan);
+        structListEl.append(b);
+      }
+    }
+    for (const btn of structListEl.querySelectorAll("[data-ws-target]")) {
+      const id = btn.dataset.wsTarget;
+      const isSelected = id === selectedTarget;
+      btn.setAttribute("aria-selected", String(isSelected));
+      btn.classList.toggle("is-selected", isSelected);
+      const tag = btn.querySelector(".ws-struct-tag");
+      if (tag && draft) {
+        if (id === "allPumps") {
+          const customCount = pumps.filter((p) => hasCustomSelection(draft, p)).length;
+          tag.textContent = customCount ? `${customCount} özel` : styles[draft.style];
+        } else {
+          const custom = hasCustomSelection(draft, id);
+          const resolved = styleFor(draft, id);
+          tag.textContent = custom ? `${styles[resolved]} • Özel` : styles[resolved];
+        }
+      }
+    }
+  }
+
+  function renderPartRows(container, targetId, compact = false) {
+    const repId = representativeId(targetId);
+    const lv = levelForTarget(repId);
+    const partDefs = compatiblePartsFor(repId, lv);
+    const targets = targetIdsList(targetId);
+
+    const buildSig = `${targetId}:${lv}:${compact ? "c" : "f"}:${partDefs.map((p) => p.key).join(",")}`;
+    if (container.dataset.sig !== buildSig) {
+      container.dataset.sig = buildSig;
+      container.replaceChildren();
+      for (const def of partDefs) {
+        const row = document.createElement("div");
+        row.className = compact ? "ws-part-row is-compact" : "ws-part-row";
+        row.dataset.partKey = def.key;
+
+        const lbl = document.createElement("span");
+        lbl.className = "ws-part-label";
+        lbl.textContent = def.label;
+
+        const sel = document.createElement("select");
+        sel.className = "ws-part-select";
+        sel.setAttribute("aria-label", def.label);
+        sel.dataset.wsPart = def.key;
+        sel.append(new Option("Yapı stili", "auto"));
+        for (const sid of styleIds) {
+          sel.append(new Option(styles[sid], sid));
+        }
+        row.append(lbl, sel);
+        container.append(row);
+      }
+    }
+
+    // Update selected values without recreating selects (preserves focus & scroll).
+    for (const sel of container.querySelectorAll("select[data-ws-part]")) {
+      const key = sel.dataset.wsPart;
+      const values = targets.map((id) => draft.partOverrides?.[id]?.[key] || "auto");
+      const allSame = values.every((v) => v === values[0]);
+      const baseStyle = styleFor(draft, repId);
+      const firstOpt = sel.options[0];
+      if (firstOpt) {
+        const wantText = `Varsayılan (${styles[baseStyle]})`;
+        if (firstOpt.textContent !== wantText) firstOpt.textContent = wantText;
+      }
+      const nextVal = allSame ? values[0] : "auto";
+      if (sel.value !== nextVal) sel.value = nextVal;
+      sel.classList.toggle("is-custom", allSame && values[0] !== "auto");
+    }
+  }
+
+  function syncUI() {
+    if (!openState || !draft) return;
+
+    // Ensure selectedTarget is still active.
+    const active = activeTargets();
+    if (
+      selectedTarget !== "allPumps" &&
+      !active.includes(selectedTarget)
+    ) {
+      selectedTarget = active.includes("market") ? "market" : active[0] || "pump0";
+    }
+    if (selectedTarget === "allPumps" && activeNormalPumps().length <= 1) {
+      selectedTarget = activeNormalPumps()[0] || active[0] || "pump0";
+    }
+
+    // Tabs
+    for (const btn of root.querySelectorAll("[data-ws-tab]")) {
+      btn.setAttribute("aria-selected", String(btn.dataset.wsTab === activeTab));
+    }
+    for (const pane of root.querySelectorAll("[data-ws-pane]")) {
+      pane.hidden = pane.dataset.wsPane !== activeTab;
+    }
+
+    // Style cards (global station style)
+    for (const card of root.querySelectorAll("[data-ws-style]")) {
+      const sid = card.dataset.wsStyle;
+      card.setAttribute("aria-pressed", String(draft.style === sid));
+    }
+
+    // Selected structure summary & detail
+    const repId = representativeId(selectedTarget);
+    const targets = targetIdsList(selectedTarget);
+    const customAny = targets.some((id) => hasCustomSelection(draft, id));
+    const resolvedStyle = styleFor(draft, repId);
+    const badgeText = customAny
+      ? `Yapıya özel • ${styles[resolvedStyle]}`
+      : `İstasyon stili • ${styles[draft.style]}`;
+    const titleText = subtitleForTarget(selectedTarget);
+
+    for (const el of root.querySelectorAll(
+      '[data-ws-role="selected-title"], [data-ws-role="detail-title"]',
+    )) {
+      if (el.textContent !== titleText) el.textContent = titleText;
+    }
+    for (const el of root.querySelectorAll(
+      '[data-ws-role="selected-badge"], [data-ws-role="detail-badge"]',
+    )) {
+      if (el.textContent !== badgeText) el.textContent = badgeText;
+      el.classList.toggle("is-custom", customAny);
+    }
+
+    // Inherit button + per-structure style buttons
+    const inheritBtn = $('[data-ws="use-station-style"]');
+    if (inheritBtn) {
+      inheritBtn.textContent = `İstasyon stilini kullan (${styles[draft.style]})`;
+      const allFollowGlobal = targets.every((id) => !draft.overrides?.[id]);
+      inheritBtn.setAttribute("aria-pressed", String(allFollowGlobal));
+    }
+    for (const btn of root.querySelectorAll("[data-ws-struct-style]")) {
+      const sid = btn.dataset.wsStructStyle;
+      const allSetToSid = targets.every((id) => draft.overrides?.[id] === sid);
+      btn.setAttribute("aria-pressed", String(allSetToSid));
+    }
+
+    ensureStructureList();
+    renderPartRows(quickPartsEl, selectedTarget, true);
+    renderPartRows(partsListEl, selectedTarget, false);
+
+    // Undo / Redo / Apply / Compare / View mode buttons
+    $('[data-ws="undo"]').disabled = undoStack.length === 0;
+    $('[data-ws="redo"]').disabled = redoStack.length === 0;
+    $('[data-ws="reset-structure"]').disabled = !customAny;
+    compareBtn.setAttribute("aria-pressed", String(compareBefore));
+    compareBtn.textContent = compareBefore ? "Önce (Kayıtlı)" : "Sonra (Taslak)";
+    viewModeBtn.setAttribute("aria-pressed", String(overviewMode));
+    viewModeBtn.textContent = overviewMode ? "Yapıya odaklan" : "Tüm istasyon";
+
+    panel.classList.toggle("is-collapsed", collapsed);
+    collapseBtn.setAttribute("aria-expanded", String(!collapsed));
+    collapseBtn.textContent = collapsed ? "▴" : "▾";
+  }
+
+  function open(initialTarget) {
+    const active = activeTargets();
+    if (!active.length || state.editing3d || !state.started) return false;
+    savedSnapshot = cloneArchitecture(state.architecture);
+    draft = cloneArchitecture(state.architecture);
+    undoStack = [];
+    redoStack = [];
+    activeTab = "styles";
+    overviewMode = false;
+    compareBefore = false;
+    collapsed = false;
+    lastStructSig = "";
+    hideConfirm();
+    setStatus("");
+    selectedTarget =
+      initialTarget && active.includes(initialTarget)
+        ? initialTarget
+        : active.includes("market")
+          ? "market"
+          : active[0];
+    openState = true;
+    root.hidden = false;
+    onOpen?.();
+    renderStyleThumbnails();
+    syncUI();
+    onFocusChange?.({ target: selectedTarget, overview: overviewMode });
+    return true;
+  }
+
+  function closeNow() {
+    if (!openState) return;
+    openState = false;
+    draft = null;
+    savedSnapshot = null;
+    undoStack = [];
+    redoStack = [];
+    compareBefore = false;
+    hideConfirm();
+    setStatus("");
+    root.hidden = true;
+    onClose?.();
+  }
+
+  function requestClose(afterClose) {
+    if (!openState) return;
+    if (!isDirty()) {
+      closeNow();
+      afterClose?.();
+      return;
+    }
+    showConfirm("Kaydedilmemiş mimari değişiklikler var. Ne yapmak istersin?", [
+      {
+        id: "discard",
+        label: "Değişikliklerden vazgeç",
+        className: "ws-btn-danger",
+        onClick: () => {
+          closeNow();
+          afterClose?.();
+        },
+      },
+      {
+        id: "stay",
+        label: "Düzenlemeye dön",
+        className: "ws-btn-secondary",
+        onClick: () => {},
+      },
+    ]);
+  }
+
+  function applyDraft() {
+    if (!draft) return false;
+    const architecture = normalizeArchitecture(draft);
+    let saved = false;
+    try {
+      saved = saveGameAtomic({ ...extractSaveData(state), architecture });
+    } catch {
+      /* Storage disabled or quota exceeded; keep draft open and persistent state intact. */
+    }
+    if (!saved) {
+      setStatus("Kaydedilemedi. Alan açıp tekrar dene.", true);
+      return false;
+    }
+    state.architecture = architecture;
+    closeNow();
+    bus.emit("state:changed");
+    return true;
+  }
+
+  function selectTarget(targetId, opts = {}) {
+    const active = activeTargets();
+    if (targetId !== "allPumps" && !active.includes(targetId)) return;
+    selectedTarget = targetId;
+    if (opts.focus) overviewMode = false;
+    syncUI();
+    onFocusChange?.({ target: selectedTarget, overview: overviewMode });
+  }
+
+  root.addEventListener("change", (e) => {
+    const sel = e.target.closest("select[data-ws-part]");
+    if (!sel || !draft) return;
+    const partKey = sel.dataset.wsPart;
+    const val = sel.value;
+    const targets = targetIdsList(selectedTarget);
+    pushEdit((d) => {
+      for (const id of targets) {
+        if (val === "auto") {
+          if (d.partOverrides?.[id]) {
+            delete d.partOverrides[id][partKey];
+            if (Object.keys(d.partOverrides[id]).length === 0) {
+              delete d.partOverrides[id];
+            }
+          }
+        } else {
+          if (!d.partOverrides) d.partOverrides = {};
+          if (!d.partOverrides[id]) d.partOverrides[id] = {};
+          d.partOverrides[id][partKey] = val;
+        }
+      }
+      if (d.partOverrides && Object.keys(d.partOverrides).length === 0) {
+        delete d.partOverrides;
+      }
+    });
+  });
+
+  root.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, [data-ws]");
+    if (!btn || !openState) return;
+
+    if (btn.dataset.wsTab) {
+      activeTab = btn.dataset.wsTab;
+      if (collapsed) collapsed = false;
+      syncUI();
+      return;
+    }
+
+    if (btn.dataset.wsStyle) {
+      const nextStyle = btn.dataset.wsStyle;
+      pushEdit((d) => {
+        d.style = nextStyle;
+      });
+      return;
+    }
+
+    if (btn.dataset.wsTarget) {
+      selectTarget(btn.dataset.wsTarget, { focus: true });
+      return;
+    }
+
+    if (btn.dataset.wsStructStyle) {
+      const nextStyle = btn.dataset.wsStructStyle;
+      const targets = targetIdsList(selectedTarget);
+      pushEdit((d) => {
+        for (const id of targets) d.overrides[id] = nextStyle;
+      });
+      return;
+    }
+
+    switch (btn.dataset.ws) {
+      case "toggle-collapse":
+        collapsed = !collapsed;
+        syncUI();
+        onFocusChange?.({ target: selectedTarget, overview: overviewMode, refitOnly: true });
+        return;
+      case "open-structures":
+        activeTab = "structures";
+        collapsed = false;
+        syncUI();
+        return;
+      case "use-station-style": {
+        const targets = targetIdsList(selectedTarget);
+        pushEdit((d) => {
+          for (const id of targets) delete d.overrides[id];
+        });
+        return;
+      }
+      case "apply-all": {
+        const affected = countCustomStructures(draft, activeTargets());
+        if (affected === 0) {
+          setStatus(`Tüm yapılar zaten ${styles[draft.style]} stilini kullanıyor.`);
+          return;
+        }
+        showConfirm(
+          `${affected} yapının özel seçimi kaldırılıp tümüne ${styles[draft.style]} uygulanacak.`,
+          [
+            {
+              id: "confirm-all",
+              label: "Tümüne uygula",
+              className: "ws-btn-apply",
+              onClick: () => {
+                pushEdit((d) => {
+                  const res = applyStyleToAll(d, d.style);
+                  d.style = res.style;
+                  d.overrides = res.overrides;
+                  delete d.partOverrides;
+                });
+              },
+            },
+            {
+              id: "cancel-all",
+              label: "Vazgeç",
+              className: "ws-btn-secondary",
+              onClick: () => {},
+            },
+          ],
+        );
+        return;
+      }
+      case "reset-structure": {
+        const targets = targetIdsList(selectedTarget);
+        pushEdit((d) => {
+          const res = resetStructureArchitecture(d, targets);
+          d.overrides = res.overrides;
+          if (res.partOverrides) d.partOverrides = res.partOverrides;
+          else delete d.partOverrides;
+        });
+        return;
+      }
+      case "reset-all": {
+        pushEdit((d) => {
+          const res = resetAllArchitecture(d);
+          d.style = res.style;
+          d.overrides = res.overrides;
+          delete d.partOverrides;
+        });
+        return;
+      }
+      case "undo": {
+        if (!undoStack.length) return;
+        redoStack.push(cloneArchitecture(draft));
+        draft = undoStack.pop();
+        compareBefore = false;
+        hideConfirm();
+        setStatus("");
+        syncUI();
+        return;
+      }
+      case "redo": {
+        if (!redoStack.length) return;
+        undoStack.push(cloneArchitecture(draft));
+        draft = redoStack.pop();
+        compareBefore = false;
+        hideConfirm();
+        setStatus("");
+        syncUI();
+        return;
+      }
+      case "compare":
+        compareBefore = !compareBefore;
+        syncUI();
+        return;
+      case "view-mode":
+        overviewMode = !overviewMode;
+        syncUI();
+        onFocusChange?.({ target: selectedTarget, overview: overviewMode });
+        return;
+      case "light": {
+        const label = onLightCycle?.();
+        if (label) lightBtn.textContent = label;
+        return;
+      }
+      case "left":
+      case "right":
+      case "up":
+      case "down":
+      case "in":
+      case "out":
+        onCameraAction?.(btn.dataset.ws);
+        return;
+      case "apply":
+        applyDraft();
+        return;
+      case "close":
+        requestClose();
+        return;
+      case "to-layout":
+        requestClose(() => onRequestLayoutMode?.());
+        return;
+    }
+  });
+
+  // Expose layout geometry insets so camera framing never places the building behind the panel.
+  function getInsets(viewportW, viewportH) {
+    if (!openState || root.hidden) return { top: 0, right: 0, bottom: 0, left: 0 };
+    const pRect = panel.getBoundingClientRect();
+    const sRect = stageBar.getBoundingClientRect();
+    const isSidePanel =
+      (viewportW >= 900 && viewportH >= 520) ||
+      (viewportH <= 450 && !collapsed);
+    if (isSidePanel) {
+      return {
+        top: Math.max(12, sRect.bottom + 8),
+        right: Math.max(0, viewportW - pRect.left + 12),
+        bottom: 16,
+        left: 16,
+      };
+    }
+    return {
+      top: Math.max(12, sRect.bottom + 8),
+      right: 12,
+      bottom: Math.max(12, viewportH - pRect.top + 8),
+      left: 12,
+    };
+  }
+
+  function setLightLabel(label) {
+    if (lightBtn) lightBtn.textContent = label;
+  }
+
+  return {
+    root,
+    panel,
+    open,
+    closeNow,
+    requestClose,
+    selectTarget,
+    getInsets,
+    setLightLabel,
+    get isOpen() {
+      return openState;
+    },
+    get selectedTarget() {
+      return selectedTarget;
+    },
+    get overview() {
+      return overviewMode;
+    },
+    get compareBefore() {
+      return compareBefore;
+    },
+    get architecture() {
+      if (!openState || !draft) return state.architecture;
+      return compareBefore ? savedSnapshot : draft;
+    },
+  };
+}

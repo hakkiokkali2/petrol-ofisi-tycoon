@@ -1,4 +1,4 @@
-import { styleFor } from "../../core/architecture";
+import { resolveBuildingArchitecture } from "../../core/architecture";
 import { createSoundField } from "./atmosphere.js";
 import { director } from "./director.js";
 import { frozen } from "../../core/stationPolicy";
@@ -199,8 +199,10 @@ export function createView(
         cam,
       );
       if (studio.mode) {
-        if (studio.mode === 'pick') studio.hit(ray.ray,office.getMeta().height);
-        tap=null; return;
+        if (studio.mode === "pick") studio.hit(ray.ray, office.getMeta().height);
+        else if (studio.mode === "appearance") studio.pickBuilding(ray.ray);
+        tap = null;
+        return;
       }
       const s = fleet.state;
       const m = s.layout3d?.current.moves ?? {};
@@ -746,10 +748,53 @@ export function createView(
       size();
     }
     const design = studio.architecture;
-    const pumpStyleChanged = pumps[0].setArchitecture(styleFor(design, "pump0"));
-    const boardStyleChanged = board.setArchitecture(styleFor(design, "board"));
-    const marketStyleChanged = market.setArchitecture(styleFor(design, "market"));
-    if (pumpStyleChanged || boardStyleChanged || marketStyleChanged) {
+    let archChanged = false;
+    for (let j = 0; j < pumps.length; j++) {
+      if (
+        pumps[j].setArchitecture(
+          resolveBuildingArchitecture(design, "pump" + j, pumps[j].getLevel()),
+        )
+      ) {
+        archChanged = true;
+      }
+    }
+    if (
+      freightPump.setArchitecture(
+        resolveBuildingArchitecture(design, "freight", freightPump.getLevel()),
+      )
+    ) {
+      archChanged = true;
+    }
+    if (
+      board.setArchitecture(
+        resolveBuildingArchitecture(design, "board", 1),
+      )
+    ) {
+      archChanged = true;
+    }
+    if (
+      market.setArchitecture(
+        resolveBuildingArchitecture(
+          design,
+          "market",
+          Math.max(1, state.facilities.market || 1),
+        ),
+      )
+    ) {
+      archChanged = true;
+    }
+    if (
+      office.setArchitecture(
+        resolveBuildingArchitecture(
+          design,
+          "office",
+          Math.max(1, state.officeLevel || 1),
+        ),
+      )
+    ) {
+      archChanged = true;
+    }
+    if (archChanged) {
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }

@@ -1,4 +1,4 @@
-import { styleFor } from "../../core/architecture";
+import { resolveBuildingArchitecture } from "../../core/architecture";
 import * as T from "three";
 import { createMarket } from "./market.js";
 import { disposeObject } from "./models/shared.js";
@@ -42,7 +42,17 @@ export function previewSpec(card, s, brandHex) {
   if (!Object.hasOwn(factories,id)) return;
   const u = s.upgrades, v = s.investments;
   const opts = { standalone:true, quality:"high", brandHex, tone:"warm" };
-  if (id === "market" || id === "pump") opts.architecture = styleFor(s.architecture, id === "pump" ? "pump0" : id);
+  if (id === "market") {
+    const lv = Math.max(1, s.facilities.market || 1);
+    opts.architecture = resolveBuildingArchitecture(s.architecture, "market", lv);
+  } else if (id === "office") {
+    const lv = Math.max(1, s.officeLevel || 1);
+    opts.architecture = resolveBuildingArchitecture(s.architecture, "office", lv);
+  } else if (id === "pump") {
+    opts.architecture = resolveBuildingArchitecture(s.architecture, "pump0", 1);
+  } else if (id === "freight") {
+    opts.architecture = resolveBuildingArchitecture(s.architecture, "freight", 1);
+  }
   if (decorId) opts.decorationId = decorId;
   else if (id === "pump" || id === "freight") {
     Object.assign(opts, {
@@ -152,6 +162,26 @@ function thumbnail(spec) {
   });
   if (gl.isContextLost()) return;
   return url;
+}
+
+export function renderStyleThumbnail(style, brandHex = "#c83c35") {
+  const spec = {
+    id: "market",
+    opts: {
+      standalone: true,
+      quality: "high",
+      brandHex,
+      tone: "warm",
+      level: 3,
+      architecture: style,
+    },
+    cacheKey: JSON.stringify(["style-card-v1", style, brandHex]),
+  };
+  try {
+    return cache.get(spec);
+  } catch {
+    return undefined;
+  }
 }
 
 let observer, frame;

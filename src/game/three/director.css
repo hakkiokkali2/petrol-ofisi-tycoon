@@ -8,7 +8,8 @@
 }
 .director [hidden],
 .building-now .director,
-.dir-focus > :not(#game-container, .director) {
+.building-now .workshop-root,
+.dir-focus > :not(#game-container, .director, .workshop-root) {
   display: none !important;
 }
 .director :is(button, select, input),
