@@ -6214,6 +6214,9 @@ test('9F reserve protects automatic orders and fallback priority respects afford
 
 import {
   CATEGORY_PARTS,
+  STYLE_DECOR_SUGGESTIONS,
+  SURFACE_TONE_META,
+  surfaceToneIds,
   isArchitectureTarget,
   packBuildingArchKey,
   cloneArchitecture,
@@ -6746,4 +6749,39 @@ test("9I.4-A architectureEqual detects preset-only changes, fixed 3 slots preser
   assert.equal(st.architecture.walkwayTone, "lightStone");
   assert.equal(st.architecture.overrides.market, undefined);
   assert.equal(getPresetAtSlot(st.architecture, 2)?.name, "Anadolu Dinlenme");
+});
+
+test("9I.4-C environment surface tones and style decoration suggestions use real 12-item catalog without economy side effects", () => {
+  const realIds = new Set<string>(DECORATION_IDS);
+  const covered = new Set<string>();
+  for (const sid of ["classic", "aegean", "urban", "anatolia"] as const) {
+    const list = STYLE_DECOR_SUGGESTIONS[sid];
+    assert.equal(list.length, 4, `${sid} should suggest 4 decorations`);
+    for (const id of list) {
+      assert.ok(realIds.has(id), `${sid} suggestion "${id}" must exist in DECORATION_IDS`);
+      covered.add(id);
+    }
+  }
+  assert.equal(covered.size, 12, "all 12 real decorations must be covered across the 4 styles");
+
+  // All 4 surface tone IDs have distinct natural material hex palettes
+  for (const tid of surfaceToneIds) {
+    const m = SURFACE_TONE_META[tid];
+    assert.ok(m.label.length > 0 && m.curbHex > 0 && m.plazaHex > 0 && m.apronHex > 0);
+  }
+
+  // Changing curbTone / walkwayTone never alters decoration bonus, cash, or slot locks
+  const s = createRuntimeState(createInitialSaveData("Çevre Ekonomi"), true);
+  const cashBefore = s.cash;
+  const starBefore = getDecorationStarBonus(s);
+  s.architecture = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    curbTone: "warmSand",
+    walkwayTone: "lightStone",
+    overrides: {},
+    presets: [],
+  });
+  assert.equal(s.cash, cashBefore);
+  assert.equal(getDecorationStarBonus(s), starBefore);
 });

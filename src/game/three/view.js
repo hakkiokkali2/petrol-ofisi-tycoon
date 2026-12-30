@@ -83,6 +83,7 @@ export function createView(
     live = kit(scene),
     draw = animate();
   let branding = "";
+  let envTonesKey = "";
   const rain = createRain(scene);
   let lastLight = "",
     raining = false;
@@ -596,14 +597,20 @@ export function createView(
   op.setNetwork(net);
   move(initialMoves);
   paint(fleet.state.layout3d?.current.paint ?? {}, fleet.state);
-  landParcels.sync(fleet.state);
+  const initialTones = {
+    curbTone: fleet.state.architecture?.curbTone || "standard",
+    walkwayTone: fleet.state.architecture?.walkwayTone || "standard",
+  };
+  landParcels.sync(fleet.state, initialTones.curbTone);
   pavement.rebuild(
     net,
     initialMoves,
     fleet.state.layout3d?.current.paint ?? {},
     fleet.state,
     visualOwnership,
+    initialTones,
   );
+  envTonesKey = initialTones.curbTone + ":" + initialTones.walkwayTone;
   nightFx.rebuildPools(
     initialMoves,
     fleet.state,
@@ -812,7 +819,11 @@ export function createView(
         const nextTrafficKey = trafficLayoutKey(m, fleet.state, netOpts);
         if (!move.visualPoses?.size) move(m);
         paint(current?.paint ?? {}, state);
-        if (landParcels.sync(state)) {
+        const activeTones = {
+          curbTone: studio.architecture?.curbTone || "standard",
+          walkwayTone: studio.architecture?.walkwayTone || "standard",
+        };
+        if (landParcels.sync(state, activeTones.curbTone)) {
           r.shadowMap.needsUpdate = true;
           dirty = true;
         }
@@ -829,7 +840,15 @@ export function createView(
           for (const bay of bays) bay.transitionToNetwork(net);
           for (const visit of visits) visit.transitionToNetwork(net);
         }
-        pavement.rebuild(net, m, current?.paint ?? {}, state, visualOwnership);
+        pavement.rebuild(
+          net,
+          m,
+          current?.paint ?? {},
+          state,
+          visualOwnership,
+          activeTones,
+        );
+        envTonesKey = activeTones.curbTone + ":" + activeTones.walkwayTone;
         nightFx.rebuildPools(
           m,
           state,
@@ -870,10 +889,31 @@ export function createView(
       branding = nameKey;
       dirty = true;
     }
+    const design = studio.architecture;
+    const curbTone = design?.curbTone || "standard";
+    const walkwayTone = design?.walkwayTone || "standard";
+    const nextEnvKey = curbTone + ":" + walkwayTone;
     if (priceBoard(state)) dirty = true;
-    if (landParcels.sync(state)) {
+    if (landParcels.sync(state, curbTone)) {
       r.shadowMap.needsUpdate = true;
       dirty = true;
+    }
+    if (nextEnvKey !== envTonesKey) {
+      envTonesKey = nextEnvKey;
+      const current = state.layout3d?.current;
+      if (
+        pavement.rebuild(
+          net,
+          current?.moves ?? {},
+          current?.paint ?? {},
+          state,
+          visualOwnership,
+          { curbTone, walkwayTone },
+        )
+      ) {
+        r.shadowMap.needsUpdate = true;
+        dirty = true;
+      }
     }
     budget.configure(state.settings.quality, state.settings.autoQuality);
     if (rendered) {
@@ -950,7 +990,6 @@ export function createView(
       r.shadowMap.needsUpdate = true;
       dirty = true;
     }
-    const design = studio.architecture;
     const archQuality = activeQuality || state.settings.quality;
     for (let i = 0; i < archTargets.length; i++) {
       const entry = archTargets[i];
@@ -1152,8 +1191,20 @@ export function createView(
       if (!move.visualPoses?.size) move(m);
       syncStructureVisibility(fleet.state);
       paint(plan.current.paint ?? {}, fleet.state);
-      landParcels.sync(fleet.state);
-      pavement.rebuild(net, m, plan.current.paint ?? {}, fleet.state, visualOwnership);
+      const commitTones = {
+        curbTone: studio.architecture?.curbTone || "standard",
+        walkwayTone: studio.architecture?.walkwayTone || "standard",
+      };
+      landParcels.sync(fleet.state, commitTones.curbTone);
+      pavement.rebuild(
+        net,
+        m,
+        plan.current.paint ?? {},
+        fleet.state,
+        visualOwnership,
+        commitTones,
+      );
+      envTonesKey = commitTones.curbTone + ":" + commitTones.walkwayTone;
       nightFx.rebuildPools(
         m,
         fleet.state,
@@ -1187,8 +1238,20 @@ export function createView(
       }
       move(m);
       paint(current?.paint ?? {}, fleet.state);
-      landParcels.sync(fleet.state);
-      pavement.rebuild(net, m, current?.paint ?? {}, fleet.state, visualOwnership);
+      const refreshTones = {
+        curbTone: studio.architecture?.curbTone || "standard",
+        walkwayTone: studio.architecture?.walkwayTone || "standard",
+      };
+      landParcels.sync(fleet.state, refreshTones.curbTone);
+      pavement.rebuild(
+        net,
+        m,
+        current?.paint ?? {},
+        fleet.state,
+        visualOwnership,
+        refreshTones,
+      );
+      envTonesKey = refreshTones.curbTone + ":" + refreshTones.walkwayTone;
       nightFx.rebuildPools(
         m,
         fleet.state,
@@ -1211,6 +1274,7 @@ export function createView(
     setSelectedCustomerId(id) { draw.setSelectedCustomerId?.(id); },
     clearTransientVisuals() {
       archSync.invalidate();
+      envTonesKey = "";
       draw.setSelectedCustomerId?.(null);
       trucks.fuel.visible = false;
       trucks.supply.visible = false;

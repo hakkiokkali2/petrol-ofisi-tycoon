@@ -1,4 +1,5 @@
 import * as T from "three";
+import { SURFACE_TONE_META } from "../../core/architecture";
 import {
   ROAD_HALF_WIDTH,
   WORLD_HALF_LENGTH,
@@ -214,7 +215,27 @@ export function createPavementLayer(scene) {
     if (prev) prev.dispose();
   }
 
-  function rebuild(net, moves = {}, paint = {}, state = null, opts = undefined) {
+  function rebuild(
+    net,
+    moves = {},
+    paint = {},
+    state = null,
+    opts = undefined,
+    surfaceTones = undefined,
+  ) {
+    const curbTone =
+      surfaceTones?.curbTone && SURFACE_TONE_META[surfaceTones.curbTone]
+        ? surfaceTones.curbTone
+        : "standard";
+    const walkwayTone =
+      surfaceTones?.walkwayTone && SURFACE_TONE_META[surfaceTones.walkwayTone]
+        ? surfaceTones.walkwayTone
+        : "standard";
+    const curbMeta = SURFACE_TONE_META[curbTone];
+    const walkwayMeta = SURFACE_TONE_META[walkwayTone];
+    const apronHex = walkwayTone === "standard" ? COL_APRON : walkwayMeta.apronHex;
+    const plazaHex = walkwayTone === "standard" ? COL_PLAZA : walkwayMeta.plazaHex;
+    const curbHex = curbMeta.curbHex;
     const rev = net?.revision ?? 0;
     const movesKey = net?.topologyKey ?? JSON.stringify(moves || {});
     const sig =
@@ -228,7 +249,11 @@ export function createPavementLayer(scene) {
       "|" +
       Number(Boolean(state?.rearLandUnlocked)) +
       ":" +
-      Number(Boolean(state?.eastWingUnlocked));
+      Number(Boolean(state?.eastWingUnlocked)) +
+      "|" +
+      curbTone +
+      ":" +
+      walkwayTone;
 
     if (sig === lastSig) return false;
     lastSig = sig;
@@ -324,11 +349,53 @@ export function createPavementLayer(scene) {
               start + d / 2,
               w,
               d,
-              prev === 1 ? COL_ASPHALT : prev === 2 ? COL_APRON : COL_PLAZA,
+              prev === 1 ? COL_ASPHALT : prev === 2 ? apronHex : plazaHex,
             );
           }
           start = zs[j - 1];
           prev = kind;
+        }
+      }
+    }
+
+    // 4b. Pedestrian plaza perimeter curb trim (y = 0.072; respects painted cells,
+    // highway corridor, locked parcels & building footprints — zero extra draw calls).
+    const curbBucket = surfBucket;
+    const curbStripW = 0.24;
+    const limitZ = WORLD_HALF_LENGTH - 0.12;
+    const blockedCurb = (cx, cz, w, d) => {
+      const hw = w * 0.5;
+      const hd = d * 0.5;
+      if (Math.abs(cx) - hw < ROAD_HALF_WIDTH + 0.06) return true;
+      if (Math.abs(cx) + hw > WORLD_OUTER_X - 0.06) return true;
+      if (Math.abs(cz) + hd > limitZ) return true;
+      if (overlapsPaint(cx, cz, hw, hd)) return true;
+      if (
+        lockedRects.some(
+          (q) => Math.abs(q.x - cx) < q.w + hw && Math.abs(q.z - cz) < q.h + hd,
+        )
+      ) {
+        return true;
+      }
+      return false;
+    };
+    for (const a of aprons) {
+      if (!a.plaza) continue;
+      const spanW = a.w * 2;
+      const spanH = a.h * 2;
+      // North & south curb borders
+      for (const sgn of [-1, 1]) {
+        const cz = a.z + sgn * (a.h - curbStripW * 0.5);
+        if (!blockedCurb(a.x, cz, spanW, curbStripW)) {
+          pushQuad(curbBucket, a.x, 0.072, cz, spanW, curbStripW, curbHex);
+        }
+      }
+      // West & east curb borders
+      const innerH = Math.max(0.2, spanH - curbStripW * 2);
+      for (const sgn of [-1, 1]) {
+        const cx = a.x + sgn * (a.w - curbStripW * 0.5);
+        if (!blockedCurb(cx, a.z, curbStripW, innerH)) {
+          pushQuad(curbBucket, cx, 0.072, a.z, curbStripW, innerH, curbHex);
         }
       }
     }

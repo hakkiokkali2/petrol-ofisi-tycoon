@@ -1,4 +1,5 @@
 import * as T from "three";
+import { SURFACE_TONE_META } from "../../core/architecture";
 import {
   EAST_WING_REQUIRED_OFFICE_LEVEL,
   EAST_WING_UNLOCK_COST,
@@ -166,7 +167,7 @@ function buildBucketGeo(bucket) {
 // Owned Station Perimeter Curb & Modern Short Architectural Wall
 // ============================================================================
 
-function addWallSpan(bucket, x1, z1, x2, z2) {
+function addWallSpan(bucket, x1, z1, x2, z2, toneColors) {
   const dx = x2 - x1;
   const dz = z2 - z1;
   const len = Math.hypot(dx, dz);
@@ -174,13 +175,16 @@ function addWallSpan(bucket, x1, z1, x2, z2) {
   const cx = (x1 + x2) * 0.5;
   const cz = (z1 + z2) * 0.5;
   const ry = Math.atan2(dx, dz);
+  const footingHex = toneColors.footing;
+  const copingHex = toneColors.coping;
+  const capHex = toneColors.cap;
 
   // Light concrete curb footing (grounded cleanly at GROUND_Y = 0.04)
-  addBox(bucket, cx, GROUND_Y + 0.11, cz, 0.44, 0.22, len + 0.2, PALETTE.concrete, 0, ry, 0);
+  addBox(bucket, cx, GROUND_Y + 0.11, cz, 0.44, 0.22, len + 0.2, footingHex, 0, ry, 0);
   // Modern short dark anthracite wall body
   addBox(bucket, cx, GROUND_Y + 0.48, cz, 0.26, 0.54, len, PALETTE.slate, 0, ry, 0);
   // Clean pale stone coping cap
-  addBox(bucket, cx, GROUND_Y + 0.79, cz, 0.34, 0.08, len + 0.08, PALETTE.plaster, 0, ry, 0);
+  addBox(bucket, cx, GROUND_Y + 0.79, cz, 0.34, 0.08, len + 0.08, copingHex, 0, ry, 0);
 
   // Architectural square pillars at corners and every ~9 m (lean merged geometry across 104 m spans)
   const count = Math.max(1, Math.round(len / 9.0));
@@ -189,38 +193,51 @@ function addWallSpan(bucket, x1, z1, x2, z2) {
     const px = x1 + dx * f;
     const pz = z1 + dz * f;
     addBox(bucket, px, GROUND_Y + 0.46, pz, 0.42, 0.92, 0.42, PALETTE.anthracite, 0, ry, 0);
-    addBox(bucket, px, GROUND_Y + 0.95, pz, 0.48, 0.08, 0.48, PALETTE.plasterLight, 0, ry, 0);
+    addBox(bucket, px, GROUND_Y + 0.95, pz, 0.48, 0.08, 0.48, capHex, 0, ry, 0);
   }
 }
 
-function buildPerimeterGeometry(rearUnlocked, eastUnlocked) {
+function buildPerimeterGeometry(rearUnlocked, eastUnlocked, curbTone = "standard") {
   const b = createBucket();
   const outerZ = WORLD_HALF_LENGTH + 0.25; // ±52.25 symmetric on west & east
   const outerX = WORLD_OUTER_X + 0.25;     // ±56.25
+  const toneMeta = SURFACE_TONE_META[curbTone];
+  const toneColors =
+    curbTone === "standard" || !toneMeta
+      ? {
+          footing: PALETTE.concrete,
+          coping: PALETTE.plaster,
+          cap: PALETTE.plasterLight,
+        }
+      : {
+          footing: toneMeta.curbHex,
+          coping: toneMeta.plazaHex,
+          cap: toneMeta.plazaHex,
+        };
 
   // ---- WEST SIDE OWNED BOUNDARY ----
   const westNorthZ = rearUnlocked ? -outerZ : REAR_LAND_MAX_Z + 0.15;
   // South border (clear of west entry gate at [-8, +50])
-  addWallSpan(b, -outerX, outerZ, -11.5, outerZ);
+  addWallSpan(b, -outerX, outerZ, -11.5, outerZ, toneColors);
   // Outer west border
-  addWallSpan(b, -outerX, westNorthZ, -outerX, outerZ);
+  addWallSpan(b, -outerX, westNorthZ, -outerX, outerZ, toneColors);
   if (rearUnlocked) {
     // Full north border (clear of west exit gate at [-8, -50])
-    addWallSpan(b, -outerX, -outerZ, -11.5, -outerZ);
+    addWallSpan(b, -outerX, -outerZ, -11.5, -outerZ, toneColors);
   } else {
     // Separates owned west yard from locked Rear Land while keeping west exit corridor [-14..-6] open
-    addWallSpan(b, -outerX, westNorthZ, -14.15, westNorthZ);
-    addWallSpan(b, -14.15, -outerZ, -14.15, westNorthZ);
+    addWallSpan(b, -outerX, westNorthZ, -14.15, westNorthZ, toneColors);
+    addWallSpan(b, -14.15, -outerZ, -14.15, westNorthZ, toneColors);
   }
 
   // ---- EAST SIDE OWNED BOUNDARY (symmetric Z = ±52.25; locked wall at 39.25 clears Cafe/ParkingLot x<=39) ----
   const eastMaxX = eastUnlocked ? outerX : LAND_ZONES.eastWing.minX + 0.05;
   // North border (clear of east entry gate at [+8, -50])
-  addWallSpan(b, 11.5, -outerZ, eastMaxX, -outerZ);
+  addWallSpan(b, 11.5, -outerZ, eastMaxX, -outerZ, toneColors);
   // South border (clear of east exit gate at [+8, +50])
-  addWallSpan(b, 11.5, outerZ, eastMaxX, outerZ);
+  addWallSpan(b, 11.5, outerZ, eastMaxX, outerZ, toneColors);
   // Outer east border
-  addWallSpan(b, eastMaxX, -outerZ, eastMaxX, outerZ);
+  addWallSpan(b, eastMaxX, -outerZ, eastMaxX, outerZ, toneColors);
 
   return buildBucketGeo(b);
 }
@@ -616,26 +633,27 @@ export function createLandParcels(scene) {
   let perimeterRebuilds = 0;
   let disposed = false;
 
-  function rebuildPerimeter(rearUnlocked, eastUnlocked) {
-    const key = `${Number(rearUnlocked)}:${Number(eastUnlocked)}`;
+  function rebuildPerimeter(rearUnlocked, eastUnlocked, curbTone = "standard") {
+    const tone = SURFACE_TONE_META[curbTone] ? curbTone : "standard";
+    const key = `${Number(rearUnlocked)}:${Number(eastUnlocked)}:${tone}`;
     if (key === lastUnlockKey) return false;
     lastUnlockKey = key;
     perimeterRebuilds++;
 
     const prev = perimeterMesh.geometry;
-    const next = buildPerimeterGeometry(rearUnlocked, eastUnlocked);
+    const next = buildPerimeterGeometry(rearUnlocked, eastUnlocked, tone);
     perimeterMesh.geometry = next ?? new T.BufferGeometry();
     perimeterMesh.visible = Boolean(next);
     if (prev) prev.dispose();
     return true;
   }
 
-  function sync(state) {
+  function sync(state, curbTone = "standard") {
     if (disposed) return false;
     const rearUnlocked = Boolean(state?.rearLandUnlocked);
     const eastUnlocked = Boolean(state?.eastWingUnlocked);
 
-    let changed = rebuildPerimeter(rearUnlocked, eastUnlocked);
+    let changed = rebuildPerimeter(rearUnlocked, eastUnlocked, curbTone);
 
     const rearVis = !rearUnlocked;
     if (parcels.rearLand.group.visible !== rearVis) {

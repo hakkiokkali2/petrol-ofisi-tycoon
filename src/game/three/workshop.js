@@ -1,9 +1,12 @@
 import {
   STYLE_META,
   EMBLEM_META,
+  SURFACE_TONE_META,
+  STYLE_DECOR_SUGGESTIONS,
   STRUCTURE_GROUP_LABELS,
   STRUCTURE_GROUP_ORDER,
   styleIds,
+  surfaceToneIds,
   styles,
   normalPumpIds,
   architectureTargetIds,
@@ -22,9 +25,12 @@ import { extractSaveData, saveGameAtomic } from "../../core/saveSystem";
 import {
   BRAND_COLOR_IDS,
   BRAND_COLOR_THEMES,
+  DECORATION_DEFS,
+  DECOR_SLOT_DEFS,
+  DECOR_SLOT_IDS,
   getBrandColorTheme,
 } from "../../core/config";
-import { selectOrBuyBrandColor } from "../../core/economy";
+import { isDecorSlotUnlocked, selectOrBuyBrandColor } from "../../core/economy";
 import { formatTL } from "../../core/format";
 import { isStructureActive, items } from "./layout";
 import { computePumpTier } from "./models/pump.js";
@@ -95,6 +101,7 @@ export function createWorkshop({
         <button type="button" role="tab" data-ws-tab="styles" aria-selected="true">Stiller</button>
         <button type="button" role="tab" data-ws-tab="structures" aria-selected="false">Yapılar</button>
         <button type="button" role="tab" data-ws-tab="identity" aria-selected="false">Kimlik</button>
+        <button type="button" role="tab" data-ws-tab="environment" aria-selected="false">Çevre</button>
       </nav>
       <div class="ws-body">
         <section class="ws-pane" data-ws-pane="styles">
@@ -210,6 +217,55 @@ export function createWorkshop({
             <small class="ws-hint">Kalıcı aydınlatma tercihi. Üstteki Işık düğmesi yalnız geçici saat önizlemesidir.</small>
           </div>
         </section>
+        <section class="ws-pane" data-ws-pane="environment" hidden>
+          <div class="ws-section-card">
+            <span class="ws-kicker">Bordür tonu</span>
+            <div class="ws-tone-grid" role="group" aria-label="Bordür tonu">
+              ${surfaceToneIds
+                .map((tid) => {
+                  const m = SURFACE_TONE_META[tid];
+                  const hex = `#${m.curbHex.toString(16).padStart(6, "0")}`;
+                  return `<button type="button" class="ws-tone-card" data-ws-curb-tone="${tid}" aria-pressed="false">
+                    <span class="ws-tone-swatch" style="--sw:${hex}"></span>
+                    <span class="ws-tone-info">
+                      <strong>${m.label}</strong>
+                      <small>${m.subtitle}</small>
+                    </span>
+                  </button>`;
+                })
+                .join("")}
+            </div>
+          </div>
+
+          <div class="ws-section-card">
+            <span class="ws-kicker">Yaya zemini tonu</span>
+            <div class="ws-tone-grid" role="group" aria-label="Yaya zemini tonu">
+              ${surfaceToneIds
+                .map((tid) => {
+                  const m = SURFACE_TONE_META[tid];
+                  const hex = `#${m.plazaHex.toString(16).padStart(6, "0")}`;
+                  return `<button type="button" class="ws-tone-card" data-ws-walkway-tone="${tid}" aria-pressed="false">
+                    <span class="ws-tone-swatch" style="--sw:${hex}"></span>
+                    <span class="ws-tone-info">
+                      <strong>${m.label}</strong>
+                      <small>${m.subtitle}</small>
+                    </span>
+                  </button>`;
+                })
+                .join("")}
+            </div>
+            <small class="ws-hint">Elle boyanan zemin hücreleri, ana asfalt yol, şerit çizgileri ve GİRİŞ/ÇIKIŞ yazıları korunur.</small>
+          </div>
+
+          <div class="ws-section-card">
+            <div class="ws-selected-head">
+              <span class="ws-kicker" data-ws-role="decor-heading">Dekorasyon önerileri</span>
+              <span class="ws-badge" data-ws-role="decor-slot-summary"></span>
+            </div>
+            <div class="ws-decor-list" data-ws-role="decor-list"></div>
+            <small class="ws-hint">Öneriler yalnızca mevcut dekorasyon mağazasına yönlendirir; otomatik satın alma veya yerleştirme yapmaz.</small>
+          </div>
+        </section>
       </div>
       <div class="ws-confirm" hidden role="alertdialog" aria-modal="true" aria-live="polite" tabindex="-1">
         <p data-ws-role="confirm-msg"></p>
@@ -257,6 +313,9 @@ export function createWorkshop({
   const lockedBrandBannerEl = $('[data-ws-role="locked-brand-banner"]');
   const lockedBrandMsgEl = $('[data-ws-role="locked-brand-msg"]');
   const buyBrandBtnEl = $('[data-ws="buy-preview-brand"]');
+  const decorHeadingEl = $('[data-ws-role="decor-heading"]');
+  const decorSlotSummaryEl = $('[data-ws-role="decor-slot-summary"]');
+  const decorListEl = $('[data-ws-role="decor-list"]');
   const sheetHandle = $(".ws-sheet-handle");
   const bgLockEls = [
     stageBar,
@@ -293,6 +352,7 @@ export function createWorkshop({
   let lastFocusedBeforeConfirm = null;
   let lastStructSig = "";
   let lastThumbKey = "";
+  let lastDecorSig = "";
   let applying = false;
   let previewLockedBrand = null;
   let liveNamePreview = null;
@@ -820,6 +880,73 @@ export function createWorkshop({
     }
   }
 
+  function pickRecommendedDecorSlot() {
+    const unlockedSlots = DECOR_SLOT_IDS.filter((sid) => isDecorSlotUnlocked(state, sid));
+    const emptySlot = unlockedSlots.find((sid) => !state.decorations?.[sid]);
+    return emptySlot || unlockedSlots[0] || DECOR_SLOT_IDS[0];
+  }
+
+  function renderDecorSuggestions(styleId) {
+    if (!decorListEl) return;
+    const ids = STYLE_DECOR_SUGGESTIONS[styleId] || STYLE_DECOR_SUGGESTIONS.classic;
+    const unlockedSlots = DECOR_SLOT_IDS.filter((sid) => isDecorSlotUnlocked(state, sid));
+    const emptySlots = unlockedSlots.filter((sid) => !state.decorations?.[sid]);
+    const placedCounts = {};
+    for (const sid of unlockedSlots) {
+      const placed = state.decorations?.[sid];
+      if (placed) placedCounts[placed] = (placedCounts[placed] || 0) + 1;
+    }
+    if (decorHeadingEl) {
+      const nextHeading = `${styles[styleId] || "Klasik"} için dekor önerileri`;
+      if (decorHeadingEl.textContent !== nextHeading) decorHeadingEl.textContent = nextHeading;
+    }
+    if (decorSlotSummaryEl) {
+      const nextSum =
+        emptySlots.length > 0
+          ? `${emptySlots.length} boş yuva hazır`
+          : `${unlockedSlots.length} açık yuva dolu`;
+      if (decorSlotSummaryEl.textContent !== nextSum) decorSlotSummaryEl.textContent = nextSum;
+    }
+    const sig =
+      styleId +
+      "|" +
+      unlockedSlots.length +
+      "|" +
+      emptySlots.length +
+      "|" +
+      ids.map((id) => `${id}:${placedCounts[id] || 0}`).join(",");
+    if (sig === lastDecorSig) return;
+    lastDecorSig = sig;
+    decorListEl.textContent = "";
+    for (const decorId of ids) {
+      const def = DECORATION_DEFS[decorId];
+      if (!def) continue;
+      const item = document.createElement("div");
+      item.className = "ws-decor-item";
+      const meta = document.createElement("div");
+      meta.className = "ws-decor-meta";
+      const title = document.createElement("strong");
+      title.textContent = def.name;
+      const sub = document.createElement("small");
+      const count = placedCounts[decorId] || 0;
+      const statusText =
+        count > 0
+          ? `Kurulu (${count})`
+          : emptySlots.length > 0
+            ? "Yerleştirmeye hazır"
+            : "Açık yuva dolu";
+      sub.textContent = `${formatTL(def.cost)} · +${def.starBonus.toFixed(2)}★ · ${statusText}`;
+      meta.append(title, sub);
+      const goBtn = document.createElement("button");
+      goBtn.type = "button";
+      goBtn.className = "ws-btn-secondary ws-decor-go";
+      goBtn.dataset.wsDecorShop = decorId;
+      goBtn.textContent = "Mağazada incele";
+      item.append(meta, goBtn);
+      decorListEl.append(item);
+    }
+  }
+
   function syncUI() {
     const draft = history.draft;
     if (!openState || !draft) return;
@@ -965,6 +1092,17 @@ export function createWorkshop({
         );
       }
     }
+
+    // Environment tab sync (curbTone, walkwayTone & style-matched decoration suggestions)
+    const activeCurb = draft.curbTone || "standard";
+    const activeWalkway = draft.walkwayTone || "standard";
+    for (const btn of root.querySelectorAll("[data-ws-curb-tone]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.wsCurbTone === activeCurb));
+    }
+    for (const btn of root.querySelectorAll("[data-ws-walkway-tone]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.wsWalkwayTone === activeWalkway));
+    }
+    renderDecorSuggestions(draft.style);
     renderStyleThumbnails();
 
     // Undo / Redo / Reset / Compare / View mode buttons
@@ -1001,6 +1139,7 @@ export function createWorkshop({
     overviewMode = false;
     collapsed = false;
     lastStructSig = "";
+    lastDecorSig = "";
     previewLockedBrand = null;
     liveNamePreview = null;
     hideConfirm();
@@ -1203,6 +1342,69 @@ export function createWorkshop({
       pushSessionEdit((_d, id) => {
         id.nightLightTone = tone;
       });
+      return;
+    }
+
+    if (btn.dataset.wsCurbTone) {
+      const tone = btn.dataset.wsCurbTone;
+      pushEdit((d) => {
+        if (tone === "standard") delete d.curbTone;
+        else d.curbTone = tone;
+      });
+      return;
+    }
+
+    if (btn.dataset.wsWalkwayTone) {
+      const tone = btn.dataset.wsWalkwayTone;
+      pushEdit((d) => {
+        if (tone === "standard") delete d.walkwayTone;
+        else d.walkwayTone = tone;
+      });
+      return;
+    }
+
+    if (btn.dataset.wsDecorShop) {
+      const slotId = pickRecommendedDecorSlot();
+      const goDecorShop = () => {
+        bus.emit("scene:focusUpgrade", {
+          tab: "facilities",
+          openDecorSlot: slotId,
+        });
+      };
+      if (!isDirty()) {
+        closeNow();
+        goDecorShop();
+        return;
+      }
+      showConfirm(
+        "Dekorasyon mağazasına geçmeden önce tasarım taslağınla ne yapmak istersin?",
+        [
+          {
+            id: "apply-decor",
+            label: "Uygula ve geç",
+            className: "ws-btn-apply",
+            onClick: () => {
+              if (applyDraft()) goDecorShop();
+            },
+          },
+          {
+            id: "discard-decor",
+            label: "Vazgeç ve geç",
+            className: "ws-btn-danger",
+            onClick: () => {
+              closeNow();
+              goDecorShop();
+            },
+          },
+          {
+            id: "cancel-decor",
+            label: "Düzenlemeye dön",
+            className: "ws-btn-secondary",
+            onClick: () => {},
+          },
+        ],
+        "Kaydedilmemiş değişiklikler",
+      );
       return;
     }
 

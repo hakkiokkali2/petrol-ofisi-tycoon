@@ -589,6 +589,97 @@
   border-color: #ffe2a4;
 }
 
+/* Environment tab (9I.4-C) */
+.ws-tone-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.ws-tone-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 6px 8px !important;
+  border-radius: 10px;
+  border: 1.5px solid #ffffff20 !important;
+  background: #173732 !important;
+  color: #e6f2ec !important;
+  text-align: left;
+  cursor: pointer;
+}
+.ws-tone-card[aria-pressed="true"] {
+  background: #235047 !important;
+  border-color: #f5c76e !important;
+}
+.ws-tone-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--sw, #cfc9be);
+  border: 1.5px solid #ffffff55;
+  flex: none;
+  box-shadow: inset 0 -3px 5px #00000033;
+}
+.ws-tone-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ws-tone-info strong {
+  font-size: 12px;
+  line-height: 1.2;
+}
+.ws-tone-info small {
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: #b7dacb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-decor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-decor-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: #14302c;
+  border: 1px solid #ffffff1c;
+}
+.ws-decor-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.ws-decor-meta strong {
+  font-size: 12px;
+  line-height: 1.25;
+  color: #edf7f2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-decor-meta small {
+  font-size: 11px;
+  line-height: 1.25;
+  color: #b7dacb;
+}
+.ws-decor-go {
+  flex: none;
+  min-height: 32px !important;
+  padding: 4px 9px !important;
+  font-size: 11.5px !important;
+  white-space: nowrap;
+}
+
 .ws-confirm {
   padding: 10px 12px;
   background: #24332a;

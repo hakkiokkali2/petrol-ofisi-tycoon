@@ -337,10 +337,10 @@ export type ArchitectureBrandColor = (typeof BRAND_COLOR_KEYS)[number];
 export type ArchitectureNightLightTone = "warm" | "cool";
 
 export const STYLE_DECOR_SUGGESTIONS: Readonly<Record<Style, readonly string[]>> = {
-  classic: ["flag_trio", "retro_pump", "billboard_led", "security_kiosk"],
-  aegean: ["olive_tree", "flower_beds", "water_fountain", "park_bench"],
-  urban: ["solar_lamp", "modern_sculpture", "billboard_led", "park_bench"],
-  anatolia: ["pine_grove", "wooden_gazebo", "rock_garden", "water_fountain"],
+  classic: ["flag_trio", "lantern_post", "clock_tower", "horse_statue"],
+  aegean: ["olive_planter", "flower_bed", "cafe_cart", "stone_fountain"],
+  urban: ["topiary_arch", "park_bench", "clock_tower", "koi_pond"],
+  anatolia: ["gazebo_pergola", "stone_fountain", "park_bench", "horse_statue"],
 };
 
 export const DESIGN_SLOT_COUNT = 3;

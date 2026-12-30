@@ -4177,7 +4177,7 @@ import {
   createLandParcels,
   isInLockedLand,
 } from "../src/game/three/landParcels.js";
-import { Ray, Vector3 } from "three";
+import { Color, Ray, Vector3 } from "three";
 
 test("Paket 8: unified owned asphalt excludes locked Rear Land & East Wing while keeping west exit corridor open and fence-free", () => {
   const s = createRuntimeState(createInitialSaveData("Land8A"), false);
@@ -11046,4 +11046,100 @@ test("9I.4-B geometric brand emblems (drop, road, mountain, none) repaint in-pla
   const specMtn = previewSpec({ cardId: "facility-market" }, s, "#c83c35");
   assert.notEqual(specNone?.cacheKey, specMtn?.cacheKey, "emblem must bust previewSpec cacheKey");
   assert.equal(specMtn?.opts.emblem, "mountain");
+});
+
+test("9I.4-C pavement & perimeter curb tones preserve painted cells, asphalt, Y-layers, routes, and avoid duplicate rebuilds", () => {
+  const s = createRuntimeState(createInitialSaveData("Çevre 3D"), true);
+  s.facilities.market = 3;
+  s.officeLevel = 2;
+  const net = network({}, 1, s);
+  const revBefore = net.revision;
+  const scene = new Scene();
+  const pavement = createPavementLayer(scene);
+  const lp = createLandParcels(scene);
+
+  // Paint a manual ground cell right next to market plaza (31, -9)
+  const paint: Record<string, string> = { "31,-9": "stone" };
+  assert.equal(
+    pavement.rebuild(net, {}, paint, s, undefined, {
+      curbTone: "standard",
+      walkwayTone: "standard",
+    }),
+    true,
+  );
+  const rebuilds1 = pavement.stats().rebuilds;
+  const perim1 = lp.stats().perimeterRebuilds;
+
+  // Repeated identical tones MUST be a strict no-op (0 rebuilds!)
+  assert.equal(
+    pavement.rebuild(net, {}, paint, s, undefined, {
+      curbTone: "standard",
+      walkwayTone: "standard",
+    }),
+    false,
+  );
+  assert.equal(pavement.stats().rebuilds, rebuilds1);
+  assert.equal(lp.sync(s, "standard"), false);
+  assert.equal(lp.stats().perimeterRebuilds, perim1);
+
+  // Change walkwayTone & curbTone independently -> updates surfaceMesh & perimeter wall without altering route revision
+  assert.equal(
+    pavement.rebuild(net, {}, paint, s, undefined, {
+      curbTone: "graphite",
+      walkwayTone: "warmSand",
+    }),
+    true,
+  );
+  assert.equal(lp.sync(s, "graphite"), true);
+  assert.equal(net.revision, revBefore, "environment tones must never bump network revision");
+
+  // Inspect surfaceMesh vertex Y-layers & asphalt color preservation & painted cell cutout
+  const surfaceMesh = pavement.group.children[0] as any;
+  const pos = surfaceMesh.geometry.attributes.position;
+  const col = surfaceMesh.geometry.attributes.color;
+  let asphaltQuads = 0;
+  let curbVertices = 0;
+  let paintedOverlap = false;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    assert.ok(
+      Math.abs(y - 0.066) < 1e-4 ||
+        Math.abs(y - 0.068) < 1e-4 ||
+        Math.abs(y - 0.07) < 1e-4 ||
+        Math.abs(y - 0.072) < 1e-4,
+      `unexpected surface Y-layer ${y}`,
+    );
+    if (Math.abs(y - 0.066) < 1e-4) {
+      asphaltQuads++;
+      // Asphalt must remain exact COL_ASPHALT (0x747a7e) in Three.js working color space
+      const expected = new Color(0x747a7e);
+      assert.ok(
+        Math.abs(col.getX(i) - expected.r) < 1e-3 &&
+          Math.abs(col.getY(i) - expected.g) < 1e-3 &&
+          Math.abs(col.getZ(i) - expected.b) < 1e-3,
+      );
+    }
+    if (Math.abs(y - 0.072) < 1e-4) curbVertices++;
+    // Inside painted cell [30..32] x [-10..-8] strictly inside interior -> must be carved out!
+    if (x > 30.15 && x < 31.85 && z > -9.85 && z < -8.15) paintedOverlap = true;
+  }
+  assert.ok(asphaltQuads > 0, "asphalt corridor must stay intact");
+  assert.ok(curbVertices > 0, "pedestrian plaza curb trim at y=0.072 must be rendered");
+  assert.equal(paintedOverlap, false, "manual painted cell must retain strict priority over plaza/curb");
+
+  // 30x environment tone cycles keep geometry count strictly bounded (no leaks)
+  const geosBefore = pavement.stats().geometries;
+  const tones = ["standard", "lightStone", "warmSand", "graphite"] as const;
+  for (let i = 0; i < 30; i++) {
+    const ct = tones[i % tones.length];
+    const wt = tones[(i + 1) % tones.length];
+    pavement.rebuild(net, {}, paint, s, undefined, { curbTone: ct, walkwayTone: wt });
+    lp.sync(s, ct);
+  }
+  assert.equal(pavement.stats().geometries, geosBefore, "pavement geometry count stays fixed after 30 cycles");
+
+  pavement.dispose();
+  lp.dispose();
 });
