@@ -433,7 +433,31 @@ export function architectureEqual(
   );
 }
 
-export function applyStyleToAll(data: Architecture, style: Style): Architecture {
+export function applyStyleToTargets(
+  data: Architecture,
+  style: Style,
+  targetIds: readonly ArchitectureTargetId[],
+): Architecture {
+  const next = cloneArchitecture(data);
+  next.style = isValidStyle(style) ? style : "classic";
+  for (const id of targetIds) {
+    delete next.overrides[id];
+    if (next.partOverrides) {
+      delete next.partOverrides[id];
+    }
+  }
+  if (next.partOverrides && Object.keys(next.partOverrides).length === 0) {
+    delete next.partOverrides;
+  }
+  return next;
+}
+
+export function applyStyleToAll(
+  data: Architecture,
+  style: Style,
+  targetIds?: readonly ArchitectureTargetId[],
+): Architecture {
+  if (targetIds) return applyStyleToTargets(data, style, targetIds);
   const next = cloneArchitecture(data);
   next.style = isValidStyle(style) ? style : "classic";
   next.overrides = {};
@@ -460,6 +484,9 @@ export function resetStructureArchitecture(
   return next;
 }
 
-export function resetAllArchitecture(data: Architecture): Architecture {
-  return applyStyleToAll(data, "classic");
+export function resetAllArchitecture(
+  data: Architecture,
+  targetIds?: readonly ArchitectureTargetId[],
+): Architecture {
+  return applyStyleToAll(data, "classic", targetIds);
 }

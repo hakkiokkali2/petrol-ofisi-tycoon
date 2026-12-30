@@ -12,7 +12,7 @@ import {
   describeStructureSelection,
   hasCustomSelection,
   countCustomStructures,
-  applyStyleToAll,
+  applyStyleToTargets,
   resetStructureArchitecture,
   resetAllArchitecture,
 } from "../../core/architecture";
@@ -787,13 +787,14 @@ export function createWorkshop({
         return;
       }
       case "apply-all": {
-        const affected = countCustomStructures(draft, activeTargets());
+        const targets = activeTargets();
+        const affected = countCustomStructures(draft, targets);
         if (affected === 0) {
-          setStatus(`Tüm yapılar zaten ${styles[draft.style]} stilini kullanıyor.`);
+          setStatus(`Tüm aktif yapılar zaten ${styles[draft.style]} stilini kullanıyor.`);
           return;
         }
         showConfirm(
-          `${affected} yapının özel seçimi kaldırılıp tümüne ${styles[draft.style]} uygulanacak.`,
+          `Aktif ${affected} yapının özel seçimi kaldırılıp tümüne ${styles[draft.style]} uygulanacak. Gizli veya henüz alınmamış yapı tercihleri korunur.`,
           [
             {
               id: "confirm-all",
@@ -801,10 +802,11 @@ export function createWorkshop({
               className: "ws-btn-apply",
               onClick: () => {
                 pushEdit((d) => {
-                  const res = applyStyleToAll(d, d.style);
+                  const res = applyStyleToTargets(d, d.style, targets);
                   d.style = res.style;
                   d.overrides = res.overrides;
-                  delete d.partOverrides;
+                  if (res.partOverrides) d.partOverrides = res.partOverrides;
+                  else delete d.partOverrides;
                 });
               },
             },
@@ -815,6 +817,7 @@ export function createWorkshop({
               onClick: () => {},
             },
           ],
+          "Aktif yapılara uygula",
         );
         return;
       }
@@ -829,12 +832,43 @@ export function createWorkshop({
         return;
       }
       case "reset-all": {
-        pushEdit((d) => {
-          const res = resetAllArchitecture(d);
-          d.style = res.style;
-          d.overrides = res.overrides;
-          delete d.partOverrides;
-        });
+        const targets = activeTargets();
+        const affected = countCustomStructures(draft, targets);
+        if (draft.style === "classic" && affected === 0) {
+          setStatus("Aktif istasyon mimarisi zaten Klasik varsayılanında.");
+          return;
+        }
+        const applyReset = () => {
+          pushEdit((d) => {
+            const res = resetAllArchitecture(d, targets);
+            d.style = res.style;
+            d.overrides = res.overrides;
+            if (res.partOverrides) d.partOverrides = res.partOverrides;
+            else delete d.partOverrides;
+          });
+        };
+        if (affected > 0) {
+          showConfirm(
+            `İstasyon genel stili Klasik yapılacak ve aktif ${affected} yapının özel seçimi sıfırlanacak. Geri al ile geri dönebilirsin.`,
+            [
+              {
+                id: "confirm-reset-all",
+                label: "Klasik'e sıfırla",
+                className: "ws-btn-danger",
+                onClick: applyReset,
+              },
+              {
+                id: "cancel-reset-all",
+                label: "Vazgeç",
+                className: "ws-btn-secondary",
+                onClick: () => {},
+              },
+            ],
+            "Mimariyi Klasik'e sıfırla",
+          );
+        } else {
+          applyReset();
+        }
         return;
       }
       case "undo": {

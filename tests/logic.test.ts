@@ -6219,7 +6219,9 @@ import {
   resolveBuildingArchitecture,
   compatiblePartsFor,
   applyStyleToAll,
+  applyStyleToTargets,
   resetStructureArchitecture,
+  resetAllArchitecture,
   countCustomStructures,
   describeStructureSelection,
   architectureEqual,
@@ -6396,4 +6398,53 @@ test("9I.2.1-B describeStructureSelection distinguishes all 5 states and separat
   });
   assert.equal(describeStructureSelection(offArch, "office", () => 1).customPartCount, 0);
   assert.equal(describeStructureSelection(offArch, "office", () => 2).customPartCount, 1);
+});
+
+test("9I.2.1-C applyStyleToTargets & scoped resetAllArchitecture preserve hidden/unowned structure overrides and presets", () => {
+  const initial = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    emblem: "drop",
+    overrides: {
+      market: "anatolia",
+      office: "urban",
+      pump0: "aegean",
+      pump1: "anatolia", // hidden/conflict
+      freight: "urban", // hidden/unowned
+    },
+    partOverrides: {
+      market: { facade: "urban" },
+      pump1: { cap: "urban" },
+      freight: { cladding: "anatolia" },
+    },
+    presets: [{ name: "Özel Kayıt", style: "urban", overrides: { market: "anatolia" } }],
+  });
+
+  const activeTargets = ["market", "office", "pump0"] as const;
+  assert.equal(countCustomStructures(initial, activeTargets), 3);
+
+  const applied = applyStyleToTargets(initial, "classic", activeTargets);
+  assert.equal(applied.style, "classic");
+  // Active 3 targets cleared (both overrides and partOverrides)
+  assert.equal(applied.overrides.market, undefined);
+  assert.equal(applied.overrides.office, undefined);
+  assert.equal(applied.overrides.pump0, undefined);
+  assert.equal(applied.partOverrides?.market, undefined);
+  // Hidden 2 targets preserved intact!
+  assert.equal(applied.overrides.pump1, "anatolia");
+  assert.equal(applied.overrides.freight, "urban");
+  assert.equal(applied.partOverrides?.pump1?.cap, "urban");
+  assert.equal(applied.partOverrides?.freight?.cladding, "anatolia");
+  // Emblem & presets untouched
+  assert.equal(applied.emblem, "drop");
+  assert.equal(applied.presets[0]?.name, "Özel Kayıt");
+  // Original snapshot untouched (pure function for Undo/Redo)
+  assert.equal(initial.overrides.market, "anatolia");
+  assert.equal(initial.partOverrides?.market?.facade, "urban");
+
+  // Scoped resetAllArchitecture also preserves hidden structures
+  const resetScoped = resetAllArchitecture(initial, activeTargets);
+  assert.equal(resetScoped.style, "classic");
+  assert.equal(resetScoped.overrides.pump1, "anatolia");
+  assert.equal(resetScoped.overrides.freight, "urban");
 });
