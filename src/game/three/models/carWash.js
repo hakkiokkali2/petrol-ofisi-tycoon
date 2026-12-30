@@ -19,12 +19,32 @@ const WASH_LIGHT = 0x87bcd0;
 const WAX_AMBER = 0xd9a13b;
 const FOAM_WHITE = 0xedf6f9;
 
+// Architectural family accents for Car Wash (9I.3-D)
+const AEGEAN_WALL = 0xf5edde;
+const AEGEAN_STONE = 0xe1d4bd;
+const AEGEAN_WOOD = 0xb57b4a;
+const AEGEAN_TURQ = 0x267c78;
+const AEGEAN_CANVAS = 0xfaf6ec;
+
+const URBAN_WALL = 0xdce2e7;
+const URBAN_DARK = 0x28313a;
+const URBAN_METAL = 0x8f9ca8;
+
+const ANATOLIA_WALL = 0xe3d1b5;
+const ANATOLIA_BRICK = 0x8e4c36;
+const ANATOLIA_STONE = 0xb89f7d;
+const ANATOLIA_TIMBER = 0x563622;
+const ANATOLIA_TILE = 0x9e4830;
+
 function buildCarWashTier(b, ctx, subRef) {
   const lv = ctx.level;
   const sub = subRef();
   const wax = Number(sub.carwash_wax || 0);
   const underbody = Number(sub.carwash_underbody || 0);
   const interior = Number(sub.carwash_interior || 0);
+
+  const portalStyle = b.partStyle("portal");
+  const cladStyle = b.partStyle("cladding");
 
   // Tunnel footprint grows cleanly with level while keeping clear drive-through width.
   const bayW = lv >= 5 ? 5.2 : 4.8;
@@ -33,10 +53,9 @@ function buildCarWashTier(b, ctx, subRef) {
   const halfW = bayW / 2;
   const halfD = bayD / 2;
 
-  // 1. Concrete wash apron + center drainage trench & metal grates
+  // 1. Concrete wash apron + center drainage trench & metal grates (wet ground y=0.065..0.078 preserved)
   const apronD = Math.min(10.8, bayD + 3.0);
   b.box(0, GROUND_Y + 0.03, 0, bayW + 0.4, 0.06, apronD, PALETTE.concrete);
-  // Central drainage grate channel
   b.box(0, GROUND_Y + 0.065, 0, 1.35, 0.02, bayD + 0.8, PALETTE.anthracite);
   if (b.quality !== "low") {
     const bars = Math.floor((bayD + 0.6) / 0.55);
@@ -45,12 +64,10 @@ function buildCarWashTier(b, ctx, subRef) {
       b.box(0, GROUND_Y + 0.078, gz, 1.28, 0.015, 0.07, PALETTE.steel);
     }
   }
-  // Yellow wheel-guide rails flanking the drive-through track
   for (const s of [-1, 1]) {
     b.box(s * 1.48, GROUND_Y + 0.1, 0, 0.14, 0.12, bayD + 1.8, PALETTE.warmBrass);
   }
 
-  // Underbody high-pressure wash nozzle strip (carwash_underbody sub-upgrade)
   if (underbody > 0) {
     const rows = Math.min(3, underbody);
     for (let r = 0; r < rows; r++) {
@@ -66,53 +83,125 @@ function buildCarWashTier(b, ctx, subRef) {
 
   // 2. Side walls & structural portal frames (open front +Z & rear -Z)
   const wallT = 0.28;
+  const splashCol =
+    cladStyle === "aegean"
+      ? AEGEAN_STONE
+      : cladStyle === "urban"
+        ? URBAN_WALL
+        : cladStyle === "anatolia"
+          ? ANATOLIA_BRICK
+          : PALETTE.concreteLight;
+  const baseTrimCol =
+    cladStyle === "aegean"
+      ? AEGEAN_TURQ
+      : cladStyle === "urban"
+        ? URBAN_DARK
+        : cladStyle === "anatolia"
+          ? ANATOLIA_STONE
+          : PALETTE.slate;
+  const pierCol =
+    cladStyle === "aegean"
+      ? AEGEAN_WALL
+      : cladStyle === "urban"
+        ? URBAN_DARK
+        : cladStyle === "anatolia"
+          ? ANATOLIA_WALL
+          : PALETTE.plasterLight;
+  const frameCol =
+    cladStyle === "aegean"
+      ? AEGEAN_WOOD
+      : cladStyle === "urban"
+        ? URBAN_DARK
+        : cladStyle === "anatolia"
+          ? ANATOLIA_TIMBER
+          : PALETTE.anthracite;
+
   for (const s of [-1, 1]) {
     const wx = s * (halfW - wallT / 2);
-    // Lower splash-resistant concrete wall
-    b.soft(wx, GROUND_Y + 0.68, 0, wallT, 1.24, bayD, PALETTE.concreteLight);
-    b.box(wx, GROUND_Y + 0.16, 0, wallT + 0.05, 0.24, bayD + 0.04, PALETTE.slate);
+    b.soft(wx, GROUND_Y + 0.68, 0, wallT, 1.24, bayD, splashCol);
+    b.box(wx, GROUND_Y + 0.16, 0, wallT + 0.05, 0.24, bayD + 0.04, baseTrimCol);
 
-    // Upper wall: open posts on L1-2, glass side viewing gallery on L3+
+    if (cladStyle === "aegean") {
+      b.box(wx, GROUND_Y + 1.32, 0, wallT + 0.08, 0.08, bayD + 0.08, AEGEAN_CANVAS);
+      if (b.quality !== "low") {
+        for (const lz of [-halfD + 0.72, halfD - 0.72]) {
+          b.box(wx + s * 0.17, GROUND_Y + wallH * 0.56, lz, 0.06, wallH - 0.9, 0.1, AEGEAN_WOOD);
+        }
+      }
+    } else if (cladStyle === "urban") {
+      b.box(wx + s * 0.16, GROUND_Y + 1.28, 0, 0.05, 0.08, bayD + 0.04, URBAN_METAL);
+      b.box(wx + s * 0.16, GROUND_Y + wallH - 0.28, 0, 0.05, 0.06, bayD + 0.04, URBAN_METAL);
+    } else if (cladStyle === "anatolia") {
+      b.box(wx, GROUND_Y + 1.32, 0, wallT + 0.12, 0.12, bayD + 0.1, ANATOLIA_STONE);
+    }
+
     if (lv <= 2) {
       for (const pz of [-halfD + 0.22, 0, halfD - 0.22]) {
-        b.box(wx, GROUND_Y + wallH / 2, pz, wallT + 0.04, wallH, 0.28, PALETTE.anthracite);
+        b.box(wx, GROUND_Y + wallH / 2, pz, wallT + 0.04, wallH, 0.28, frameCol);
       }
     } else {
       b.windowSide(wx + s * (wallT / 2), GROUND_Y + 2.18, 0, bayD - 0.9, 1.55, s, {
         mullions: lv >= 5 ? 3 : 2,
+        frameColor: frameCol,
       });
       for (const pz of [-halfD + 0.22, halfD - 0.22]) {
-        b.soft(wx, GROUND_Y + wallH / 2, pz, wallT + 0.08, wallH, 0.44, PALETTE.plasterLight);
+        b.soft(wx, GROUND_Y + wallH / 2, pz, wallT + 0.08, wallH, 0.44, pierCol);
       }
     }
   }
 
-  // 3. Roof structure & clean wash fascia
+  // 3. Portal surrounds (front +Z and rear -Z arch frames) & roof fascia
   const roofBase = GROUND_Y + wallH;
-  b.soft(0, roofBase + 0.24, 0, bayW + 0.42, 0.48, bayD + 0.44, WASH_BLUE);
-  b.box(0, roofBase + 0.52, 0, bayW + 0.16, 0.12, bayD + 0.18, PALETTE.plasterLight);
+  if (portalStyle === "aegean") {
+    for (const s of [-1, 1]) {
+      for (const ez of [-halfD - 0.04, halfD + 0.04]) {
+        b.box(s * (halfW - 0.12), GROUND_Y + wallH / 2, ez, 0.34, wallH + 0.12, 0.24, AEGEAN_STONE);
+      }
+    }
+    b.soft(0, roofBase + 0.26, 0, bayW + 0.46, 0.5, bayD + 0.48, AEGEAN_CANVAS);
+    b.box(0, roofBase + 0.08, halfD + 0.25, bayW + 0.5, 0.12, 0.08, AEGEAN_TURQ);
+    b.box(0, roofBase + 0.54, 0, bayW + 0.56, 0.1, bayD + 0.56, AEGEAN_WOOD);
+  } else if (portalStyle === "urban") {
+    for (const s of [-1, 1]) {
+      for (const ez of [-halfD - 0.02, halfD + 0.02]) {
+        b.box(s * (halfW - 0.08), GROUND_Y + wallH / 2, ez, 0.22, wallH + 0.04, 0.22, URBAN_DARK);
+      }
+    }
+    b.box(0, roofBase + 0.22, 0, bayW + 0.68, 0.42, bayD + 0.64, URBAN_DARK);
+    b.box(0, roofBase + 0.44, 0, bayW + 0.72, 0.06, bayD + 0.68, URBAN_METAL);
+    b.box(0, roofBase + 0.02, halfD + 0.33, bayW + 0.7, 0.05, 0.06, URBAN_METAL);
+  } else if (portalStyle === "anatolia") {
+    for (const s of [-1, 1]) {
+      for (const ez of [-halfD - 0.04, halfD + 0.04]) {
+        b.box(s * (halfW - 0.12), GROUND_Y + 0.62, ez, 0.42, 1.24, 0.32, ANATOLIA_BRICK);
+        b.box(s * (halfW - 0.12), GROUND_Y + wallH / 2 + 0.55, ez, 0.32, wallH - 1.1, 0.26, ANATOLIA_TIMBER);
+      }
+    }
+    b.box(0, roofBase + 0.24, 0, bayW + 0.76, 0.46, bayD + 0.72, ANATOLIA_TIMBER);
+    b.box(0, roofBase + 0.56, 0, bayW + 0.46, 0.22, bayD + 0.44, ANATOLIA_TILE);
+  } else {
+    b.soft(0, roofBase + 0.24, 0, bayW + 0.42, 0.48, bayD + 0.44, WASH_BLUE);
+    b.box(0, roofBase + 0.52, 0, bayW + 0.16, 0.12, bayD + 0.18, PALETTE.plasterLight);
+  }
   if (lv >= 4) {
-    // Sleek brand stripe + top equipment housing
-    b.brand(0, roofBase + 0.24, halfD + 0.24, bayW + 0.44, 0.14, 0.05);
+    b.brand(0, roofBase + 0.24, halfD + 0.25, bayW + 0.44, 0.14, 0.05);
     b.soft(-0.9, roofBase + 0.84, -0.6, 2.2, 0.56, 2.0, PALETTE.concreteLight);
     b.hvacUnit(1.15, roofBase + 0.58, -0.7, { w: 1.0, h: 0.52, d: 0.85 });
   }
   if (lv >= 6) {
-    // Dedicated exit air-blower / drying arch on rear half (-Z)
     b.soft(0, GROUND_Y + wallH - 0.35, -halfD + 0.55, bayW - 0.6, 0.48, 0.65, PALETTE.anthracite);
     for (const s of [-1, 1]) {
       b.cyl(s * 0.95, GROUND_Y + wallH - 0.62, -halfD + 0.55, 0.26, 0.22, 0.22, WASH_LIGHT, 8);
     }
   }
 
-  // 4. Interior subtle ceiling downlights (off by day, soft warm glow at night)
+  // 4. Interior subtle ceiling downlights
   b.lightFixture(0, roofBase - 0.04, halfD - 0.5, "downlight", { w: 2.2 });
   if (lv >= 4) {
     b.lightFixture(0, roofBase - 0.04, -halfD + 0.5, "downlight", { w: 2.2 });
   }
 
   // 5. Sub-upgrade visible equipment (mounted cleanly inside parcel width <= 6 m)
-  // Wax / polish chemical tank cabinet on right wall (carwash_wax)
   if (wax > 0) {
     const tx = halfW + 0.16;
     for (let i = 0; i < Math.min(3, wax); i++) {
@@ -120,7 +209,6 @@ function buildCarWashTier(b, ctx, subRef) {
     }
     b.box(tx, GROUND_Y + 1.34, -0.2, 0.44, 0.08, 1.75, PALETTE.anthracite);
   }
-  // Interior vacuum & detailing kiosk on left front corner (carwash_interior)
   if (interior > 0) {
     const vx = -halfW + 0.35;
     const vz = halfD + 0.72;
@@ -132,12 +220,18 @@ function buildCarWashTier(b, ctx, subRef) {
   }
 
   // Entry bay guidance sign
+  const signZ =
+    portalStyle === "urban"
+      ? halfD + 0.36
+      : portalStyle === "anatolia"
+        ? halfD + 0.38
+        : halfD + 0.26;
   b.signBoard({
     text: lv >= 6 ? "PRO OTO YIKAMA" : lv >= 3 ? "OTOMATİK YIKAMA" : "OTO YIKAMA",
-    variant: "dark",
+    variant: portalStyle === "aegean" ? "light" : "dark",
     x: 0,
     y: roofBase + 0.24,
-    z: halfD + 0.25,
+    z: signZ,
     w: Math.min(4.4, bayW - 0.4),
     h: 0.42,
     fontSize: 44,
@@ -148,7 +242,7 @@ function buildCarWashTier(b, ctx, subRef) {
       roofY: roofBase + 0.58,
       height: roofBase + (lv >= 4 ? 1.15 : 0.65),
       starY: roofBase + 0.82,
-      starZ: halfD + 0.26,
+      starZ: signZ + 0.02,
       bayD,
       wallH,
     },
@@ -179,6 +273,7 @@ export function createCarWash(originX = -10, originZ = -18, options = {}) {
     quality: options.quality ?? "high",
     brandHex: options.brandHex ?? "#c83c35",
     tone: options.tone ?? "warm",
+    architecture: options.architecture,
     pool,
   });
 

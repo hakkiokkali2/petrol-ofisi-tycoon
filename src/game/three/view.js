@@ -220,6 +220,38 @@ export function createView(
       isVisible: () => hospitality.motel.group.visible,
       apply: (resolved) => hospitality.motel.setArchitecture(resolved),
     },
+    {
+      id: "carWash",
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.facilities.carWash || 1),
+      isVisible: () => plots.carWash.visible,
+      apply: (resolved) => shops.carWash.setArchitecture(resolved),
+    },
+    {
+      id: "tireService",
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.facilities.tireService || 1),
+      isVisible: () => plots.tireService.visible,
+      apply: (resolved) => shops.tireService.setArchitecture(resolved),
+    },
+    {
+      id: "evCharger",
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.facilities.evCharger || 1),
+      isVisible: () => plots.evCharger.visible,
+      apply: (resolved) => shops.evCharger.setArchitecture(resolved),
+    },
+    {
+      id: "depot",
+      level: 1,
+      visible: true,
+      getLevel: (s) => Math.max(1, (s.upgrades.tankCapacity || 0) + 1),
+      isVisible: () => depotBuilding.group.visible,
+      apply: (resolved) => depotBuilding.setArchitecture(resolved),
+    },
   ];
   const archControllerById = {
     freight: freightPump,

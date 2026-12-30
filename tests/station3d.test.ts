@@ -10623,3 +10623,165 @@ test("9I.3-C Diner (5 tiers) and Motel (5 tiers) 4-family architecture, balcony 
   assert.equal(mSpec?.opts.architecture.style, "urban");
   assert.equal(mSpec?.opts.architecture.parts.balcony, "anatolia");
 });
+
+test("9I.3-D CarWash, TireService, EVCharger (8 tiers) and Depot 4-family architecture preserve wash animation, cables, DEPOT_LOGISTICS_ANCHORS, hose, 4-tier stock & preview parity", () => {
+  const oldDoc = globalThis.document;
+  const mockCtx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => mockCtx }) } as unknown as Document;
+  try {
+    const geoFingerprint = (g: T.Object3D) => {
+      let tris = 0;
+      let posHash = 0;
+      g.traverse((o) => {
+        const m = o as T.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        const idx = m.geometry.index;
+        const pos = m.geometry.attributes.position;
+        tris += idx ? idx.count / 3 : (pos?.count || 0) / 3;
+        if (pos) {
+          for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 23))) {
+            posHash += Math.round((pos.getX(i) + pos.getY(i) * 3 + pos.getZ(i) * 7) * 100);
+          }
+        }
+      });
+      return `${tris}:${posHash}`;
+    };
+
+    // 1. CarWash: all 8 levels x 4 families + live wash gantry/brushes/foam/spray preserved across architecture swap
+    const cw = createCarWash(-10, -18, { level: 1, quality: "high" });
+    cw.updateWash(0.15, true, 0.45, false);
+    assert.equal(cw.isWashing(), true);
+    assert.equal(cw.isSprayVisible(), true);
+    const spinBefore = cw.getGantryState().spinAngle;
+    assert.ok(spinBefore > 0);
+    for (let lv = 1; lv <= 8; lv++) {
+      cw.setLevel(lv);
+      cw.setArchitecture("classic");
+      const base = geoFingerprint(cw.group);
+      const seen = new Set([base]);
+      for (const st of ["aegean", "urban", "anatolia"] as const) {
+        cw.setArchitecture(st);
+        seen.add(geoFingerprint(cw.group));
+      }
+      assert.equal(seen.size, 4, `carWash lv${lv} has 4 distinct geometries`);
+      cw.setArchitecture("classic");
+      assert.equal(geoFingerprint(cw.group), base);
+    }
+    // Gantry remained attached & active across 32 rebuilds!
+    assert.ok(cw.group.getObjectByName("carWash_gantry"), "carWash_gantry remains attached after rebuilds");
+    cw.updateWash(0.15, true, 0.65, false);
+    assert.ok(cw.getGantryState().spinAngle > spinBefore, "brushes keep spinning smoothly after architecture rebuild");
+    cw.updateWash(0.1, false, 0, false);
+    assert.equal(cw.isWashing(), false);
+    assert.equal(cw.isSprayVisible(), false);
+    assert.equal(cw.getGantryState().foamVisible, false);
+
+    // 2. TireService: all 8 levels x 4 families + sub-upgrades
+    const ts = createTireService(-19, -20, { level: 1, quality: "high" });
+    ts.setUpgrades({ tire_nitrogen: 2, tire_oilChange: 2, tire_balancing: 1 });
+    for (let lv = 1; lv <= 8; lv++) {
+      ts.setLevel(lv);
+      ts.setArchitecture("classic");
+      const base = geoFingerprint(ts.group);
+      const seen = new Set([base]);
+      for (const st of ["aegean", "urban", "anatolia"] as const) {
+        ts.setArchitecture(st);
+        seen.add(geoFingerprint(ts.group));
+      }
+      assert.equal(seen.size, 4, `tireService lv${lv} has 4 distinct geometries`);
+      ts.setArchitecture("classic");
+      assert.equal(geoFingerprint(ts.group), base);
+    }
+
+    // 3. EVCharger: all 8 levels x 4 families + sub-upgrades
+    const ev = createEvCharger(-28, -22, { level: 1, quality: "high" });
+    ev.setUpgrades({ ev_ultraDc: 2, ev_canopyLounge: 1, ev_smartGrid: 2 });
+    for (let lv = 1; lv <= 8; lv++) {
+      ev.setLevel(lv);
+      ev.setArchitecture("classic");
+      const base = geoFingerprint(ev.group);
+      const seen = new Set([base]);
+      for (const st of ["aegean", "urban", "anatolia"] as const) {
+        ev.setArchitecture(st);
+        seen.add(geoFingerprint(ev.group));
+      }
+      assert.equal(seen.size, 4, `evCharger lv${lv} has 4 distinct geometries`);
+      ev.setArchitecture("classic");
+      assert.equal(geoFingerprint(ev.group), base);
+    }
+
+    // 4. Depot: 4 families + part overrides + strict preservation of DEPOT_LOGISTICS_ANCHORS, hose, 4-tier stock & truck doors
+    const dep = createDepot(17, -26, { tankCapacity: 4, autoTanker: 1, megaReserve: true });
+    assert.equal(DEPOT_WHEEL_RADIUS, 0.5);
+    assert.deepEqual(dep.getLogisticsAnchors(), DEPOT_LOGISTICS_ANCHORS);
+    // Activate fuel hose & supply unload before swapping architecture
+    dep.updateFuelOperation(
+      { active: true, subPhase: "transfer", progress: 0.5, hoseConnected: true },
+      false,
+      "high",
+      2.0,
+    );
+    dep.updateSupplyOperation({
+      active: true,
+      doorOpen: 1,
+      remainingCrates: 3,
+      deliveredCrates: 3,
+      crateTypes: ["marketStock", "cafeStock", "dinerStock"],
+    });
+    const stockInstancesBefore = dep.stockVisuals.getInstanceCount();
+    const doorAngleBefore = dep.supply.userData.supplyCargo.getDoorAngle();
+    assert.ok(stockInstancesBefore > 0);
+    assert.ok(doorAngleBefore > 1.5);
+
+    dep.setArchitecture("classic");
+    const depBase = geoFingerprint(dep.group);
+    const depSeen = new Set([depBase]);
+    for (const st of ["aegean", "urban", "anatolia"] as const) {
+      dep.setArchitecture(st);
+      depSeen.add(geoFingerprint(dep.group));
+    }
+    assert.equal(depSeen.size, 4, "depot has 4 distinct architectural geometries");
+    // Anchors, hose, 4-tier stock mesh & supply truck doors are 100% preserved across rebuilds!
+    assert.ok(dep.group.getObjectByName("depot_stock_visuals"), "depot_stock_visuals remains attached");
+    assert.equal(dep.stockVisuals.getInstanceCount(), stockInstancesBefore);
+    assert.equal(dep.supply.userData.supplyCargo.getDoorAngle(), doorAngleBefore);
+    dep.setArchitecture("classic");
+    assert.equal(geoFingerprint(dep.group), depBase);
+
+    cw.dispose();
+    ts.dispose();
+    ev.dispose();
+    dep.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // 5. Catalog previewSpec parity for all 4 targets
+  const s = createRuntimeState(createInitialSaveData("PreviewVehicle"), true);
+  s.facilities.carWash = 5;
+  s.facilities.tireService = 4;
+  s.facilities.evCharger = 6;
+  s.upgrades.tankCapacity = 3;
+  s.architecture = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: {
+      carWash: "urban",
+      tireService: "anatolia",
+      evCharger: "urban",
+      depot: "anatolia",
+    },
+    partOverrides: {
+      evCharger: { cap: "aegean" },
+      depot: { doorFrame: "urban" },
+    },
+  });
+  assert.equal(previewSpec({ cardId: "facility-carWash" }, s, "#c83c35")?.opts.architecture.style, "urban");
+  assert.equal(previewSpec({ cardId: "facility-tireService" }, s, "#c83c35")?.opts.architecture.style, "anatolia");
+  const evSpec = previewSpec({ cardId: "facility-evCharger" }, s, "#c83c35");
+  assert.equal(evSpec?.opts.architecture.style, "urban");
+  assert.equal(evSpec?.opts.architecture.parts.cap, "aegean");
+  const depSpec = previewSpec({ cardId: "station-tankCapacity" }, s, "#c83c35");
+  assert.equal(depSpec?.opts.architecture.style, "anatolia");
+  assert.equal(depSpec?.opts.architecture.parts.doorFrame, "urban");
+});

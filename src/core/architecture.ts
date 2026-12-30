@@ -69,6 +69,10 @@ export const architectureTargetIds = [
   "highwayCafe",
   "diner",
   "motel",
+  "carWash",
+  "tireService",
+  "evCharger",
+  "depot",
 ] as const;
 export type ArchitectureTargetId = (typeof architectureTargetIds)[number];
 
@@ -80,7 +84,11 @@ export type StructureCategory =
   | "board"
   | "highwayCafe"
   | "diner"
-  | "motel";
+  | "motel"
+  | "carWash"
+  | "tireService"
+  | "evCharger"
+  | "depot";
 
 export type StructureGroupId =
   | "main"
@@ -162,6 +170,22 @@ export const CATEGORY_PARTS: Readonly<Record<StructureCategory, readonly PartDef
     { key: "windows", label: "Pencere doğraması" },
     { key: "balcony", label: "Balkon korkuluğu", minLevel: 3 },
   ],
+  carWash: [
+    { key: "portal", label: "Portal ve saçak" },
+    { key: "cladding", label: "Yan kaplama" },
+  ],
+  tireService: [
+    { key: "portal", label: "Servis açıklığı" },
+    { key: "fascia", label: "Alınlık ve çatı" },
+  ],
+  evCharger: [
+    { key: "frame", label: "Şarj ünitesi çerçevesi" },
+    { key: "cap", label: "Üst profil ve sundurma" },
+  ],
+  depot: [
+    { key: "doorFrame", label: "Kapı çevresi" },
+    { key: "loadingBand", label: "Yükleme bandı" },
+  ],
 };
 
 // Backward-compatible summary map of parts by structure id
@@ -174,6 +198,10 @@ export const parts = {
   highwayCafe: ["facade", "awning", "signFrame"],
   diner: ["facade", "entrance", "awning", "signFrame"],
   motel: ["facade", "canopy", "windows", "balcony"],
+  carWash: ["portal", "cladding"],
+  tireService: ["portal", "fascia"],
+  evCharger: ["frame", "cap"],
+  depot: ["doorFrame", "loadingBand"],
 } as const;
 
 export type Emblem = "drop" | "road" | "mountain";
@@ -225,7 +253,11 @@ export function structureCategory(id: string): StructureCategory | null {
     id === "board" ||
     id === "highwayCafe" ||
     id === "diner" ||
-    id === "motel"
+    id === "motel" ||
+    id === "carWash" ||
+    id === "tireService" ||
+    id === "evCharger" ||
+    id === "depot"
   ) {
     return id;
   }

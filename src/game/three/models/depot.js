@@ -27,6 +27,23 @@ const SUPPLY_TEAL = 0x2d6e78;
 const SAFETY_AMBER = 0xdba028;
 const RUBBER_DARK = 0x20252a;
 
+// Architectural family accents for Depot (9I.3-D)
+const AEGEAN_WALL = 0xf5edde;
+const AEGEAN_STONE = 0xe1d4bd;
+const AEGEAN_WOOD = 0xb57b4a;
+const AEGEAN_TURQ = 0x267c78;
+const AEGEAN_CANVAS = 0xfaf6ec;
+
+const URBAN_WALL = 0xdce2e7;
+const URBAN_DARK = 0x28313a;
+const URBAN_METAL = 0x8f9ca8;
+
+const ANATOLIA_WALL = 0xe3d1b5;
+const ANATOLIA_BRICK = 0x8e4c36;
+const ANATOLIA_STONE = 0xb89f7d;
+const ANATOLIA_TIMBER = 0x563622;
+const ANATOLIA_TILE = 0x9e4830;
+
 // Shared single source of truth for depot-local logistics anchors (relative to depot center 17, -26).
 // Rotating/moving depot.group automatically rotates/moves all child visuals & anchors cleanly.
 export const DEPOT_LOGISTICS_ANCHORS = Object.freeze({
@@ -45,6 +62,9 @@ function buildDepotTier(b, ctx, upgRef) {
   const autoTanker = Number(u.autoTanker || 0);
   const megaReserve = Boolean(u.megaReserve);
 
+  const doorStyle = b.partStyle("doorFrame");
+  const bandStyle = b.partStyle("loadingBand");
+
   // 1. Concrete industrial apron (y top = 0.065)
   b.box(0, GROUND_Y + 0.0125, 0, 23.6, 0.025, 13.8, PALETTE.concrete);
 
@@ -54,14 +74,11 @@ function buildDepotTier(b, ctx, upgRef) {
       b.box(-8.5 + j * 3.4, 0.085, lz, 2.0, 0.01, 0.14, PALETTE.plasterLight);
     }
   }
-  // Subtle tanker stop alignment bar at local x = -6.55 (front bumper marker, y = 0.085)
   b.box(-6.6, 0.085, 4.7, 0.16, 0.01, 2.2, SAFETY_AMBER);
 
   // Underground fuel transfer fill pit & coupling box on south apron edge (clear of both truck lanes!)
-  // Local (-2.25, y, +6.66) sits cleanly south of tanker lane (+3.54..+5.86) and away from supply lane (+0.84..+3.16).
   b.box(-2.25, GROUND_Y + 0.04, 6.66, 1.95, 0.08, 0.72, PALETTE.concreteDark);
   b.soft(-2.25, GROUND_Y + 0.19, 6.72, 1.56, 0.28, 0.44, PALETTE.anthracite);
-  // 3 compact color-coded fuel fill caps (benzin / dizel / lpg) + steel coupling collar
   b.cyl(-2.72, GROUND_Y + 0.34, 6.66, 0.1, 0.1, 0.06, 0x3b8c5a, 8);
   b.cyl(-2.25, GROUND_Y + 0.34, 6.66, 0.12, 0.12, 0.08, PIPE_STEEL, 8);
   b.cyl(-1.78, GROUND_Y + 0.34, 6.66, 0.1, 0.1, 0.06, 0x3f7ca8, 8);
@@ -69,35 +86,66 @@ function buildDepotTier(b, ctx, upgRef) {
 
   // 2. Containment bund & vertical fuel storage tanks along north edge (local z = -4.2)
   const bundY = GROUND_Y + 0.16;
-  b.box(-4.2, GROUND_Y + 0.08, -4.4, 13.2, 0.16, 4.2, PALETTE.concreteDark);
+  const bundEdge =
+    bandStyle === "aegean"
+      ? AEGEAN_STONE
+      : bandStyle === "urban"
+        ? URBAN_DARK
+        : bandStyle === "anatolia"
+          ? ANATOLIA_BRICK
+          : PALETTE.concreteDark;
+  b.box(-4.2, GROUND_Y + 0.08, -4.4, 13.2, 0.16, 4.2, bundEdge);
   b.box(-4.2, bundY + 0.01, -4.4, 12.6, 0.04, 3.6, PALETTE.concrete);
 
-  // Two primary storage tanks + level-scaled vertical height & rings
+  // Two primary storage tanks + level-scaled vertical height & family band rings
   const tankH = 3.2 + Math.min(4, Math.floor(tankCap / 2)) * 0.35;
+  const tankAccent =
+    bandStyle === "aegean"
+      ? AEGEAN_TURQ
+      : bandStyle === "urban"
+        ? URBAN_DARK
+        : bandStyle === "anatolia"
+          ? ANATOLIA_TILE
+          : null;
   for (const tx of [-9.0, -5.8]) {
     b.cyl(tx, bundY + tankH / 2, -4.4, 1.32, 1.32, tankH, PALETTE.plasterLight, 14);
     b.brand(tx, bundY + tankH * 0.62, -4.4, 2.7, 0.36, 2.7);
+    if (tankAccent !== null) {
+      b.cyl(tx, bundY + tankH * 0.84, -4.4, 1.36, 1.36, 0.22, tankAccent, 14);
+    }
     b.cyl(tx, bundY + tankH + 0.12, -4.4, 1.24, 1.32, 0.24, PALETTE.steel, 14);
-    // Steel valve pipe descending from each tank
     b.cyl(tx, bundY + 1.0, -2.95, 0.09, 0.09, 2.0, PIPE_STEEL, 8);
     b.cyl(tx, bundY + 1.25, -2.85, 0.14, 0.14, 0.08, SAFETY_RED, 8, Math.PI / 2, 0, 0);
   }
 
-  // Mega reserve expansion tanks (3 additional industrial tanks when purchased)
   if (megaReserve) {
     for (let j = 0; j < 3; j++) {
       const mx = -2.2 + j * 2.75;
       b.cyl(mx, bundY + 1.8, -4.4, 1.18, 1.18, 3.6, PALETTE.concreteLight, 14);
-      b.cyl(mx, bundY + 2.5, -4.4, 1.22, 1.22, 0.32, PALETTE.anthracite, 14);
+      b.cyl(mx, bundY + 2.5, -4.4, 1.22, 1.22, 0.32, tankAccent ?? PALETTE.anthracite, 14);
       b.cyl(mx, bundY + 3.7, -4.4, 1.1, 1.18, 0.2, PALETTE.steel, 14);
     }
   }
 
-  // Overhead steel transfer pipe manifold connecting tanks to unloading cabinet
   b.cyl(-4.5, bundY + 2.35, -3.15, 0.1, 0.1, 11.4, PIPE_STEEL, 8, 0, 0, Math.PI / 2);
 
-  // 3. Tanker unloading manifold cabinet & safety bollards (north of fuel stop at z = +3.3)
-  b.soft(-3.0, GROUND_Y + 0.72, -1.65, 2.4, 1.35, 0.72, PALETTE.anthracite);
+  // 3. Tanker unloading manifold cabinet & safety bollards
+  const cabBody =
+    bandStyle === "aegean"
+      ? AEGEAN_STONE
+      : bandStyle === "urban"
+        ? URBAN_DARK
+        : bandStyle === "anatolia"
+          ? ANATOLIA_TIMBER
+          : PALETTE.anthracite;
+  b.soft(-3.0, GROUND_Y + 0.72, -1.65, 2.4, 1.35, 0.72, cabBody);
+  if (bandStyle === "aegean") {
+    b.box(-3.0, GROUND_Y + 1.44, -1.65, 2.52, 0.1, 0.82, AEGEAN_WOOD);
+  } else if (bandStyle === "urban") {
+    b.box(-3.0, GROUND_Y + 1.42, -1.65, 2.52, 0.06, 0.8, URBAN_METAL);
+  } else if (bandStyle === "anatolia") {
+    b.box(-3.0, GROUND_Y + 1.45, -1.65, 2.6, 0.12, 0.86, ANATOLIA_TILE);
+  }
   b.box(-3.0, GROUND_Y + 0.92, -1.27, 1.85, 0.52, 0.05, PALETTE.plasterLight);
   b.fixture(-3.0, GROUND_Y + 1.22, -1.27, 0.95, 0.08, 0.04);
   for (const bx of [-4.5, -1.5, 4.5]) {
@@ -105,23 +153,62 @@ function buildDepotTier(b, ctx, upgRef) {
   }
 
   // 4. Supply unloading dock, roll-up loading door, platform & steel stock racks on east side
-  // Stays strictly inside existing east dock obstacle footprint (x in [4.5..9.9], z in [-6.05..-1.35])
-  // so vehicle & pedestrian clearance stays 100% preserved and fuel tanks stay strictly separate on west side.
-  b.soft(7.2, GROUND_Y + 0.92, -4.4, 5.2, 1.78, 3.2, PALETTE.concreteLight);
-  // Roll-up supply loading door on south face of dock building (z = -2.79)
-  b.box(7.2, GROUND_Y + 1.02, -2.79, 2.58, 1.44, 0.08, PALETTE.anthracite);
+  // Strictly inside existing east dock obstacle footprint (x in [4.5..9.9], z in [-6.05..-1.35])!
+  const dockWall =
+    doorStyle === "aegean"
+      ? AEGEAN_WALL
+      : doorStyle === "urban"
+        ? URBAN_WALL
+        : doorStyle === "anatolia"
+          ? ANATOLIA_WALL
+          : PALETTE.concreteLight;
+  b.soft(7.2, GROUND_Y + 0.92, -4.4, 5.2, 1.78, 3.2, dockWall);
+  if (doorStyle === "aegean") {
+    b.box(7.2, GROUND_Y + 0.34, -4.4, 5.28, 0.62, 3.28, AEGEAN_STONE);
+  } else if (doorStyle === "urban") {
+    b.box(7.2, GROUND_Y + 0.32, -4.4, 5.26, 0.58, 3.26, URBAN_DARK);
+  } else if (doorStyle === "anatolia") {
+    b.box(7.2, GROUND_Y + 0.38, -4.4, 5.3, 0.72, 3.3, ANATOLIA_BRICK);
+    b.box(7.2, GROUND_Y + 0.76, -4.4, 5.36, 0.09, 3.36, ANATOLIA_STONE);
+  }
+
+  // Roll-up supply loading door & architectural door surround on south face (z = -2.79)
+  const frameCol =
+    doorStyle === "aegean"
+      ? AEGEAN_WOOD
+      : doorStyle === "urban"
+        ? URBAN_DARK
+        : doorStyle === "anatolia"
+          ? ANATOLIA_TIMBER
+          : PALETTE.anthracite;
+  b.box(7.2, GROUND_Y + 1.02, -2.79, 2.58, 1.44, 0.08, frameCol);
+  if (doorStyle === "aegean") {
+    for (const sx of [-1.36, 1.36]) {
+      b.box(7.2 + sx, GROUND_Y + 1.04, -2.77, 0.18, 1.56, 0.14, AEGEAN_WOOD);
+    }
+    b.box(7.2, GROUND_Y + 1.82, -2.76, 2.94, 0.14, 0.16, AEGEAN_CANVAS);
+  } else if (doorStyle === "urban") {
+    for (const sx of [-1.35, 1.35]) {
+      b.box(7.2 + sx, GROUND_Y + 1.04, -2.77, 0.12, 1.54, 0.14, URBAN_METAL);
+    }
+    b.box(7.2, GROUND_Y + 1.8, -2.76, 2.86, 0.1, 0.16, URBAN_METAL);
+  } else if (doorStyle === "anatolia") {
+    for (const sx of [-1.38, 1.38]) {
+      b.box(7.2 + sx, GROUND_Y + 1.04, -2.76, 0.24, 1.58, 0.18, ANATOLIA_TIMBER);
+    }
+    b.box(7.2, GROUND_Y + 1.84, -2.75, 3.04, 0.18, 0.2, ANATOLIA_STONE);
+  }
   b.box(7.2, GROUND_Y + 1.02, -2.76, 2.34, 1.28, 0.06, PALETTE.slate);
   for (let slat = 0; slat < 4; slat++) {
     b.box(7.2, GROUND_Y + 0.56 + slat * 0.28, -2.73, 2.28, 0.03, 0.02, PALETTE.steel);
   }
-  // Rubber dock bumpers flanking the loading door
   for (const bx of [5.72, 8.68]) {
     b.box(bx, GROUND_Y + 0.54, -2.74, 0.16, 0.36, 0.14, RUBBER_DARK);
   }
-  // Compact concrete loading platform apron & safety floor line (y = 0.085)
   b.box(7.2, GROUND_Y + 0.11, -2.4, 4.9, 0.22, 0.78, PALETTE.concreteDark);
   b.box(7.2, 0.085, -1.94, 5.0, 0.01, 0.12, SAFETY_AMBER);
-  // Industrial metal shelving frames flanking the dock platform (under canopy, clear of supply bay)
+
+  // Industrial metal shelving frames flanking the dock platform (anchors untouched!)
   for (const rx of [5.25, 9.15]) {
     for (const dx of [-0.46, 0.46]) {
       for (const dz of [-0.3, 0.3]) {
@@ -131,26 +218,69 @@ function buildDepotTier(b, ctx, upgRef) {
     b.box(rx, GROUND_Y + 0.96, -2.4, 0.98, 0.05, 0.66, PALETTE.steel);
     b.box(rx, GROUND_Y + 1.62, -2.4, 0.98, 0.05, 0.66, PALETTE.steel);
   }
+
+  // Dock loading canopy & columns (doorFrame + loadingBand accents)
+  const canopyCol =
+    doorStyle === "aegean"
+      ? AEGEAN_CANVAS
+      : doorStyle === "urban"
+        ? URBAN_DARK
+        : doorStyle === "anatolia"
+          ? ANATOLIA_TIMBER
+          : PALETTE.anthracite;
   b.canopy(7.2, GROUND_Y + 2.42, -2.8, 5.4, 1.65, {
-    thickness: 0.18,
-    color: PALETTE.anthracite,
+    thickness: doorStyle === "urban" ? 0.14 : 0.18,
+    color: canopyCol,
+    woodSoffit: doorStyle === "aegean" || doorStyle === "anatolia",
     underLight: true,
   });
+  if (bandStyle === "aegean") {
+    b.box(7.2, GROUND_Y + 2.41, -1.14, 5.44, 0.1, 0.06, AEGEAN_TURQ);
+  } else if (bandStyle === "urban") {
+    b.box(7.2, GROUND_Y + 2.46, -1.14, 5.48, 0.06, 0.06, URBAN_METAL);
+  } else if (bandStyle === "anatolia") {
+    b.box(7.2, GROUND_Y + 2.54, -1.98, 5.56, 0.1, 1.72, ANATOLIA_TILE);
+  }
   for (const sx of [4.8, 9.6]) {
-    b.column(sx, GROUND_Y + 0.04, -1.35, 2.35, 0.1, { color: PALETTE.anthracite });
+    if (doorStyle === "aegean") {
+      b.box(sx, GROUND_Y + 0.34, -1.35, 0.24, 0.6, 0.24, AEGEAN_STONE);
+      b.column(sx, GROUND_Y + 0.64, -1.35, 1.74, 0.1, { color: AEGEAN_WOOD });
+    } else if (doorStyle === "anatolia") {
+      b.box(sx, GROUND_Y + 0.4, -1.35, 0.3, 0.72, 0.3, ANATOLIA_BRICK);
+      b.column(sx, GROUND_Y + 0.76, -1.35, 1.62, 0.11, { color: ANATOLIA_TIMBER, square: true });
+    } else {
+      b.column(sx, GROUND_Y + 0.04, -1.35, 2.35, 0.1, {
+        color: doorStyle === "urban" ? URBAN_DARK : PALETTE.anthracite,
+        square: doorStyle === "urban",
+      });
+    }
   }
   if (autoTanker > 0) {
-    // Automated dispatch telemetry pole
     b.cyl(1.4, GROUND_Y + 1.6, -1.7, 0.07, 0.09, 3.2, PALETTE.anthracite, 8);
     b.box(1.4, GROUND_Y + 2.95, -1.7, 0.6, 0.42, 0.18, PALETTE.warmBrass);
     b.fixture(1.4, GROUND_Y + 3.24, -1.7, 0.2, 0.12, 0.2);
   }
 
-  // Compact safety sign
-  b.soft(7.2, GROUND_Y + 2.75, -2.65, 3.8, 0.56, 0.24, PALETTE.anthracite);
+  // Compact safety sign with family frame
+  const signFrameCol =
+    bandStyle === "aegean"
+      ? AEGEAN_CANVAS
+      : bandStyle === "urban"
+        ? URBAN_DARK
+        : bandStyle === "anatolia"
+          ? ANATOLIA_TIMBER
+          : PALETTE.anthracite;
+  b.soft(7.2, GROUND_Y + 2.75, -2.65, 3.8, 0.56, 0.24, signFrameCol);
+  if (bandStyle === "aegean") {
+    b.box(7.2, GROUND_Y + 3.06, -2.63, 3.92, 0.08, 0.28, AEGEAN_WOOD);
+  } else if (bandStyle === "urban") {
+    b.box(7.2, GROUND_Y + 3.05, -2.63, 3.88, 0.05, 0.26, URBAN_METAL);
+  } else if (bandStyle === "anatolia") {
+    b.box(7.2, GROUND_Y + 3.08, -2.63, 4.02, 0.1, 0.3, ANATOLIA_TILE);
+  }
   b.signBoard({
     text: "YAKIT DEPOSU & LOJİSTİK",
-    variant: "dark",
+    variant: bandStyle === "aegean" ? "light" : "dark",
     x: 7.2,
     y: GROUND_Y + 2.75,
     z: -2.52,
@@ -925,6 +1055,7 @@ export function createDepot(originX = 17, originZ = -26, options = {}) {
     quality: options.quality ?? "high",
     brandHex: options.brandHex ?? "#c83c35",
     tone: options.tone ?? "warm",
+    architecture: options.architecture,
     pool,
   });
 
