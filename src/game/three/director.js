@@ -237,7 +237,7 @@ export function director({
     }
     if (id === "freight") return { angle: p.angle - 0.34, tilt: 0.39, width: 10.5 };
     if (id?.startsWith("pump")) return { angle: p.angle - 0.34, tilt: 0.39, width: 6.4 };
-    const westFacing = id === "highwayCafe" || id === "diner" || id === "motel";
+    const westFacing = id === "highwayCafe";
     return {
       angle: p.angle + (westFacing ? -1.12 : -0.38),
       tilt: h <= 2.4 ? 0.56 : 0.38,

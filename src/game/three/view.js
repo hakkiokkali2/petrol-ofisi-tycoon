@@ -204,6 +204,22 @@ export function createView(
       isVisible: () => plots.highwayCafe.visible,
       apply: (resolved) => shops.highwayCafe.setArchitecture(resolved),
     },
+    {
+      id: "diner",
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.hospitality.diner || 1),
+      isVisible: () => hospitality.diner.group.visible,
+      apply: (resolved) => hospitality.diner.setArchitecture(resolved),
+    },
+    {
+      id: "motel",
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.hospitality.motel || 1),
+      isVisible: () => hospitality.motel.group.visible,
+      apply: (resolved) => hospitality.motel.setArchitecture(resolved),
+    },
   ];
   const archControllerById = {
     freight: freightPump,

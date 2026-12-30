@@ -67,6 +67,8 @@ export const architectureTargetIds = [
   "office",
   "board",
   "highwayCafe",
+  "diner",
+  "motel",
 ] as const;
 export type ArchitectureTargetId = (typeof architectureTargetIds)[number];
 
@@ -76,7 +78,9 @@ export type StructureCategory =
   | "market"
   | "office"
   | "board"
-  | "highwayCafe";
+  | "highwayCafe"
+  | "diner"
+  | "motel";
 
 export type StructureGroupId =
   | "main"
@@ -146,6 +150,18 @@ export const CATEGORY_PARTS: Readonly<Record<StructureCategory, readonly PartDef
     { key: "awning", label: "Tente ve pergola" },
     { key: "signFrame", label: "Tabela çerçevesi" },
   ],
+  diner: [
+    { key: "facade", label: "Cephe ve çatı" },
+    { key: "entrance", label: "Geniş giriş" },
+    { key: "awning", label: "Tente ve saçak" },
+    { key: "signFrame", label: "Tabela çerçevesi" },
+  ],
+  motel: [
+    { key: "facade", label: "Cephe ve çatı" },
+    { key: "canopy", label: "Giriş saçağı" },
+    { key: "windows", label: "Pencere doğraması" },
+    { key: "balcony", label: "Balkon korkuluğu", minLevel: 3 },
+  ],
 };
 
 // Backward-compatible summary map of parts by structure id
@@ -156,6 +172,8 @@ export const parts = {
   office: ["windows", "entrance", "facade", "cladding", "cornice"],
   board: ["body", "legs", "plinth", "crown", "logoFrame"],
   highwayCafe: ["facade", "awning", "signFrame"],
+  diner: ["facade", "entrance", "awning", "signFrame"],
+  motel: ["facade", "canopy", "windows", "balcony"],
 } as const;
 
 export type Emblem = "drop" | "road" | "mountain";
@@ -201,7 +219,14 @@ export function isArchitectureTarget(id: string): id is ArchitectureTargetId {
 
 export function structureCategory(id: string): StructureCategory | null {
   if (id === "freight") return "freight";
-  if (id === "market" || id === "office" || id === "board" || id === "highwayCafe") {
+  if (
+    id === "market" ||
+    id === "office" ||
+    id === "board" ||
+    id === "highwayCafe" ||
+    id === "diner" ||
+    id === "motel"
+  ) {
     return id;
   }
   if (

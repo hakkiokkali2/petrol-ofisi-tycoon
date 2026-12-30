@@ -10500,3 +10500,126 @@ test("9I.3-B ID-keyed architecture sync and Highway Cafe 8 tiers x 4 families, p
   assert.equal(spec.opts.architecture.style, "aegean");
   assert.equal(spec.opts.architecture.parts.awning, "urban");
 });
+
+test("9I.3-C Diner (5 tiers) and Motel (5 tiers) 4-family architecture, balcony L3+ gating, preview parity & 30x stress", () => {
+  const oldDoc = globalThis.document;
+  const mockCtx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => mockCtx }) } as unknown as Document;
+  try {
+    const geoFingerprint = (g: T.Object3D) => {
+      let tris = 0;
+      let posHash = 0;
+      g.traverse((o) => {
+        const m = o as T.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        const idx = m.geometry.index;
+        const pos = m.geometry.attributes.position;
+        tris += idx ? idx.count / 3 : (pos?.count || 0) / 3;
+        if (pos) {
+          for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 23))) {
+            posHash += Math.round((pos.getX(i) + pos.getY(i) * 3 + pos.getZ(i) * 7) * 100);
+          }
+        }
+      });
+      return `${tris}:${posHash}`;
+    };
+    const meshCount = (g: T.Object3D) => {
+      let n = 0;
+      g.traverse((o) => {
+        if ((o as T.Mesh).isMesh) n++;
+      });
+      return n;
+    };
+
+    // 1. Diner: all 5 levels x 4 families + mixed parts
+    const diner = createDiner(46, -4, { level: 1, quality: "high" });
+    for (let lv = 1; lv <= 5; lv++) {
+      diner.setLevel(lv);
+      diner.setArchitecture("classic");
+      const baseFp = geoFingerprint(diner.group);
+      const baseMeshes = meshCount(diner.group);
+      const seen = new Set([baseFp]);
+      for (const st of ["aegean", "urban", "anatolia"] as const) {
+        diner.setArchitecture(st);
+        const stFp = geoFingerprint(diner.group);
+        assert.notEqual(stFp, baseFp, `diner lv${lv} ${st} differs geometrically from classic`);
+        seen.add(stFp);
+        assert.ok(meshCount(diner.group) <= baseMeshes + 2, `diner lv${lv} ${st} mesh buckets tight`);
+      }
+      assert.equal(seen.size, 4, `diner lv${lv} has 4 distinct 3D geometries`);
+      diner.setArchitecture("classic");
+      assert.equal(geoFingerprint(diner.group), baseFp, `diner lv${lv} returns exactly to classic`);
+    }
+
+    // 2. Motel: all 5 levels x 4 families + balcony L3+ gating + floor count preservation
+    const motel = createMotel(46, -18, { level: 1, quality: "high" });
+    for (let lv = 1; lv <= 5; lv++) {
+      motel.setLevel(lv);
+      motel.setArchitecture("classic");
+      const baseFp = geoFingerprint(motel.group);
+      const baseMeshes = meshCount(motel.group);
+      const expectedFloors = lv >= 5 ? 3 : lv >= 3 ? 2 : 1;
+      assert.equal(motel.getMeta().floors, expectedFloors);
+      const seen = new Set([baseFp]);
+      for (const st of ["aegean", "urban", "anatolia"] as const) {
+        motel.setArchitecture(st);
+        const stFp = geoFingerprint(motel.group);
+        assert.notEqual(stFp, baseFp, `motel lv${lv} ${st} differs geometrically from classic`);
+        seen.add(stFp);
+        assert.ok(meshCount(motel.group) <= baseMeshes + 2, `motel lv${lv} ${st} mesh buckets tight`);
+      }
+      assert.equal(seen.size, 4, `motel lv${lv} has 4 distinct 3D geometries`);
+      motel.setArchitecture("classic");
+      assert.equal(geoFingerprint(motel.group), baseFp, `motel lv${lv} returns exactly to classic`);
+    }
+
+    // Balcony override changes geometry on L3+, ignored on L2
+    motel.setLevel(2);
+    const motelArch = normalizeArchitecture({
+      version: 1,
+      style: "urban",
+      overrides: {},
+      partOverrides: { motel: { balcony: "anatolia" } },
+    });
+    const resL2 = resolveBuildingArchitecture(motelArch, "motel", 2);
+    const resL3 = resolveBuildingArchitecture(motelArch, "motel", 3);
+    assert.equal(resL2.parts.balcony, "urban");
+    assert.equal(resL3.parts.balcony, "anatolia");
+    motel.setLevel(3);
+    motel.setArchitecture("urban");
+    const urbanL3 = geoFingerprint(motel.group);
+    motel.setArchitecture(resL3);
+    assert.notEqual(geoFingerprint(motel.group), urbanL3, "balcony part override changes Motel L3 geometry");
+
+    // 30x stress cycle
+    for (let i = 0; i < 30; i++) {
+      for (const st of ["aegean", "urban", "anatolia", "classic"] as const) {
+        diner.setArchitecture(st);
+        motel.setArchitecture(st);
+      }
+    }
+    assert.equal(diner.getArchitecture(), "classic");
+    assert.equal(motel.getArchitecture(), "classic");
+    diner.dispose();
+    motel.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // 3. Catalog previewSpec parity for diner & motel
+  const s = createRuntimeState(createInitialSaveData("PreviewHosp"), true);
+  s.eastWingUnlocked = true;
+  s.hospitality.diner = 4;
+  s.hospitality.motel = 5;
+  s.architecture = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: { diner: "anatolia", motel: "urban" },
+    partOverrides: { motel: { balcony: "anatolia" } },
+  });
+  const dSpec = previewSpec({ cardId: "hospitality-diner" }, s, "#c83c35");
+  const mSpec = previewSpec({ cardId: "hospitality-motel" }, s, "#c83c35");
+  assert.equal(dSpec?.opts.architecture.style, "anatolia");
+  assert.equal(mSpec?.opts.architecture.style, "urban");
+  assert.equal(mSpec?.opts.architecture.parts.balcony, "anatolia");
+});

@@ -6516,3 +6516,50 @@ test("9I.3-B highwayCafe architecture normalization, SMI key safety, POT6 round-
   assert.equal(st.architecture.overrides.highwayCafe, undefined);
   assert.equal(st.architecture.partOverrides?.highwayCafe, undefined);
 });
+
+test("9I.3-C diner and motel parts, balcony minLevel=3 gating, POT6 round-trip and SMI key safety", () => {
+  assert.equal(isArchitectureTarget("diner"), true);
+  assert.equal(isArchitectureTarget("motel"), true);
+  assert.equal(compatiblePartsFor("diner", 1).length, 4);
+  assert.equal(compatiblePartsFor("diner", 5).length, 4);
+
+  // Motel has 1 floor (no balcony) on L1-2, 2-3 floors (with balcony) on L3-5
+  assert.equal(compatiblePartsFor("motel", 1).some((p) => p.key === "balcony"), false);
+  assert.equal(compatiblePartsFor("motel", 2).some((p) => p.key === "balcony"), false);
+  assert.equal(compatiblePartsFor("motel", 3).some((p) => p.key === "balcony"), true);
+  assert.equal(compatiblePartsFor("motel", 5).some((p) => p.key === "balcony"), true);
+
+  const arch = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: { diner: "anatolia", motel: "urban" },
+    partOverrides: {
+      diner: { entrance: "aegean", signFrame: "urban" },
+      motel: { balcony: "anatolia", windows: "aegean" },
+    },
+  });
+  // At Motel L2 balcony override is ignored; at L3 it activates
+  assert.equal(partStyleFor(arch, "motel", "balcony", 2), "urban");
+  assert.equal(partStyleFor(arch, "motel", "balcony", 3), "anatolia");
+  assert.equal(describeStructureSelection(arch, "motel", () => 2).customPartCount, 1);
+  assert.equal(describeStructureSelection(arch, "motel", () => 3).customPartCount, 2);
+
+  // Lossless SMI key checks
+  const kDiner = packBuildingArchKey(arch, "diner", 4, "high", true);
+  const kMotel2 = packBuildingArchKey(arch, "motel", 2, "high", true);
+  const kMotel3 = packBuildingArchKey(arch, "motel", 3, "high", true);
+  assert.ok(kDiner > 0 && kDiner <= 0x7fffffff);
+  assert.ok(kMotel2 > 0 && kMotel3 > 0 && kMotel2 !== kMotel3);
+
+  // POT6 round-trip
+  const save = createInitialSaveData("Lokanta & Motel");
+  save.eastWingUnlocked = true;
+  save.hospitality.diner = 4;
+  save.hospitality.motel = 3;
+  save.architecture = arch;
+  const imp = importSaveCode(exportSaveCode(save));
+  assert.equal(imp.ok, true);
+  assert.equal(imp.data?.architecture?.overrides.diner, "anatolia");
+  assert.equal(imp.data?.architecture?.overrides.motel, "urban");
+  assert.equal(imp.data?.architecture?.partOverrides?.motel?.balcony, "anatolia");
+});
