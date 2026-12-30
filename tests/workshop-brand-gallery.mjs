@@ -85,6 +85,8 @@ try {
     const s = window.__POT_DEBUG__.getState();
     s.settings.reduceMotion = true;
     s.cash = 200_000;
+    s.westSouthUnlocked = true;
+    s.rearLandUnlocked = true;
     s.facilities.market = 5;
     s.facilities.carWash = 3;
     s.officeLevel = 3;

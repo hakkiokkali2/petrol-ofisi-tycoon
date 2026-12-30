@@ -82,7 +82,9 @@ try {
     ),
   );
   await page.waitForFunction(
+    // The rear depot exit takes ~38 s at normal speed before traffic delays.
     () => !window.__POT_DEBUG__.getSceneSnapshot().trucks[0],
+    null, { timeout: 65000 },
   );
   assert.ok(
     await page.evaluate(
@@ -98,6 +100,9 @@ try {
     s.stationExpansion = 4;
     s.officeLevel = 5;
     s.staff.attendant = 6;
+    s.westSouthUnlocked = true;
+    s.rearLandUnlocked = true;
+    s.layout3d = undefined;
     s.upgrades.pumps = 6;
     s.investments.dualSideFueling = 1;
     s.investments.heavyTruckBay = 1;

@@ -6561,6 +6561,7 @@ test("Paket 9B.3-A TEST 3: zero invisible parcel reservations across all unowned
   s.ownedDecorations = ["park_bench", "stone_fountain"];
 
   const unownedPurchasables = [
+    "market",
     "pump1",
     "pump2",
     "pump3",
@@ -6591,7 +6592,7 @@ test("Paket 9B.3-A TEST 3: zero invisible parcel reservations across all unowned
   }
 
   // Core starter structures remain protected
-  for (const coreId of ["pump0", "office", "depot", "board", "market"]) {
+  for (const coreId of ["pump0", "office", "depot", "board"]) {
     assert.equal(isStructureActive(s, coreId), true, coreId + " must stay active");
     assert.equal(occupied.has(coreId), true, coreId + " must occupy its parcel");
   }
@@ -7054,16 +7055,15 @@ test("Paket 9B.3-B TEST 9: occupied default parkingLot slot triggers smart initi
   assert.equal(network(s.layout3d!.current.moves, 2, s).error, "");
 });
 
-test("Paket 9B.3-B TEST 10: entering buy-to-place deducts zero cash, closes customer card + clears selectedCustomerId, and market starter upgrades in-place", () => {
+test("Paket 9B.3-B TEST 10: entering buy-to-place deducts zero cash, closes customer card + clears selectedCustomerId, and market requires placement before upgrades", () => {
   const s = createRuntimeState(createInitialSaveData("CardLockAndMarket"), false);
   s.started = true;
   s.cash = 100_000;
   s.officeLevel = 5;
 
-  // Market starter shell is ALREADY physically active in 3D -> never enters buy-to-place!
-  assert.equal(isStructureActive(s, "market"), true);
-  assert.equal(resolveBuyPlacementRequest(s, "facility", "market"), null);
-  assert.equal(isBuyToPlaceEligible(s, "facility", "market"), false);
+  assert.equal(isStructureActive(s, "market"), false);
+  assert.equal(resolveBuyPlacementRequest(s, "facility", "market")?.structureId, "market");
+  assert.equal(isBuyToPlaceEligible(s, "facility", "market"), true);
   // Non-building upgrades/investments also stay in-place
   assert.equal(resolveBuyPlacementRequest(s, "investment", "dualSideFueling"), null);
   assert.equal(resolveBuyPlacementRequest(s, "station", "turboNozzle"), null);
@@ -7071,11 +7071,13 @@ test("Paket 9B.3-B TEST 10: entering buy-to-place deducts zero cash, closes cust
   const cafeReq = resolveBuyPlacementRequest(s, "facility", "highwayCafe");
   assert.ok(cafeReq);
 
-  // Market Lv.0 -> Lv.1 upgrades cleanly in-place
+  // After construction, upgrades remain in place
   const mktRes = buyFacilityUpgrade(s, "market");
   assert.equal(mktRes.ok, true);
   assert.equal(s.facilities.market, 1);
 
+  assert.equal(isStructureActive(s, "market"), true);
+  assert.equal(resolveBuyPlacementRequest(s, "facility", "market"), null);
   // Open customer inspection card, then enter buy-to-place mode
   const dom = makeMiniDom9B2();
   const edDom = makeEditorMiniDom9B3B();
@@ -7236,6 +7238,7 @@ test("Paket 9B.3-B TEST 12: invalid positions block construction with clear Turk
   const net0 = network({}, 1, s);
   const cashBefore = s.cash;
 
+  s.facilities.market = 1;
   // 1. Overlapping Market
   const onMarket = commitBuyPlacementTransaction({
     state: s, bus, bays, visits, fleet, op, request: req, move: [30, -12, 0], currentNet: net0,
@@ -8339,6 +8342,7 @@ test("9B.4 paid build with two pending 2D sites emits once, free relocation neve
   state.facilities.highwayCafe = 1;
   state.upgrades.parkingLot = 1;
   state.upgrades.airWater = 1;
+  state.facilities.market = 1;
   state.layout3d = {current:{moves:{highwayCafe:[31,16,0],market:[27,30,0]},paint:{}},templates:[]};
   const pending = findPendingFreePlacements(state);
   assert.equal(pending.length,2);
@@ -11188,4 +11192,37 @@ test("9I.4-D presetPreviewSpec busts cacheKey on style/parts/level/brand/emblem/
   // Oldest key (k-0) was evicted, newest (k-99) is still cached
   assert.equal(bounded.peek("k-0"), undefined);
   assert.ok(bounded.peek("k-99"));
+});
+
+
+test("3D beta: either half first, single charge, boundary and POT6 round trip", async () => {
+  const { buyWestParcel, isDecorSlotUnlocked } = await import("../src/core/economy.ts");
+  const { starterLayout, westLock, validatePlan } = await import("../src/game/three/layout.ts");
+  for (const first of ["north", "south"] as const) {
+    const s = createRuntimeState(createInitialSaveData("Beta"), false);
+    s.cash = 2000000;
+    assert.equal(buyWestParcel(s, first), false);
+    s.layout3d = starterLayout();
+    s.westSouthUnlocked = false;
+    assert.ok(!validatePlan(s.layout3d.current.moves, s));
+    assert.ok(westLock(s, -30, 20));
+    assert.ok(westLock(s, -30, -20));
+    s.cash = 24999;
+    assert.equal(buyWestParcel(s, first), false);
+    assert.equal(s.cash, 24999);
+    s.cash = 85000;
+    assert.ok(buyWestParcel(s, first));
+    assert.equal(isDecorSlotUnlocked(s, "forecourt_sw_1"), first === "south");
+    assert.equal(isDecorSlotUnlocked(s, "forecourt_mid_w"), first === "north");
+    assert.ok(!buyWestParcel(s, first));
+    assert.equal(s.cash, first === "north" ? 25000 : 60000);
+    assert.ok(!westLock(s, -30, first === "north" ? -20 : 20));
+    assert.ok(westLock(s, -30, 1, 4));
+    const saved = importSaveCode(exportSaveCode(extractSaveData(s))).data!;
+    assert.equal(saved.westSouthUnlocked, first === "south");
+    assert.deepEqual(saved.layout3d?.current.moves, starterLayout().current.moves);
+    assert.ok(buyWestParcel(s, first === "north" ? "south" : "north"));
+    assert.equal(s.cash, 0);
+    assert.ok(!westLock(s, -30, 1, 4));
+  }
 });

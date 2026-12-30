@@ -24,6 +24,22 @@ try {
   p.setDefaultTimeout(15000);
   await p.goto(server.resolvedUrls.local[0] + "?view=3d");
   await p.tap(".btn-start");
+  await p.evaluate(() => {
+    const s = window.__POT_DEBUG__.getState();
+    s.cash = 1200000;
+    s.settings.reduceMotion = true;
+  });
+  await p.tap('[data-tab="settings"]');
+  await p.tap(".release-archive > summary");
+  const latest = p.locator(".release-row").first();
+  assert.match(await latest.innerText(), /3D Beta v1.0/);
+  assert.equal(await latest.locator("h4").isVisible(), false);
+  await latest.locator("summary").tap();
+  assert.equal(await latest.locator("h4").isVisible(), true);
+  await p.keyboard.press("Escape");
+  await p.tap('[data-tab="facilities"]');
+  await p.tap('[data-action="buy-west-south"]');
+  assert.equal(await p.evaluate(() => window.__POT_DEBUG__.getState().westSouthUnlocked), true);
   const projection = () => p.evaluate(() => window.__POT_DEBUG__.getSceneSnapshot().groundProjection);
   const canvas = p.locator("canvas:visible").first();
   const original = await canvas.elementHandle();
@@ -63,7 +79,7 @@ try {
   await tap("save");
   await tap("apply");
   await p.waitForFunction(
-    () => window.__POT_DEBUG__.getState().layout3d,
+    () => window.__POT_DEBUG__.getState().layout3d?.templates.length === 1,
     {},
     { timeout: 45000 },
   );

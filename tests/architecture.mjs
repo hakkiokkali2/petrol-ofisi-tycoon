@@ -56,6 +56,13 @@ try {
       s.settings.reduceMotion = true;
     });
 
+    await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      s.layout3d = undefined;
+      s.westSouthUnlocked = true;
+      s.facilities.market = 1;
+    });
+    await page.waitForTimeout(350);
     await openWorkshop();
     const before = await read();
     assert.equal(before.arch.style, "classic");
@@ -223,6 +230,9 @@ try {
       s.cash = 50_000_000;
       s.stationExpansion = 4;
       s.officeLevel = 5;
+      s.layout3d = undefined;
+      s.westSouthUnlocked = true;
+      s.rearLandUnlocked = true;
       s.upgrades.pumps = 6;
       s.upgrades.turboNozzle = 8;
       s.investments.heavyTruckBay = 1;
@@ -451,6 +461,8 @@ try {
       s.officeLevel = 5;
       s.eastWingUnlocked = true;
       s.rearLandUnlocked = true;
+      s.layout3d = undefined;
+      s.westSouthUnlocked = true;
       s.upgrades.pumps = 6;
       s.upgrades.tankCapacity = 5;
       s.upgrades.autoTanker = 1;
