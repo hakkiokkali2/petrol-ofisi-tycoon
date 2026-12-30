@@ -844,6 +844,10 @@ export function createWorkshop({
     selectedTarget = targetId;
     if (opts.focus) overviewMode = false;
     syncUI();
+    if (opts.fromScene && activeTab === "structures") {
+      const row = structListEl.querySelector(`[data-ws-target="${targetId}"]`);
+      row?.scrollIntoView?.({ block: "nearest" });
+    }
     onFocusChange?.({ target: selectedTarget, overview: overviewMode });
   }
 

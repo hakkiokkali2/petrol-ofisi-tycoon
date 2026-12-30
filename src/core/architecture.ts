@@ -73,6 +73,13 @@ export const architectureTargetIds = [
   "tireService",
   "evCharger",
   "depot",
+  "fuelSilo",
+  "driverRest",
+  "detailGarage",
+  "greenPark",
+  "helipad",
+  "parkingLot",
+  "airWater",
 ] as const;
 export type ArchitectureTargetId = (typeof architectureTargetIds)[number];
 
@@ -88,7 +95,14 @@ export type StructureCategory =
   | "carWash"
   | "tireService"
   | "evCharger"
-  | "depot";
+  | "depot"
+  | "fuelSilo"
+  | "driverRest"
+  | "detailGarage"
+  | "greenPark"
+  | "helipad"
+  | "parkingLot"
+  | "airWater";
 
 export type StructureGroupId =
   | "main"
@@ -186,6 +200,19 @@ export const CATEGORY_PARTS: Readonly<Record<StructureCategory, readonly PartDef
     { key: "doorFrame", label: "Kapı çevresi" },
     { key: "loadingBand", label: "Yükleme bandı" },
   ],
+  fuelSilo: [{ key: "band", label: "Gövde bandı ve kaide" }],
+  driverRest: [
+    { key: "facade", label: "Cephe ve doğrama" },
+    { key: "canopy", label: "Saçak ve giriş" },
+  ],
+  detailGarage: [
+    { key: "doorFrame", label: "Kapı çerçevesi" },
+    { key: "fascia", label: "Alınlık ve saçak" },
+  ],
+  greenPark: [{ key: "fixtures", label: "Park donatıları" }],
+  helipad: [{ key: "perimeter", label: "Çevre donatısı" }],
+  parkingLot: [{ key: "signage", label: "Yön tabelası ve kenar" }],
+  airWater: [{ key: "cabinet", label: "Kabin ve sundurma" }],
 };
 
 // Backward-compatible summary map of parts by structure id
@@ -202,6 +229,13 @@ export const parts = {
   tireService: ["portal", "fascia"],
   evCharger: ["frame", "cap"],
   depot: ["doorFrame", "loadingBand"],
+  fuelSilo: ["band"],
+  driverRest: ["facade", "canopy"],
+  detailGarage: ["doorFrame", "fascia"],
+  greenPark: ["fixtures"],
+  helipad: ["perimeter"],
+  parkingLot: ["signage"],
+  airWater: ["cabinet"],
 } as const;
 
 export type Emblem = "drop" | "road" | "mountain";
@@ -257,7 +291,14 @@ export function structureCategory(id: string): StructureCategory | null {
     id === "carWash" ||
     id === "tireService" ||
     id === "evCharger" ||
-    id === "depot"
+    id === "depot" ||
+    id === "fuelSilo" ||
+    id === "driverRest" ||
+    id === "detailGarage" ||
+    id === "greenPark" ||
+    id === "helipad" ||
+    id === "parkingLot" ||
+    id === "airWater"
   ) {
     return id;
   }

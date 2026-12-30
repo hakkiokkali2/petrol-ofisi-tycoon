@@ -252,6 +252,30 @@ export function createView(
       isVisible: () => depotBuilding.group.visible,
       apply: (resolved) => depotBuilding.setArchitecture(resolved),
     },
+    ...["fuelSilo", "driverRest", "detailGarage", "greenPark"].map((id) => ({
+      id,
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.rearFacilities[id] || 1),
+      isVisible: () => extraSites[id].group.visible,
+      apply: (resolved) => extraSites[id].setArchitecture(resolved),
+    })),
+    {
+      id: "helipad",
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.hospitality.helipad || 1),
+      isVisible: () => extraSites.helipad.group.visible,
+      apply: (resolved) => extraSites.helipad.setArchitecture(resolved),
+    },
+    ...["parkingLot", "airWater"].map((id) => ({
+      id,
+      level: 1,
+      visible: false,
+      getLevel: (s) => Math.max(1, s.upgrades[id] || 1),
+      isVisible: () => extraSites[id].group.visible,
+      apply: (resolved) => extraSites[id].setArchitecture(resolved),
+    })),
   ];
   const archControllerById = {
     freight: freightPump,

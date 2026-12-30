@@ -6563,3 +6563,76 @@ test("9I.3-C diner and motel parts, balcony minLevel=3 gating, POT6 round-trip a
   assert.equal(imp.data?.architecture?.overrides.motel, "urban");
   assert.equal(imp.data?.architecture?.partOverrides?.motel?.balcony, "anatolia");
 });
+
+test("9I.3-E all 24 targets (10 core + 14 facilities) satisfy SMI budget, POT6 round-trip, scoped Apply-to-All & branch reset", () => {
+  const new14 = [
+    "highwayCafe",
+    "diner",
+    "motel",
+    "carWash",
+    "tireService",
+    "evCharger",
+    "depot",
+    "fuelSilo",
+    "driverRest",
+    "detailGarage",
+    "greenPark",
+    "helipad",
+    "parkingLot",
+    "airWater",
+  ] as const;
+
+  for (const id of new14) {
+    assert.equal(isArchitectureTarget(id), true, `target registered: ${id}`);
+    const parts = compatiblePartsFor(id, 5);
+    assert.ok(parts.length >= 1 && parts.length <= 5, `${id} has ${parts.length} parts within SMI budget`);
+  }
+
+  // Every category in CATEGORY_PARTS fits in 27-bit SMI
+  for (const [cat, defs] of Object.entries(CATEGORY_PARTS)) {
+    assert.ok(defs.length <= 5, `${cat} <= 5 parts`);
+  }
+
+  // Build full mixed-facility architecture across all 14 new facilities
+  const overrides: Record<string, Style> = {};
+  const partOverrides: Record<string, Record<string, Style>> = {};
+  const cycle: Style[] = ["aegean", "urban", "anatolia", "classic"];
+  new14.forEach((id, i) => {
+    overrides[id] = cycle[i % 4];
+    const p = compatiblePartsFor(id, 5)[0];
+    partOverrides[id] = { [p.key]: cycle[(i + 1) % 4] };
+  });
+  const fullArch = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides,
+    partOverrides,
+  });
+
+  // Pack key is strictly positive 31-bit SMI for every target & distinguishes part change
+  for (const id of new14) {
+    const k1 = packBuildingArchKey(fullArch, id, 5, "high", true);
+    assert.ok(k1 > 0 && k1 <= 0x7fffffff, `valid positive SMI for ${id}`);
+    const mod = cloneArchitecture(fullArch);
+    const p0 = compatiblePartsFor(id, 5)[0].key;
+    mod.partOverrides![id]![p0] = mod.partOverrides![id]![p0] === "urban" ? "anatolia" : "urban";
+    assert.notEqual(packBuildingArchKey(mod, id, 5, "high", true), k1, `key detects part change on ${id}`);
+  }
+
+  // Scoped applyStyleToTargets touches ONLY active targets and preserves hidden utility facilities
+  const activeSubset = ["market", "office", "highwayCafe", "carWash"] as const;
+  const scoped = applyStyleToTargets(fullArch, "classic", activeSubset);
+  assert.equal(scoped.overrides.highwayCafe, undefined);
+  assert.equal(scoped.overrides.carWash, undefined);
+  assert.equal(scoped.overrides.helipad, fullArch.overrides.helipad);
+  assert.equal(scoped.overrides.parkingLot, fullArch.overrides.parkingLot);
+  assert.equal(scoped.overrides.airWater, fullArch.overrides.airWater);
+  assert.equal(scoped.partOverrides?.fuelSilo?.band, fullArch.partOverrides?.fuelSilo?.band);
+
+  // POT6 export/import round-trip preserves all 14 facilities
+  const save = createInitialSaveData("14 Tesis Mimari");
+  save.architecture = fullArch;
+  const imp = importSaveCode(exportSaveCode(save));
+  assert.equal(imp.ok, true);
+  assert.equal(architectureEqual(imp.data?.architecture, fullArch), true);
+});

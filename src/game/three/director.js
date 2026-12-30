@@ -241,7 +241,7 @@ export function director({
     return {
       angle: p.angle + (westFacing ? -1.12 : -0.38),
       tilt: h <= 2.4 ? 0.56 : 0.38,
-      width: T.MathUtils.clamp(span * 1.15 + h * 0.65, 7.2, 28),
+      width: T.MathUtils.clamp(span * 1.15 + h * 0.65, 7.2, 34),
     };
   }
 
@@ -336,7 +336,7 @@ export function director({
       }
     }
     if (picked) {
-      workshop.selectTarget(picked, { focus: true });
+      workshop.selectTarget(picked, { focus: true, fromScene: true });
       return true;
     }
     return false;

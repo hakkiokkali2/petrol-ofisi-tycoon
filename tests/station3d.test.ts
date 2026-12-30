@@ -10785,3 +10785,102 @@ test("9I.3-D CarWash, TireService, EVCharger (8 tiers) and Depot 4-family archit
   assert.equal(depSpec?.opts.architecture.style, "anatolia");
   assert.equal(depSpec?.opts.architecture.parts.doorFrame, "urban");
 });
+
+test("9I.3-E 7 utility facilities (fuelSilo, driverRest, detailGarage, greenPark, helipad, parkingLot, airWater) support all levels x 4 families, preview parity & restrained geometry", () => {
+  const oldDoc = globalThis.document;
+  const mockCtx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => mockCtx }) } as unknown as Document;
+  try {
+    const geoFingerprint = (g: T.Object3D) => {
+      let tris = 0;
+      let posHash = 0;
+      g.traverse((o) => {
+        const m = o as T.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        const idx = m.geometry.index;
+        const pos = m.geometry.attributes.position;
+        tris += idx ? idx.count / 3 : (pos?.count || 0) / 3;
+        if (pos) {
+          for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 23))) {
+            posHash += Math.round((pos.getX(i) + pos.getY(i) * 3 + pos.getZ(i) * 7) * 100);
+          }
+        }
+      });
+      return `${tris}:${posHash}`;
+    };
+    const colorHash = (g: T.Object3D) => {
+      let h = 0;
+      g.traverse((o) => {
+        const m = o as T.Mesh;
+        if (!m.isMesh || !m.geometry?.attributes?.color) return;
+        const c = m.geometry.attributes.color;
+        for (let i = 0; i < c.count; i += Math.max(1, Math.floor(c.count / 29))) {
+          h += Math.round((c.getX(i) * 17 + c.getY(i) * 31 + c.getZ(i) * 53) * 1000);
+        }
+      });
+      return h;
+    };
+
+    const cases = [
+      { id: "fuelSilo", maxLv: 5, create: () => createFuelSilo(-10, -41) },
+      { id: "driverRest", maxLv: 5, create: () => createDriverRest(-20, -41) },
+      { id: "detailGarage", maxLv: 5, create: () => createDetailGarage(-30, -41) },
+      { id: "greenPark", maxLv: 5, create: () => createGreenPark(-40, -41) },
+      { id: "helipad", maxLv: 3, create: () => createHelipad(46, 11) },
+      { id: "parkingLot", maxLv: 5, create: () => createParkingLot(30, 16) },
+      { id: "airWater", maxLv: 3, create: () => createAirWater(26, 30) },
+    ] as const;
+
+    for (const c of cases) {
+      const ctrl = c.create();
+      for (let lv = 1; lv <= c.maxLv; lv++) {
+        ctrl.setLevel(lv);
+        ctrl.setArchitecture("classic");
+        const baseSig = `${geoFingerprint(ctrl.group)}|${colorHash(ctrl.group)}`;
+        const seen = new Set([baseSig]);
+        for (const st of ["aegean", "urban", "anatolia"] as const) {
+          ctrl.setArchitecture(st);
+          seen.add(`${geoFingerprint(ctrl.group)}|${colorHash(ctrl.group)}`);
+        }
+        assert.equal(seen.size, 4, `${c.id} lv${lv} has 4 distinct architectural states`);
+        ctrl.setArchitecture("classic");
+        assert.equal(`${geoFingerprint(ctrl.group)}|${colorHash(ctrl.group)}`, baseSig);
+      }
+      ctrl.dispose();
+    }
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // Catalog previewSpec parity for all 7 utility facilities
+  const s = createRuntimeState(createInitialSaveData("PreviewUtil"), true);
+  s.rearLandUnlocked = true;
+  s.eastWingUnlocked = true;
+  s.rearFacilities.fuelSilo = 3;
+  s.rearFacilities.driverRest = 4;
+  s.rearFacilities.detailGarage = 3;
+  s.rearFacilities.greenPark = 4;
+  s.hospitality.helipad = 2;
+  s.upgrades.parkingLot = 3;
+  s.upgrades.airWater = 2;
+  s.architecture = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: {
+      fuelSilo: "anatolia",
+      driverRest: "urban",
+      detailGarage: "anatolia",
+      greenPark: "aegean",
+      helipad: "urban",
+      parkingLot: "anatolia",
+      airWater: "urban",
+    },
+  });
+  assert.equal(previewSpec({ cardId: "rear-fuelSilo" }, s, "#c83c35")?.opts.architecture.style, "anatolia");
+  assert.equal(previewSpec({ cardId: "rear-driverRest" }, s, "#c83c35")?.opts.architecture.style, "urban");
+  assert.equal(previewSpec({ cardId: "rear-detailGarage" }, s, "#c83c35")?.opts.architecture.style, "anatolia");
+  assert.equal(previewSpec({ cardId: "rear-greenPark" }, s, "#c83c35")?.opts.architecture.style, "aegean");
+  assert.equal(previewSpec({ cardId: "hospitality-helipad" }, s, "#c83c35")?.opts.architecture.style, "urban");
+  assert.equal(previewSpec({ cardId: "upgrade-parkingLot" }, s, "#c83c35")?.opts.architecture.style, "anatolia");
+  assert.equal(previewSpec({ cardId: "upgrade-airWater" }, s, "#c83c35")?.opts.architecture.style, "urban");
+});
