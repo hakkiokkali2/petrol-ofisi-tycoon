@@ -9876,3 +9876,67 @@ test("9I.1 architecture swaps preserve all tiers, material counts and transforms
     globalThis.document = old;
   }
 });
+
+test("9I.2-C normal and heavy TIR pumps support all 4 families and cap/cladding part overrides", () => {
+  const old = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  try {
+    for (const variant of ["normal", "heavy"]) {
+      const pump = createPump(0, 0, variant === "heavy" ? { variant: "heavy", label: "TIR" } : { label: "2" });
+      const stats = () => {
+        let draws = 0, vertices = 0, posHash = 0;
+        pump.group.traverse((o) => {
+          if (!o.isMesh) return;
+          draws++;
+          const pos = o.geometry.attributes.position;
+          vertices += pos.count;
+          for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 17))) {
+            posHash += Math.round((pos.getX(i) + pos.getY(i) * 3 + pos.getZ(i) * 7) * 100);
+          }
+        });
+        return { draws, vertices, posHash };
+      };
+      for (const lv of [1, 2, 3, 4]) {
+        pump.setLevel(lv);
+        const classicStats = stats();
+        const fingerprints = new Set([`${classicStats.vertices}:${classicStats.posHash}`]);
+        for (const style of ["aegean", "urban", "anatolia"]) {
+          assert.ok(pump.setArchitecture(style));
+          assert.equal(pump.setArchitecture(style), false);
+          const s = stats();
+          assert.equal(s.draws, classicStats.draws, `${variant} L${lv} ${style} draw count`);
+          assert.notEqual(
+            `${s.vertices}:${s.posHash}`,
+            `${classicStats.vertices}:${classicStats.posHash}`,
+            `${variant} L${lv} ${style} changes 3D geometry`,
+          );
+          fingerprints.add(`${s.vertices}:${s.posHash}`);
+        }
+        assert.equal(fingerprints.size, 4, `${variant} L${lv} all 4 families have distinct 3D geometry`);
+        // Mixed part override: cap=anatolia, cladding=urban
+        assert.ok(
+          pump.setArchitecture({
+            style: "aegean",
+            parts: { cap: "anatolia", cladding: "urban" },
+            signature: "aegean|cap=anatolia,cladding=urban",
+          }),
+        );
+        const mixed = stats();
+        assert.equal(mixed.draws, classicStats.draws);
+        assert.notEqual(`${mixed.vertices}:${mixed.posHash}`, `${classicStats.vertices}:${classicStats.posHash}`);
+        // Low quality battery simplification still renders cleanly with fewer vertices
+        pump.setQuality("low");
+        const lowStats = stats();
+        assert.ok(lowStats.vertices < mixed.vertices);
+        pump.setQuality("high");
+        // Restore back to classic exactly
+        assert.ok(pump.setArchitecture("classic"));
+        assert.deepEqual(stats(), classicStats);
+      }
+      pump.dispose();
+    }
+  } finally {
+    globalThis.document = old;
+  }
+});

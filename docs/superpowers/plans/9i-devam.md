@@ -5,38 +5,32 @@ Dal `update/paket-9i-2`. Başlangıç `2274580` (`update/paket-9i-1`). Ana plan 
 ## Tamamlanan işler
 
 - **9I.1 (`2274580`)**: Klasik/Ege prototipi, Pompa 1 + Market (8 seviye) + Fiyat Totemi mimari desteği, POT6 temel kayıt ve dört ekran doğrulaması.
-- **9I.2-A (`9154d4c`)**: 4 mimari aile (`classic`, `aegean`, `urban`, `anatolia`), 10 ana yapı hedefi, parça uyumluluk sistemi, öncelik zinciri, bozuk veri izolasyonu, şube geçişinde `partOverrides` temizliği ve `models/shared.js` çoklu parça çözümlemesi.
-- **9I.2-B**:
-  - `src/game/three/workshop.js` + `workshop.css`: Masaüstünde sağ yan panel, mobil/tablette daraltılabilir alt panel, yatay telefonda yan panel uyarlaması; `Stiller` ve `Yapılar` sekmeleri; 2×2 mimari stil kartları (paylaşımlı `previews.js` WebGL renderer + önbellek); Tüm Pompalar (toplu) + tekil pompa/TIR/Market/Ofis/Totem seçimi; uyumlu parça seçimi; 20 adımlı Geri al/İleri al geçmişi; Tümüne uygula onaylı etki sayısı; Önce/Sonra karşılaştırması; atomik Uygula ve kota hatasında taslağı koruma; kaydırma/dokunma izolasyonu.
-  - `src/game/three/editor.js`: Kalemden Yerleşim ↔ Görünüm geçişi; kaydedilmemiş yerleşim değişikliğinde 3 seçenekli pencere (`Uygula ve geç`, `Değişikliklerden vazgeç`, `Düzenlemeye dön`).
-  - `src/game/three/director.js` + `director.css`: Atölye entegrasyonu, panel-duyarlı asimetrik ortografik kadrajlama, doğrudan 3D yapı tıklama seçimi (`pickBuilding`), sürükleyerek kamera döndürme ve tüm 9B/9D/9E/Paket 8 tıklama izolasyonu.
-  - `src/game/three/view.js`: Tüm 6 normal pompa (`pumps[0..5]`), TIR pompası (`freightPump`), Market, Ofis ve Fiyat Totemi canlı mimari çözümlemesine bağlandı.
-  - `src/game/three/previews.js`: Katalog 3D önizlemeleri market, ofis, pompa ve TIR için çözülmüş mimariyi kullanır; stil kartları için ortak tek-renderer `renderStyleThumbnail` eklendi.
+- **9I.2-A (`9154d4c`)**: 4 mimari aile, 10 ana yapı hedefi, parça uyumluluğu, öncelik zinciri, bozuk veri izolasyonu ve şube geçişi temizliği.
+- **9I.2-B (`af89ea6`)**: İstasyon Tasarım Atölyesi (`workshop.js`, `workshop.css`), masaüstü yan panel + mobil daraltılabilir alt panel, 3 seçenekli Yerleşim→Görünüm geçişi, paylaşımlı tek WebGL önizleme, 20 adımlı geri al/ileri al, Önce/Sonra ve atölye tıklama izolasyonu.
+- **9I.2-C**:
+  - `src/game/three/models/pump.js`: Tüm normal pompa adaları (4 teknoloji seviyesi) ve TIR pompası (`heavy`) için Klasik, Ege, Kent ve Anadolu mimari aileleri ile bağımsız `cap` (üst kenar profili) ve `cladding` (gövde/kaide kaplaması) 3D geometrisi eklendi.
+  - Sabit dev çatı (`roof(`) yok; pompa adaları bağımsız taşınabilir/döndürülebilir; hortum (±0.56), çalışan, TIR açıklığı ve teknoloji yükseltmeleri korundu; pil/düşük kalite modunda sadeleştirme eklendi; draw call artışı +0.
+  - `tests/station3d.test.ts`: Normal ve TIR pompalarının 4 seviye × 4 mimari aile + karma parça + pil modu + Klasik geri dönüş testi eklendi.
 
-## Değiştirilen dosyalar (9I.2-B)
+## Değiştirilen dosyalar (9I.2-C)
 
-- `src/game/three/workshop.js` (yeni)
-- `src/game/three/workshop.css` (yeni)
-- `src/game/three/director.js`
-- `src/game/three/director.css`
-- `src/game/three/editor.js`
-- `src/game/three/view.js`
-- `src/game/three/previews.js`
+- `src/game/three/models/pump.js`
+- `tests/station3d.test.ts`
 - `docs/superpowers/plans/9i-devam.md`
 
 ## Son başarılı commit
 
-- `9154d4c` (9I.2-A) — 9I.2-B şimdi commite alınıyor.
+- `af89ea6` (9I.2-B) — 9I.2-C şimdi commite alınıyor.
 
 ## Test sonuçları
 
 - `npx tsc --noEmit`: Geçti (0 hata).
-- `npm test`: 239/239 geçti.
+- `npm test`: 240/240 geçti.
 
 ## Bilinen sorunlar
 
-- Yok (9I.2-C–F devam ediyor; `tests/architecture.mjs` yeni atölye arayüzüne göre 9I.2-F aşamasında genişletilecek).
+- Yok (9I.2-D–F devam ediyor).
 
 ## Bir sonraki yapılacak işlem
 
-- **9I.2-C**: `src/game/three/models/pump.js` — Tüm normal pompa adaları (4 teknoloji seviyesi) ve TIR pompası için Klasik, Ege, Kent ve Anadolu mimari aileleri ile `cap` (üst kenar profili) ve `cladding` (gövde/taşıyıcı kaplaması) 3D parça geometrisi.
+- **9I.2-D**: `src/game/three/market.js` (8 seviye), `src/game/three/models/office.js` (5 seviye) ve `src/game/three/models/priceBoard.js` için 4 mimari aile ve tüm parça bazlı özelleştirmeler.

@@ -11,12 +11,41 @@ import {
 // - Matches staff.ts hose connection (x = ±0.55, y = 1.34) & attendant standpoints.
 // - Visually reflects pump tech tier (1..4) AND purchased upgrades:
 //   dualSideFueling, turboNozzle, fuelQuality, smartAutomation, prestigeCanopy.
+// - Supports 4 architectural families (classic, aegean, urban, anatolia)
+//   and independent part overrides: cap (üst kenar profili) & cladding (gövde).
 // ============================================================================
 
 const FUEL_INDICATOR = {
   benzin: 0x2e9463, // Unleaded green
   dizel: 0xe2a832, // Diesel amber
   lpg: 0x3b7ec2, // Autogas blue
+};
+
+// Shared architectural palette tokens for pump families
+const ARCH_COLORS = {
+  aegean: {
+    cream: 0xffedcb,
+    stoneLight: 0xf2e4cc,
+    stone: 0xdcc5a2,
+    wood: 0xb67a47,
+    woodLight: 0xd49d64,
+    turquoise: 0x267c78,
+  },
+  urban: {
+    lightGray: 0xe0e5e9,
+    midGray: 0x52606c,
+    graphite: 0x29323b,
+    darkRecess: 0x1d252c,
+    aluminum: 0xc2ccd4,
+  },
+  anatolia: {
+    earth: 0xead8bc,
+    stone: 0xcfb692,
+    brick: 0x9b573e,
+    terracotta: 0xa8553a,
+    darkWood: 0x5b3b27,
+    darkMetal: 0x2d3338,
+  },
 };
 
 // Map station upgrades into 4 distinct dispenser technology tiers.
@@ -28,6 +57,12 @@ export function computePumpTier(upgrades = {}) {
   if (turbo >= 5 || quality >= 5) return 3;
   if (turbo >= 2 || quality >= 2) return 2;
   return 1;
+}
+
+function getPartStyle(b, key) {
+  return typeof b.partStyle === "function"
+    ? b.partStyle(key)
+    : b.architecture || "classic";
 }
 
 // Natural hanging fuel hose curve along the dispenser side (x = ±0.56).
@@ -66,13 +101,13 @@ function hangingHose(b, side, baseY, zOffset, color, thick = 0.042) {
 }
 
 // Protective U-shaped steel island bumper at each end of the concrete pad.
-function bumperBar(b, baseY, zPos, width = 1.06, height = 0.72) {
+function bumperBar(b, baseY, zPos, width = 1.06, height = 0.72, accentColor = PALETTE.warmBrass) {
   const half = width / 2;
   for (const s of [-1, 1]) {
-    b.cyl(s * half, baseY + height / 2, zPos, 0.065, 0.07, height, PALETTE.warmBrass, 8);
+    b.cyl(s * half, baseY + height / 2, zPos, 0.065, 0.07, height, accentColor, 8);
     b.cyl(s * half, baseY + 0.08, zPos, 0.09, 0.09, 0.16, PALETTE.anthracite, 8);
   }
-  b.box(0, baseY + height - 0.05, zPos, width + 0.08, 0.1, 0.11, PALETTE.warmBrass);
+  b.box(0, baseY + height - 0.05, zPos, width + 0.08, 0.1, 0.11, accentColor);
   if (b.quality !== "low") {
     b.box(0, baseY + height * 0.55, zPos, width - 0.06, 0.06, 0.06, PALETTE.anthracite);
   }
@@ -114,6 +149,143 @@ function displayFace(b, baseY, zFace, dir, tier, smart) {
   }
 }
 
+// Architectural top cap profile for standard pump (stays inside island bounds, below smart module).
+function buildStandardPumpCap(b, headerY, capStyle, prestige, smart, dual) {
+  let roofTop = headerY + 0.16;
+  let smartY = headerY + 0.24;
+
+  if (capStyle === "aegean") {
+    const c = ARCH_COLORS.aegean;
+    b.box(0, headerY + 0.18, 0, 1.52, 0.1, 1.32, c.cream);
+    for (const side of [-1, 1]) {
+      b.box(0, headerY + 0.12, side * 0.62, 1.5, 0.045, 0.065, c.turquoise);
+      if (b.quality === "low") {
+        b.box(0, headerY + 0.09, side * 0.51, 1.38, 0.06, 0.16, c.wood);
+      } else {
+        for (let i = -3; i <= 3; i++) {
+          b.box(i * 0.2, headerY + 0.09, side * 0.51, 0.15, 0.07, 0.16, c.wood);
+        }
+      }
+    }
+    b.soft(0, headerY, 0, 1.16, 0.26, 0.82, PALETTE.anthracite);
+    b.brand(0, headerY, 0, 1.18, 0.12, 0.84);
+    roofTop = headerY + 0.23;
+    smartY = headerY + 0.32;
+  } else if (capStyle === "urban") {
+    const c = ARCH_COLORS.urban;
+    // Razor-clean thin cantilevered matte-aluminum visor with dark graphite recessed soffit
+    b.box(0, headerY + 0.16, 0, 1.54, 0.065, 1.26, c.aluminum);
+    b.box(0, headerY + 0.115, 0, 1.44, 0.045, 1.16, c.darkRecess);
+    if (b.quality !== "low") {
+      for (const side of [-1, 1]) {
+        b.box(0, headerY + 0.195, side * 0.58, 1.54, 0.025, 0.05, c.graphite);
+      }
+      for (const sx of [-0.62, 0.62]) {
+        b.box(sx, headerY + 0.09, 0, 0.05, 0.12, 1.06, c.midGray);
+      }
+    }
+    b.box(0, headerY, 0, 1.16, 0.24, 0.82, c.graphite);
+    b.brand(0, headerY + 0.01, 0, 1.2, 0.09, 0.86);
+    roofTop = headerY + 0.21;
+    smartY = headerY + 0.29;
+  } else if (capStyle === "anatolia") {
+    const c = ARCH_COLORS.anatolia;
+    // Two-tier stepped eave (kademeli saçak) with dark timber soffit & terracotta rim
+    b.box(0, headerY + 0.1, 0, 1.42, 0.085, 1.16, c.darkWood);
+    b.soft(0, headerY + 0.19, 0, 1.56, 0.11, 1.32, c.stone);
+    b.box(0, headerY + 0.26, 0, 1.48, 0.05, 1.24, c.terracotta);
+    if (b.quality !== "low") {
+      for (const sx of [-0.56, 0.56]) {
+        b.box(sx, headerY + 0.03, 0, 0.12, 0.14, 0.96, c.darkMetal);
+      }
+    }
+    b.soft(0, headerY, 0, 1.18, 0.26, 0.84, c.darkMetal);
+    b.brand(0, headerY - 0.02, 0, 1.2, 0.1, 0.86);
+    roofTop = headerY + 0.29;
+    smartY = headerY + 0.37;
+  } else {
+    // Classic 9G header
+    b.soft(0, headerY, 0, 1.16, 0.26, 0.82, PALETTE.anthracite);
+    b.brand(0, headerY, 0, 1.18, 0.12, 0.84);
+    if (prestige) {
+      b.box(0, headerY + 0.15, 0, 1.12, 0.06, 0.78, PALETTE.warmBrass);
+    }
+  }
+
+  if (smart) {
+    // Sleek smart-automation status module (controlled emissive, no PointLight)
+    b.soft(0, smartY, 0, 0.72, 0.16, 0.34, PALETTE.anthracite);
+    b.fixture(0, smartY, 0.18, 0.56, 0.06, 0.03);
+    if (dual) b.fixture(0, smartY, -0.18, 0.56, 0.06, 0.03);
+  }
+
+  return { roofTop, smartY };
+}
+
+// Architectural body & column cladding for standard pump (keeps ±0.56 hose clearance intact).
+function buildStandardPumpCladding(b, baseY, cabH, tier, claddingStyle) {
+  if (claddingStyle === "aegean") {
+    const c = ARCH_COLORS.aegean;
+    // Light coastal stone collar at cabinet foot + cream upper housing + warm wood corner pilasters
+    b.box(0, baseY + 0.12, 0, 1.2, 0.24, 0.9, c.stone);
+    b.soft(0, baseY + 0.42, 0, 1.06, 0.84, 0.72, c.stoneLight);
+    b.brand(0, baseY + 0.44, 0, 1.09, 0.52, 0.68);
+    b.box(0, baseY + 0.82, 0, 1.1, 0.06, 0.74, c.turquoise);
+    b.soft(0, baseY + 1.32, 0, 1.04, 0.96, 0.74, c.cream);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        b.box(sx * 0.48, baseY + cabH * 0.52, sz * 0.36, 0.1, cabH * 0.92, 0.1, c.wood);
+      }
+    }
+    return;
+  }
+
+  if (claddingStyle === "urban") {
+    const c = ARCH_COLORS.urban;
+    // Matte graphite plinth collar + sleek light-gray cabinet + slim anodized aluminum channel ribs
+    b.box(0, baseY + 0.1, 0, 1.18, 0.2, 0.86, c.graphite);
+    b.box(0, baseY + 0.42, 0, 1.06, 0.84, 0.72, c.graphite);
+    b.brand(0, baseY + 0.44, 0, 1.09, 0.5, 0.68);
+    b.box(0, baseY + 1.32, 0, 1.04, 0.96, 0.74, c.lightGray);
+    for (const sx of [-1, 1]) {
+      b.box(sx * 0.5, baseY + cabH * 0.51, 0, 0.075, cabH * 0.98, 0.79, c.aluminum);
+      if (b.quality !== "low") {
+        b.box(sx * 0.46, baseY + cabH * 0.51, 0, 0.03, cabH * 0.9, 0.81, c.darkRecess);
+      }
+    }
+    return;
+  }
+
+  if (claddingStyle === "anatolia") {
+    const c = ARCH_COLORS.anatolia;
+    // Brick/stone stepped plinth foot + substantial dark metal corner wraps + earth-tone housing
+    b.box(0, baseY + 0.15, 0, 1.24, 0.3, 0.94, c.brick);
+    b.box(0, baseY + 0.32, 0, 1.18, 0.06, 0.88, c.stone);
+    b.soft(0, baseY + 0.5, 0, 1.06, 0.72, 0.72, c.darkMetal);
+    b.brand(0, baseY + 0.54, 0, 1.09, 0.44, 0.68);
+    b.soft(0, baseY + 1.34, 0, 1.04, 0.94, 0.74, c.earth);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        b.box(sx * 0.47, baseY + cabH * 0.54, sz * 0.35, 0.13, cabH * 0.9, 0.13, c.darkMetal);
+      }
+      if (b.quality !== "low") {
+        b.box(sx * 0.48, baseY + 0.86, 0, 0.11, 0.08, 0.78, c.darkWood);
+      }
+    }
+    return;
+  }
+
+  // Classic 9G dispenser cabinet
+  b.soft(0, baseY + 0.42, 0, 1.06, 0.84, 0.72, PALETTE.anthracite);
+  b.brand(0, baseY + 0.44, 0, 1.09, 0.62, 0.68);
+  b.soft(0, baseY + 1.32, 0, 1.04, 0.96, 0.74, PALETTE.plasterLight);
+  if (tier >= 2) {
+    for (const s of [-1, 1]) {
+      b.box(s * 0.51, baseY + cabH * 0.52, 0, 0.09, cabH * 0.96, 0.78, PALETTE.aluminum);
+    }
+  }
+}
+
 function buildStandardPump(b, ctx, stateRef) {
   const tier = ctx.level;
   const u = stateRef();
@@ -122,56 +294,39 @@ function buildStandardPump(b, ctx, stateRef) {
   const smart = Boolean(u.smartAutomation);
   const prestige = Boolean(u.prestigeCanopy);
   const label = u.label || "1";
+  const capStyle = getPartStyle(b, "cap");
+  const claddingStyle = getPartStyle(b, "cladding");
 
-  // 1. Raised rounded concrete pump island (1.56 x 3.24 m, y = 0.04..0.26)
+  // 1. Raised rounded concrete/stone/graphite pump island (1.56 x 3.24 m, y = 0.04..0.26)
   const islandH = 0.22;
-  const baseY = b.plinth(1.56, 3.24, islandH, {
-    topColor: PALETTE.concreteLight,
-    edgeColor: PALETTE.concreteDark,
-  });
-  // Subtle safety curb paint at island ends (rests cleanly on GROUND_Y = 0.04)
-  b.box(0, GROUND_Y + islandH * 0.5 + 0.005, 1.56, 1.48, islandH, 0.16, PALETTE.warmBrass);
-  b.box(0, GROUND_Y + islandH * 0.5 + 0.005, -1.56, 1.48, islandH, 0.16, PALETTE.warmBrass);
+  const plinthColors =
+    claddingStyle === "aegean"
+      ? { topColor: ARCH_COLORS.aegean.stoneLight, edgeColor: ARCH_COLORS.aegean.stone }
+      : claddingStyle === "urban"
+        ? { topColor: ARCH_COLORS.urban.midGray, edgeColor: ARCH_COLORS.urban.graphite }
+        : claddingStyle === "anatolia"
+          ? { topColor: ARCH_COLORS.anatolia.stone, edgeColor: ARCH_COLORS.anatolia.brick }
+          : { topColor: PALETTE.concreteLight, edgeColor: PALETTE.concreteDark };
 
-  // 2. Dispenser cabinet (w = 1.06 m -> nozzle ports align with staff.ts ±0.55)
+  const baseY = b.plinth(1.56, 3.24, islandH, plinthColors);
+  const curbCol =
+    claddingStyle === "aegean"
+      ? ARCH_COLORS.aegean.turquoise
+      : claddingStyle === "urban"
+        ? ARCH_COLORS.urban.aluminum
+        : claddingStyle === "anatolia"
+          ? ARCH_COLORS.anatolia.terracotta
+          : PALETTE.warmBrass;
+  b.box(0, GROUND_Y + islandH * 0.5 + 0.005, 1.56, 1.48, islandH, 0.16, curbCol);
+  b.box(0, GROUND_Y + islandH * 0.5 + 0.005, -1.56, 1.48, islandH, 0.16, curbCol);
+
+  // 2. Dispenser cabinet & cladding (w = 1.06 m -> nozzle ports align with staff.ts ±0.55)
   const cabH = tier >= 3 ? 2.02 : 1.88;
-  // Base plinth
-  b.soft(0, baseY + 0.42, 0, 1.06, 0.84, 0.72, PALETTE.anthracite);
-  // Brand-colored lower front/side skirt
-  b.brand(0, baseY + 0.44, 0, 1.09, 0.62, 0.68);
-  // Clean white/light-plaster upper meter housing
-  b.soft(0, baseY + 1.32, 0, 1.04, 0.96, 0.74, PALETTE.plasterLight);
+  buildStandardPumpCladding(b, baseY, cabH, tier, claddingStyle);
 
-  // Side steel frame pillars (tier 2+)
-  if (tier >= 2) {
-    for (const s of [-1, 1]) {
-      b.box(s * 0.51, baseY + cabH * 0.52, 0, 0.09, cabH * 0.96, 0.78, PALETTE.aluminum);
-    }
-  }
-
-  // Top dispenser header cap
+  // Top dispenser header cap profile
   const headerY = baseY + cabH;
-  const coastal = b.architecture === "aegean";
-  if (coastal) {
-    // Slatted soffit, kept inside the island and below the automation module.
-    b.box(0, headerY + 0.18, 0, 1.52, 0.1, 1.32, 0xffedcb);
-    for (const side of [-1, 1]) {
-      b.box(0, headerY + 0.12, side * 0.62, 1.5, 0.045, 0.065, 0x267c78);
-      for (let i = -3; i <= 3; i++)
-        b.box(i * 0.2, headerY + 0.09, side * 0.51, 0.15, 0.07, 0.16, 0xb67a47);
-    }
-  }
-  b.soft(0, headerY, 0, 1.16, 0.26, 0.82, PALETTE.anthracite);
-  b.brand(0, headerY, 0, 1.18, 0.12, 0.84);
-  if (prestige && !coastal) {
-    b.box(0, headerY + 0.15, 0, 1.12, 0.06, 0.78, PALETTE.warmBrass);
-  }
-  if (smart) {
-    // Sleek smart-automation status module (controlled emissive, no PointLight)
-    b.soft(0, headerY + (coastal ? 0.32 : 0.24), 0, 0.72, 0.16, 0.34, PALETTE.anthracite);
-    b.fixture(0, headerY + (coastal ? 0.32 : 0.24), 0.18, 0.56, 0.06, 0.03);
-    if (dual) b.fixture(0, headerY + (coastal ? 0.32 : 0.24), -0.18, 0.56, 0.06, 0.03);
-  }
+  const { roofTop, smartY } = buildStandardPumpCap(b, headerY, capStyle, prestige, smart, dual);
 
   // 3. Digital meter displays (single face or dual-sided upgrade)
   displayFace(b, baseY, 0.37, 1, tier, smart);
@@ -184,25 +339,23 @@ function buildStandardPump(b, ctx, stateRef) {
   const nozzleCol = turbo ? PALETTE.warmBrass : PALETTE.anthracite;
   const hoseThick = turbo ? 0.048 : 0.04;
   for (const s of sides) {
-    // Nozzle holster recess
     b.box(s * 0.53, baseY + 1.06, 0.16, 0.1, 0.44, 0.16, PALETTE.slate);
-    // Nozzle handle + spout
     b.box(s * 0.56, baseY + 1.08, 0.16, 0.11, 0.24, 0.11, nozzleCol);
-    // Primary hanging hose + secondary grade hose on tier 3+
     hangingHose(b, s, baseY, 0.0, PALETTE.anthracite, hoseThick);
     if (tier >= 3 && b.quality !== "low") {
       hangingHose(b, s, baseY, -0.16, FUEL_INDICATOR.benzin, 0.034);
     }
   }
-  // If single-sided, keep a neat inactive holster plate on the opposite side
   if (!dual) {
     const opp = -(u.primarySide || -1);
     b.box(opp * 0.53, baseY + 1.06, 0, 0.06, 0.55, 0.38, PALETTE.slate);
   }
 
   // 5. Island protective bumpers & optional utility bin
-  bumperBar(b, baseY, 1.28, 1.04, 0.72);
-  bumperBar(b, baseY, -1.28, 1.04, 0.72);
+  const bumperCol =
+    claddingStyle === "urban" ? ARCH_COLORS.urban.aluminum : PALETTE.warmBrass;
+  bumperBar(b, baseY, 1.28, 1.04, 0.72, bumperCol);
+  bumperBar(b, baseY, -1.28, 1.04, 0.72, bumperCol);
   if (tier >= 3) {
     islandUtilityStand(b, baseY, -0.84);
   }
@@ -238,8 +391,8 @@ function buildStandardPump(b, ctx, stateRef) {
 
   return {
     meta: {
-      roofY: headerY + (coastal ? 0.23 : 0.16),
-      height: headerY + (smart ? 0.4 : coastal ? 0.23 : 0.2),
+      roofY: roofTop,
+      height: smart ? smartY + 0.1 : Math.max(roofTop, headerY + 0.2),
       tier,
       dualSide: dual,
     },
@@ -251,29 +404,107 @@ function buildHeavyTruckPump(b, ctx, stateRef) {
   const u = stateRef();
   const turbo = Number(u.turboNozzle || 0) > 0;
   const smart = Boolean(u.smartAutomation);
+  const capStyle = getPartStyle(b, "cap");
+  const claddingStyle = getPartStyle(b, "cladding");
 
   // Lane markings for heavy TIR bay (kept inside 8 x 12 m freight parcel)
   for (const xLine of [0.65, 3.85]) {
     b.box(xLine, GROUND_Y + 0.015, 0, 0.14, 0.02, 11.4, PALETTE.plasterLight);
   }
 
-  // Reinforced concrete heavy-duty island
-  const baseY = b.plinth(1.74, 3.7, 0.24, {
-    topColor: PALETTE.concrete,
-    edgeColor: PALETTE.concreteDark,
-  });
-  b.box(0, GROUND_Y + 0.125, 1.78, 1.66, 0.24, 0.18, PALETTE.warmBrass);
-  b.box(0, GROUND_Y + 0.125, -1.78, 1.66, 0.24, 0.18, PALETTE.warmBrass);
+  // Reinforced heavy-duty island with style-specific plinth
+  const plinthColors =
+    claddingStyle === "aegean"
+      ? { topColor: ARCH_COLORS.aegean.stoneLight, edgeColor: ARCH_COLORS.aegean.stone }
+      : claddingStyle === "urban"
+        ? { topColor: ARCH_COLORS.urban.midGray, edgeColor: ARCH_COLORS.urban.graphite }
+        : claddingStyle === "anatolia"
+          ? { topColor: ARCH_COLORS.anatolia.stone, edgeColor: ARCH_COLORS.anatolia.brick }
+          : { topColor: PALETTE.concrete, edgeColor: PALETTE.concreteDark };
 
-  // Heavy high-flow diesel dispenser cabinet
+  const baseY = b.plinth(1.74, 3.7, 0.24, plinthColors);
+  const curbCol =
+    claddingStyle === "aegean"
+      ? ARCH_COLORS.aegean.turquoise
+      : claddingStyle === "urban"
+        ? ARCH_COLORS.urban.aluminum
+        : claddingStyle === "anatolia"
+          ? ARCH_COLORS.anatolia.terracotta
+          : PALETTE.warmBrass;
+  b.box(0, GROUND_Y + 0.125, 1.78, 1.66, 0.24, 0.18, curbCol);
+  b.box(0, GROUND_Y + 0.125, -1.78, 1.66, 0.24, 0.18, curbCol);
+
+  // Heavy high-flow diesel dispenser cabinet & cladding (keeps +X truck clearance clear!)
   const cabH = 2.18;
-  b.soft(0, baseY + 0.5, 0, 1.24, 1.0, 0.84, PALETTE.anthracite);
-  b.box(0, baseY + 0.5, 0, 1.27, 0.52, 0.8, FUEL_INDICATOR.dizel);
-  b.soft(0, baseY + 1.44, 0, 1.18, 1.0, 0.84, PALETTE.plasterLight);
+  if (claddingStyle === "aegean") {
+    const c = ARCH_COLORS.aegean;
+    b.box(0, baseY + 0.14, 0, 1.38, 0.28, 1.02, c.stone);
+    b.soft(0, baseY + 0.5, 0, 1.24, 1.0, 0.84, c.stoneLight);
+    b.box(0, baseY + 0.5, 0, 1.27, 0.44, 0.8, FUEL_INDICATOR.dizel);
+    b.box(0, baseY + 0.96, 0, 1.28, 0.06, 0.86, c.turquoise);
+    b.soft(0, baseY + 1.44, 0, 1.18, 1.0, 0.84, c.cream);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        b.box(sx * 0.56, baseY + cabH * 0.5, sz * 0.41, 0.12, cabH * 0.92, 0.12, c.wood);
+      }
+    }
+  } else if (claddingStyle === "urban") {
+    const c = ARCH_COLORS.urban;
+    b.box(0, baseY + 0.12, 0, 1.36, 0.24, 0.98, c.graphite);
+    b.box(0, baseY + 0.5, 0, 1.24, 1.0, 0.84, c.graphite);
+    b.box(0, baseY + 0.5, 0, 1.27, 0.44, 0.8, FUEL_INDICATOR.dizel);
+    b.box(0, baseY + 1.44, 0, 1.18, 1.0, 0.84, c.lightGray);
+    for (const sx of [-1, 1]) {
+      b.box(sx * 0.58, baseY + cabH * 0.5, 0, 0.09, cabH * 0.96, 0.9, c.aluminum);
+    }
+  } else if (claddingStyle === "anatolia") {
+    const c = ARCH_COLORS.anatolia;
+    b.box(0, baseY + 0.16, 0, 1.42, 0.32, 1.06, c.brick);
+    b.box(0, baseY + 0.34, 0, 1.36, 0.07, 1.0, c.stone);
+    b.soft(0, baseY + 0.56, 0, 1.24, 0.88, 0.84, c.darkMetal);
+    b.box(0, baseY + 0.56, 0, 1.27, 0.42, 0.8, FUEL_INDICATOR.dizel);
+    b.soft(0, baseY + 1.46, 0, 1.18, 0.98, 0.84, c.earth);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        b.box(sx * 0.56, baseY + cabH * 0.52, sz * 0.4, 0.14, cabH * 0.9, 0.14, c.darkMetal);
+      }
+    }
+  } else {
+    b.soft(0, baseY + 0.5, 0, 1.24, 1.0, 0.84, PALETTE.anthracite);
+    b.box(0, baseY + 0.5, 0, 1.27, 0.52, 0.8, FUEL_INDICATOR.dizel);
+    b.soft(0, baseY + 1.44, 0, 1.18, 1.0, 0.84, PALETTE.plasterLight);
+  }
 
+  // Heavy header cap profile (strictly within x ∈ [-0.98, +0.98] for full TIR cab/mirror clearance)
   const headerY = baseY + cabH;
-  b.soft(0, headerY + 0.14, 0, 1.88, 0.54, 0.46, PALETTE.anthracite);
-  b.brand(0, headerY - 0.1, 0, 1.28, 0.12, 0.88);
+  let roofTop = headerY + 0.42;
+  if (capStyle === "aegean") {
+    const c = ARCH_COLORS.aegean;
+    b.soft(0, headerY + 0.14, 0, 1.88, 0.54, 0.46, c.cream);
+    b.brand(0, headerY - 0.1, 0, 1.28, 0.12, 0.88);
+    b.box(0, headerY + 0.45, 0, 1.94, 0.08, 1.08, c.wood);
+    b.box(0, headerY + 0.53, 0, 1.96, 0.1, 1.16, c.cream);
+    b.box(0, headerY + 0.61, 0, 1.86, 0.055, 1.04, c.turquoise);
+    roofTop = headerY + 0.64;
+  } else if (capStyle === "urban") {
+    const c = ARCH_COLORS.urban;
+    b.box(0, headerY + 0.14, 0, 1.88, 0.52, 0.46, c.graphite);
+    b.brand(0, headerY - 0.1, 0, 1.3, 0.1, 0.9);
+    b.box(0, headerY + 0.44, 0, 1.96, 0.065, 1.1, c.aluminum);
+    b.box(0, headerY + 0.39, 0, 1.88, 0.04, 1.0, c.darkRecess);
+    roofTop = headerY + 0.48;
+  } else if (capStyle === "anatolia") {
+    const c = ARCH_COLORS.anatolia;
+    b.soft(0, headerY + 0.14, 0, 1.88, 0.54, 0.48, c.darkMetal);
+    b.brand(0, headerY - 0.1, 0, 1.3, 0.11, 0.9);
+    b.box(0, headerY + 0.44, 0, 1.84, 0.09, 1.02, c.darkWood);
+    b.soft(0, headerY + 0.54, 0, 1.96, 0.12, 1.16, c.stone);
+    b.box(0, headerY + 0.63, 0, 1.86, 0.06, 1.06, c.terracotta);
+    roofTop = headerY + 0.66;
+  } else {
+    b.soft(0, headerY + 0.14, 0, 1.88, 0.54, 0.46, PALETTE.anthracite);
+    b.brand(0, headerY - 0.1, 0, 1.28, 0.12, 0.88);
+  }
 
   displayFace(b, baseY + 0.08, 0.42, 1, Math.max(2, tier), smart);
   displayFace(b, baseY + 0.08, -0.42, -1, Math.max(2, tier), smart);
@@ -283,8 +514,10 @@ function buildHeavyTruckPump(b, ctx, stateRef) {
   b.box(0.66, baseY + 1.2, 0.16, 0.14, 0.28, 0.14, turbo ? PALETTE.warmBrass : FUEL_INDICATOR.dizel);
   hangingHose(b, 1.14, baseY + 0.08, 0, PALETTE.anthracite, 0.056);
 
-  bumperBar(b, baseY, 1.46, 1.2, 0.84);
-  bumperBar(b, baseY, -1.46, 1.2, 0.84);
+  const bumperCol =
+    claddingStyle === "urban" ? ARCH_COLORS.urban.aluminum : PALETTE.warmBrass;
+  bumperBar(b, baseY, 1.46, 1.2, 0.84, bumperCol);
+  bumperBar(b, baseY, -1.46, 1.2, 0.84, bumperCol);
   islandUtilityStand(b, baseY, -0.96);
 
   b.signBoard({
@@ -292,7 +525,7 @@ function buildHeavyTruckPump(b, ctx, stateRef) {
     variant: "dark",
     x: 0,
     y: headerY + 0.14,
-    z: 0.24,
+    z: 0.25,
     w: 1.74,
     h: 0.42,
     cw: 320,
@@ -302,8 +535,8 @@ function buildHeavyTruckPump(b, ctx, stateRef) {
 
   return {
     meta: {
-      roofY: headerY + 0.42,
-      height: headerY + 0.45,
+      roofY: roofTop,
+      height: roofTop + 0.04,
       tier,
       heavy: true,
     },
