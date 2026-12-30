@@ -463,10 +463,14 @@ function bootstrap(createStationGame: StationFactory): void {
 
 async function start() {
   const url = new URL(location.href);
+  if (!url.search) {
+    url.searchParams.set('view', '3d');
+    history.replaceState(history.state, '', url);
+  }
   if (url.searchParams.get('view') === '3d') {
     const canvas = document.createElement('canvas');
     if (!canvas.getContext('webgl2', { antialias: true, alpha: false })) {
-      url.searchParams.delete('view');
+      url.searchParams.set('view', 'classic');
       location.replace(url);
       return;
     }
@@ -481,7 +485,7 @@ void start().catch((err) => {
   console.error('Başlatma hatası:', err);
   const url = new URL(location.href);
   if (url.searchParams.get('view') === '3d') {
-    url.searchParams.delete('view');
+    url.searchParams.set('view', 'classic');
     location.replace(url);
   }
 });
