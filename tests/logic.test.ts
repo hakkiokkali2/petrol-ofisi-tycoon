@@ -6221,6 +6221,7 @@ import {
   applyStyleToAll,
   resetStructureArchitecture,
   countCustomStructures,
+  describeStructureSelection,
   architectureEqual,
 } from "../src/core/architecture.ts";
 test("9I.1 architecture is optional, bounded, isolated and POT6 safe",()=>{
@@ -6325,4 +6326,74 @@ test("9I.2-A four families, part overrides, level compatibility, POT6 & branch r
   assert.deepEqual(loaded.architecture?.overrides, {});
   assert.equal(loaded.architecture?.partOverrides, undefined);
   assert.equal(loaded.architecture?.presets[0]?.name, "Karışık");
+});
+
+test("9I.2.1-B describeStructureSelection distinguishes all 5 states and separates main style from custom parts", () => {
+  let arch = normalizeArchitecture({ version: 1, style: "aegean", overrides: {} });
+  // 1. Station style
+  assert.deepEqual(describeStructureSelection(arch, "market", () => 6), {
+    mode: "station",
+    baseStyle: "aegean",
+    sharedOverrideStyle: null,
+    allFollowStationStyle: true,
+    hasStyleOverride: false,
+    customPartCount: 0,
+    hasAnyCustomization: false,
+  });
+
+  // 2. Custom main style only
+  arch = normalizeArchitecture({ version: 1, style: "aegean", overrides: { market: "anatolia" } });
+  assert.equal(describeStructureSelection(arch, "market", () => 6).mode, "custom-style");
+  assert.equal(describeStructureSelection(arch, "market", () => 6).allFollowStationStyle, false);
+
+  // 3. Custom main style + 2 custom parts
+  arch = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: { market: "anatolia" },
+    partOverrides: { market: { entrance: "urban", facade: "classic" } },
+  });
+  const both = describeStructureSelection(arch, "market", () => 6);
+  assert.equal(both.mode, "custom-both");
+  assert.equal(both.baseStyle, "anatolia");
+  assert.equal(both.customPartCount, 2);
+
+  // 4. Inherit main style from station -> removes ONLY override, keeps 2 custom parts, state becomes custom-parts
+  delete arch.overrides.market;
+  const partsOnly = describeStructureSelection(arch, "market", () => 6);
+  assert.equal(partsOnly.mode, "custom-parts");
+  assert.equal(partsOnly.baseStyle, "aegean");
+  assert.equal(partsOnly.allFollowStationStyle, true);
+  assert.equal(partsOnly.customPartCount, 2);
+  assert.equal(partsOnly.hasAnyCustomization, true);
+
+  // 5. Full reset of market clears BOTH override and custom parts while keeping other structures
+  arch.overrides.office = "urban";
+  const reset = resetStructureArchitecture(arch, "market");
+  assert.equal(describeStructureSelection(reset, "market", () => 6).mode, "station");
+  assert.equal(describeStructureSelection(reset, "office", () => 3).mode, "custom-style");
+
+  // 6. Batch pumps mixed state detection
+  const batchArch = normalizeArchitecture({
+    version: 1,
+    style: "aegean",
+    overrides: { pump0: "urban" },
+    partOverrides: { pump1: { cap: "anatolia" } },
+  });
+  const mixed = describeStructureSelection(batchArch, ["pump0", "pump1", "pump2"]);
+  assert.equal(mixed.mode, "mixed");
+  assert.equal(mixed.baseStyle, null);
+  assert.equal(mixed.sharedOverrideStyle, null);
+  assert.equal(mixed.allFollowStationStyle, false);
+  assert.equal(mixed.hasAnyCustomization, true);
+
+  // 7. Office L1 ignores incompatible cladding in customPartCount, L2 counts it
+  const offArch = normalizeArchitecture({
+    version: 1,
+    style: "classic",
+    overrides: {},
+    partOverrides: { office: { cladding: "anatolia" } },
+  });
+  assert.equal(describeStructureSelection(offArch, "office", () => 1).customPartCount, 0);
+  assert.equal(describeStructureSelection(offArch, "office", () => 2).customPartCount, 1);
 });

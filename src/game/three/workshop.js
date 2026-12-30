@@ -9,6 +9,7 @@ import {
   cloneArchitecture,
   architectureEqual,
   styleFor,
+  describeStructureSelection,
   hasCustomSelection,
   countCustomStructures,
   applyStyleToAll,
@@ -106,6 +107,7 @@ export function createWorkshop({
               <strong data-ws-role="selected-title">Market</strong>
               <span class="ws-badge" data-ws-role="selected-badge">İstasyon stili</span>
             </div>
+            <div class="ws-state-summary" data-ws-role="selected-summary"></div>
             <div class="ws-quick-parts" data-ws-role="quick-parts"></div>
           </div>
         </section>
@@ -116,8 +118,9 @@ export function createWorkshop({
               <strong data-ws-role="detail-title">Market</strong>
               <span class="ws-badge" data-ws-role="detail-badge">İstasyon stili</span>
             </div>
-            <button type="button" class="ws-inherit-btn" data-ws="use-station-style">İstasyon stilini kullan</button>
-            <div class="ws-mini-styles" role="group" aria-label="Yapıya özel stil">
+            <div class="ws-state-summary" data-ws-role="detail-summary"></div>
+            <button type="button" class="ws-inherit-btn" data-ws="use-station-style">Ana stili istasyondan al</button>
+            <div class="ws-mini-styles" role="group" aria-label="Yapıya özel ana stil">
               ${styleIds
                 .map(
                   (id) =>
@@ -129,7 +132,7 @@ export function createWorkshop({
               <span class="ws-kicker">Uyumlu parçalar</span>
               <div class="ws-parts-list" data-ws-role="parts-list"></div>
             </div>
-            <button type="button" class="ws-btn-subtle" data-ws="reset-structure">Bu yapıyı sıfırla</button>
+            <button type="button" class="ws-btn-subtle" data-ws="reset-structure">Bu yapıyı tamamen sıfırla</button>
           </div>
         </section>
       </div>
@@ -436,13 +439,18 @@ export function createWorkshop({
       btn.classList.toggle("is-selected", isSelected);
       const tag = btn.querySelector(".ws-struct-tag");
       if (tag && draft) {
-        if (id === "allPumps") {
-          const customCount = pumps.filter((p) => hasCustomSelection(draft, p)).length;
-          tag.textContent = customCount ? `${customCount} özel` : styles[draft.style];
+        const list = id === "allPumps" ? pumps : [id];
+        const info = describeStructureSelection(draft, list, levelForTarget);
+        if (info.mode === "mixed") {
+          tag.textContent = "Karışık";
+        } else if (info.mode === "station") {
+          tag.textContent = styles[draft.style];
+        } else if (info.mode === "custom-style") {
+          tag.textContent = `${styles[info.baseStyle]} • Özel`;
+        } else if (info.mode === "custom-parts") {
+          tag.textContent = `${styles[draft.style]} • ${info.customPartCount} parça`;
         } else {
-          const custom = hasCustomSelection(draft, id);
-          const resolved = styleFor(draft, id);
-          tag.textContent = custom ? `${styles[resolved]} • Özel` : styles[resolved];
+          tag.textContent = `${styles[info.baseStyle]} • +${info.customPartCount} parça`;
         }
       }
     }
@@ -475,6 +483,10 @@ export function createWorkshop({
         for (const sid of styleIds) {
           sel.append(new Option(styles[sid], sid));
         }
+        const mixedOpt = new Option("Karışık", "__mixed__");
+        mixedOpt.hidden = true;
+        mixedOpt.disabled = true;
+        sel.append(mixedOpt);
         row.append(lbl, sel);
         container.append(row);
       }
@@ -491,9 +503,9 @@ export function createWorkshop({
         const wantText = `Varsayılan (${styles[baseStyle]})`;
         if (firstOpt.textContent !== wantText) firstOpt.textContent = wantText;
       }
-      const nextVal = allSame ? values[0] : "auto";
+      const nextVal = allSame ? values[0] : "__mixed__";
       if (sel.value !== nextVal) sel.value = nextVal;
-      sel.classList.toggle("is-custom", allSame && values[0] !== "auto");
+      sel.classList.toggle("is-custom", !allSame || values[0] !== "auto");
     }
   }
 
@@ -526,14 +538,28 @@ export function createWorkshop({
       card.setAttribute("aria-pressed", String(draft.style === sid));
     }
 
-    // Selected structure summary & detail
-    const repId = representativeId(selectedTarget);
+    // Selected structure summary & detail — cleanly separates main style vs custom parts
     const targets = targetIdsList(selectedTarget);
-    const customAny = targets.some((id) => hasCustomSelection(draft, id));
-    const resolvedStyle = styleFor(draft, repId);
-    const badgeText = customAny
-      ? `Yapıya özel • ${styles[resolvedStyle]}`
-      : `İstasyon stili • ${styles[draft.style]}`;
+    const selInfo = describeStructureSelection(draft, targets, levelForTarget);
+    const badgeMap = {
+      station: "İstasyon stili",
+      "custom-style": "Özel mimari",
+      "custom-parts": "Özel parça",
+      "custom-both": "Özel tasarım",
+      mixed: "Karışık tercihler",
+    };
+    const badgeText = badgeMap[selInfo.mode];
+    const mainStyleLine =
+      selInfo.baseStyle === null
+        ? "Ana stil: Karışık"
+        : selInfo.allFollowStationStyle
+          ? `Ana stil: ${styles[selInfo.baseStyle]} (İstasyondan)`
+          : `Ana stil: ${styles[selInfo.baseStyle]} (Özel)`;
+    const partsLine =
+      selInfo.customPartCount > 0
+        ? `Özel parçalar: ${selInfo.customPartCount}`
+        : "Özel parça yok";
+    const summaryText = `${mainStyleLine} · ${partsLine}`;
     const titleText = subtitleForTarget(selectedTarget);
 
     for (const el of root.querySelectorAll(
@@ -545,30 +571,41 @@ export function createWorkshop({
       '[data-ws-role="selected-badge"], [data-ws-role="detail-badge"]',
     )) {
       if (el.textContent !== badgeText) el.textContent = badgeText;
-      el.classList.toggle("is-custom", customAny);
+      el.dataset.wsState = selInfo.mode;
+      el.classList.toggle("is-custom", selInfo.mode !== "station");
+    }
+    for (const el of root.querySelectorAll(
+      '[data-ws-role="selected-summary"], [data-ws-role="detail-summary"]',
+    )) {
+      if (el.textContent !== summaryText) el.textContent = summaryText;
     }
 
-    // Inherit button + per-structure style buttons
+    // Inherit main style button (preserves custom parts) + per-structure style buttons
     const inheritBtn = $('[data-ws="use-station-style"]');
     if (inheritBtn) {
-      inheritBtn.textContent = `İstasyon stilini kullan (${styles[draft.style]})`;
-      const allFollowGlobal = targets.every((id) => !draft.overrides?.[id]);
-      inheritBtn.setAttribute("aria-pressed", String(allFollowGlobal));
+      inheritBtn.textContent = `Ana stili istasyondan al (${styles[draft.style]})`;
+      inheritBtn.setAttribute("aria-pressed", String(selInfo.allFollowStationStyle));
     }
     for (const btn of root.querySelectorAll("[data-ws-struct-style]")) {
       const sid = btn.dataset.wsStructStyle;
-      const allSetToSid = targets.every((id) => draft.overrides?.[id] === sid);
-      btn.setAttribute("aria-pressed", String(allSetToSid));
+      btn.setAttribute("aria-pressed", String(selInfo.sharedOverrideStyle === sid));
     }
 
     ensureStructureList();
     renderPartRows(quickPartsEl, selectedTarget, true);
     renderPartRows(partsListEl, selectedTarget, false);
 
-    // Undo / Redo / Apply / Compare / View mode buttons
+    // Undo / Redo / Reset / Compare / View mode buttons
     $('[data-ws="undo"]').disabled = undoStack.length === 0;
     $('[data-ws="redo"]').disabled = redoStack.length === 0;
-    $('[data-ws="reset-structure"]').disabled = !customAny;
+    const resetStructBtn = $('[data-ws="reset-structure"]');
+    if (resetStructBtn) {
+      resetStructBtn.disabled = !selInfo.hasAnyCustomization;
+      resetStructBtn.textContent =
+        selectedTarget === "allPumps"
+          ? "Tüm pompaları tamamen sıfırla"
+          : "Bu yapıyı tamamen sıfırla";
+    }
     compareBtn.setAttribute("aria-pressed", String(compareBefore));
     compareBtn.textContent = compareBefore ? "Önce (Kayıtlı)" : "Sonra (Taslak)";
     viewModeBtn.setAttribute("aria-pressed", String(overviewMode));
@@ -675,6 +712,7 @@ export function createWorkshop({
     if (!sel || !draft) return;
     const partKey = sel.dataset.wsPart;
     const val = sel.value;
+    if (val === "__mixed__") return;
     const targets = targetIdsList(selectedTarget);
     pushEdit((d) => {
       for (const id of targets) {

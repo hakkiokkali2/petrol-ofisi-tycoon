@@ -295,6 +295,110 @@ export function resolveBuildingArchitecture(
   return { style: base, parts: resolvedParts, signature };
 }
 
+export type StructureSelectionMode =
+  | "station"
+  | "custom-style"
+  | "custom-parts"
+  | "custom-both"
+  | "mixed";
+
+export interface StructureSelectionSummary {
+  mode: StructureSelectionMode;
+  baseStyle: Style | null;
+  sharedOverrideStyle: Style | null;
+  allFollowStationStyle: boolean;
+  hasStyleOverride: boolean;
+  customPartCount: number;
+  hasAnyCustomization: boolean;
+}
+
+export function describeStructureSelection(
+  data: Design | undefined,
+  ids: ArchitectureTargetId | readonly ArchitectureTargetId[],
+  levelForId?: (id: ArchitectureTargetId) => number,
+): StructureSelectionSummary {
+  const list: readonly ArchitectureTargetId[] =
+    typeof ids === "string" ? [ids] : ids;
+  const globalStyle: Style = isValidStyle(data?.style) ? data.style : "classic";
+  if (!list.length) {
+    return {
+      mode: "station",
+      baseStyle: globalStyle,
+      sharedOverrideStyle: null,
+      allFollowStationStyle: true,
+      hasStyleOverride: false,
+      customPartCount: 0,
+      hasAnyCustomization: false,
+    };
+  }
+
+  const perTarget = list.map((id) => {
+    const ov = data?.overrides?.[id];
+    const overrideStyle = isValidStyle(ov) ? ov : null;
+    const lv = levelForId ? levelForId(id) : 1;
+    const compat = compatiblePartsFor(id, lv);
+    const rawParts = data?.partOverrides?.[id];
+    const activeParts: Record<string, Style> = {};
+    let partCount = 0;
+    if (rawParts) {
+      for (const def of compat) {
+        const val = rawParts[def.key];
+        if (isValidStyle(val)) {
+          activeParts[def.key] = val;
+          partCount++;
+        }
+      }
+    }
+    return {
+      id,
+      overrideStyle,
+      resolvedStyle: overrideStyle ?? globalStyle,
+      activeParts,
+      partCount,
+      partSig: Object.entries(activeParts)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(","),
+    };
+  });
+
+  const first = perTarget[0];
+  const allSameOverride = perTarget.every(
+    (t) => t.overrideStyle === first.overrideStyle,
+  );
+  const allSameParts = perTarget.every((t) => t.partSig === first.partSig);
+  const allFollowStationStyle = perTarget.every((t) => t.overrideStyle === null);
+  const hasStyleOverride = perTarget.some((t) => t.overrideStyle !== null);
+  const totalCustomParts = allSameParts
+    ? first.partCount
+    : perTarget.reduce((acc, t) => acc + t.partCount, 0);
+  const hasAnyCustomization = hasStyleOverride || totalCustomParts > 0;
+  const sharedOverrideStyle = allSameOverride ? first.overrideStyle : null;
+  const baseStyle = allSameOverride ? first.resolvedStyle : null;
+
+  let mode: StructureSelectionMode;
+  if (perTarget.length > 1 && (!allSameOverride || !allSameParts)) {
+    mode = "mixed";
+  } else if (!hasStyleOverride && totalCustomParts === 0) {
+    mode = "station";
+  } else if (hasStyleOverride && totalCustomParts === 0) {
+    mode = "custom-style";
+  } else if (!hasStyleOverride && totalCustomParts > 0) {
+    mode = "custom-parts";
+  } else {
+    mode = "custom-both";
+  }
+
+  return {
+    mode,
+    baseStyle,
+    sharedOverrideStyle,
+    allFollowStationStyle,
+    hasStyleOverride,
+    customPartCount: totalCustomParts,
+    hasAnyCustomization,
+  };
+}
+
 export function hasCustomSelection(
   data: Design | undefined,
   id: ArchitectureTargetId,
