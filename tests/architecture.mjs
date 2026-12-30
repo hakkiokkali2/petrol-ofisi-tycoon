@@ -441,9 +441,150 @@ try {
     );
     assert.equal(reloadedCafeAwning, "aegean", "highwayCafe custom awning persists across reload");
 
+    // 9I.3-F Full 14-facility (all 24 targets active) benchmark, kit budget, Motel L2 vs L5 balcony gating, mixed station reload & 30x stress
+    await page.click(".btn-start");
+    await page.waitForSelector(".plan-open");
+    await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      s.stationExpansion = 4;
+      s.officeLevel = 5;
+      s.eastWingUnlocked = true;
+      s.rearLandUnlocked = true;
+      s.upgrades.pumps = 6;
+      s.upgrades.tankCapacity = 5;
+      s.upgrades.autoTanker = 1;
+      s.upgrades.parkingLot = 5;
+      s.upgrades.airWater = 3;
+      s.investments.heavyTruckBay = 1;
+      s.investments.megaReserve = 1;
+      s.facilities.market = 8;
+      s.facilities.highwayCafe = 8;
+      s.facilities.carWash = 8;
+      s.facilities.tireService = 8;
+      s.facilities.evCharger = 8;
+      s.hospitality.diner = 5;
+      s.hospitality.motel = 2; // first test L2 (no balcony)
+      s.hospitality.helipad = 3;
+      s.rearFacilities.fuelSilo = 5;
+      s.rearFacilities.driverRest = 5;
+      s.rearFacilities.detailGarage = 5;
+      s.rearFacilities.greenPark = 5;
+      s.architecture = { version: 1, style: "classic", overrides: {}, presets: [] };
+    });
+    await page.waitForTimeout(350);
+
+    // Measure Classic baseline on FULL 24-target station
+    const readFullSnap = () =>
+      page.evaluate(() => {
+        const d = window.__POT_DEBUG__.getSceneSnapshot();
+        return {
+          drawCalls: d.drawCalls,
+          triangles: d.triangles,
+          geometries: d.geometries,
+          textures: d.textures,
+          kit: d.kit || null,
+        };
+      });
+
+    // Test Motel L2 hides balcony select
+    await page.click(".plan-open");
+    await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+    await page.waitForSelector(".workshop-root:not([hidden])");
+    await page.click('[data-ws-tab="structures"]');
+    // All 6 categories and 24 targets (+ allPumps = 25 rows) must be visible!
+    assert.equal(await page.locator(".ws-struct-group").count(), 6, "all 6 categories visible on full station");
+    assert.equal(await page.locator("[data-ws-target]").count(), 25, "all 24 targets + allPumps visible");
+    await page.click('[data-ws-target="motel"]');
+    assert.equal(
+      await page.locator('.ws-parts-list select[data-ws-part="balcony"]').count(),
+      0,
+      "Motel L2 must hide balcony control",
+    );
+    await page.click('.ws-footer [data-ws="close"]');
+    await page.waitForSelector(".plan-open");
+
+    // Upgrade Motel to L5 and measure Classic vs Aegean / Urban / Anatolia on FULL 24-target station
+    await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      s.hospitality.motel = 5;
+    });
+    await page.waitForTimeout(300);
+    const fullClassic = await readFullSnap();
+
+    const fullPerf = { classic: fullClassic };
+    for (const st of ["aegean", "urban", "anatolia"]) {
+      await page.click(".plan-open");
+      await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+      await page.waitForSelector(".workshop-root:not([hidden])");
+      await page.click(`[data-ws-style="${st}"]`);
+      await page.click('[data-ws="apply"]');
+      await page.waitForSelector(".plan-open");
+      await page.waitForTimeout(300);
+      fullPerf[st] = await readFullSnap();
+      const dCalls = fullPerf[st].drawCalls - fullClassic.drawCalls;
+      const dTriPct = ((fullPerf[st].triangles - fullClassic.triangles) / Math.max(1, fullClassic.triangles)) * 100;
+      assert.ok(dCalls <= 8, `full 14-facility ${st} extra drawCalls ${dCalls} <= 8`);
+      assert.ok(dTriPct <= 10, `full 14-facility ${st} extra triangles ${dTriPct.toFixed(2)}% <= 10%`);
+    }
+    console.log("PERF FULL 24-TARGET STATION (all 14 facilities max):", {
+      classic: { dc: fullPerf.classic.drawCalls, tri: fullPerf.classic.triangles, geo: fullPerf.classic.geometries, tex: fullPerf.classic.textures },
+      aegean: { dc: fullPerf.aegean.drawCalls, tri: fullPerf.aegean.triangles, geo: fullPerf.aegean.geometries, tex: fullPerf.aegean.textures },
+      urban: { dc: fullPerf.urban.drawCalls, tri: fullPerf.urban.triangles, geo: fullPerf.urban.geometries, tex: fullPerf.urban.textures },
+      anatolia: { dc: fullPerf.anatolia.drawCalls, tri: fullPerf.anatolia.triangles, geo: fullPerf.anatolia.geometries, tex: fullPerf.anatolia.textures },
+    });
+
+    // Verify Motel L5 shows balcony + mixed station (Aegean global + Anadolu diner + Kent evCharger + Klasik carWash + Anadolu motel balcony) + 30x full cycle
+    await page.click(".plan-open");
+    await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+    await page.waitForSelector(".workshop-root:not([hidden])");
+    const fullBefore30 = await readFullSnap();
+    for (let i = 0; i < 30; i++) {
+      for (const st of ["aegean", "urban", "anatolia", "classic"]) {
+        await page.click(`[data-ws-style="${st}"]`);
+      }
+    }
+    await page.waitForTimeout(250);
+    const fullAfter30 = await readFullSnap();
+    assert.ok(
+      fullAfter30.geometries <= fullBefore30.geometries + 2,
+      `full 24-target 30x no geometry leak: ${fullBefore30.geometries} -> ${fullAfter30.geometries}`,
+    );
+    assert.ok(
+      fullAfter30.textures <= fullBefore30.textures + 2,
+      `full 24-target 30x no texture leak: ${fullBefore30.textures} -> ${fullAfter30.textures}`,
+    );
+
+    // Apply mixed station & verify persistence across reload
+    await page.click('[data-ws-style="aegean"]');
+    await page.click('[data-ws-tab="structures"]');
+    await page.click('[data-ws-target="motel"]');
+    assert.equal(
+      await page.locator('.ws-parts-list select[data-ws-part="balcony"]').count(),
+      1,
+      "Motel L5 must show balcony control",
+    );
+    await page.selectOption('.ws-parts-list select[data-ws-part="balcony"]', "anatolia");
+    await page.click('[data-ws-target="diner"]');
+    await page.click('[data-ws-struct-style="anatolia"]');
+    await page.click('[data-ws-target="evCharger"]');
+    await page.click('[data-ws-struct-style="urban"]');
+    await page.click('[data-ws-target="carWash"]');
+    await page.click('[data-ws-struct-style="classic"]');
+    await page.click('[data-ws="apply"]');
+    await page.waitForSelector(".plan-open");
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.__POT_DEBUG__?.getState().hasExistingSave);
+    const reloadedMixed = await page.evaluate(() => window.__POT_DEBUG__.getState().architecture);
+    assert.equal(reloadedMixed.style, "aegean");
+    assert.equal(reloadedMixed.overrides.diner, "anatolia");
+    assert.equal(reloadedMixed.overrides.evCharger, "urban");
+    assert.equal(reloadedMixed.overrides.carWash, "classic");
+    assert.equal(reloadedMixed.partOverrides?.motel?.balcony, "anatolia");
+
     assert.deepEqual(errors, []);
     await page.close();
-    console.log("PASS workshop advanced + cafe 9I.3-B + active delivery freeze + 30x stress + perf budget");
+    console.log("PASS workshop advanced + full 14-facility 9I.3-F + active delivery freeze + 30x stress + perf budget");
   }
 } finally {
   await browser.close();

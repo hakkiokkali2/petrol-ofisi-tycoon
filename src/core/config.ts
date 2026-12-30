@@ -955,6 +955,17 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9I.3',
+    date: '30 Aralık 2026',
+    title: 'Tüm Tesislerin Mimari Dönüşümü (14 Yeni Tesis)',
+    items: [
+      'İstasyon Tasarım Atölyesi 14 yeni tesise genişletildi: Kafe, Lokanta, Motel, Oto Yıkama, Lastikçi, EV Şarj, Yakıt Deposu, Yakıt Silosu, Şoför Dinlenme, Detay Garajı, Yeşil Park, Helikopter Pisti, Otopark ve Hava & Su.',
+      'Her tesis Klasik, Ege, Kent ve Anadolu ailelerinde gerçek 3D cephe, saçak, doğrama, balkon, portal ve tabela detaylarıyla ayrı ayrı veya parça bazında kişiselleştirilebilir.',
+      'Yapılar listesi 6 kategoriye ayrıldı; Motel balkon seçimi yalnızca balkonlu seviyelerde (Sv.3+) gösterilir, katalog önizlemeleri istasyon tasarımıyla eşleşir.',
+      'Onay penceresi açıkken klavye odak tuzağı ve arka plan etkileşim kilidi eklendi; tüm aktif yıkama, lojistik depo ve POT6 kayıt uyumluluğu korundu.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9I.2.1',
     date: '30 Aralık 2026',
     title: 'Tasarım Atölyesi Güvenilirlik ve Optimizasyon',
