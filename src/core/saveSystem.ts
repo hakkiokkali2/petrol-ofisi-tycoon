@@ -107,6 +107,23 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
+// Bind once at startup, after the WebGL fallback. Classic keeps the original keys.
+let activeMode: 'classic' | '3d' = 'classic';
+
+export function selectSaveMode(mode: typeof activeMode): void {
+  activeMode = mode;
+}
+
+function activeSaveStorage(): StorageLike {
+  const storage = window.localStorage;
+  if (activeMode === 'classic') return storage;
+  return {
+    getItem: key => storage.getItem('3d:' + key),
+    setItem: (key, value) => storage.setItem('3d:' + key, value),
+    removeItem: key => storage.removeItem('3d:' + key),
+  };
+}
+
 interface SaveEnvelope {
   checksum: string;
   payload: Record<string, unknown>;
@@ -1268,7 +1285,7 @@ function parseEnvelope(rawText: string | null): ValidationOutcome {
 
 export function saveGameAtomic(
   data: SaveDataV6 | SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
-  storage: StorageLike = window.localStorage
+  storage: StorageLike = activeSaveStorage()
 ): boolean {
   try {
     let payloadData: SaveDataV6;
@@ -1349,7 +1366,7 @@ export function saveGameAtomic(
   }
 }
 
-export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSaveResult {
+export function loadGameSafe(storage: StorageLike = activeSaveStorage()): LoadSaveResult {
   const refuseResult: LoadSaveResult = {
     data: createInitialSaveData(),
     found: false,
@@ -1541,7 +1558,7 @@ export function loadGameSafe(storage: StorageLike = window.localStorage): LoadSa
   };
 }
 
-export function clearSavedGame(storage: StorageLike = window.localStorage): void {
+export function clearSavedGame(storage: StorageLike = activeSaveStorage()): void {
   try {
     storage.removeItem(SAVE_PRIMARY_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);

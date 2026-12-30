@@ -1950,8 +1950,8 @@ export class UIManager {
       } else if (action === 'reset-save') {
         soundEngine.triggerHaptic(10);
         this.openConfirmDialog(
-          'Kaydı Sıfırla',
-          'İstasyonunuzdaki tüm yükseltmeler, personel, tesisler, başarımlar ve istatistikler kalıcı olarak silinecek ve oyun baştan başlayacak. Emin misin?',
+          new URLSearchParams(location.search).get('view') === '3d' ? '3D kaydını sıfırla' : 'Klasik kaydı sıfırla',
+          'Diğer oyunun kaydı korunacak. İstasyonunuzdaki tüm yükseltmeler, personel, tesisler, başarımlar ve istatistikler kalıcı olarak silinecek ve oyun baştan başlayacak. Emin misin?',
           'Evet, Sıfırla',
           true,
           () => {

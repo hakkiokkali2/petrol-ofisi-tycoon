@@ -364,6 +364,9 @@ try {
       location.search.includes("classic") &&
       window.__POT_DEBUG__?.isGameRunning(),
   );
+  assert.equal(await page.evaluate(() => window.__POT_DEBUG__.getState().stats.carsServed), 0);
+  await page.goto(root + "?view=3d");
+  await page.waitForFunction(() => window.__POT_DEBUG__?.isGameRunning());
   assert.ok(
     (await page.evaluate(
       () => window.__POT_DEBUG__.getState().stats.carsServed,

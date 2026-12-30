@@ -24,6 +24,7 @@ import { EventBus } from './core/eventBus';
 import { formatTL } from './core/format';
 import {
   clearSavedGame,
+  selectSaveMode,
   extractSaveData,
   loadGameSafe,
   saveGameAtomic,
@@ -35,9 +36,10 @@ import { UIManager } from './ui/uiManager';
 import {computeNightFactor} from './core/daylight';
 
 function bootstrap(createStationGame: StationFactory): void {
+  const beta = new URLSearchParams(location.search).get('view') === '3d';
+  selectSaveMode(beta ? '3d' : 'classic');
   const loaded = loadGameSafe();
   const state = createRuntimeState(loaded.data, loaded.found);
-  const beta = new URLSearchParams(location.search).get('view') === '3d';
   function initializeSite() {
     if (!beta) return;
     state.westSouthUnlocked = false;

@@ -24,6 +24,27 @@ try {
   await p.goto(server.resolvedUrls.local[0]);
   await p.click(".btn-start");
   const fresh = await state();
+  const root = server.resolvedUrls.local[0];
+  const openMode = async mode => {
+    await p.goto(root + "?view=" + mode);
+    await p.click(".btn-start");
+  };
+  const name = () => p.evaluate(() => window.__POT_DEBUG__.getState().stationName);
+  const mark = async label => {
+    await p.evaluate(v => { window.__POT_DEBUG__.getState().stationName = v; }, label);
+    await p.click('[data-tab="settings"]');
+    await p.click('[data-action="manual-save"]');
+    await p.keyboard.press("Escape");
+  };
+  const keys = prefix => p.evaluate(k => ["", "_bak", "_tmp"].map(end => localStorage.getItem(k + end)), prefix);
+  await mark("Beta Test");
+  await openMode("classic");
+  assert.notEqual(await name(), "Beta Test");
+  await mark("Classic Test");
+  await openMode("3d");
+  assert.equal(await name(), "Beta Test");
+  const classic = await keys("petrol_ofisi_tycoon_save_v6");
+  assert.ok(classic[0] && classic[1]);
   assert.equal(fresh.market, 0);
   await p.waitForFunction(() => window.__POT_DEBUG__.getSceneSnapshot().visiblePumps === 1);
   const shops = () => p.evaluate(() => window.__POT_DEBUG__.getSceneSnapshot().visibleShops);
@@ -68,15 +89,27 @@ try {
       !scene.visibleShops.includes("market") && scene.effects.landParcels.rearLocked;
   });
   const reset = await state();
+  assert.deepEqual(await keys("petrol_ofisi_tycoon_save_v6"), classic);
+  await p.click(".btn-start");
+  await mark("Beta Again");
   assert.deepEqual(reset.moves, fresh.moves);
   assert.equal(reset.south, false);
   await p.goto(server.resolvedUrls.local[0] + "?view=classic");
   await p.click(".btn-start");
   await p.click('[data-tab="settings"]');
+  assert.equal(await name(), "Classic Test");
+  const beta = await keys("3d:petrol_ofisi_tycoon_save_v6");
+  assert.ok(beta[0] && beta[1]);
   await p.click(".release-archive > summary");
   const notes = await p.locator(".release-archive").innerText();
   assert.match(notes, /v23.0/);
   assert.doesNotMatch(notes, /3D Beta|Paket 9/);
+  await p.click('[data-action="reset-save"]');
+  await p.click('#confirm-dialog-ok');
+  await p.waitForFunction(() => window.__POT_DEBUG__.getState().stationName !== "Classic Test");
+  assert.deepEqual(await keys("3d:petrol_ofisi_tycoon_save_v6"), beta);
+  await openMode("3d");
+  assert.equal(await name(), "Beta Again");
   assert.deepEqual(errors, []);
   console.log("PASS beta-start");
 } finally {

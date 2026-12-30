@@ -91,7 +91,7 @@ try {
         textures: v.textures,
         stocks: [...Object.values(s.fuels), ...Object.values(s.supplies)],
         cash: s.cash,
-        save: !!localStorage.getItem("petrol_ofisi_tycoon_save_v6"),
+        save: !!localStorage.getItem("3d:petrol_ofisi_tycoon_save_v6"),
       };
     }, n++);
     assert.deepEqual(errors, []);

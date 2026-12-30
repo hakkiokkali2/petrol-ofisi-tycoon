@@ -960,7 +960,7 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     version: '3D Beta v1.0',
     date: '30 Aralık 2026',
     title: 'Tek taraftan başlayan istasyon',
-    items: ['Yeni istasyonda ofis, depo, fiyat tabelası ve ilk pompa aynı tarafta.', 'Karşı yakadaki iki eşit parseli ayrı ayrı satın alabilirsin.', 'Marketin yerini ilk inşaatta seçebilirsin.'],
+    items: ['Klasik ve 3D artık ayrı kaydedilir. Sıfırlama yalnız açık oyunu etkiler.', 'Yeni istasyonda ofis, depo, fiyat tabelası ve ilk pompa aynı tarafta.', 'Karşı yakadaki iki eşit parseli ayrı ayrı satın alabilirsin.', 'Marketin yerini ilk inşaatta seçebilirsin.'],
   },
   {
     version: '3D Beta · Paket 9I.4.1',

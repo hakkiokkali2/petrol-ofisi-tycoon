@@ -8,9 +8,9 @@
 
 Her aşamada önce hata senaryosunu doğrula, ilgili testleri ekle, sonucu ve kalan işleri kaydet. Ayrı yerel commitler kullan. Klasik oynanışa yeni mekanik ekleme. Yayın ayrı adım.
 
-## A — İptal edildi
+## A — Bağımsız kayıtlar
 
-Kullanıcı kayıt kurtarmayı ve kayıtları ayırmayı kapsamdan çıkardı. Ortak kayıt ve sıfırlama devam ediyor. Mevcut oyuncu profilinde sıfırlama testi yapma.
+Yalnız eski kayıt kurtarma kapsam dışı. Klasik kendi mevcut anahtarlarını kullanır. 3D ana, yedek, geçici ve eski biçim anahtarlarının tamamında 3d: öneki kullanır. Ortak kaydı otomatik kopyalama yok. WebGL geri dönüşünden sonra oyun modu yüklemeden önce seçilir. İçe aktarma, atölye, otomatik kayıt ve sıfırlama yalnız açık oyunu etkiler. Sıfırlama testleri geçici tarayıcı profilinde yapılır.
 
 ## B — Sürümler ve arşiv
 

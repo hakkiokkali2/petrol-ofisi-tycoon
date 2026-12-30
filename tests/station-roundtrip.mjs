@@ -89,11 +89,24 @@ try {
         investment: s.investments.dualSideFueling,
       };
     });
+  const clean = await snapshot();
+  assert.notEqual(clean.name, "Test Avlu");
+  assert.equal(clean.calls, 0);
+  // Explicitly seed a separate 3D fixture to exercise the same prepaid delivery
+  // and full station workload without relying on automatic cross-mode loading.
+  await p.evaluate(() => {
+    const key = "petrol_ofisi_tycoon_save_v6";
+    const fixture = localStorage.getItem(key);
+    if (!fixture) throw new Error("Missing classic fixture");
+    window.addEventListener("pagehide", () => localStorage.setItem("3d:" + key, fixture));
+  });
+  await p.reload();
+  await ready();
   const first = await snapshot();
   console.log(first);
   assert.ok(
     first.diesel > 100 && first.calls === 1,
-    "paid classic fuel lost switching to 3D",
+    "paid fuel lost in explicitly seeded 3D fixture",
   );
   assert.equal(first.guests, 1);
   assert.equal(first.decor, "flower_bed");
@@ -102,6 +115,7 @@ try {
     const v = window.__POT_DEBUG__.getSceneSnapshot();
     return v.jobs.length >= 9 && v.sites.length === 9 && v.drawCalls > 0;
   });
+  await p.evaluate(() => { window.__POT_DEBUG__.getState().stationName = "Separate Beta"; });
   await p.waitForTimeout(6500);
   const metrics = await p.evaluate(() => {
     const v = window.__POT_DEBUG__.getSceneSnapshot();
