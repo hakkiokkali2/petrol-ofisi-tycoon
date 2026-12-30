@@ -812,7 +812,7 @@ export function director({
         1.38,
       );
     else if (cmd === "in" || cmd === "out")
-      width = T.MathUtils.clamp(width * (cmd === "in" ? 0.8 : 1.25), draft ? 3 : 10, 155);
+      width = T.MathUtils.clamp(width * (cmd === "in" ? 0.8 : 1.25), workshop.isOpen ? 3.2 : 10, 155);
   };
   $('[data-tab9="cam"]').click();
   window.addEventListener("keydown", (e) => {

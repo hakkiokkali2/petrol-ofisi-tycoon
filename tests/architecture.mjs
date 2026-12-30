@@ -342,9 +342,35 @@ try {
     });
     assert.ok(extraDrawCalls <= 8, `extra draw calls ${extraDrawCalls} <= 8`);
     assert.ok(extraTriPct <= 10, `extra triangles ${extraTriPct.toFixed(2)}% <= 10%`);
+
+    // Active delivery during workshop: trigger low fuel auto-tanker, enter workshop, confirm freeze & preservation
+    await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      s.upgrades.autoTanker = 1;
+      s.fuels.benzin = 5;
+      s.fuels.dizel = 5;
+    });
+    await page.waitForFunction(() => window.__POT_DEBUG__.getSceneSnapshot().trucks[0] === true, { timeout: 8000 });
+    await page.click(".plan-open");
+    await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+    await page.waitForSelector(".workshop-root:not([hidden])");
+    const duringDeliveryStart = await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      const d = window.__POT_DEBUG__.getSceneSnapshot();
+      return { playTime: s.stats.playTimeSec, cash: s.cash, fuelProgress: d.logistics?.fuel?.progress ?? 0, truckActive: d.trucks[0] };
+    });
+    await page.waitForTimeout(400);
+    const duringDeliveryLater = await page.evaluate(() => {
+      const s = window.__POT_DEBUG__.getState();
+      const d = window.__POT_DEBUG__.getSceneSnapshot();
+      return { playTime: s.stats.playTimeSec, cash: s.cash, fuelProgress: d.logistics?.fuel?.progress ?? 0, truckActive: d.trucks[0] };
+    });
+    assert.deepEqual(duringDeliveryLater, duringDeliveryStart, "active delivery and simulation freeze cleanly inside workshop");
+    await page.click('.ws-footer [data-ws="close"]');
+    await page.waitForSelector(".plan-open");
     assert.deepEqual(errors, []);
     await page.close();
-    console.log("PASS workshop advanced + 30x stress + perf budget");
+    console.log("PASS workshop advanced + active delivery freeze + 30x stress + perf budget");
   }
 } finally {
   await browser.close();

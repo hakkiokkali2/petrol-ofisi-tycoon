@@ -955,6 +955,18 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta · Paket 9I.2',
+    date: '30 Aralık 2026',
+    title: 'İstasyon Tasarım Atölyesi ve Dört Mimari Aile',
+    items: [
+      'Kalem simgesinden Yerleşim ve Görünüm arasında 3 seçenekli güvenli geçişle tam İstasyon Tasarım Atölyesi açılır.',
+      'Klasik, Ege, Kent ve Anadolu mimari aileleri gerçek 3D siluet, saçak, çerçeve ve malzeme detaylarıyla eklendi.',
+      'Tüm normal pompalar (toplu veya tekil), TIR pompası, Market (8 seviye), Yönetim Ofisi (5 seviye) ve Fiyat Totemi yapı ve parça bazında kişiselleştirilebilir.',
+      'Canlı önizleme, Önce/Sonra karşılaştırması, 20 adımlı Geri al/İleri al, doğrudan 3D yapı seçimi ve daraltılabilir mobil alt panel eklendi.',
+      'Tüm mimari tercihler tamamen kozmetik ve ücretsizdir; POT6 kayıt, şube geçişi ve ekonomi akışıyla uyumludur.',
+    ],
+  },
+  {
     version: '3D Beta · Paket 9I.1',
     date: '29 Aralık 2026',
     title: 'İstasyon mimarisi • Ege',

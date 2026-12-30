@@ -10066,3 +10066,41 @@ test("9I.2-D market (8 tiers), office (5 tiers), and price board support 4 famil
     globalThis.document = old;
   }
 });
+
+import { stepEconomy as stepEconomy9I } from "../src/core/economy.ts";
+test("9I.2-F architecture changes are purely cosmetic: zero economy, delivery or PATCH_NOTES regression", () => {
+  // PATCH_NOTES keeps v23.0 at index 0 and includes Paket 9I.2 cleanly without emojis
+  assert.equal(PATCH_NOTES[0].version, "v23.0");
+  const note9i2 = PATCH_NOTES.find((n) => n.version.includes("Paket 9I.2"));
+  assert.ok(note9i2, "PATCH_NOTES must include Paket 9I.2");
+  assert.ok(note9i2.items.length >= 4);
+
+  // Two identical simulations: one stays classic, one applies mixed 4-family architecture + part overrides.
+  // Identical stepEconomy ticks must yield identical cash, fuels, supplies, playTimeSec and carsServed.
+  const sClassic = createRuntimeState(createInitialSaveData("EkonomiKlasik"), true);
+  const sCustom = createRuntimeState(createInitialSaveData("EkonomiKlasik"), true);
+  sClassic.started = sCustom.started = true;
+  sClassic.facilities.market = sCustom.facilities.market = 4;
+  sClassic.officeLevel = sCustom.officeLevel = 3;
+  sClassic.upgrades.pumps = sCustom.upgrades.pumps = 4;
+  sCustom.architecture = {
+    version: 1,
+    style: "aegean",
+    overrides: { pump0: "urban", market: "anatolia", office: "urban" },
+    partOverrides: {
+      market: { facade: "urban", awning: "anatolia" },
+      office: { cladding: "anatolia" },
+      board: { crown: "urban", logoFrame: "anatolia" },
+    },
+    presets: [],
+  };
+  for (let i = 0; i < 60; i++) {
+    stepEconomy9I(sClassic, 0.5);
+    stepEconomy9I(sCustom, 0.5);
+  }
+  assert.equal(sCustom.cash, sClassic.cash);
+  assert.deepEqual(sCustom.fuels, sClassic.fuels);
+  assert.deepEqual(sCustom.supplies, sClassic.supplies);
+  assert.equal(sCustom.stats.playTimeSec, sClassic.stats.playTimeSec);
+  assert.equal(sCustom.stats.carsServed, sClassic.stats.carsServed);
+});
