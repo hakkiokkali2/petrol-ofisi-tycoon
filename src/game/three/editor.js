@@ -256,7 +256,9 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     btn("save").textContent =
       templates.length < 3 ? "Şablon kaydet" : "En eski planı değiştir";
   }
-  function choose(id) {
+  let appearanceTarget;
+  function choose(id, explicit = true) {
+    appearanceTarget = explicit ? id : undefined;
     chosen = id;
     brush = "";
     render();
@@ -341,6 +343,11 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
       if (!brush && !problem) layer.onDrop?.(chosen);
     }
     drag = null;
+  }
+  function openAppearance(committed) {
+    const detail = appearanceTarget;
+    close(committed);
+    host.dispatchEvent(new CustomEvent("station-appearance", { detail }));
   }
   function close(committed = false) {
     cancelAnimationFrame(frame);
@@ -467,8 +474,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
         const changed = JSON.stringify(draft) !== JSON.stringify(s.layout3d?.current ?? empty()) ||
           JSON.stringify(templates) !== JSON.stringify(s.layout3d?.templates ?? []);
         if (!changed) {
-          close(false);
-          host.dispatchEvent(new Event("station-appearance"));
+          openAppearance(false);
           return;
         }
         const canApply = !problem && !checking && !drag && validatedRev === draftRev && Boolean(validatedNet);
@@ -551,7 +557,8 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
       .join("");
     host.parentElement.classList.add("building-now");
     bar.hidden = false;
-    choose("pump0");
+    // The initial placement cursor is not an explicit request to customize a pump.
+    choose("pump0", false);
   };
   switchDialog.onclick = (e) => {
     const b = e.target.closest("button[data-switch]");
@@ -560,8 +567,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
     switchDialog.hidden = true;
     if (action === "stay") return;
     if (action === "discard") {
-      close(false);
-      host.dispatchEvent(new Event("station-appearance"));
+      openAppearance(false);
       return;
     }
     if (action === "apply") {
@@ -572,8 +578,7 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
       const excludeSnapshot = editExcludeIds;
       const res = apply(committedPlan, committedNet, excludeSnapshot);
       if (res && res.ok === false) return;
-      close(true);
-      host.dispatchEvent(new Event("station-appearance"));
+      openAppearance(true);
     }
   };
   host.addEventListener?.("station-layout-edit", () => {

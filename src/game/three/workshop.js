@@ -767,14 +767,15 @@ export function createWorkshop({
     const active = activeTargets();
     if (!active.length || state.editing3d || !state.started) return false;
     history.reset(state.architecture);
-    activeTab = "styles";
+    const hasTarget = active.includes(initialTarget);
+    activeTab = hasTarget ? "structures" : "styles";
     overviewMode = false;
     collapsed = false;
     lastStructSig = "";
     hideConfirm();
     setStatus("");
     selectedTarget =
-      initialTarget && active.includes(initialTarget)
+      hasTarget
         ? initialTarget
         : active.includes("market")
           ? "market"
@@ -786,6 +787,9 @@ export function createWorkshop({
     onOpen?.();
     renderStyleThumbnails();
     syncUI();
+    if (hasTarget) {
+      structListEl.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+    }
     onFocusChange?.({ target: selectedTarget, overview: overviewMode });
     return true;
   }

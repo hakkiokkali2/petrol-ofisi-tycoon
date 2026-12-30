@@ -309,8 +309,8 @@ export function director({
     },
   });
 
-  host.addEventListener("station-appearance", () => {
-    workshop.open();
+  host.addEventListener("station-appearance", (event) => {
+    workshop.open(event.detail);
   });
 
   function pickBuilding(ray) {

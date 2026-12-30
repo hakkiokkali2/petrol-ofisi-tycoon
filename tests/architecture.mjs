@@ -249,6 +249,7 @@ try {
     assert.equal(await page.locator(".build-switch-actions button").count(), 3);
     await page.click('[data-switch="apply"]');
     await page.waitForSelector(".workshop-root:not([hidden])");
+    assert.equal(await page.getAttribute('[data-ws-target="office"]', "aria-selected"), "true");
 
     // Switch to Yapılar tab and verify batch pumps, individual pumps, TIR, Market L8, Office L5, Price Board
     await page.click('[data-ws-tab="structures"]');
@@ -486,11 +487,22 @@ try {
         };
       });
 
+    // Discarding layout changes should keep the selected structure for styling.
+    await page.click(".plan-open");
+    await page.selectOption(".build-strip:not(.build-place-strip) select", "carWash");
+    await page.click('.build-strip:not(.build-place-strip) [data-action="turn"]');
+    await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
+    await page.click('[data-switch="discard"]');
+    await page.waitForSelector('[data-ws-target="carWash"][aria-selected="true"]');
+    await page.click('.ws-footer [data-ws="close"]');
+
     // Test Motel L2 hides balcony select
     await page.click(".plan-open");
+    await page.selectOption(".build-strip:not(.build-place-strip) select", "carWash");
     await page.click('.build-strip:not(.build-place-strip) [data-action="appearance"]');
     await page.waitForSelector(".workshop-root:not([hidden])");
-    await page.click('[data-ws-tab="structures"]');
+    assert.equal(await page.getAttribute('[data-ws-target="carWash"]', "aria-selected"), "true");
+    assert.equal(await page.getAttribute('[data-ws-tab="structures"]', "aria-selected"), "true");
     // All 6 categories and 24 targets (+ allPumps = 25 rows) must be visible!
     assert.equal(await page.locator(".ws-struct-group").count(), 6, "all 6 categories visible on full station");
     assert.equal(await page.locator("[data-ws-target]").count(), 25, "all 24 targets + allPumps visible");

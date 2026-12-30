@@ -39,4 +39,6 @@ Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `back
 
 ## Bir sonraki yapılacak işlem
 
+9I.3 seçim düzeltmesi tamamlandı. Yerleşimde seçilen tesis doğrudan, uygulayarak veya vazgeçerek geçişte Yapılar sekmesine taşınıyor. 254 test, TypeScript, layout, workshop-back ve architecture geçti. 390×844 emülasyonda yalnız oto yıkamaya Kent uygulandığı doğrulandı.
+
 - Oyuncu onayı ve yeni talimat bekleniyor; ardından **Paket 9I.4 — Marka, çevre ve kayıtlı tasarımlar** başlatılabilir.
