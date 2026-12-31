@@ -629,7 +629,7 @@ export function animate() {
           { model: p.model, mode: "exit", dt, journey: p.journey },
         );
       } else if (hasVisualOverride("parkingLot")) {
-        const [px, pz, pyaw, liftVal] = pose("parkingLot", x, 16, 0);
+        const [px, pz, pyaw, liftVal] = pose("parkingLot", x, 16, Math.PI);
         car.mover.position.set(px, 0, pz);
         car.mover.rotation.y = pyaw;
         car.mover.userData._yaw = pyaw;
@@ -1433,12 +1433,7 @@ export function animate() {
           const dx = item.x - cs.x;
           const dz = item.z - cs.z;
           const dist = Math.hypot(dx, dz);
-          if (dist > 12) {
-            // Discontinuous phase/spawn teleport: snap cleanly without runaway stride.
-            cs.x = item.x;
-            cs.z = item.z;
-            cs.yaw = item.yaw;
-          } else if (stepDt > 0 && dist > 0.0005) {
+          if (stepDt > 0 && dist > 0.0005) {
             // Smooth bounded walk/catch-up after yielding (zero forward teleport jump).
             const maxStep = Math.max(0.04, stepDt * 2.55);
             const step = Math.min(dist, maxStep);

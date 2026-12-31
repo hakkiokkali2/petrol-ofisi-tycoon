@@ -1,6 +1,7 @@
 import { policies } from "../../core/stationPolicy";
 import type { RuntimeGameState, StaffId } from "../../core/types";
 import type { Bay } from "./bay";
+import { roadConflict } from "./ambientTraffic.js";
 import type { Operations } from "./operations";
 import type { ServiceVisit } from "./services";
 import type { DeliveryFleet } from "./delivery";
@@ -1132,7 +1133,7 @@ export class StaffTaskEngine {
           plan.lane !== w.lane;
 
         if (targetChanged) {
-          if (plan.targetId !== w.targetId) {
+          if (plan.targetId !== w.targetId || w.worldSpace) {
             // Walk smoothly across world space from old building to new building (zero teleport!).
             const [curWX, curWZ, curWYaw] = w.worldSpace
               ? [w.x, w.z, w.yaw]
@@ -1144,12 +1145,15 @@ export class StaffTaskEngine {
               plan.z,
               plan.facing,
             );
+            const route = op.staffPath?.(curWX, curWZ, destWX, destWZ);
+            if (route?.blocked) continue;
             w.worldSpace = true;
             w.x = curWX;
             w.z = curWZ;
             w.yaw = curWYaw;
             w.targetId = plan.targetId;
             w.waypoints = [
+              ...(route?.points.slice(1, -1) ?? []).map(([x,z]) => ({x,z,yaw:destWYaw})),
               { x: destWX, z: destWZ, yaw: destWYaw },
               { x: plan.x, z: plan.z, yaw: plan.facing }, // final local anchor on arrival
             ];
@@ -1217,6 +1221,11 @@ export class StaffTaskEngine {
         if (dist > 0.06) {
           walkingNow = true;
           const step = Math.min(dist, walkSpeed * stepDt);
+          if (w.worldSpace && (op.traffic?.pedestrianMustWait(w.x + dx / dist * step, w.z + dz / dist * step) ||
+              roadConflict(op.time, w.x, w.z, dx, walkSpeed))) {
+            w.moving = false;
+            continue;
+          }
           w.x += (dx / dist) * step;
           w.z += (dz / dist) * step;
           w.stepDist += step;
@@ -1227,7 +1236,7 @@ export class StaffTaskEngine {
             Math.abs(diff) <= maxTurn
               ? targetYaw
               : normalizeAngle(w.yaw + Math.sign(diff) * maxTurn);
-        } else if (w.worldSpace) {
+        } else if (w.worldSpace && w.waypointIndex === w.waypoints.length - 2) {
           // Arrived at target building in world space -> lock into target building's local coords.
           const localAnchor = w.waypoints[w.waypoints.length - 1];
           w.worldSpace = false;

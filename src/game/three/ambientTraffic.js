@@ -17,6 +17,17 @@ const lanes = [
   schedule("van sedan tir suv courier taxi camper sedan bus motorcycle suv truck sedan minibus"),
   schedule("taxi truck sedan minibus suv van motorcycle sedan courier bus camper suv ambulance sedan tir"),
 ];
+const forecast = [{}, {}];
+// Check both through lanes while still on the shoulder, before committing to cross.
+export function roadConflict(time, x, z, dx, speed) {
+  if (Math.abs(x) < 5.6 || Math.abs(x) > 6.6 || x * dx >= 0) return false;
+  for (const direction of [-1, 1]) {
+    const arrival = Math.abs(x - direction * 1.26) / speed;
+    sampleRoadTraffic(time + arrival, forecast);
+    if (Math.abs(forecast[direction === 1 ? 1 : 0].z - z) < 26) return true;
+  }
+  return false;
+}
 export function sampleRoadTraffic(time, out) {
   for (let i=0; i<2; i++) {
     const {duration,trips} = lanes[i];

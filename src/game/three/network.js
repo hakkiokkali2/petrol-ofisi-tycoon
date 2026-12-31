@@ -23,7 +23,8 @@ export function trafficLayoutKey(moves = {}, state, opts) {
     .sort();
   const ownSig = state || opts ? ownershipSignature(state, opts) : "";
   const movesPart = keys.map((id) => id + ":" + moves[id].join(",")).join("|");
-  return ownSig ? ownSig + "|" + movesPart : movesPart;
+  const land = state ? [state.rearLandUnlocked, state.westSouthUnlocked, state.eastWingUnlocked].join(",") : "";
+  return ownSig ? ownSig + "|" + land + "|" + movesPart : movesPart;
 }
 
 // Cache verified static curves independently per highway side (west vs east) so
@@ -109,6 +110,14 @@ export function network(moves, revision = 0, state, opts) {
     for (let x = Math.ceil(p.x - p.w - pad); x <= p.x + p.w + pad; x++)
       for (let z = Math.ceil(p.z - p.h - pad); z <= p.z + p.h + pad; z++)
         if (inBounds(x, z)) used[index(x, z)] = 1;
+  }
+  // Keep foot traffic outside every parking bay, even before cars arrive.
+  const lot = resolve(moves, "parkingLot");
+  if (!state || isStructureActive(state, "parkingLot", opts)) {
+    for (let x = 22; x <= 38; x++) for (let z = 13; z <= 19; z++) {
+      const [u, v] = lot.point(x, z);
+      if (inBounds(u, v)) used[index(Math.round(u), Math.round(v))] = 1;
+    }
   }
   let error = "";
   function traceFromCell(prev, startCell, startPort) {
@@ -478,7 +487,6 @@ export function network(moves, revision = 0, state, opts) {
       id === "fuelSilo",
     );
   }
-  const lot = resolve(moves, "parkingLot");
   const lotSide = Math.sign(lot.x);
   const parkingCache = new Map();
   function parking(p) {
@@ -492,10 +500,10 @@ export function network(moves, revision = 0, state, opts) {
       home = resolve(moves, laneId(p.lane)),
       x = 23.4 + p.slot * 2.64;
     const end = lot.point(x, 16),
-      approach = lot.point(x, 13);
+      approach = lot.point(x, 22);
     const origin = home.point(l.stop, l.z);
     const out = home.point(l.stop, l.z + 5 * l.direction);
-    const back = lot.point(x, 19);
+    const back = approach;
     const g = gate(lotSide, false);
     const transfer = {
       kind: "parking",
@@ -508,28 +516,39 @@ export function network(moves, revision = 0, state, opts) {
       approachDist: 5,
       leaveDist: 4,
     };
-    const exit = { ...transfer, mode: "exit", hasHighway: true, gatePoint: g };
+    const exit = { ...transfer, reverseDistance: 5, mode: "exit", hasHighway: true, gatePoint: g };
     const line = (a, b) =>
       Array.from({ length: 5 }, (_, i) => [
         a[0] + ((b[0] - a[0]) * i) / 5,
         a[1] + ((b[1] - a[1]) * i) / 5,
       ]);
     const endLine = line(end, approach).reverse();
+    // Reverse on an arc into the aisle, then pull away facing along it.
+    const tail = [
+      [4 * lotSide, g[1] + 2 * lotSide],
+      [4 * lotSide, g[1] + 22 * lotSide],
+    ];
+    let departure;
+    for (const sign of [p.slot < 3 ? 1 : -1, p.slot < 3 ? -1 : 1]) {
+      const turn = lot.point(x + sign * 2, 23);
+      const lead = [...line(end, lot.point(x,21)), lot.point(x,21),
+        lot.point(x + sign * 0.27,22), lot.point(x + sign,22.73)];
+      departure = drive(turn, g, lot.angle - sign * Math.PI / 2, null, "utility",
+        {...exit, reverseDistance: 8.1}, lead, tail);
+      if (departure) break;
+    }
     const pair = {
       arrival: drive(
         out,
         approach,
         home.angle + (l.direction < 0 ? Math.PI : 0),
-        lot.angle,
+        lot.angle + Math.PI,
         "utility",
         transfer,
         line(origin, out),
         endLine,
       ),
-      exit: drive(back, g, lot.angle, null, "utility", exit, line(end, back), [
-        [4 * lotSide, g[1] + 2 * lotSide],
-        [4 * lotSide, g[1] + 22 * lotSide],
-      ]),
+      exit: departure ?? drive(back, g, lot.angle, null, "utility", exit, line(end, back), tail),
     };
     // Once dispatched, a car no longer needs a path from the relocated pump.
     if (!pair.arrival && p.stage) {
@@ -611,7 +630,7 @@ export function network(moves, revision = 0, state, opts) {
       const rx = Math.round(ax + (bx - ax) * f);
       const rz = Math.round(az + (bz - az) * f);
       if (!inBounds(rx, rz)) return false;
-      if (Math.abs(rx) >= 6 && used[index(rx, rz)]) return false;
+      if (Math.abs(rx) < 6 || used[index(rx, rz)]) return false;
     }
     return true;
   }
@@ -642,14 +661,16 @@ export function network(moves, revision = 0, state, opts) {
     return -1;
   }
 
-  function pedestrianPath(cacheKey, fromPt, toPt) {
+  function pedestrianPath(cacheKey, fromPt, toPt, slot) {
     const cached = pedestrianCache.get(cacheKey);
     if (cached) return cached;
 
-    const [ax, az] = fromPt;
+    // Leave the car along the gap between stalls, never diagonally through a neighbour.
+    const start = Number.isInteger(slot) ? lot.point(23.4 + slot * 2.64 - 1.12, 20) : fromPt;
+    const [ax, az] = start;
     const [bx, bz] = toPt;
     if (isSegmentClear(ax, az, bx, bz)) {
-      const direct = makePedPath([
+      const direct = makePedPath([fromPt,
         [ax, az],
         [bx, bz],
       ]);
@@ -690,7 +711,7 @@ export function network(moves, revision = 0, state, opts) {
           v > GATE_OFFSET
         )
           continue;
-        if (!allowHighwayCross && Math.abs(u) < 6) continue;
+        if (Math.abs(u) < 6 && (!allowHighwayCross || v !== 0)) continue;
         prev[b] = a;
         if (b === startCell) {
           found = true;
@@ -712,7 +733,7 @@ export function network(moves, revision = 0, state, opts) {
 
     const raw = traceFromCell(prev, startCell, [ax, az]);
     raw.push([bx, bz]);
-    const built = makePedPath(smoothCorners(raw));
+    const built = makePedPath([fromPt, ...raw]);
     if (cacheKey) pedestrianCache.set(cacheKey, built);
     return built;
   }

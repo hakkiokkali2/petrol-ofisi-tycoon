@@ -1,3 +1,4 @@
+import { roadConflict } from "./ambientTraffic.js";
 import { items, resolve, transform } from "./layout";
 import { SHOPS, PUMP_SITES, frontage } from "./sites";
 import { Traffic, type StationNetwork } from "./traffic";
@@ -168,7 +169,7 @@ const interval: Record<Site, number> = {
   airWater: 13,
 };
 
-const MAX_ACTIVE_PER_ROAD_SITE = 8;
+const MAX_ACTIVE_PER_ROAD_SITE = 3;
 const MAX_ACTIVE_GLOBAL_ROAD_EXTRA = 42;
 const MAX_PENDING_DEMAND_PER_SITE = 6;
 
@@ -292,6 +293,9 @@ export class Operations {
     bus.on("game:branchExpanded", reset);
     bus.on("supply:delivered", () => creditModel(s, bus, "supply_truck"));
   }
+  staffPath(x: number, z: number, tx: number, tz: number) {
+    return this.net?.pedestrianPath?.("", [x,z], [tx,tz]);
+  }
   getParkingPedPath(p: Pick<ParkedVehicle, "slot" | "destination">) {
     const moves = this.state.layout3d?.current.moves ?? {};
     return this.parkingPedPath(p, moves);
@@ -316,6 +320,7 @@ export class Operations {
         "park:" + p.slot + "->" + p.destination,
         fromPt,
         toPt,
+        p.slot,
       );
     }
     const dist = Math.max(0.5, Math.hypot(toPt[0] - fromPt[0], toPt[1] - fromPt[1]));
@@ -355,7 +360,7 @@ export class Operations {
       p.exitDuration = routeDuration(pair.exit, p.model, "exit");
       const pedPath = this.parkingPedPath(p, moves);
       p.pedPathLength = pedPath.length;
-      p.walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
+      p.walkDuration = Math.max(1.5, pedPath.length / 1.75);
       if (p.stage === "walkOut" || p.stage === "walkBack") {
         const reverse = p.stage === "walkBack";
         p.stageTime = (reverse ? 1 - p.walkProgress : p.walkProgress) * p.walkDuration;
@@ -449,8 +454,6 @@ export class Operations {
       if (slot !== undefined) {
         const pair = this.net?.parking({ lane: b.index, slot });
         if (pair?.arrival.routeMeta?.blocked || pair?.exit.routeMeta?.blocked) return;
-        b.parking = true;
-        b.journey = undefined;
         const destination: "market" | "highwayCafe" =
           s.facilities.highwayCafe && !this.net?.pendingPlacement?.has("highwayCafe") &&
           (!s.facilities.market || slot % 2)
@@ -471,10 +474,13 @@ export class Operations {
           : 17.74;
         const moves = s.layout3d?.current.moves ?? {};
         const pedPath = this.parkingPedPath({ slot, destination }, moves);
-        const walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
+        const walkDuration = Math.max(1.5, pedPath.length / 1.75);
         const shopDuration = 2.0;
         const dwellDuration = Math.max(1.0, 5.0 / getValetTurnoverMultiplier(s));
         const hasShop = Boolean(s.facilities[destination]);
+        if (hasShop && pedPath.blocked) return;
+        b.parking = true;
+        b.journey = undefined;
         const preExitDuration =
           transferJourney.duration +
           (hasShop ? walkDuration * 2 + shopDuration : 0) +
@@ -679,7 +685,7 @@ export class Operations {
           }
           p.journey = undefined;
           p.stageTime = 0;
-          if (s.facilities[p.destination]) {
+          if (s.facilities[p.destination] && !this.getParkingPedPath(p).blocked) {
             p.stage = "walkOut";
             p.pedestrianVisible = true;
             p.walkProgress = 0;
@@ -689,23 +695,34 @@ export class Operations {
             p.walkProgress = 0;
           }
         }
-      } else if (p.stage === "walkOut") {
-        const moves = s.layout3d?.current.moves ?? {};
-        const pedPath = this.parkingPedPath(p, moves);
+      } else if (p.stage === "walkOut" || p.stage === "walkBack") {
+        const reverse = p.stage === "walkBack";
+        const pedPath = this.getParkingPedPath(p);
+        if (pedPath.blocked) {
+          p.stage = "parked";
+          p.pedestrianVisible = false;
+          p.stageTime = 0;
+          continue;
+        }
         p.pedPathLength = pedPath.length;
-        p.walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
+        p.walkDuration = Math.max(1.5, pedPath.length / 1.75);
+        const fraction = Math.min(1, p.stageTime / p.walkDuration);
+        const sample = pedPath.sample(fraction * pedPath.length, reverse);
+        if (this.traffic.pedestrianMustWait(sample.x, sample.z) ||
+            roadConflict(this.time, sample.x, sample.z, Math.sin(sample.yaw), 1.75)) {
+          p.stageTime -= dt;
+          continue;
+        }
         p.pedestrianVisible = true;
-        p.walkProgress = Math.min(1, p.stageTime / p.walkDuration);
+        p.walkProgress = reverse ? 1 - fraction : fraction;
         p.pedStepDist += dt * 1.75;
-        const sample = pedPath.sample(p.walkProgress * pedPath.length, false);
         p.pedX = sample.x;
         p.pedZ = sample.z;
         p.pedYaw = sample.yaw;
-        if (p.stageTime >= p.walkDuration) {
-          p.stage = "shopping";
+        if (fraction >= 1) {
+          p.stage = reverse ? "parked" : "shopping";
           p.stageTime = 0;
           p.pedestrianVisible = false;
-          p.walkProgress = 1;
         }
       } else if (p.stage === "shopping") {
         p.pedestrianVisible = false;
@@ -727,25 +744,6 @@ export class Operations {
           p.stageTime = 0;
           p.pedestrianVisible = true;
           p.walkProgress = 1;
-        }
-      } else if (p.stage === "walkBack") {
-        const moves = s.layout3d?.current.moves ?? {};
-        const pedPath = this.parkingPedPath(p, moves);
-        p.pedPathLength = pedPath.length;
-        p.walkDuration = Math.max(1.5, Math.min(30, pedPath.length / 1.75));
-        p.pedestrianVisible = true;
-        const walkedBack = Math.min(1, p.stageTime / p.walkDuration);
-        p.walkProgress = Math.max(0, 1 - walkedBack);
-        p.pedStepDist += dt * 1.75;
-        const sample = pedPath.sample(walkedBack * pedPath.length, true);
-        p.pedX = sample.x;
-        p.pedZ = sample.z;
-        p.pedYaw = sample.yaw;
-        if (p.stageTime >= p.walkDuration) {
-          p.stage = "parked";
-          p.stageTime = 0;
-          p.pedestrianVisible = false;
-          p.walkProgress = 0;
         }
       } else if (p.stage === "parked") {
         p.pedestrianVisible = false;
@@ -859,6 +857,14 @@ export class Operations {
       if (v.phase === "queued") {
         if (inServiceBySite.has(v.siteId)) continue;
         if (v.siteId === "diner" && isSupplyEmpty(s, "dinerStock")) {
+          // Leave unpaid if the waiting car may be blocking its own delivery.
+          if (this.traffic.supplyStalled || v.elapsed >= 45) {
+            v.waitingForStock = false;
+            v.phase = "exit";
+            v.elapsed = 0;
+            v.journey = undefined;
+            continue;
+          }
           v.waitingForStock = true;
           c.waitingStock = true;
           continue;
@@ -941,6 +947,7 @@ export class Operations {
             if (!ok) {
               // Diner stock ran out during service: hold explicitly in queued stock-wait state.
               v.phase = "queued";
+              v.elapsed = 0;
               v.waitingForStock = true;
               c.waitingStock = true;
               inServiceBySite.delete(v.siteId);

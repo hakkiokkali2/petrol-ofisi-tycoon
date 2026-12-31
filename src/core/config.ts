@@ -957,6 +957,16 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta v1.0.1',
+    date: '31 Aralık 2026',
+    title: 'İstasyon trafiği ve yaya yolları',
+    items: [
+      'Araçlar satılık parsellerin çevresinden dolaşır. Otoparka açık taraftan girer ve geri çıkar.',
+      'Müşteriler park sıralarının arasından yürür, yaklaşan araçları bekler ve ana yolu belirlenen noktadan geçer.',
+      'Ek tesis kuyrukları kısaltıldı. Stok bekleyen lokanta müşterileri teslimat yolunu uzun süre kapatırsa ücret ödemeden ayrılır.',
+    ],
+  },
+  {
     version: '3D Beta v1.0',
     date: '30 Aralık 2026',
     title: 'Tek taraftan başlayan istasyon',

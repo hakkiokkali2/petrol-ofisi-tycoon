@@ -1,8 +1,9 @@
-import { westLock } from "./layout";
+import { isInLockedLand } from "./landParcels.js";
+import { roadConflict } from "./ambientTraffic.js";
 import { StaffPresence } from "./staffPresence";
 import { checkVehicleYield } from "./customers.js";
 import { staffRecord } from "./staffCard";
-import { transform, slots, EAST_WING_MIN_X } from "./layout";
+import { transform, slots } from "./layout";
 import { LANES } from "./sites";
 import { connection } from "./staff";
 import { destination } from "./walkways";
@@ -484,8 +485,9 @@ export function crew() {
         const p = presence.step(member.id,w && {x:wx,z:wz,yaw:wyaw},rest,
           w?.phase === "idle" && !w.moving && !reduced,goal,dt,
           (a,b)=>net.pedestrianPath(null,[a.x,a.z],[b.x,b.z]),
-          (x,z)=> Boolean(westLock(op.state,x,z)) ||
-            (x>EAST_WING_MIN_X && !op.state.eastWingUnlocked) ||
+          (x,z)=> isInLockedLand(x,z,op.state) ||
+            roadConflict(op.time,x,z,x - (prev?.x ?? x),2.2) ||
+            op.traffic?.pedestrianMustWait?.(x,z) ||
             checkVehicleYield(x,z,poses),
           Boolean(rest && !bench));
         p.rev = net.revision;

@@ -27,7 +27,10 @@ export class StaffPresence {
       t.mode = "rest";
       t.pending = false;
     } else if (work) {
-      if (!idle) t.mode = undefined;
+      // A new job during a crossing must return on foot, even if it is urgent.
+      if (!idle && t.mode && Math.abs(t.x) < 6 && Math.abs(work.x) >= 6) {
+        t.mode = "return";
+      } else if (!idle) t.mode = undefined;
       else if (t.mode === "rest") t.mode = "return";
       else if (t.pending) {
         t.mode = "shift";

@@ -11226,3 +11226,89 @@ test("3D beta: either half first, single charge, boundary and POT6 round trip", 
     assert.ok(!westLock(s, -30, 1, 4));
   }
 });
+
+async function trafficBeta() {
+  const { starterLayout } = await import("../src/game/three/layout.ts");
+  const s = createRuntimeState(createInitialSaveData("Traffic Beta"), false);
+  s.layout3d = starterLayout();
+  s.westSouthUnlocked = false;
+  return {s, m: s.layout3d.current.moves};
+}
+
+test("3D traffic: west entry stays outside the unsold south parcel", async () => {
+  const {s,m} = await trafficBeta();
+  s.rearLandUnlocked = true;
+  m.pump0 = [-32,-20,0];
+  const n = network(m,1,s);
+  assert.ok(!n.error && !n.lanes[0].arrival.routeMeta.blocked);
+  assert.equal(n.isClear(47,25), false);
+  for (const p of n.lanes[0].arrival.getSpacedPoints(1000))
+    assert.ok(p.x > -14 || p.z < 0);
+  s.westSouthUnlocked = true;
+  const open = network(m,2,s);
+  assert.notEqual(open.topologyKey, n.topologyKey);
+  assert.ok(open.isClear(-30,25));
+});
+
+test("3D traffic: nose in and reverse out at the open edge in all four rotations", async () => {
+  const {s,m} = await trafficBeta();
+  const {resolve} = await import("../src/game/three/layout.ts");
+  s.upgrades.parkingLot = 1;
+  for (let r = 0; r < 4; r++) {
+    m.parkingLot = [27,19,r];
+    const lot = resolve(m,"parkingLot");
+    const pair = network(m,1,s).parking({lane:0,slot:1});
+    const [x,z] = lot.point(26.04,22);
+    for (const curve of [pair.arrival,pair.exit]) {
+      assert.ok(!curve.routeMeta.blocked);
+      const point = curve.points[curve === pair.arrival ? curve.points.length - 6 : 5];
+      assert.ok(Math.hypot(point.x-x,point.z-z)<1.01);
+    }
+    assert.ok(pair.exit.routeMeta.reverseDistance > 0);
+  }
+});
+
+test("3D traffic: shoppers clear the parked row before crossing at the median", async () => {
+  const {s,m} = await trafficBeta();
+  s.westSouthUnlocked = true;
+  s.upgrades.parkingLot = 1;
+  s.facilities.market = 1;
+  m.parkingLot = [27,16,0];
+  m.market = [-30,13,0];
+  const op = new Operations(s,new EventBus(),[new Bay(0)]);
+  op.setNetwork(network(m,1,s));
+  const path = op.getParkingPedPath({slot:1,destination:"market"});
+  assert.ok(!path.blocked);
+  for (let d=0; d<path.length; d+=0.1) {
+    const {x,z} = path.sample(d);
+    if (d<4) assert.ok(Math.abs(x-21.92)<0.01);
+    if (Math.abs(x)<5.5) assert.ok(Math.abs(z)<0.01);
+  }
+});
+
+test("3D traffic: an unpaid diner customer clears a stalled supply delivery", async () => {
+  const {s,m} = await trafficBeta();
+  s.eastWingUnlocked = true;
+  s.hospitality.diner = 1;
+  s.supplies.dinerStock = 0;
+  m.diner = [13,-30,1];
+  const net = network(m,1,s);
+  const op = new Operations(s,new EventBus(),[new Bay(0)]);
+  op.setNetwork(net);
+  for (let j=0; j<900 && !op.extraVisits.some(v=>v.waitingForStock); j++) op.tick(0.05,net);
+  const visit = op.extraVisits.find(v=>v.waitingForStock);
+  assert.ok(visit);
+  visit.model = "sedan";
+  const fleet = {supply:true, supplyTime:0, supplyArrival:routeDuration(net.depot.supply.arrival,"supply_truck","arrival"), unloadDuration:5, supplyExit:10};
+  let stopped = 0;
+  for (let i=0; i<800 && fleet.supplyTime<fleet.supplyArrival; i++) {
+    op.traffic.step([],[],0.05,m,{net,extraVisits:op.extraVisits,fleet:fleet as any});
+    const factor = op.traffic.speedFactor("supply");
+    if (!factor) stopped++;
+    fleet.supplyTime += 0.05*factor;
+    op.tick(0.05,net,true);
+  }
+  assert.ok(stopped > 0 && fleet.supplyTime >= fleet.supplyArrival);
+  assert.equal(visit.settled,false);
+  assert.ok(["exit","complete"].includes(visit.phase));
+});

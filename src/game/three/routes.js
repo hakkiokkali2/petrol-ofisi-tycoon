@@ -177,6 +177,9 @@ export function moveAlong(obj, route, t, departing = false, options) {
     _sample,
     journey?.initialSpeed,
   );
+  // Back out of the stall before steering into the departure aisle.
+  const reverse = activeRoute?.routeMeta?.reverseDistance;
+  if (reverse && _sample.distance < reverse) _sample.yaw += Math.PI;
   obj.position.set(_sample.x, 0, _sample.z);
 
   const dt = options?.dt;

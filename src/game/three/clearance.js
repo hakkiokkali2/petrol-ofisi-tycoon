@@ -1,3 +1,4 @@
+import { getLockedLandRects } from "./landParcels.js";
 import {
   GATE_OFFSET,
   items,
@@ -14,7 +15,7 @@ import {
 // Solid parts, expressed in parcel-local metres. Paved drives and open service
 // channels are intentionally separate from the land reserved for construction.
 export function obstacles(moves, state, opts) {
-  const boxes = [];
+  const boxes = getLockedLandRects(state);
   for (const id of Object.keys(items)) {
     if (state) {
       if (!isStructureActive(state, id, opts)) continue;
@@ -42,6 +43,7 @@ export function obstacles(moves, state, opts) {
     else if (["carWash", "tireService", "evCharger"].includes(id)) {
       for (const side of [-1, 1]) add(side * 2.12, 0, 0.66, 4);
     } else if (id === "parkingLot") {
+      add(0, -4.65, 8.7, 0.12);
       add(8.45, 1, 0.55, 0.7);
       for (const x of [-8.7, 8.7]) add(x, -3.75, 0.12, 0.12);
     } else if (id === "motel" || id === "diner")

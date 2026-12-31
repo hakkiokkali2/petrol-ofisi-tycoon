@@ -16,6 +16,7 @@ import {
 export type RoutePair = { arrival: CurveLike; exit: CurveLike; walk?: boolean };
 
 export interface PedestrianPath {
+  blocked?: boolean;
   points: [number, number][];
   length: number;
   sample(
@@ -39,6 +40,7 @@ export interface StationNetwork extends SpliceNetworkLike {
     cacheKey: string,
     fromPt: [number, number],
     toPt: [number, number],
+    parkingSlot?: number,
   ) => PedestrianPath;
   readonly pedestrianBfsCount?: number;
   revision?: number;
@@ -117,6 +119,18 @@ function modelForCustomer(c: LegacyCustomer): string {
 }
 
 export class Traffic {
+  private roadUsers: Actor[] = [];
+  pedestrianMustWait(x: number, z: number) {
+    return this.roadUsers.some(a => {
+      const dx = x - a.x, dz = z - a.z;
+      const along = dx * a.fx + dz * a.fz;
+      return Math.abs(dx * a.fz - dz * a.fx) < a.halfWidth + 0.32 &&
+        along > -a.halfLength - 0.3 && along < a.halfLength + (a.isStationary ? 0.3 : 2.8);
+    });
+  }
+  get supplyStalled() {
+    return (this.stallTimers.get("supply") ?? 0) > 3;
+  }
   private waiting = new Set<TrafficActorRef>();
   private queue: LegacyCustomer[] = [];
   private factors = new Map<TrafficActorRef, number>();
@@ -126,6 +140,7 @@ export class Traffic {
   private nextRank = 1;
 
   reset() {
+    this.roadUsers = [];
     this.waiting.clear();
     this.queue = [];
     this.factors.clear();
@@ -483,6 +498,8 @@ export class Traffic {
       }
     }
 
+    this.roadUsers = actors.filter(a => !this.waiting.has(a.ref));
+
     // 7. Physical gate conflict-zone reservation (rear-axle clearance for merging approaches).
     const gateCandidates = new Map<string, Actor[]>();
     for (const a of actors) {
@@ -571,7 +588,7 @@ export class Traffic {
         if (b.isStationary) {
           const sameSite = Boolean(a.siteKey && a.siteKey === b.siteKey);
           const tightWidth = a.halfWidth + b.halfWidth + 0.15;
-          if (!sameSite && lateral > tightWidth) continue;
+          if (lateral > tightWidth) continue;
           const stopDist = a.halfLength + b.halfLength + a.followGap * 0.75;
           const slowDist = stopDist + 4.2;
           if (forward <= stopDist) {
