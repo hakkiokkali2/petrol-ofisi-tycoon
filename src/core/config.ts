@@ -957,6 +957,16 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta v1.0.3',
+    date: '31 Aralık 2026',
+    title: '61 araçlık koleksiyon',
+    items: [
+      'İstatistikler ekranında 61 aracın görselini inceleyebilir, kategoriye göre filtreleyebilir ve eksik araçları nerede bulacağını görebilirsin.',
+      'Önceki keşiflerin korundu. Yeni araç gövdeleri artık ayrı ayrı sayılıyor.',
+      'Elektrikli Coupé artık şarj istasyonuna da uğruyor.',
+    ],
+  },
+  {
     version: '3D Beta v1.0.2',
     date: '31 Aralık 2026',
     title: '36 yeni araç görünümü ve 32 renk',
@@ -3651,6 +3661,7 @@ export function createRuntimeState(
 
   return {
     ...save,
+    vehicleGallery3d: 'vehicleGallery3d' in save ? save.vehicleGallery3d : undefined,
     architecture: normalizeArchitecture("architecture" in save ? save.architecture : undefined),
     westSouthUnlocked: maybeV5.westSouthUnlocked,
     layout3d:'layout3d' in save?save.layout3d:undefined,editing3d:false,

@@ -1194,7 +1194,8 @@ export function stepStaffRoster(state: RuntimeGameState, dt: number): { shiftSwa
 
 export function recordVehicleCatalogVisit(
   state: RuntimeGameState,
-  id: VehicleCatalogId
+  id: VehicleCatalogId,
+  countDiscovery = true
 ): { newlyUnlocked: boolean; reward: number; def: VehicleCatalogDef } {
   const def = VEHICLE_CATALOG_DEFS[id];
   if (!state.vehicleCatalog) {
@@ -1214,7 +1215,7 @@ export function recordVehicleCatalogVisit(
     if (!state.dailyTracker) {
       state.dailyTracker = createInitialDailyTracker();
     }
-    state.dailyTracker.newVehiclesUnlocked += 1;
+    if (countDiscovery) state.dailyTracker.newVehiclesUnlocked += 1;
     return { newlyUnlocked: true, reward, def };
   }
 

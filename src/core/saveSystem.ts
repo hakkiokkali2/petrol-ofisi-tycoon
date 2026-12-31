@@ -1,4 +1,5 @@
 import { normalizeArchitecture } from "./architecture";
+import { galleryIds, normalizeGallery } from "./vehicleGallery";
 import {normalizeLayout} from '../game/three/layout';
 import {
   AD_BUDGET_TIERS,
@@ -486,7 +487,7 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
     revenueTotal,
     expenseTotal,
     netProfit: Math.round(clampFinite(r.netProfit, revenueTotal - expenseTotal, -1e12, 1e12)),
-    newVehiclesUnlocked: clampInt(r.newVehiclesUnlocked, 0, 0, VEHICLE_CATALOG_IDS.length),
+    newVehiclesUnlocked: clampInt(r.newVehiclesUnlocked, 0, 0, activeMode === '3d' ? galleryIds.length : VEHICLE_CATALOG_IDS.length),
   };
 }
 
@@ -956,6 +957,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     motelGuestsCheckedIn: clampInt(state.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),
+    ...(state.vehicleGallery3d && { vehicleGallery3d: normalizeGallery(state.vehicleGallery3d, state.vehicleCatalog) }),
     lastDailyReport: normalizeDailyZReport(state.lastDailyReport),
     decorations,
     ownedDecorations: normalizeOwnedDecorations(state.ownedDecorations, decorations),
@@ -1190,6 +1192,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     motelGuestsCheckedIn: clampInt(record.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(record.staffRoster, normalizedStaff, dayTimeHours),
     vehicleCatalog: normalizeVehicleCatalog(record.vehicleCatalog),
+    ...(record.vehicleGallery3d && typeof record.vehicleGallery3d === 'object' && !Array.isArray(record.vehicleGallery3d)
+      ? { vehicleGallery3d: normalizeGallery(record.vehicleGallery3d, undefined) } : {}),
     lastDailyReport: normalizeDailyZReport(record.lastDailyReport),
     decorations: normalizeDecorations(record.decorations),
     ownedDecorations: normalizeOwnedDecorations(

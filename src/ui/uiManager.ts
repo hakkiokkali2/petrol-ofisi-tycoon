@@ -10,6 +10,7 @@ import {
   type PurchaseCategory,
 } from '../game/three/buyPlacement';
 import { getVehicleCatalogPreviewDataUrl } from '../assets/v19ExpansionTextures';
+import { VehicleGallery } from './vehicleGallery';
 import { getDecorationPreviewDataUrl } from '../assets/v22DecorTextures';
 import { soundEngine } from '../core/audio';
 import {
@@ -221,6 +222,7 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
 ];
 
 export class UIManager {
+  private readonly gallery = new VehicleGallery();
   private topHudEl: HTMLElement;
   private stageOverlayEl: HTMLElement;
   private decisionCardEl: HTMLElement;
@@ -1175,6 +1177,14 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
 
+      if (action === 'gallery') {
+        const { filter, page } = btn.dataset;
+        if (filter) this.gallery.change('filter', filter);
+        if (page) this.gallery.change('page', page);
+        this.renderActiveTab(true);
+        if (page) this.tabContentEl.querySelector('.garage')?.scrollIntoView({ block: 'start' });
+        return;
+      }
       if (action === 'set-station-subtab') {
         const sub = btn.dataset.subtab;
         if ((sub === 'ops' || sub === 'growth' || sub === 'market') && sub !== this.stationSubTab) {
@@ -1992,6 +2002,11 @@ export class UIManager {
 
     this.tabContentEl.addEventListener('change', (e) => {
       const target = e.target as HTMLInputElement;
+      if (target.id === 'gallery-group') {
+        this.gallery.change('group', target.value);
+        this.renderActiveTab(true);
+        return;
+      }
       if (target.id === 'settings-volume-slider' || target.id === 'settings-ambient-slider') {
         this.bus.emit('settings:changed');
       }
@@ -2976,7 +2991,9 @@ export class UIManager {
       const facLvlsSig = FACILITY_ID_LIST.map((id) => s.facilities[id] ?? 0).join(',');
       const rearLvlsSig = REAR_FACILITY_IDS.map((id) => s.rearFacilities?.[id] ?? 0).join(',');
       const hospLvlsSig = HOSPITALITY_FACILITY_IDS.map((id) => s.hospitality?.[id] ?? 0).join(',');
-      const catalogSig = VEHICLE_CATALOG_IDS.map((vid) => {
+      const catalogSig = s.vehicleGallery3d && this.isIn3DMode()
+        ? Object.entries(s.vehicleGallery3d).map(([id, e]) => id + e.count).join(',')
+        : VEHICLE_CATALOG_IDS.map((vid) => {
         const entry = s.vehicleCatalog?.[vid];
         return entry ? `${entry.unlocked ? 1 : 0}:${entry.count}` : '0:0';
       }).join(',');
@@ -3035,9 +3052,26 @@ export class UIManager {
       case 'facilities':
         this.tabContentEl.innerHTML = this.buildFacilitiesTab();
         break;
-      case 'stats':
+      case 'stats': {
+        const previous = this.tabContentEl.querySelector<HTMLElement>('.garage');
+        const focused = document.activeElement as HTMLElement | null;
+        const restore = focused && previous?.contains(focused) ? focused : null;
+        const y = previous?.getBoundingClientRect().top;
         this.tabContentEl.innerHTML = this.buildStatsTab();
+        const next = this.tabContentEl.querySelector<HTMLElement>('.garage');
+        if (previous && next && y !== undefined) {
+          const panelY = this.tabContentEl.getBoundingClientRect().top;
+          const top = next.getBoundingClientRect().top - panelY + this.tabContentEl.scrollTop;
+          this.tabContentEl.scrollTop = top - y + panelY;
+          if (restore) {
+            const selector = restore.id ? '#gallery-group' : restore.dataset.filter
+              ? `[data-filter="${restore.dataset.filter}"]` : `[data-page="${restore.dataset.page}"]`;
+            const target = next.querySelector<HTMLElement>(selector + ':enabled') ?? next.querySelector<HTMLElement>('nav button:enabled');
+            target?.focus({ preventScroll: true });
+          }
+        }
         break;
+      }
       case 'settings': {
         const selector = '.release-archive, .release-row';
         const expanded = Array.from(this.tabContentEl.querySelectorAll<HTMLDetailsElement>(selector), el => el.open);
@@ -5552,6 +5586,7 @@ export class UIManager {
   }
 
   private buildVehicleCatalogSection(): string {
+    if (this.isIn3DMode()) return this.gallery.render(this.state);
     const categoryLabelMap: Record<'standard' | 'rare' | 'service' | 'vip', string> = {
       standard: 'Standart',
       rare: 'Nadir',

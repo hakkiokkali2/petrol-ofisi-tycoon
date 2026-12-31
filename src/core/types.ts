@@ -673,6 +673,7 @@ export interface SaveDataV6
   motelGuestsCheckedIn?: number;
   staffRoster?: StaffMember[];
   vehicleCatalog?: Record<VehicleCatalogId, VehicleCatalogEntry>;
+  vehicleGallery3d?: Record<string, VehicleCatalogEntry>;
   lastDailyReport?: DailyZReport | null;
   decorations?: Partial<Record<DecorSlotId, DecorationId>>;
   ownedDecorations?: DecorationId[];

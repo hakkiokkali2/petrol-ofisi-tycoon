@@ -951,7 +951,7 @@ export class Operations {
         if (v.serviceElapsed >= v.serviceDuration) {
           if (v.customer) v.customer.visible = false;
           if (!v.settled) {
-            const ok = this.serve(v.siteId, v.model);
+            const ok = this.serve(v.siteId, v.model, v.look);
             if (!ok) {
               // Diner stock ran out during service: hold explicitly in queued stock-wait state.
               v.phase = "queued";
@@ -1053,7 +1053,7 @@ export class Operations {
       );
     }
   }
-  private serve(id: Site, fixedModel?: string): boolean {
+  private serve(id: Site, fixedModel?: string, look?: VisitLook): boolean {
     const s = this.state;
     let amount = 0,
       model: VehicleCatalogId | undefined;
@@ -1088,7 +1088,7 @@ export class Operations {
       default:
         amount = getRearFacilityServiceReward(s, id);
     }
-    if (model) creditModel(s, this.bus, model);
+    if (model || look) creditModel(s, this.bus, model, look);
     if (amount > 0) {
       addCash(s, amount);
       recordDailyMetric(s, {

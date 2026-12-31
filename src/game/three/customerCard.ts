@@ -3,6 +3,7 @@ import type { Operations } from "./operations";
 import type { ServiceVisit } from "./services";
 import type { CustomerRuntimeRecord } from "./view";
 import { formatTL } from "../../core/format";
+import { VEHICLE_LABELS } from "../../core/vehicleGallery";
 import { copyCustomerSnapshot } from "./customerHitTest.js";
 
 // ============================================================================
@@ -12,69 +13,6 @@ import { copyCustomerSnapshot } from "./customerHitTest.js";
 // - Displays ONLY verified real simulation data (never fake revenue/mood).
 // - Auto-closes cleanly when customer departs, pool reuses slot, or edit mode opens.
 // ============================================================================
-
-const VEHICLE_LABELS: Record<string, string> = {
-  sedan: "Sedan",
-  suv: "SUV",
-  taxi: "Taksi",
-  van: "Minibüs / Van",
-  camper: "Karavan",
-  beetle: "Klasik Binek",
-  supercar: "Spor Otomobil",
-  rally: "Ralli Aracı",
-  limousine: "Limuzin",
-  tir: "TIR",
-  ev_sedan: "Elektrikli Sedan",
-  ev_suv: "Elektrikli SUV",
-  ev: "Elektrikli Araç",
-  supply_truck: "Tedarik Kamyonu",
-  motorcycle: "Motosiklet",
-  classic_club: "Klasik Kulüp Aracı",
-  bus: "Otobüs",
-  minibus: "Minibüs",
-  police: "Polis Aracı",
-  ambulance: "Ambulans",
-  courier: "Kurye Aracı",
-  influencer: "Spor Coupé",
-  vip: "VIP Araç",
-  truck: "Kamyon",
-  hatchback: "Hatchback",
-  station_wagon: "Station Wagon",
-  city_compact: "Kompakt Şehir Otomobili",
-  coupe: "Coupe",
-  cabrio: "Cabrio",
-  retro_sedan: "Eski Kasa Sedan",
-  luxury_sedan: "Lüks Sedan",
-  crossover: "Crossover",
-  family_mpv: "Aile MPV",
-  microcar: "Mikro Otomobil",
-  pickup_double: "Çift Kabin Pickup",
-  pickup_single: "Tek Kabin Pickup",
-  offroad: "Off-Road Arazi Aracı",
-  safari: "Safari Aracı",
-  lifted_suv: "Yükseltilmiş SUV",
-  tuned_car: "Modifiyeli Otomobil",
-  small_panelvan: "Küçük Panelvan",
-  passenger_van: "Camlı Ticari",
-  flatbed: "Açık Kasalı Kamyonet",
-  refrigerated_van: "Soğutuculu Kamyonet",
-  service_van: "Teknik Servis Aracı",
-  dolmus: "Dolmuş",
-  staff_shuttle: "Personel Servisi",
-  dump_truck: "Damperli Kamyon",
-  concrete_mixer: "Beton Mikseri",
-  container_truck: "Konteyner TIR",
-  log_truck: "Tomruk Taşıma Kamyonu",
-  car_carrier: "Araç Taşıma Kamyonu",
-  tractor_unit: "Boş Çekici",
-  box_truck: "Kapalı Kasa Nakliye Kamyonu",
-  scooter: "Scooter",
-  sport_bike: "Yarış Motosikleti",
-  touring_bike: "Touring Motosiklet",
-  chopper: "Chopper",
-  dirt_bike: "Cross Motosiklet",
-  electric_bike: "Elektrikli Motosiklet",
-};
 
 const FUEL_LABELS: Record<string, string> = {
   benzin: "Benzin",

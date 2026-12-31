@@ -424,8 +424,8 @@ export function createStationGame(
               net,
             });
             if (amount) {
-              if (visit.id === "evCharger")
-                creditModel(state, bus, visit.model);
+              if (visit.look)
+                creditModel(state, bus, visit.id === "evCharger" ? visit.model : undefined, visit.look);
               bus.emit("facility:serviceComplete", {
                 facility: visit.id,
                 amount,
@@ -457,7 +457,7 @@ export function createStationGame(
               net,
             });
             if (amount && b.order) {
-              creditModel(state, bus, b.discovery);
+              creditModel(state, bus, b.discovery, b.look);
               op.departing(b);
             }
             if (amount) {

@@ -6292,6 +6292,34 @@ body.reduce-motion .shop-perf-bar-fill {
 }
 
 /* Illustrated 16-Vehicle Showroom Gallery */
+.garage { container-type: inline-size; color: var(--text-main); }
+.garage header, .garage nav, .garage-tabs { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.garage h2 { font-size: 1rem; letter-spacing: -.02em; margin: 0 0 3px; }
+.garage header div span, .garage-empty, .garage nav span { font-size: .76rem; color: var(--text-secondary); }
+.garage progress { appearance: none; display: block; width: 100%; margin: 11px 0 14px; height: 7px; border: 0; border-radius: 9px; overflow: hidden; background: var(--track-bg); }
+.garage progress::-webkit-progress-bar { background: var(--track-bg); }
+.garage progress::-webkit-progress-value { background: var(--emerald); border-radius: 9px; }
+.garage button, .garage select { border-radius: 10px; background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--text-main); font: inherit; font-weight: 700; font-size: .75rem; cursor: pointer; min-height: 42px; padding: 4px 9px; }
+.garage select { display: block; width: 100%; margin: 8px 0 12px; }
+.garage button[aria-pressed=true] { background: var(--crimson); color: white; border-color: transparent; }
+.garage button:disabled { opacity: .46; cursor: default; }
+.garage button:focus-visible, .garage select:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.garage-tabs button { flex: 1 0 auto; padding-inline: 4px; }
+.garage nav { margin-top: 10px; }
+.garage-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+@container (min-width: 580px) { .garage-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+@container (max-width: 290px) { .garage-tabs button { font-size: .67rem; padding-inline: 1px; } }
+.garage-tile { border: 1px solid var(--border-subtle); border-radius: 13px; background: var(--bg-surface); overflow: hidden; box-shadow: var(--shadow-xs); }
+.garage-tile.seen { border-color: var(--emerald-border); }
+.garage-photo { position: relative; padding-top: 17px; background: linear-gradient(155deg,#edf3fa,#d6e2ef); }
+.seen .garage-photo { background: linear-gradient(155deg,#ecfdf5,#c7ecdf); }
+.garage-photo i { display: block; width: 100%; aspect-ratio: 16/9; background: url('./ui/vehicle-gallery.webp') no-repeat; background-size: 800% 800%; }
+.garage-photo small { position: absolute; left: 9px; top: 6px; color: #425670; font-size: .64rem; font-weight: 750; }
+.garage-photo b { position: absolute; right: 6px; top: 5px; background: #087a51; border-radius: 50%; color: white; font-size: 12px; width: 19px; line-height: 19px; text-align: center; }
+.garage-tile h3 { margin: 8px 9px 3px; font-size: .81rem; line-height: 1.2; overflow-wrap: anywhere; }
+.garage-tile p { color: var(--text-secondary); margin: 0 9px 10px; font-size: .7rem; line-height: 1.35; }
+.garage-tile.seen p { color: var(--emerald-text); font-weight: 650; }
+
 .catalog-progress-badge {
   display: inline-flex;
   align-items: center;

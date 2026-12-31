@@ -278,7 +278,7 @@ function bootstrap(createStationGame: StationFactory): void {
 
   bus.on('catalog:unlocked', ({ name, reward }) => {
     bus.emit('toast', {
-      text: `Yeni araç keşfedildi: ${name} (+${formatTL(reward)})!`,
+      text: `Yeni araç keşfedildi: ${name}${reward ? ` (+${formatTL(reward)})` : ''}!`,
       tone: 'gold',
     });
   });

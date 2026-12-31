@@ -21,7 +21,6 @@ import type {
   SupplyId,
   TabId,
   ThemeMode,
-  VehicleCatalogId,
 } from './types';
 
 export interface GameEvents {
@@ -108,7 +107,7 @@ export interface GameEvents {
   };
   'supply:delivered': { target: SupplyId | 'all' };
   'staff:promoted': { memberId: string; name: string; role: StaffId; level: number };
-  'catalog:unlocked': { id: VehicleCatalogId; name: string; reward: number };
+  'catalog:unlocked': { id: string; name: string; reward: number };
   'day:zReport': DailyZReport;
   'motel:dawnCheckout': { guests: number; revenue: number };
   'decor:changed': { slotId?: DecorSlotId; decorId?: DecorationId | null };

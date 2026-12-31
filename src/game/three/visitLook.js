@@ -394,7 +394,8 @@ export function makeEvLook(token, evModel = "ev_sedan") {
   if (u < 0.18) {
     return makeLook(safeToken, "motorcycle", "electric_bike");
   }
-  return makeLook(safeToken, evModel, null);
+  // The compact electric coupé shares the sedan's charger and payout.
+  return makeLook(safeToken, evModel === "ev_sedan" && u < 0.45 ? "ev" : evModel, null);
 }
 
 // Car wash look selection: picks ONLY physically tunnel-compatible bodies

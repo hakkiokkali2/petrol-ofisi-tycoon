@@ -17,7 +17,37 @@ import { Bay, dispatchNext } from "../src/game/three/bay.ts";
 import { PUMP_SITES } from "../src/game/three/sites.ts";
 import { RenderBudget } from "../src/game/three/budget.ts";
 import { DeliveryFleet } from "../src/game/three/delivery.ts";
-import { catalogId, creditDiscovery } from "../src/game/three/catalog.ts";
+import { catalogId, creditDiscovery, creditModel } from "../src/game/three/catalog.ts";
+import { galleryIds, normalizeGallery } from "../src/core/vehicleGallery.ts";
+import { ALL_BODIES as galleryBodies } from "../src/game/three/bodyVariants.js";
+import { makeEvLook as galleryEV } from "../src/game/three/visitLook.js";
+
+test("3D gallery tracks 61 actual models independently from legacy category bonuses", () => {
+  const state = createRuntimeState(createInitialSaveData("Galeri"), false);
+  const bus = new EventBus();
+  assert.deepEqual(new Set(galleryIds), new Set([...Object.keys(models), ...galleryBodies.map(b => b.id)]));
+  assert.equal(galleryIds.length, 61);
+  assert.equal(new Set(Array.from({length:500}, (_,i)=>galleryEV("test"+i).base)).has("ev"),true);
+  state.vehicleCatalog.taxi = { unlocked: true, count: 16, firstSeenDay: 1 };
+  const look = {base:"sedan",bodyId:"hatchback"};
+  creditModel(state,bus,"sedan",look);
+  const cash = state.cash;
+  creditModel(state,bus,"sedan",look);
+  creditModel(state,bus,"sedan",{base:"police",bodyId:null});
+  assert.equal(state.cash,cash);
+  assert.equal(state.dailyTracker.newVehiclesUnlocked,2);
+  assert.equal(state.vehicleGallery3d?.sedan,undefined);
+  assert.equal(state.vehicleGallery3d?.hatchback.count,2);
+  assert.equal(state.vehicleGallery3d?.taxi.count,16);
+  assert.equal(state.vehicleGallery3d?.police.count,1);
+  assert.deepEqual(normalizeGallery({constructor:{unlocked:true},fake:{unlocked:true}},undefined),{});
+  for (const id of galleryIds) creditModel(state,bus,undefined,{base:id,bodyId:null});
+  const imported = importSaveCode(exportSaveCode(extractSaveData(state)));
+  assert.equal(imported.ok,true);
+  assert.deepEqual(createRuntimeState(imported.data!,true).vehicleGallery3d, state.vehicleGallery3d);
+  Object.assign(state,createRuntimeState(createInitialSaveData("Reset"),false));
+  assert.equal(state.vehicleGallery3d,undefined);
+});
 import { computeNightFactor } from "../src/core/daylight.ts";
 import { groundShift, framing } from "../src/game/three/camera.ts";
 test("3D pump settles only once and never overdraws a shared tank", () => {
@@ -13910,7 +13940,7 @@ test("9H_2D 6 motosiklet gövdesi: katalog, kapasite, elektrikli yakıt korumas�
         assert.equal(lk.base, "motorcycle");
         evBikes++;
       } else {
-        assert.ok(lk.base === "ev_sedan" || lk.base === "ev_suv");
+        assert.ok(["ev", "ev_sedan", "ev_suv"].includes(lk.base));
         evCars++;
       }
     }
