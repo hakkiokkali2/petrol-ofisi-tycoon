@@ -57,3 +57,8 @@
 ### Açık Riskler ve Ölçülmemiş Noktalar
 - Fiziksel mobil cihazda FPS ve dokunmatik ölçüm yapılmadı (`360×800` yalnızca tarayıcı emülasyonunda kontrol edildi).
 - Arazi/ticari/ağır vasıta/motosiklet gövdeleri kapsam dışı olup sırasıyla 9H.2B–9H.2D paketlerinde ele alınacaktır.
+
+## 9H.2A Bağımsız Geometri Denetimi Düzeltmesi
+- **Ayna ve gövde sınır düzeltmesi (`src/game/three/vehicles.js`, `src/game/three/bodyVariants.js`):** Yan ayna gövdeleri (`0.12×0.10×0.16`, merkez `halfW + 0.015`, dış uç `halfW + 0.075`) ve ayna camları (`0.088×0.072×0.02`, dış uç `halfW + 0.072`) kapıya orantılı biçimde yerleştirildi; `coupe`, `cabrio`, `retro_sedan`, `luxury_sedan` genişlikleri `1.84 m` (`wheelInset 0.79`, `wheelWidth 0.25`), `luxury_sedan` uzunluğu `4.36 m` (`a = 2.18 m`, panjur max `2.220 m`, arka plaka TR şeridi max `2.241 m <= 2.250 m`) olarak güncellendi. Fizik sınıfları ve çarpışma sınırları değiştirilmedi.
+- **Gerçek Three.js vertex regresyon testi (`tests/station3d.test.ts`):** `THREE.Scene` + `kit(scene)` ile 4 `InstancedMesh` katmanındaki tüm fiziksel vertexler (yalnızca zemin gölgesi hariç) LOD 0/1/2'de `abs(x) <= halfWidth + 0.001` ve `abs(z) <= halfLength + 0.001` ile sınandı. Önce 11 taşma ile başarısızlığı, düzeltme sonrası 0 ihlalle geçtiği doğrulandı (`hatchback` LOD2 `0.995×1.981`, `luxury_sedan` LOD0/1 `0.920–0.944×2.220` / LOD2 `0.995×2.241`, `family_mpv` LOD2 `1.035×2.301`).
+- **Doğrulama:** `9H_2A ` (**4/4**), `npx tsc --noEmit` (**0 hata**), `npm test` (**275/275**), `npm run test:3d` (**Geçti**).

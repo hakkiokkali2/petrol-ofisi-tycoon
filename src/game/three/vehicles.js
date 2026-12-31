@@ -357,9 +357,9 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
       customLights = true;
       // 1990s crisp boxy 3-box silhouette (0 soft parts!)
       b(0, 0.72, 0, w, 0.68, 4.24, lowerBodyColor);
-      b(0, 0.48, 2.13, 1.9, 0.24, 0.18, ink);
-      b(0, 0.48, -2.13, 1.9, 0.24, 0.18, ink);
-      b(0, 0.64, 0, 1.89, 0.09, 3.6, ink);
+      b(0, 0.48, 2.13, w + 0.03, 0.24, 0.18, ink);
+      b(0, 0.48, -2.13, w + 0.03, 0.24, 0.18, ink);
+      b(0, 0.64, 0, w + 0.02, 0.09, 3.6, ink);
       b(0, 1.32, -0.1, 1.66, 0.54, 2.14, glass);
       b(0, 1.62, -0.12, 1.62, 0.1, 1.98, roofColor);
       b(0, 0.84, 2.13, 0.74, 0.2, 0.06, ink);
@@ -377,21 +377,21 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
       customGrille = true;
       customLights = true;
       r(0, 0.7, 0, w, 0.74, l, lowerBodyColor);
-      r(0, 1.3, -0.24, 1.72, 0.52, 2.52, darkGlass);
-      r(0, 1.58, -0.26, 1.62, 0.11, 2.18, roofColor);
-      b(0, 0.72, 2.22, 1.06, 0.34, 0.06, metal);
-      b(0, 0.72, 2.24, 0.94, 0.26, 0.04, ink);
+      r(0, 1.3, -0.22, 1.66, 0.52, 2.48, darkGlass);
+      r(0, 1.58, -0.24, 1.56, 0.11, 2.14, roofColor);
+      b(0, 0.72, a, 1.02, 0.34, 0.06, metal);
+      b(0, 0.72, a + 0.02, 0.9, 0.26, 0.04, ink);
       const frontColLux = night ? headlightGlow : white;
       const rearColLux = braking ? tailBrake : tailIdle;
       for (let si = 0; si < 2; si++) {
         const s = PAIR_SIDES[si];
-        b(s * 0.72, 0.9, 2.21, 0.42, 0.09, 0.06, frontColLux);
+        b(s * 0.68, 0.9, a - 0.01, 0.4, 0.09, 0.06, frontColLux);
         if (lod >= 1) {
-          b(s * 0.96, 1.02, -0.18, 0.03, 0.05, 2.74, metal);
-          b(s * 0.96, 0.44, 0, 0.03, 0.05, 3.3, metal);
+          b(s * (halfW + 0.008), 1.02, -0.18, 0.024, 0.05, 2.7, metal);
+          b(s * (halfW + 0.008), 0.44, 0, 0.024, 0.05, 3.24, metal);
         }
       }
-      b(0, 0.88, -2.21, 1.62, 0.08, 0.06, rearColLux);
+      b(0, 0.88, -a + 0.01, 1.56, 0.08, 0.06, rearColLux);
     } else if (bid === "crossover") {
       lightY = 0.94;
       r(0, 0.82, 0, 1.88, 0.76, l, lowerBodyColor);
@@ -457,9 +457,9 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
       const mirrorY = bid === "cabrio" || bid === "coupe" ? 1.04 : 1.12;
       for (let si = 0; si < 2; si++) {
         const side = PAIR_SIDES[si];
-        b(side * (halfW + 0.018), lightY + 0.12, 0.12, 0.04, 0.05, 0.2, metal);
-        b(side * (halfW + 0.055), mirrorY, mirrorZ - 0.06, 0.14, 0.085, 0.022, 0xa4bdc9);
-        b(side * (halfW + 0.025), mirrorY, mirrorZ, 0.2, 0.12, 0.18, roofColor);
+        b(side * (halfW + 0.012), lightY + 0.12, 0.12, 0.032, 0.048, 0.2, metal);
+        b(side * (halfW + 0.028), mirrorY, mirrorZ - 0.055, 0.088, 0.072, 0.02, 0xa4bdc9);
+        b(side * (halfW + 0.015), mirrorY, mirrorZ, 0.12, 0.1, 0.16, roofColor);
       }
     }
     if (!customLights) {

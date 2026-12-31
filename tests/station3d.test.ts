@@ -12362,3 +12362,78 @@ test("9H_2A Pompa -> park -> kamera -> müşteri kartı boyunca gövde kimliği 
     globalThis.window = oldWin;
   }
 });
+
+test("9H_2A Gerçek Three.js geometri sınırları: 10 gövde LOD 0/1/2 fiziksel vertex sınırları içinde", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const { PASSENGER_BODIES } = await loadBodyVariants9H2A();
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+
+  const scene = new T.Scene();
+  const liveKit = kit(scene, false);
+  const instancedMeshes = scene.children.filter((c: any) => c.isInstancedMesh);
+  assert.equal(instancedMeshes.length, 4, "kit must expose all 4 InstancedMesh layers");
+
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const v = new T.Vector3();
+  const violations: string[] = [];
+
+  for (const body of PASSENGER_BODIES) {
+    const prof = getVehicleProfile(body.base);
+    for (const lod of [0, 1, 2]) {
+      liveKit.begin();
+      vehicle(liveKit, body.base, 0, 0, 0, 0, lod >= 1, 0.06, {
+        lod,
+        paint: 0x326a9c,
+        bodyId: body.id,
+        steer: 0,
+        pitch: 0,
+        rollTilt: 0,
+        heave: 0,
+        doorOpen: 0,
+        fuelCapOpen: 0,
+      });
+      liveKit.end();
+
+      let maxAbsX = 0;
+      let maxAbsZ = 0;
+      let physicalInstances = 0;
+
+      for (const mesh of instancedMeshes as any[]) {
+        const posAttr = mesh.geometry.attributes.position;
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, mat);
+          mesh.getColorAt(i, col);
+          // Exclude ONLY the non-physical ground contact shadow (y ≈ 0.095, color 0x565956)
+          const isGroundShadow =
+            col.getHex() === 0x565956 && Math.abs(mat.elements[13] - 0.095) < 0.02;
+          if (isGroundShadow) continue;
+          physicalInstances++;
+          for (let vi = 0; vi < posAttr.count; vi++) {
+            v.fromBufferAttribute(posAttr, vi).applyMatrix4(mat);
+            const ax = Math.abs(v.x);
+            const az = Math.abs(v.z);
+            if (ax > maxAbsX) maxAbsX = ax;
+            if (az > maxAbsZ) maxAbsZ = az;
+          }
+        }
+      }
+
+      assert.ok(physicalInstances > 0, `${body.id} LOD ${lod} must render physical instances`);
+      if (maxAbsX > prof.halfWidth + 0.001) {
+        violations.push(
+          `${body.id} LOD ${lod}: maxAbsX=${maxAbsX.toFixed(4)} > halfWidth=${prof.halfWidth.toFixed(3)} (+${(maxAbsX - prof.halfWidth).toFixed(4)}m)`,
+        );
+      }
+      if (maxAbsZ > prof.halfLength + 0.001) {
+        violations.push(
+          `${body.id} LOD ${lod}: maxAbsZ=${maxAbsZ.toFixed(4)} > halfLength=${prof.halfLength.toFixed(3)} (+${(maxAbsZ - prof.halfLength).toFixed(4)}m)`,
+        );
+      }
+    }
+  }
+
+  assert.deepEqual(violations, [], "Real vertex bounds violations:\n" + violations.join("\n"));
+});
