@@ -33,4 +33,27 @@
 - **Doğrulama:** Önce 2 yeni regresyon testi başarısız olarak doğrulandı, düzeltme sonrası `9H_1 ` (**6/6**), `npx tsc --noEmit` (**0 hata**), `npm test` (**271/271**) ve `npm run test:3d` (**Geçti**) tamamı yeşil.
 
 ### Sıradaki Paket
-- **9H.2A — 10 binek gövdesi** (`bodyVariants.js`, `vehicles.js`, `visitLook.js`, `customers.js`, `customerCard.ts`).
+- **9H.2B — 6 arazi ve 7 ticari gövde** (`bodyVariants.js`, `vehicles.js`, `visitLook.js`, `customers.js`, `customerCard.ts`, `services.ts`).
+
+## Tamamlanan Paket: 9H.2A — 10 Yeni Binek Otomobil Gövdesi
+
+### Değiştirilen ve Eklenen Dosyalar
+- `src/game/three/bodyVariants.js` & `src/game/three/bodyVariants.d.ts` *(yeni)*: 10 binek gövdesi (`hatchback`, `station_wagon`, `city_compact`, `coupe`, `cabrio`, `retro_sedan`, `luxury_sedan`, `crossover`, `family_mpv`, `microcar`), prototipsiz `variantsFor(base)`, `getBodyVariant(id)`, `capacity(id)` ve `BODY_LABELS`.
+- `src/game/three/visitLook.js` & `src/game/three/visitLook.d.ts`: `Look` yapısına `bodyId: string | null` eklendi; `pickBodyForModel(token, base)` `customerHashUnit(token + ":9h:body")` ile boyadan bağımsız %40 orijinal / %60 yeni gövde havuzu seçer (özel görev araçları ve EV'ler korunur, `Math.random()` çağrılmaz).
+- `src/game/three/vehicles.js`: Her biri `<= 3` `soft` parçalı 10 özgün low-poly gövde silueti, gövdeye özel tekerlek yarıçapı/aks/iz genişliği, orantılı kapı/yakıt kapağı/far/ayna hizalaması ve 3 kademeli LOD ayrımı eklendi (geriye uyumlu, geçersiz/prototip `bodyId` güvenli geri dönüşlü).
+- `src/game/three/customers.js`: `getVehicleMaxOccupants(modelId, bodyId)` gövde koltuk kapasitesini uygular (`coupe`/`cabrio`/`microcar` ≤ 2); `groupCache` anahtarı `token|modelId|bodyId` ile gövde bazlı izole edildi.
+- `src/game/three/animate.js` & `src/game/three/customerCard.ts`: `car.bodyId`, `_fx.bodyId`, tekerlek yarıçapı/dingil mesafesi, kapı komşu sınırları ve müşteri kartındaki 10 Türkçe model etiketi (`Hatchback`, `Station Wagon`, `Kompakt Şehir Otomobili`, `Coupe`, `Cabrio`, `Eski Kasa Sedan`, `Lüks Sedan`, `Crossover`, `Aile MPV`, `Mikro Otomobil`) sahnede çizilen gövdeyle birebir bağlandı.
+- `tests/station3d.test.ts`: 22 kabul senaryosunu kapsayan 3 adet `9H_2A ` testi eklendi.
+
+### Doğrulama Sonuçları
+- `node --import ./tests/ts-loader.mjs --test --test-name-pattern="9H_2A " tests/station3d.test.ts`: **3/3 geçti** (TDD kırmızı fazda 3/3 başarısız doğrulandı).
+- `npx tsc --noEmit`: **0 hata**.
+- `npm test`: **274/274 geçti** (tüm 9H.1 regresyonları dahil).
+- `npm run test:3d`: **Geçti** (`390: 117`, `844: 117`, `768: 120`, `1280: 116` draw call).
+- `node tests/beta-start.mjs` & `node tests/layout.mjs`: **PASS**.
+- Geçici çıktı dizininde üretim derlemesi (`npm run build -- --outDir <TEMP>`): **Geçti** (`dist/` korundu).
+- Gerçek Three.js görsel doğrulaması (Playwright Edge): 11 araç (referans sedan + 10 yeni binek gövde) aynı renk (`#326A9C`), ön/arka/yan/gece+kapı/uzak LOD 0 açılarında tek sahnede **4 draw call** ve `[249 box, 29 soft, 102 tube, 0 ball]` ile doğrulandı; canlı `1366×768` masaüstü ve `360×800` mobil emülasyonda 0 sayfa hatası.
+
+### Açık Riskler ve Ölçülmemiş Noktalar
+- Fiziksel mobil cihazda FPS ve dokunmatik ölçüm yapılmadı (`360×800` yalnızca tarayıcı emülasyonunda kontrol edildi).
+- Arazi/ticari/ağır vasıta/motosiklet gövdeleri kapsam dışı olup sırasıyla 9H.2B–9H.2D paketlerinde ele alınacaktır.

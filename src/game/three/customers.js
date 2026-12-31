@@ -1,6 +1,7 @@
 import { contact } from "./clearance.js";
 import { normalizeVisualToken } from "./vehicleDynamics.js";
 import { resolve, slots } from "./layout";
+import { getBodyVariant } from "./bodyVariants.js";
 
 // ============================================================================
 // Paket 9B.1 — Living Customers, 8 Profiles, Family Groups & Social Behaviors
@@ -120,8 +121,18 @@ const VEHICLE_MAX_OCCUPANTS = Object.freeze({
   limousine: 3,
 });
 
-export function getVehicleMaxOccupants(modelId) {
-  return VEHICLE_MAX_OCCUPANTS[modelId] ?? 2;
+export function getVehicleMaxOccupants(modelId, bodyId = null) {
+  let baseMax = 2;
+  let resolvedBody = getBodyVariant(bodyId);
+  if (typeof modelId === "string" && Object.hasOwn(VEHICLE_MAX_OCCUPANTS, modelId)) {
+    baseMax = VEHICLE_MAX_OCCUPANTS[modelId];
+  } else if (!resolvedBody) {
+    resolvedBody = getBodyVariant(modelId);
+    if (resolvedBody && Object.hasOwn(VEHICLE_MAX_OCCUPANTS, resolvedBody.base)) {
+      baseMax = VEHICLE_MAX_OCCUPANTS[resolvedBody.base];
+    }
+  }
+  return resolvedBody ? Math.min(baseMax, resolvedBody.seats) : baseMax;
 }
 
 // 14 distinct natural everyday visual archetypes (balanced Turkish daily palette)
@@ -203,7 +214,8 @@ function chooseProfileId(token, modelId, context = {}) {
   }
 
   const u = customerHashUnit(token + ":prof");
-  const maxOcc = getVehicleMaxOccupants(modelId);
+  const maxOcc =
+    context.maxOcc ?? getVehicleMaxOccupants(modelId, context.bodyId);
   if (context.sourceKind === "parking" && maxOcc >= 3 && u < 0.22) {
     return "family";
   }
@@ -350,13 +362,22 @@ const MAX_GROUP_CACHE = 256;
 
 export function resolveCustomerGroup(token, modelId = "sedan", context = {}) {
   const safeToken = normalizeVisualToken(token, context.fallbackKey || "cust");
-  const cached = groupCache.get(safeToken);
+  const resolvedBody = getBodyVariant(context.bodyId);
+  const safeBodyId = resolvedBody ? resolvedBody.id : "";
+  const cacheKey = safeBodyId
+    ? `${safeToken}|${modelId}|${safeBodyId}`
+    : `${safeToken}|${modelId}`;
+  const cached = groupCache.get(cacheKey);
   if (cached) return cached;
 
   const season = context.season || "spring";
   const weather = context.weather || "clear";
-  const profileId = chooseProfileId(safeToken, modelId, context);
-  const maxOcc = getVehicleMaxOccupants(modelId);
+  const maxOcc = getVehicleMaxOccupants(modelId, safeBodyId || null);
+  const profileId = chooseProfileId(safeToken, modelId, {
+    ...context,
+    bodyId: safeBodyId || null,
+    maxOcc,
+  });
   const allowGroup =
     context.allowGroup !== false &&
     context.sourceKind === "parking" &&
@@ -431,7 +452,7 @@ export function resolveCustomerGroup(token, modelId = "sedan", context = {}) {
     const firstKey = groupCache.keys().next().value;
     if (firstKey !== undefined) groupCache.delete(firstKey);
   }
-  groupCache.set(safeToken, group);
+  groupCache.set(cacheKey, group);
   return group;
 }
 

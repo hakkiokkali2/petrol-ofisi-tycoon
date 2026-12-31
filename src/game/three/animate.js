@@ -5,6 +5,7 @@ import * as T from "three";
 import { crew, customerPerson } from "./people.js";
 import { models, vehicle } from "./vehicles.js";
 import { makeLook, nextVisitToken } from "./visitLook.js";
+import { getBodyVariant } from "./bodyVariants.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
 import { moveAlong } from "./routes.js";
@@ -78,6 +79,7 @@ const _fx = {
   doorSide: -1,
   doorMaxAngle: 0.58,
   paint: -1,
+  bodyId: null,
 };
 
 // Preallocated neighbor buffer for parked door clearance (max 6 parking slots, zero per-frame alloc).
@@ -105,6 +107,7 @@ const _stepParams = {
   doorTarget: 0,
   skipRoll: false,
   wheelbase: 2.7,
+  wheelRadius: 0,
 };
 
 const _lightsOut = {
@@ -353,7 +356,9 @@ export function animate() {
         vehicleColorHex <= 0xffffff
           ? vehicleColorHex
           : vehicleModel
-            ? (models[vehicleModel] ?? models.sedan)[0]
+            ? (Object.hasOwn(models, vehicleModel)
+                ? models[vehicleModel]
+                : models.sedan)[0]
             : 0;
       slot.destination = destination;
       slot.activity = activity;
@@ -408,6 +413,7 @@ export function animate() {
             if (look) {
               prevCar.look = look;
               prevCar.paint = look.paint;
+              prevCar.bodyId = look.bodyId ?? null;
             }
             prevCar.modelId = modelId;
             poses.set(key, prevCar);
@@ -418,6 +424,7 @@ export function animate() {
         const initialLook = look ?? makeLook(car.token, modelId);
         car.look = initialLook;
         car.paint = initialLook.paint;
+        car.bodyId = initialLook.bodyId ?? null;
         car.modelId = modelId;
         car.mover = makeMover();
         poses.set(key, car);
@@ -425,6 +432,7 @@ export function animate() {
         if (look && car.look !== look) {
           car.look = look;
           car.paint = look.paint;
+          car.bodyId = look.bodyId ?? null;
         }
         car.modelId = modelId;
       }
@@ -457,7 +465,8 @@ export function animate() {
       look = undefined,
     ) {
       const car = getCar(key, token, id, context, handoffFromKey, look);
-      const specModel = models[id] ?? models.sedan;
+      const specModel = Object.hasOwn(models, id) ? models[id] : models.sedan;
+      const body = getBodyVariant(car.bodyId);
 
       // Monotonic car wash dirt cleaning & post-wash persistence
       if (washComplete) {
@@ -493,7 +502,10 @@ export function animate() {
       _stepParams.fuelCapTarget = fuelCapTarget;
       _stepParams.doorTarget = doorTarget;
       _stepParams.skipRoll = stepDt <= 0 || editLift > 0.001;
-      _stepParams.wheelbase = specModel[1] * 0.64;
+      _stepParams.wheelbase = body
+        ? body.axles[0] - body.axles[1]
+        : specModel[1] * 0.64;
+      _stepParams.wheelRadius = body ? body.wheelRadius : 0;
 
       const lights = stepVehicleDynamics(car, _stepParams, _lightsOut);
 
@@ -519,12 +531,19 @@ export function animate() {
       _fx.doorSide = doorSide;
       _fx.doorMaxAngle = doorMaxAngle;
       _fx.paint = car.paint;
+      _fx.bodyId = car.bodyId ?? null;
 
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y, _fx);
 
       if (isNight && headlightsOn && nightFx) {
         if (specModel[3] !== "air") {
-          nightFx.addHeadlight(x, z, yaw, specModel[1], specModel[3] === "bike");
+          nightFx.addHeadlight(
+            x,
+            z,
+            yaw,
+            body ? body.length : specModel[1],
+            specModel[3] === "bike",
+          );
         }
       }
     }
@@ -774,13 +793,16 @@ export function animate() {
               oz = pzo;
               oyaw = pyawo;
             }
-            const oSpec = models[other.model] ?? models.sedan;
+            const oSpec = Object.hasOwn(models, other.model)
+              ? models[other.model]
+              : models.sedan;
+            const oBody = getBodyVariant(other.look?.bodyId);
             const nb = _doorNeighbors[nCount++];
             nb.x = ox;
             nb.z = oz;
             nb.yaw = oyaw;
-            nb.halfW = 0.945;
-            nb.halfL = oSpec[1] * 0.5;
+            nb.halfW = oBody ? oBody.width * 0.5 : 0.945;
+            nb.halfL = (oBody ? oBody.length : oSpec[1]) * 0.5;
           }
           car.doorMaxAngle = computeSafeDoorAngle(
             car.mover.position.x,
@@ -829,8 +851,10 @@ export function animate() {
         parkLook,
       );
       if (p.pedestrianVisible && s.facilities[p.destination]) {
+        const displayModel = parkLook.bodyId || p.model;
         const group = resolveCustomerGroup(parkToken, p.model, {
           sourceKind: "parking",
+          bodyId: parkLook.bodyId,
           season,
           weather,
           hasLoyalty,
@@ -875,7 +899,7 @@ export function animate() {
           0,
           group.size > 1,
           null,
-          p.model,
+          displayModel,
           p.fuelLiters || 0,
           p.fuelType || "",
           p.fuelSpentAmount || 0,
@@ -936,7 +960,7 @@ export function animate() {
               0,
               true,
               null,
-              p.model,
+              displayModel,
               p.fuelLiters || 0,
               p.fuelType || "",
               p.fuelSpentAmount || 0,
@@ -1327,6 +1351,7 @@ export function animate() {
           const awGroup = resolveCustomerGroup(v.id, v.model, {
             sourceKind: "airWater",
             siteId: "airWater",
+            bodyId: extraLook.bodyId,
             allowGroup: false,
             season,
             weather,
@@ -1362,7 +1387,7 @@ export function animate() {
             c.work > 0.05 && !reduced ? Math.sin(time * 7.2) : 0,
             false,
             null,
-            v.model,
+            extraLook.bodyId || v.model,
             0,
             "",
             0,

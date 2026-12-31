@@ -1,5 +1,6 @@
 import { customerHashUnit } from "./customers.js";
 import { models } from "./vehicles.js";
+import { getBodyVariant, variantsFor } from "./bodyVariants.js";
 
 // ============================================================================
 // Paket 9H.1 — Persistent Visit Identity & 32-Color Vehicle Paint Variations
@@ -316,7 +317,22 @@ export function pickPaintForModel(token, base) {
   return pool.colors[pool.colors.length - 1];
 }
 
-export function makeLook(token, base) {
+export function pickBodyForModel(token, base) {
+  if (typeof base !== "string" || base.length === 0) return null;
+  if (PRESERVED_MODELS.has(base)) return null;
+  const pool = variantsFor(base);
+  if (!pool.length) return null;
+  const u = customerHashUnit(String(token) + ":9h:body");
+  // 40% original base model, 60% compatible new body variants
+  if (u < 0.4) return null;
+  const idx = Math.min(
+    pool.length - 1,
+    Math.floor(((u - 0.4) / 0.6) * pool.length),
+  );
+  return pool[idx].id;
+}
+
+export function makeLook(token, base, bodyOverride = undefined) {
   const safeBase =
     typeof base === "string" && base.length > 0 ? base : "sedan";
   const safeToken =
@@ -326,9 +342,17 @@ export function makeLook(token, base) {
         ? String(token)
         : nextVisitToken("visit");
   const paint = pickPaintForModel(safeToken, safeBase);
+  let bodyId = null;
+  if (bodyOverride !== undefined) {
+    const overrideBody = getBodyVariant(bodyOverride);
+    bodyId = overrideBody && overrideBody.base === safeBase ? overrideBody.id : null;
+  } else {
+    bodyId = pickBodyForModel(safeToken, safeBase);
+  }
   return Object.freeze({
     token: safeToken,
     base: safeBase,
     paint,
+    bodyId,
   });
 }

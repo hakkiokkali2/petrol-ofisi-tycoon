@@ -38,6 +38,16 @@ const VEHICLE_LABELS: Record<string, string> = {
   influencer: "Spor Coupé",
   vip: "VIP Araç",
   truck: "Kamyon",
+  hatchback: "Hatchback",
+  station_wagon: "Station Wagon",
+  city_compact: "Kompakt Şehir Otomobili",
+  coupe: "Coupe",
+  cabrio: "Cabrio",
+  retro_sedan: "Eski Kasa Sedan",
+  luxury_sedan: "Lüks Sedan",
+  crossover: "Crossover",
+  family_mpv: "Aile MPV",
+  microcar: "Mikro Otomobil",
 };
 
 const FUEL_LABELS: Record<string, string> = {
@@ -216,7 +226,9 @@ export function createCustomerInspectionCard(
     }
 
     const vehText = snap.vehicleModel
-      ? VEHICLE_LABELS[snap.vehicleModel] || snap.vehicleModel
+      ? Object.hasOwn(VEHICLE_LABELS, snap.vehicleModel)
+        ? VEHICLE_LABELS[snap.vehicleModel]
+        : snap.vehicleModel
       : "";
     vehicleRow.hidden = !vehText;
     if (vehText) {
@@ -337,6 +349,7 @@ export function createCustomerInspectionCard(
         selected = {
           ...selected,
           activity: insideActivity,
+          vehicleModel: pk.look?.bodyId || pk.model || selected.vehicleModel,
           vehicleColorHex: pk.look?.paint ?? selected.vehicleColorHex,
           spentAmount: pk.shopSpentAmount || selected.spentAmount,
           purchaseSuccess: Boolean(pk.shopPurchaseSuccess),

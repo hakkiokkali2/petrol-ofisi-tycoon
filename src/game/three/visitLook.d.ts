@@ -8,6 +8,7 @@ export interface VisitLook {
   readonly token: string;
   readonly base: string;
   readonly paint: number;
+  readonly bodyId: string | null;
 }
 
 export type Look = VisitLook;
@@ -18,4 +19,9 @@ export const PRESERVED_MODELS: ReadonlySet<string>;
 
 export function nextVisitToken(prefix?: string): string;
 export function pickPaintForModel(token: string | number, base: string): number;
-export function makeLook(token: string | number | undefined, base: string): VisitLook;
+export function pickBodyForModel(token: string | number, base: string): string | null;
+export function makeLook(
+  token: string | number | undefined,
+  base: string,
+  bodyOverride?: string | null,
+): VisitLook;

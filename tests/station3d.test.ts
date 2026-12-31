@@ -11906,3 +11906,459 @@ test("9H_1 Tanımsız ve prototip model adları güvenli varsayılan sedan rengi
     assert.ok(recKit.parts.length > 0, `vehicle() must safely render fallback for "${name}"`);
   }
 });
+
+// ============================================================================
+// PAKET 9H.2A — 10 Yeni Binek Otomobil Gövdesi
+// ============================================================================
+
+async function loadBodyVariants9H2A() {
+  return await import("../src/game/three/bodyVariants.js");
+}
+
+function makeDetailedRecordingKit9H2A() {
+  const parts: Array<{
+    layer: string;
+    x: number;
+    y: number;
+    z: number;
+    w: number;
+    h: number;
+    d: number;
+    color: number;
+    rx: number;
+    ry: number;
+    rz: number;
+  }> = [];
+  let atX = 0,
+    atY = 0,
+    atZ = 0;
+  const rec = (layer: string) => (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    color: number,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) => {
+    parts.push({ layer, x: atX + x, y: atY + y, z: atZ + z, w, h, d, color, rx, ry, rz });
+  };
+  return {
+    parts,
+    at(x = 0, z = 0, _yaw = 0, y = 0) {
+      atX = x;
+      atY = y;
+      atZ = z;
+    },
+    tint() {},
+    box: rec("box"),
+    soft: rec("soft"),
+    tube: rec("tube"),
+    ball: rec("ball"),
+    begin() {
+      parts.length = 0;
+    },
+    end() {},
+    counts: () => [
+      parts.filter((p) => p.layer === "box").length,
+      parts.filter((p) => p.layer === "soft").length,
+      parts.filter((p) => p.layer === "tube").length,
+      parts.filter((p) => p.layer === "ball").length,
+    ],
+  };
+}
+
+test("9H_2A 10 binek gövdesi: katalog, fizik sınırları, kapasite ve bağımsız deterministik seçim", async () => {
+  const {
+    PASSENGER_BODIES,
+    variantsFor,
+    getBodyVariant,
+    capacity,
+  } = await loadBodyVariants9H2A();
+  const { makeLook, pickPaintForModel } = await loadVisitLook9H1();
+  const { models } = await import("../src/game/three/vehicles.js");
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+  const {
+    getVehicleMaxOccupants,
+    resolveCustomerGroup,
+    clearCustomerGroupCache,
+  } = await import("../src/game/three/customers.js");
+
+  // 1 & 2. Tam 10 yeni binek gövdesi ve benzersiz ID'ler
+  const passenger = PASSENGER_BODIES;
+  assert.equal(passenger.length, 10);
+  assert.equal(new Set(passenger.map((b: any) => b.id)).size, 10);
+  const expectedIds = [
+    "hatchback",
+    "station_wagon",
+    "city_compact",
+    "coupe",
+    "cabrio",
+    "retro_sedan",
+    "luxury_sedan",
+    "crossover",
+    "family_mpv",
+    "microcar",
+  ];
+  for (const id of expectedIds) {
+    assert.ok(getBodyVariant(id), `missing body variant: ${id}`);
+  }
+
+  // 3. Mevcut 25 araç modeli korunuyor
+  assert.equal(Object.keys(models).length, 25);
+
+  // 4 & 19. Her gövde geçerli fizik tabanına bağlı ve sınırlar içinde
+  for (const b of passenger) {
+    assert.ok(Object.hasOwn(models, b.base), `invalid base ${b.base} for ${b.id}`);
+    assert.ok(variantsFor(b.base).some((x: any) => x.id === b.id), `${b.id} must appear in variantsFor(${b.base})`);
+    const prof = getVehicleProfile(b.base);
+    assert.ok(b.length <= prof.halfLength * 2, `${b.id} length ${b.length} exceeds ${prof.halfLength * 2}`);
+    assert.ok(b.width <= prof.halfWidth * 2, `${b.id} width ${b.width} exceeds ${prof.halfWidth * 2}`);
+    assert.ok(b.height > 1.0 && b.height <= 2.1, `${b.id} height ${b.height} out of passenger range`);
+    assert.ok(
+      b.wheelInset + b.wheelWidth * 0.5 <= b.width * 0.5 + 0.01,
+      `${b.id} wheels protrude past body width`,
+    );
+    const maxAxle = Math.max(...b.axles.map((z: number) => Math.abs(z)));
+    assert.ok(
+      maxAxle + b.wheelRadius < b.length * 0.5,
+      `${b.id} wheels protrude past body length`,
+    );
+    const baseCap = getVehicleMaxOccupants(b.base);
+    assert.ok(b.seats <= baseCap, `${b.id} seats ${b.seats} exceeds base ${b.base} cap ${baseCap}`);
+  }
+
+  // 10, 11, 12. Coupe, Cabrio, Mikro Otomobil kapasiteleri en fazla 2
+  assert.equal(capacity("coupe"), 2);
+  assert.equal(capacity("cabrio"), 2);
+  assert.equal(capacity("microcar"), 2);
+  assert.equal(getVehicleMaxOccupants("sedan", "coupe"), 2);
+  assert.equal(getVehicleMaxOccupants("sedan", "cabrio"), 2);
+  assert.equal(getVehicleMaxOccupants("sedan", "microcar"), 2);
+
+  clearCustomerGroupCache();
+  for (const twoSeatId of ["coupe", "cabrio", "microcar"]) {
+    for (let i = 0; i < 60; i++) {
+      const grp = resolveCustomerGroup("cap-check-" + i, "sedan", {
+        sourceKind: "parking",
+        bodyId: twoSeatId,
+      });
+      assert.ok(
+        grp.members.length <= 2,
+        `${twoSeatId} spawned ${grp.members.length} occupants (> 2)`,
+      );
+    }
+  }
+  // Cache must not leak 4-seat SUV group into a 2-seat body on same token
+  const sharedTok = "cache-cap-isolation-7";
+  let familyTok = sharedTok;
+  for (let i = 0; i < 120; i++) {
+    const g = resolveCustomerGroup("fam-iso-" + i, "suv", { sourceKind: "parking" });
+    if (g.members.length >= 3) {
+      familyTok = "fam-iso-" + i;
+      break;
+    }
+  }
+  const bigGrp = resolveCustomerGroup(familyTok, "suv", { sourceKind: "parking" });
+  const smallGrp = resolveCustomerGroup(familyTok, "sedan", {
+    sourceKind: "parking",
+    bodyId: "coupe",
+  });
+  assert.ok(bigGrp.members.length >= 3);
+  assert.ok(smallGrp.members.length <= 2, "cached 4-person group must never bleed into coupe");
+
+  // 5, 6, 7, 8, 9. Determinizm, tüm 10 gövdenin seçilebilirliği, orijinal korunumu, boyadan bağımsızlık
+  const d1 = makeLook("det-body-99", "sedan");
+  const d2 = makeLook("det-body-99", "sedan");
+  assert.deepEqual(d1, d2);
+
+  const seenBodies = new Set<string>();
+  let origSedan = 0;
+  let origSuv = 0;
+  const paintsByBody = new Map<string, Set<number>>();
+  for (let i = 0; i < 600; i++) {
+    const sLook = makeLook("mix-sed-" + i, "sedan");
+    assert.equal(sLook.paint, pickPaintForModel("mix-sed-" + i, "sedan"), "paint must stay independent of body");
+    if (sLook.bodyId === null) origSedan++;
+    else {
+      seenBodies.add(sLook.bodyId);
+      if (!paintsByBody.has(sLook.bodyId)) paintsByBody.set(sLook.bodyId, new Set());
+      paintsByBody.get(sLook.bodyId)!.add(sLook.paint);
+    }
+    const uLook = makeLook("mix-suv-" + i, "suv");
+    assert.equal(uLook.paint, pickPaintForModel("mix-suv-" + i, "suv"));
+    if (uLook.bodyId === null) origSuv++;
+    else {
+      seenBodies.add(uLook.bodyId);
+      if (!paintsByBody.has(uLook.bodyId)) paintsByBody.set(uLook.bodyId, new Set());
+      paintsByBody.get(uLook.bodyId)!.add(uLook.paint);
+    }
+  }
+  assert.equal(seenBodies.size, 10, "all 10 passenger bodies must be reachable: " + [...seenBodies].join(","));
+  assert.ok(origSedan > 150 && origSedan < 340, "original sedan must remain selectable (~40%): " + origSedan);
+  assert.ok(origSuv > 150 && origSuv < 340, "original suv must remain selectable (~40%): " + origSuv);
+  for (const id of expectedIds) {
+    assert.ok((paintsByBody.get(id)?.size ?? 0) >= 5, `${id} should appear in multiple independent paint colors`);
+  }
+
+  // 16. Özel görev araçları ve EV'ler korunuyor
+  for (const special of [
+    "police",
+    "ambulance",
+    "taxi",
+    "supply_truck",
+    "helicopter",
+    "influencer",
+    "ev",
+    "ev_sedan",
+    "ev_suv",
+    "tir",
+    "truck",
+  ]) {
+    assert.equal(variantsFor(special).length, 0, `${special} must not get passenger body variants`);
+    for (let i = 0; i < 20; i++) {
+      assert.equal(makeLook("sp-body-" + i, special).bodyId, null);
+    }
+  }
+
+  // 17 & 18. Geçersiz bodyId ve prototip isimleri güvenli geri dönüş yapıyor
+  const unsafe = ["nonexistent_body", "constructor", "toString", "__proto__", "valueOf", "hasOwnProperty"];
+  for (const bad of unsafe) {
+    assert.equal(getBodyVariant(bad), null);
+    assert.equal(variantsFor(bad).length, 0);
+    assert.equal(capacity(bad), 2);
+  }
+
+  // 21. Ekonomik Math.random sırası bozulmuyor
+  const origRandom = Math.random;
+  let rngCalls = 0;
+  Math.random = () => {
+    rngCalls++;
+    return 0.5;
+  };
+  try {
+    for (let i = 0; i < 50; i++) {
+      makeLook("rng-body-" + i, "sedan");
+      makeLook("rng-body-suv-" + i, "suv");
+    }
+    assert.equal(rngCalls, 0, "body selection must never call Math.random()");
+  } finally {
+    Math.random = origRandom;
+  }
+});
+
+test("9H_2A Geometrik ayrım: aynı renk ve açıda 10 gövde + temel sedan gerçek parça farklarına sahip", async () => {
+  const { PASSENGER_BODIES } = await loadBodyVariants9H2A();
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+
+  const samePaint = 0x326a9c;
+  const measure = (base: string, bodyId: string | null, lod = 2) => {
+    const rec = makeDetailedRecordingKit9H2A();
+    vehicle(rec, base, 0, 0, 0, 0, lod >= 1, 0.06, { lod, paint: samePaint, bodyId });
+    const bodyParts = rec.parts.filter((p) => p.layer !== "tube" && p.y > 0.12);
+    const minZ = Math.min(...bodyParts.map((p) => p.z - p.d / 2));
+    const maxZ = Math.max(...bodyParts.map((p) => p.z + p.d / 2));
+    const maxY = Math.max(...bodyParts.map((p) => p.y + p.h / 2));
+    const minX = Math.min(...bodyParts.map((p) => p.x - p.w / 2));
+    const maxX = Math.max(...bodyParts.map((p) => p.x + p.w / 2));
+    const glassParts = bodyParts.filter((p) => p.color === 0x314e61 || p.color === 0x1e2e3b);
+    const roofParts = bodyParts.filter((p) => p.color === samePaint && p.y > 1.25);
+    const sig = bodyParts
+      .map((p) => `${p.layer}:${p.y.toFixed(2)}:${p.z.toFixed(2)}:${p.w.toFixed(2)}:${p.h.toFixed(2)}:${p.d.toFixed(2)}`)
+      .sort()
+      .join("|");
+    return {
+      parts: rec.parts,
+      counts: rec.counts(),
+      length: maxZ - minZ,
+      width: maxX - minX,
+      height: maxY,
+      glassParts,
+      roofParts,
+      sig,
+    };
+  };
+
+  const sedanGeo = measure("sedan", null, 2);
+  const hatchGeo = measure("sedan", "hatchback", 2);
+  const wagonGeo = measure("suv", "station_wagon", 2);
+  const cityGeo = measure("sedan", "city_compact", 2);
+  const coupeGeo = measure("sedan", "coupe", 2);
+  const cabrioGeo = measure("sedan", "cabrio", 2);
+  const retroGeo = measure("sedan", "retro_sedan", 2);
+  const luxGeo = measure("sedan", "luxury_sedan", 2);
+  const crossGeo = measure("suv", "crossover", 2);
+  const mpvGeo = measure("suv", "family_mpv", 2);
+  const microGeo = measure("sedan", "microcar", 2);
+
+  // Every single body produces a unique geometric signature (never identical!)
+  const allSigs = [
+    sedanGeo,
+    hatchGeo,
+    wagonGeo,
+    cityGeo,
+    coupeGeo,
+    cabrioGeo,
+    retroGeo,
+    luxGeo,
+    crossGeo,
+    mpvGeo,
+    microGeo,
+  ].map((g) => g.sig);
+  assert.equal(new Set(allSigs).size, 11, "all 10 new bodies + base sedan must have distinct rendered geometries");
+
+  // Specific silhouette contrasts:
+  assert.ok(hatchGeo.length < sedanGeo.length - 0.25, "hatchback must be visibly shorter than sedan");
+  assert.ok(wagonGeo.length > sedanGeo.length + 0.2, "station wagon must be visibly longer than sedan");
+  assert.ok(wagonGeo.glassParts[0].d > sedanGeo.glassParts[0].d + 0.15, "station wagon must have longer rear cabin glass");
+  assert.ok(coupeGeo.height < sedanGeo.height - 0.15, "coupe must have lower roofline than sedan");
+  assert.equal(cabrioGeo.roofParts.length, 0, "cabrio must have open top (no roof panel)");
+  assert.ok(cabrioGeo.parts.some((p) => p.color === 0x7b5b43), "cabrio must render visible interior seats");
+  assert.equal(retroGeo.counts[1], 0, "retro_sedan must use crisp boxy geometry");
+  assert.ok(microGeo.length < cityGeo.length - 0.55, "microcar must be significantly shorter than city_compact");
+  assert.ok(microGeo.width < cityGeo.width - 0.12, "microcar must be narrower than city_compact");
+  assert.ok(mpvGeo.height > wagonGeo.height + 0.2, "family_mpv must have taller cabin than station_wagon");
+
+  // Distant LOD 0 still preserves distinct silhouettes (does NOT collapse into identical sedans)
+  const farSigs = new Set([
+    measure("sedan", null, 0).sig,
+    measure("sedan", "hatchback", 0).sig,
+    measure("suv", "station_wagon", 0).sig,
+    measure("sedan", "coupe", 0).sig,
+    measure("sedan", "cabrio", 0).sig,
+    measure("sedan", "microcar", 0).sig,
+  ]);
+  assert.equal(farSigs.size, 6, "distant LOD 0 must keep silhouettes distinct");
+
+  // Kit soft-channel budget: every body uses <= 3 soft parts
+  for (const b of PASSENGER_BODIES) {
+    const g = measure(b.base, b.id, 2);
+    assert.ok(g.counts[1] <= 3, `${b.id} uses ${g.counts[1]} soft parts (max 3)`);
+  }
+
+  // Invalid / prototype bodyId falls back cleanly to base sedan geometry
+  assert.equal(measure("sedan", "nonexistent_body", 2).sig, sedanGeo.sig);
+  assert.equal(measure("sedan", "constructor", 2).sig, sedanGeo.sig);
+  assert.equal(measure("sedan", "toString", 2).sig, sedanGeo.sig);
+  assert.equal(measure("sedan", "__proto__", 2).sig, sedanGeo.sig);
+});
+
+test("9H_2A Pompa -> park -> kamera -> müşteri kartı boyunca gövde kimliği ve Türkçe etiket eşleşmesi", async () => {
+  const { makeLook } = await loadVisitLook9H1();
+  const { animate } = await import("../src/game/three/animate.js");
+  const { clearCustomerGroupCache } = await import("../src/game/three/customers.js");
+
+  clearCustomerGroupCache();
+  const s = createRuntimeState(createInitialSaveData("9H2A-Lifecycle"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  s.upgrades.parkingLot = 1;
+  s.facilities.market = 1;
+  s.supplies.marketStock = 100;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  const draw = animate();
+
+  // Find a deterministic sedan token that selects "hatchback"
+  let hatchToken = "";
+  for (let i = 1; i < 400; i++) {
+    const lk = makeLook("hb-find-" + i, "sedan");
+    if (lk.bodyId === "hatchback") {
+      hatchToken = "hb-find-" + i;
+      break;
+    }
+  }
+  assert.ok(hatchToken.length > 0, "must find a token that deterministically picks hatchback");
+
+  const bay = bays[0];
+  bay.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  bay.model = "sedan";
+  bay.txId = hatchToken;
+  bay.syncLook();
+  const initialLook = bay.look!;
+  assert.equal(initialLook.bodyId, "hatchback");
+
+  // 14. Camera zoom / LOD changes keep bodyId constant
+  for (const [qual, width] of [
+    ["high", 18],
+    ["high", 34],
+    ["high", 55],
+    ["battery", 20],
+  ] as const) {
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], {}, net, 0.016, false, qual, width);
+    assert.equal(bay.look?.bodyId, "hatchback");
+    assert.equal(draw.poses.get(0)?.bodyId, "hatchback");
+  }
+
+  // 13. Pump -> parking handoff preserves exact look & bodyId
+  bay.phase = "exit";
+  op.departing(bay);
+  assert.equal(op.parked.length, 1);
+  const park = op.parked[0];
+  assert.deepEqual(park.look, initialLook);
+  assert.equal(park.look?.bodyId, "hatchback");
+
+  for (let i = 0; i < 800 && park.stage === "transfer"; i++) {
+    op.tick(0.05, net, true);
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], {}, net, 0.05, false, "high", 22);
+  }
+  assert.equal(park.stage, "walkOut");
+  op.tick(0.2, net, true);
+  draw(makeDetailedRecordingKit9H2A(), op, [], [], {}, net, 0.05, false, "high", 22);
+
+  // 15. Customer card displays exact Turkish body label ("Hatchback") & paint swatch
+  const custRec = draw.customers.find((c: any) => c.token === hatchToken);
+  assert.ok(custRec, "customer record must exist during walkOut");
+  assert.equal(custRec.vehicleModel, "hatchback");
+  assert.equal(custRec.vehicleColorHex, initialLook.paint);
+
+  const oldDoc = globalThis.document;
+  const oldWin = globalThis.window;
+  const { host, card, children } = createCardMockHost9H1();
+  (globalThis as any).document = { createElement: () => card };
+  (globalThis as any).window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    const ctrl = createCustomerInspectionCard(
+      host,
+      {
+        getCustomers: () => draw.customers,
+        setSelectedCustomerId: (id) => draw.setSelectedCustomerId(id),
+      },
+      op,
+      [],
+      s,
+    );
+    ctrl.open(custRec as any);
+    assert.equal(children['[data-val="vehicle"]'].textContent, "Hatchback");
+    const expectedCss = "#" + (initialLook.paint >>> 0).toString(16).padStart(6, "0");
+    assert.equal(children[".customer-card-swatch"].style.backgroundColor, expectedCss);
+
+    // Verify all 10 Turkish labels render accurately on customerCard
+    const expectedLabels: Record<string, string> = {
+      hatchback: "Hatchback",
+      station_wagon: "Station Wagon",
+      city_compact: "Kompakt Şehir Otomobili",
+      coupe: "Coupe",
+      cabrio: "Cabrio",
+      retro_sedan: "Eski Kasa Sedan",
+      luxury_sedan: "Lüks Sedan",
+      crossover: "Crossover",
+      family_mpv: "Aile MPV",
+      microcar: "Mikro Otomobil",
+    };
+    for (const [bid, label] of Object.entries(expectedLabels)) {
+      ctrl.open({ ...(custRec as any), vehicleModel: bid });
+      assert.equal(children['[data-val="vehicle"]'].textContent, label);
+    }
+    ctrl.destroy();
+  } finally {
+    globalThis.document = oldDoc;
+    globalThis.window = oldWin;
+  }
+});

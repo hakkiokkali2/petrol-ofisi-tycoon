@@ -1,4 +1,5 @@
 import { blendHex, getVehicleClassSpec } from "./vehicleDynamics.js";
+import { getBodyVariant } from "./bodyVariants.js";
 
 // paint, length, roof height, body family
 export const models = {
@@ -46,6 +47,12 @@ export function vehiclePose(car, x, z, yaw, modelId) {
 const ink = 0x202b34,
   metal = 0xb2bfc5,
   glass = 0x314e61,
+  darkGlass = 0x1e2e3b,
+  claddingDark = 0x2a2f35,
+  cabrioTub = 0x262b31,
+  cabrioDash = 0x2c3138,
+  cabrioSeat = 0x7b5b43,
+  cabrioHeadrest = 0x624734,
   white = 0xfff6dc,
   headlightGlow = 0xfffbe6,
   tailIdle = 0xcf3024,
@@ -74,10 +81,16 @@ for (const [mid, entry] of Object.entries(models)) {
 }
 
 export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = null) {
-  const [defaultPaint, l, h, type] =
+  const [defaultPaint, baseL, baseH, type] =
     typeof id === "string" && Object.hasOwn(models, id)
       ? models[id]
       : models.sedan;
+  const body =
+    type !== "air" && type !== "bike" ? getBodyVariant(fx?.bodyId) : null;
+  const l = body ? body.length : baseL;
+  const w = body ? body.width : 1.89;
+  const h = body ? body.height : baseH;
+  const halfW = w * 0.5;
   const c =
     fx &&
     Number.isInteger(fx.paint) &&
@@ -147,16 +160,24 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
 
   // 1. Ground contact shadow is ALWAYS decoupled from lift & suspension (world y = 0.095).
   k.at(x, z, yaw, 0);
-  t(0.06, shadowWorldY, 0.03, bike ? 0.85 : 2.2, 0.018, l, 0x565956);
+  t(
+    0.06,
+    shadowWorldY,
+    0.03,
+    bike ? 0.85 : body ? w + 0.28 : 2.2,
+    0.018,
+    l,
+    0x565956,
+  );
 
   // 2. Wheels: planted firmly on ground contact height y + wheelRadius (zero sinking/floating),
   //    class-scaled radii, multi-axle support for TIR, and steered front axle on close/mid LOD.
-  const wheelR = spec.wheelRadius;
+  const wheelR = body ? body.wheelRadius : spec.wheelRadius;
   const wheelD = wheelR * 2;
-  const wheelW = spec.wheelWidth;
-  const wheelInset = spec.wheelInset;
+  const wheelW = body ? body.wheelWidth : spec.wheelWidth;
+  const wheelInset = body ? body.wheelInset : spec.wheelInset;
   const wheelSides = bike ? BIKE_WHEEL_SIDES : PAIR_SIDES;
-  const axles = MODEL_AXLES[id] ?? DEFAULT_AXLES;
+  const axles = body ? body.axles : MODEL_AXLES[id] ?? DEFAULT_AXLES;
   const showSpoke = lod >= 1 || bike;
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
@@ -249,6 +270,265 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     if (braking) b(0, 0.86, -0.82, 0.24, 0.12, 0.07, tailBrake);
     if (signal !== 0 && lod >= 1)
       b(signal * 0.32, 0.9, 0.65, 0.12, 0.1, 0.1, signalAmber);
+  } else if (body) {
+    // 9H.2A — 10 distinct low-poly passenger silhouettes (each <= 3 soft parts, distinct across LOD 0/1/2).
+    const bid = body.id;
+    let lightY = 0.84;
+    let lightW = Math.min(0.4, w * 0.21);
+    let lightH = 0.15;
+    let customLights = false;
+    let customGrille = false;
+
+    if (bid === "hatchback") {
+      r(0, 0.72, 0, w, 0.76, l, lowerBodyColor);
+      r(0, 1.31, -0.34, 1.66, 0.56, 2.24, glass);
+      r(0, 1.61, -0.38, 1.58, 0.12, 1.98, roofColor);
+      b(0, 1.62, -1.42, 1.56, 0.08, 0.2, roofColor);
+      b(0, 0.92, -1.87, 1.72, 0.44, 0.12, lowerBodyColor);
+      if (lod >= 1) {
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.81, 1.32, -1.28, 0.1, 0.52, 0.34, roofColor);
+        }
+        b(0, 0.42, 1.9, 1.66, 0.14, 0.08, ink);
+      }
+    } else if (bid === "station_wagon") {
+      r(0, 0.72, 0, w, 0.76, l, lowerBodyColor);
+      r(0, 1.34, -0.44, 1.7, 0.58, 2.98, glass);
+      r(0, 1.65, -0.48, 1.62, 0.12, 2.74, roofColor);
+      b(0, 0.92, -2.22, 1.76, 0.46, 0.12, lowerBodyColor);
+      if (lod >= 1) {
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.72, 1.74, -0.48, 0.06, 0.06, 2.38, metal);
+          b(s * 0.84, 1.34, -0.92, 0.08, 0.54, 0.11, ink);
+          b(s * 0.84, 1.34, -1.84, 0.09, 0.54, 0.18, roofColor);
+        }
+      }
+    } else if (bid === "city_compact") {
+      lightY = 0.8;
+      r(0, 0.68, -0.02, w, 0.72, l, lowerBodyColor);
+      r(0, 1.32, -0.04, 1.58, 0.66, 2.18, glass);
+      r(0, 1.67, -0.1, 1.48, 0.13, 1.84, roofColor);
+      if (lod >= 1) {
+        b(0, 0.42, 1.7, 1.54, 0.18, 0.1, ink);
+        b(0, 0.42, -1.7, 1.54, 0.18, 0.1, ink);
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.77, 1.32, -1.04, 0.1, 0.58, 0.24, roofColor);
+        }
+      }
+    } else if (bid === "coupe") {
+      lightY = 0.78;
+      lightH = 0.12;
+      r(0, 0.66, 0, w, 0.68, l, lowerBodyColor);
+      r(0, 1.18, -0.34, 1.64, 0.44, 1.92, glass);
+      r(0, 1.42, -0.38, 1.52, 0.1, 1.38, roofColor);
+      b(0, 1.18, -1.36, 1.56, 0.14, 0.68, roofColor, -0.44);
+      if (lod >= 1) {
+        b(0, 0.99, 1.02, 1.34, 0.08, 1.36, lowerBodyColor);
+        b(0, 1.04, -2.02, 1.68, 0.08, 0.2, ink);
+      }
+    } else if (bid === "cabrio") {
+      lightY = 0.76;
+      lightH = 0.12;
+      r(0, 0.64, 0, w, 0.66, l, lowerBodyColor);
+      r(0, 0.99, -1.36, 1.78, 0.2, 1.24, roofColor);
+      // Open-top cabin: raked windshield frame, dark interior tub, dashboard, two visible seats
+      b(0, 1.15, 0.62, 1.64, 0.44, 0.08, glass, -0.48);
+      b(0, 1.34, 0.52, 1.66, 0.07, 0.09, metal);
+      for (let si = 0; si < 2; si++) {
+        const s = PAIR_SIDES[si];
+        b(s * 0.81, 1.15, 0.61, 0.07, 0.44, 0.09, roofColor, -0.48);
+        b(s * 0.38, 1.06, -0.34, 0.46, 0.44, 0.16, cabrioSeat, -0.16);
+        b(s * 0.38, 1.32, -0.38, 0.28, 0.14, 0.12, cabrioHeadrest);
+      }
+      b(0, 0.91, -0.18, 1.54, 0.12, 1.34, cabrioTub);
+      b(0, 0.98, 0.44, 1.5, 0.2, 0.26, cabrioDash);
+      if (lod >= 1) {
+        t(0.38, 1.06, 0.3, 0.26, 0.05, 0.26, ink, 0.85);
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          t(s * 0.38, 1.24, -0.62, 0.3, 0.06, 0.22, metal, Math.PI / 2);
+        }
+      }
+    } else if (bid === "retro_sedan") {
+      customGrille = true;
+      customLights = true;
+      // 1990s crisp boxy 3-box silhouette (0 soft parts!)
+      b(0, 0.72, 0, w, 0.68, 4.24, lowerBodyColor);
+      b(0, 0.48, 2.13, 1.9, 0.24, 0.18, ink);
+      b(0, 0.48, -2.13, 1.9, 0.24, 0.18, ink);
+      b(0, 0.64, 0, 1.89, 0.09, 3.6, ink);
+      b(0, 1.32, -0.1, 1.66, 0.54, 2.14, glass);
+      b(0, 1.62, -0.12, 1.62, 0.1, 1.98, roofColor);
+      b(0, 0.84, 2.13, 0.74, 0.2, 0.06, ink);
+      const frontColRetro = night ? headlightGlow : white;
+      const rearColRetro = braking ? tailBrake : tailIdle;
+      for (let si = 0; si < 2; si++) {
+        const s = PAIR_SIDES[si];
+        b(s * 0.62, 0.84, 2.13, 0.48, 0.2, 0.06, frontColRetro);
+        b(s * 0.6, 0.84, -2.13, 0.54, 0.2, 0.06, rearColRetro);
+        if (lod >= 1) {
+          b(s * 0.81, 1.32, -1.12, 0.09, 0.52, 0.14, roofColor);
+        }
+      }
+    } else if (bid === "luxury_sedan") {
+      customGrille = true;
+      customLights = true;
+      r(0, 0.7, 0, w, 0.74, l, lowerBodyColor);
+      r(0, 1.3, -0.24, 1.72, 0.52, 2.52, darkGlass);
+      r(0, 1.58, -0.26, 1.62, 0.11, 2.18, roofColor);
+      b(0, 0.72, 2.22, 1.06, 0.34, 0.06, metal);
+      b(0, 0.72, 2.24, 0.94, 0.26, 0.04, ink);
+      const frontColLux = night ? headlightGlow : white;
+      const rearColLux = braking ? tailBrake : tailIdle;
+      for (let si = 0; si < 2; si++) {
+        const s = PAIR_SIDES[si];
+        b(s * 0.72, 0.9, 2.21, 0.42, 0.09, 0.06, frontColLux);
+        if (lod >= 1) {
+          b(s * 0.96, 1.02, -0.18, 0.03, 0.05, 2.74, metal);
+          b(s * 0.96, 0.44, 0, 0.03, 0.05, 3.3, metal);
+        }
+      }
+      b(0, 0.88, -2.21, 1.62, 0.08, 0.06, rearColLux);
+    } else if (bid === "crossover") {
+      lightY = 0.94;
+      r(0, 0.82, 0, 1.88, 0.76, l, lowerBodyColor);
+      b(0, 0.46, 0, 1.91, 0.22, 4.32, claddingDark);
+      for (let ai = 0; ai < axles.length; ai++) {
+        const az = axles[ai];
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.91, 0.56, az, 0.1, 0.34, 0.88, claddingDark);
+        }
+      }
+      r(0, 1.44, -0.22, 1.66, 0.58, 2.48, glass);
+      r(0, 1.77, -0.28, 1.56, 0.13, 2.12, roofColor);
+      if (lod >= 1) {
+        b(0, 0.36, 2.15, 0.96, 0.12, 0.06, metal);
+        b(0, 0.36, -2.15, 0.96, 0.12, 0.06, metal);
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.68, 1.85, -0.28, 0.06, 0.05, 1.85, ink);
+        }
+      }
+    } else if (bid === "family_mpv") {
+      lightY = 0.86;
+      r(0, 0.78, -0.04, w, 0.82, 4.42, lowerBodyColor);
+      b(0, 0.92, 1.82, 1.82, 0.36, 0.82, lowerBodyColor, 0.24);
+      r(0, 1.5, -0.24, 1.76, 0.74, 3.24, glass);
+      r(0, 1.91, -0.32, 1.68, 0.14, 2.94, roofColor);
+      b(0, 1.0, -2.21, 1.82, 0.54, 0.12, lowerBodyColor);
+      if (lod >= 1) {
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.88, 1.5, 0.36, 0.06, 0.68, 0.09, ink);
+          b(s * 0.88, 1.5, -0.64, 0.06, 0.68, 0.09, ink);
+        }
+      }
+    } else if (bid === "microcar") {
+      lightY = 0.78;
+      lightW = 0.26;
+      lightH = 0.18;
+      r(0, 0.62, 0, w, 0.66, l, lowerBodyColor);
+      r(0, 1.24, -0.06, 1.44, 0.62, 1.76, glass);
+      r(0, 1.56, -0.1, 1.34, 0.11, 1.46, roofColor);
+      if (lod >= 1) {
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.69, 1.24, -0.86, 0.09, 0.54, 0.18, roofColor);
+        }
+      }
+    }
+
+    // Shared proportional grime sill, grille, plates, mirrors, lights, signals, fuel cap & hinged door
+    if (lod === 2 && dirt > 0.25) {
+      const sillCol = blendHex(lowerBodyColor, grimeBody, 0.52);
+      b(0, 0.4, 0, w + 0.02, 0.14, l * 0.74, sillCol);
+    }
+    if (!customGrille) {
+      b(0, lightY - 0.22, a, Math.min(0.9, w * 0.46), 0.2, 0.05, ink);
+    }
+    if (lod === 2) {
+      b(0, 0.61, -a - 0.035, 0.47, 0.12, 0.035, white);
+      b(-0.2, 0.61, -a - 0.055, 0.06, 0.12, 0.012, 0x25588a);
+      const mirrorZ = bid === "microcar" ? 0.42 : bid === "city_compact" ? 0.6 : 0.74;
+      const mirrorY = bid === "cabrio" || bid === "coupe" ? 1.04 : 1.12;
+      for (let si = 0; si < 2; si++) {
+        const side = PAIR_SIDES[si];
+        b(side * (halfW + 0.018), lightY + 0.12, 0.12, 0.04, 0.05, 0.2, metal);
+        b(side * (halfW + 0.055), mirrorY, mirrorZ - 0.06, 0.14, 0.085, 0.022, 0xa4bdc9);
+        b(side * (halfW + 0.025), mirrorY, mirrorZ, 0.2, 0.12, 0.18, roofColor);
+      }
+    }
+    if (!customLights) {
+      const frontCol = night ? headlightGlow : white;
+      const rearCol = braking ? tailBrake : tailIdle;
+      const lx = halfW * 0.67;
+      for (let si = 0; si < 2; si++) {
+        const s = PAIR_SIDES[si];
+        b(lx * s, lightY, a, lightW, lightH, 0.06, frontCol);
+        b(lx * s, lightY, -a, lightW, lightH + 0.01, 0.06, rearCol);
+      }
+    }
+    if (braking && lod >= 1 && bid !== "cabrio") {
+      b(0, Math.min(h - 0.1, 1.38), -a + 0.04, Math.min(0.6, w * 0.32), 0.08, 0.07, tailBrake);
+    }
+    if (reversing && lod >= 1) {
+      b(0, 0.62, -a - 0.01, 0.38, 0.09, 0.05, reverseWhite);
+    }
+    if (signal !== 0) {
+      const side = signal > 0 ? 1 : -1;
+      const sx = halfW * 0.88;
+      b(sx * side, lightY - 0.02, a - 0.02, 0.15, 0.13, 0.09, signalAmber);
+      if (lod >= 1) {
+        b(sx * side, lightY - 0.02, -a + 0.02, 0.15, 0.13, 0.09, signalAmber);
+      }
+    }
+    const capOpen = !reduced && spec.hasFuelCap ? fx?.fuelCapOpen || 0 : 0;
+    if (lod === 2 && capOpen > 0.05) {
+      const capSide = fx?.fuelCapSide >= 0 ? 1 : -1;
+      const capAngle = capOpen * 1.1;
+      const flapLen = 0.2;
+      const hx = capSide * (halfW + 0.005);
+      const hz = -l * 0.27;
+      b(
+        hx + capSide * (flapLen * 0.5) * Math.sin(capAngle),
+        lightY,
+        hz - (flapLen * 0.5) * Math.cos(capAngle),
+        0.032,
+        0.16,
+        flapLen,
+        lowerBodyColor,
+        0,
+        -capSide * capAngle,
+        0,
+      );
+    }
+    const doorOpen = !reduced && spec.hasDoor ? fx?.doorOpen || 0 : 0;
+    const doorMaxAngle = fx?.doorMaxAngle !== undefined ? fx.doorMaxAngle : 0.58;
+    const doorAngle = Math.min(1, doorOpen) * doorMaxAngle;
+    if (lod === 2 && doorOpen > 0.05 && doorAngle >= 0.04) {
+      const doorSide = fx?.doorSide >= 0 ? 1 : -1;
+      const doorLen = Math.min(0.8, l * 0.24);
+      const hx = doorSide * (halfW - 0.005);
+      const hz = bid === "coupe" || bid === "cabrio" ? 0.42 : l * 0.12;
+      const doorY = bid === "cabrio" || bid === "coupe" ? 0.7 : 0.76;
+      const doorH = bid === "cabrio" ? 0.48 : 0.54;
+      b(
+        hx + doorSide * (doorLen * 0.5) * Math.sin(doorAngle),
+        doorY,
+        hz - (doorLen * 0.5) * Math.cos(doorAngle),
+        0.055,
+        doorH,
+        doorLen,
+        lowerBodyColor,
+        0,
+        -doorSide * doorAngle,
+        0,
+      );
+    }
   } else {
     r(0, 0.73, 0, 1.89, 0.81, l, lowerBodyColor);
     const len = long ? l - 0.41 : l * 0.65;
