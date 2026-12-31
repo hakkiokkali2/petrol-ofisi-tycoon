@@ -14689,3 +14689,44 @@ test("parallel east wing extends to 66 without changing west or old saves", asyn
   m.pump0 = [61,20,0];
   assert.ok(validatePlan(m,s));
 });
+
+test("v1.3: Garaj ve park, ön parselde dolu varsayılan yerlere takılmıyor", async () => {
+  const { starterLayout, validatePlan } = await import("../src/game/three/layout.ts");
+  const s = createRuntimeState(createInitialSaveData("Ön parsel"), false);
+  s.westLayout = "parallel";
+  s.westSouthUnlocked = false;
+  s.rearLandUnlocked = s.eastWingUnlocked = true;
+  s.officeLevel = 5;
+  s.stationExpansion = 4;
+  s.layout3d = starterLayout();
+  const moves = s.layout3d.current.moves;
+  Object.assign(moves, {
+    market: [29,-5,0], carWash: [-9,-18,0], tireService: [-19,-20,0],
+    evCharger: [-27,-22,0], highwayCafe: [35,4,0], parkingLot: [31,17,0],
+    airWater: [27,31,0], fuelSilo: [-11,-41,0], driverRest: [-21,-41,0],
+  });
+  Object.assign(s.facilities, {market:1, carWash:1, tireService:1, evCharger:1, highwayCafe:1});
+  s.upgrades.parkingLot = s.upgrades.airWater = 1;
+  s.rearFacilities.driverRest = s.rearFacilities.fuelSilo = 1;
+  for (const id of ["detailGarage","greenPark"] as const) {
+    const plan = findInitialPlacement(s, moves, id);
+    assert.ok(plan.found, plan.draft.error);
+    assert.ok(!plan.draft.error);
+    moves[id] = plan.move;
+    s.rearFacilities[id] = 1;
+    assert.equal(validatePlan(moves,s), "");
+    assert.equal(s.westSouthUnlocked,false);
+  }
+});
+
+test("v1.3: comparing a later level leaves ownership and current thumbnail intact", () => {
+  const state = createRuntimeState(createInitialSaveData("Katalog"), false);
+  const card = {cardId:"hospitality-motel"};
+  const start = previewSpec(card,state,"#c83c35");
+  const final = previewSpec(card,state,"#c83c35",5);
+  assert.equal(start.opts.level,1);
+  assert.equal(final.opts.level,5);
+  assert.notEqual(start.cacheKey,final.cacheKey);
+  assert.equal(state.hospitality.motel,0);
+  assert.equal(state.eastWingUnlocked,false);
+});

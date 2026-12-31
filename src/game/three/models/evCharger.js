@@ -276,10 +276,28 @@ function buildEvChargerTier(b, ctx, subRef) {
     fontSize: 44,
   });
 
+  if (lv >= 7) {
+    // Twin raised edge rails with a segmented emerald light strip.
+    for (const side of [-1,1]) {
+      const x = side * (canopyW/2-0.08);
+      b.box(x,roofBase+0.53,0,0.32,0.55,bayD+0.3,PALETTE.anthracite);
+      b.box(x,roofBase+0.84,0,0.34,0.1,bayD+0.35,EV_GREEN);
+      if (lv === 8) {
+        for(const z of [-halfD+0.2,halfD-0.2]){
+          b.box(x,roofBase/2+0.04,z,0.26,roofBase-0.08,0.5,PALETTE.anthracite);
+          b.box(x+side*0.14,roofBase/2,z,0.05,roofBase-0.28,0.25,EV_GREEN);
+        }
+      }
+    }
+    if (lv === 8) for(const z of [-halfD,0,halfD]) {
+      b.soft(0,roofBase+0.99,z,canopyW+0.2,0.24,0.44,PALETTE.plasterLight);
+      b.box(0,roofBase+1.13,z,canopyW-0.4,0.06,0.24,EV_GREEN);
+    }
+  }
   return {
     meta: {
       roofY: roofBase + 0.38,
-      height: roofBase + (lv >= 3 || smartGrid > 0 ? 0.82 : 0.52),
+      height: roofBase + (lv === 8 ? 1.18 : lv === 7 ? 0.9 : lv >= 3 || smartGrid > 0 ? 0.82 : 0.52),
       starY: roofBase + 0.68,
       starZ: signZ + 0.02,
     },

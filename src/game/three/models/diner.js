@@ -1,3 +1,4 @@
+import { skyRoom } from "./levelDetails.js";
 import {
   GROUND_Y,
   PALETTE,
@@ -316,10 +317,11 @@ function buildDinerTier(b, ctx) {
     b.soft(0, roofY + capH * 0.86, zMid, w - 0.9, capH * 0.42, d - 0.9, DINER_ROOF);
   }
 
-  // Stainless steel commercial kitchen exhaust chimney & roof HVAC
-  b.cyl(w * 0.32, roofY + capH + 0.42, zMid - d * 0.24, 0.24, 0.28, 0.9, PALETTE.aluminum, 10);
-  b.cyl(w * 0.32, roofY + capH + 0.9, zMid - d * 0.24, 0.34, 0.34, 0.08, PALETTE.anthracite, 10);
-  b.hvacUnit(-w * 0.28, roofY + capH * 0.72, zMid - d * 0.18, { w: 1.1, h: 0.52, d: 0.85 });
+  // Keep the exhaust on top when the upper dining room is added.
+  const exhaustBase = roofY + capH + (lv === 5 ? 2.64 : 0);
+  b.cyl(w * 0.32, exhaustBase + 0.42, zMid - d * 0.24, 0.24, 0.28, 0.9, PALETTE.aluminum, 10);
+  b.cyl(w * 0.32, exhaustBase + 0.9, zMid - d * 0.24, 0.34, 0.34, 0.08, PALETTE.anthracite, 10);
+  if(lv < 5) b.hvacUnit(-w * 0.28, roofY + capH * 0.72, zMid - d * 0.18, { w: 1.1, h: 0.52, d: 0.85 });
 
   // 5. Outdoor dining terrace tables (levels 2–5, kept clear of entrance & z=+4.45 road)
   if (lv >= 2) {
@@ -364,6 +366,7 @@ function buildDinerTier(b, ctx) {
 
   // 6. Architectural fascia restaurant signboard
   const signW = Math.min(5.8, w - 1.0);
+  const crown = lv === 5 ? skyRoom(b,roofY+capH,zMid-0.42,w-1.42,d-1.7,0xa6412c,true) : 0;
   const signY = roofY + 0.46;
   if (signStyle === "aegean") {
     b.soft(0, signY, zFront + 0.18, signW + 0.24, 0.78, 0.3, AEGEAN_CANVAS);
@@ -397,9 +400,9 @@ function buildDinerTier(b, ctx) {
 
   return {
     meta: {
-      roofY: roofY + capH,
-      height: roofY + capH + 1.0,
-      starY: signY + 0.56,
+      roofY: crown || roofY + capH,
+      height: exhaustBase + 1.0,
+      starY: crown ? crown+0.3 : signY + 0.56,
       starZ: zFront + 0.35,
     },
   };

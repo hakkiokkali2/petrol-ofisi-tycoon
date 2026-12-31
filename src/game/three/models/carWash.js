@@ -1,3 +1,4 @@
+import { bayFacade } from "./levelDetails.js";
 import * as T from "three";
 import {
   GROUND_Y,
@@ -237,11 +238,12 @@ function buildCarWashTier(b, ctx, subRef) {
     fontSize: 44,
   });
 
+  bayFacade(b, lv, bayW, bayD, roofBase, true);
   return {
     meta: {
       roofY: roofBase + 0.58,
-      height: roofBase + (lv >= 4 ? 1.15 : 0.65),
-      starY: roofBase + 0.82,
+      height: roofBase + (lv >= 7 ? 1.35 : lv >= 4 ? 1.15 : 0.65),
+      starY: lv >= 7 ? roofBase + 1.52 : roofBase + 0.82,
       starZ: signZ + 0.02,
       bayD,
       wallH,

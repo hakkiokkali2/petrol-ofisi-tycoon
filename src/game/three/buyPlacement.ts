@@ -483,9 +483,19 @@ export function findInitialPlacement(
   candidates.sort((a, b) => a.score - b.score);
 
   const MAX_ROUTE_PROBES = 28;
-  const limit = Math.min(candidates.length, MAX_ROUTE_PROBES);
-  for (let i = 0; i < limit; i++) {
-    const move = candidates[i].move;
+  // Keep the closest choices, then spread probes across the yard. Neighbouring
+  // snapped cells often block exactly the same approach lane.
+  const probes = candidates.slice(0, 8);
+  const regions = new Set<string>();
+  for (const candidate of candidates.slice(8)) {
+    if (probes.length >= MAX_ROUTE_PROBES) break;
+    const [x,z] = candidate.move;
+    const region = Math.floor(x / 12) + ":" + Math.floor(z / 12);
+    if (regions.has(region)) continue;
+    regions.add(region);
+    probes.push(candidate);
+  }
+  for (const {move} of probes) {
     const testMoves: Moves = { ...baseMoves, [structureId]: move };
     const draft = checkDraft(state, testMoves, opts) as InitialPlacementResult["draft"];
     if (!draft.error) {

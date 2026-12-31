@@ -1,3 +1,4 @@
+import { skyRoom, garageFront } from "./levelDetails.js";
 import {
   GROUND_Y,
   PALETTE,
@@ -112,6 +113,14 @@ function buildFuelSiloTier(b, ctx) {
     });
   }
 
+  if(lv === 5) {
+    for(const [x,z] of coords) {
+      b.cyl(x,baseY+h+0.5,z,0.38,0.38,0.4,PALETTE.anthracite,12);
+      b.cyl(x,baseY+h+0.74,z,0.45,0.45,0.1,PALETTE.warmBrass,12);
+    }
+    for(const x of [-0.32,0.32]) b.box(x,baseY+h/2,coords[0][1]+0.62,0.07,h,0.08,PALETTE.steel);
+    for(let i=1;i<=12;i++) b.box(0,baseY+i*0.43,coords[0][1]+0.63,0.65,0.055,0.08,PALETTE.warmBrass);
+  }
   // Manifold valve house at front
   const houseCol =
     bandStyle === "aegean"
@@ -302,7 +311,18 @@ function buildDriverRestTier(b, ctx) {
     roofY = b.roofTrim(0, topY, zMid, w + 0.42, d + 0.42, { h: 0.26 });
   }
   b.brand(0, topY + 0.13, zFront + 0.24, w + 0.44, 0.1, 0.05);
-  b.hvacUnit(-2.2, roofY, zMid - 0.8, { w: 1.05, h: 0.52, d: 0.8 });
+  if(lv>=2) {
+    b.canopy(0,baseY+2.45,zFront,4.7,1.45,{color:frameCol,woodSoffit:true,underLight:true});
+    for(const x of [-2.22,2.22]) b.box(x,baseY+1.2,zFront+1.28,0.15,2.4,0.15,frameCol);
+  }
+  if(lv===5) {
+    b.box(0,roofY+0.16,zMid,w-0.75,0.32,d-0.32,PALETTE.wood);
+    for(const x of [-2.8,2.8]) for(const z of [-2.6,0.1])
+      b.box(x,roofY+1.1,z,0.14,1.8,0.14,frameCol);
+    for(let i=-5;i<=5;i++) b.box(i*0.6,roofY+2,zMid,0.29,0.16,3.4,PALETTE.woodDark);
+    b.railing(-3.4,0.74,3.4,0.74,roofY+0.32,{h:0.86,color:frameCol});
+    for(const x of [-2,2]) b.planter(x,roofY+0.32,0.25,{size:0.64,potColor:frameCol});
+  } else b.hvacUnit(-2.2, roofY, zMid - 0.8, { w: 1.05, h: 0.52, d: 0.8 });
 
   // Outdoor rest benches for truck drivers
   const benchCol =
@@ -343,7 +363,7 @@ function buildDriverRestTier(b, ctx) {
     fontSize: 44,
   });
 
-  return { meta: { roofY, height: signY + 0.5 } };
+  return { meta: { roofY: lv===5 ? roofY+2.08 : roofY, height: lv===5 ? roofY+2.08 : signY + 0.5 } };
 }
 
 export function createDriverRest(originX = -20, originZ = -41, options = {}) {
@@ -391,7 +411,7 @@ function buildDetailGarageTier(b, ctx) {
         ? URBAN_DARK
         : doorStyle === "anatolia"
           ? ANATOLIA_WALL
-          : PALETTE.anthracite;
+          : lv >= 3 ? 0x566c7d : PALETTE.slate;
   const topTrimCol =
     doorStyle === "aegean"
       ? AEGEAN_TURQ
@@ -472,7 +492,9 @@ function buildDetailGarageTier(b, ctx) {
   } else {
     roofY = b.roofTrim(0, baseY + h, zMid, w + 0.4, d + 0.4, { h: 0.26 });
   }
-  b.hvacUnit(2.4, roofY, zMid - 0.8, { w: 1.1, h: 0.54, d: 0.85 });
+  garageFront(b,lv,w,zFront,baseY,roofY);
+  const crown = lv===5 ? skyRoom(b,roofY+0.87,zMid,w-1.25,2.4,PALETTE.warmBrass) : 0;
+  if(lv<3) b.hvacUnit(2.4, roofY, zMid - 0.8, { w: 1.1, h: 0.54, d: 0.85 });
 
   const signY = roofY + 0.28;
   b.soft(0, signY, zFront + 0.1, 5.4, 0.66, 0.28, canCol);
@@ -487,7 +509,7 @@ function buildDetailGarageTier(b, ctx) {
     fontSize: 40,
   });
 
-  return { meta: { roofY, height: signY + 0.48 } };
+  return { meta: { roofY: crown || roofY, height: crown || Math.max(signY + 0.48,roofY+0.88) } };
 }
 
 export function createDetailGarage(originX = -30, originZ = -41, options = {}) {
@@ -573,6 +595,18 @@ function buildGreenParkTier(b, ctx) {
     }
   }
 
+  if (lv >= 2) {
+    for(const x of [-2.75,2.75]) for(const z of [-1.32,1.32]){
+      b.box(x,0.24,z,1.85,0.32,0.54,benchSeat);
+      b.box(x,0.48,z,1.74,0.24,0.49,0x46805b);
+      if(b.quality!=="low") for(let i=-2;i<=2;i++)
+        b.cyl(x+i*0.31,0.65,z,0.105,0.08,0.14,i%2?0xffcc56:0xe76b68,6);
+    }
+  }
+  if(lv===5) for(const x of [-2.65,2.65]){
+    for(const z of [-1.12,1.12]) b.box(x,1.34,z,0.12,2.58,0.12,benchSeat);
+    for(let i=-3;i<=3;i++) b.box(x,2.67,i*0.4,1.9,0.14,0.24,0xd2ab75);
+  }
   // Existing centerpiece (fountain L4+, pergola L3, planter L1-2) adapted cleanly
   if (lv >= 4) {
     const basinCol =
@@ -749,6 +783,14 @@ function buildHelipadTier(b, ctx) {
     });
   }
 
+  if(lv===3) {
+    for(const x of [-2.9,2.9]){
+      b.soft(x,1.19,-4.36,1.68,2.2,0.94,PALETTE.anthracite);
+      b.windowFront(x,1.43,-3.89,1.42,1.22,{mullions:1});
+      b.box(x,2.34,-4.36,1.86,0.2,1.18,PALETTE.warmBrass);
+      b.cyl(x,2.69,-4.36,0.12,0.12,0.52,0xd34935,8);
+    }
+  }
   return { meta: { roofY: 2.5, height: 3.2 } };
 }
 
@@ -908,7 +950,14 @@ function buildParkingLotTier(b, ctx) {
     fontSize: 48,
   });
 
-  return { meta: { roofY: lv >= 3 ? 3.35 : 3.6, height: 3.8 } };
+  if(lv===5) {
+    for(let i=-3;i<=3;i++){
+      b.box(i*2.64,GROUND_Y+3.58,-0.28,0.19,0.72,0.28,PALETTE.anthracite);
+      b.box(i*2.64,GROUND_Y+3.86,-2.15,0.24,0.16,4.24,PALETTE.plasterLight);
+    }
+    b.brand(0,GROUND_Y+3.5,-0.1,16.1,0.34,0.22);
+  }
+  return { meta: { roofY: lv===5 ? 4 : lv >= 3 ? 3.35 : 3.6, height: lv===5 ? 4.1 : 3.8 } };
 }
 
 export function createParkingLot(originX = 30, originZ = 16, options = {}) {
@@ -1034,6 +1083,14 @@ function buildAirWaterTier(b, ctx) {
     b.soft(-2.25, baseY + 0.48, -1.75, 0.52, 0.92, 0.44, PALETTE.slate);
   }
 
+  if (lv===3) {
+    b.soft(-2.08,baseY+2.92,0,2.72,0.22,4.86,PALETTE.anthracite);
+    b.brand(-2.08,baseY+3.07,0,2.74,0.1,4.88);
+    for(const z of [-1.94,1.94]){
+      b.box(-3,baseY+1.38,z,0.22,2.76,0.24,PALETTE.steel);
+      b.box(-3.13,baseY+1.45,z,0.06,1.75,0.25,0x2a99c8);
+    }
+  }
   const signBackCol =
     cabStyle === "aegean"
       ? AEGEAN_CANVAS

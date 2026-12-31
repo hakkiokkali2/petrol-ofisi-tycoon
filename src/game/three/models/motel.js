@@ -424,6 +424,13 @@ function buildMotelTier(b, ctx) {
 
   // 4. Clean roadside motel signboard
   const signZ = zFront + (floors > 1 ? 0.62 : 0.14);
+  if(lv >= 4) {
+    for(const side of [-1,1]){
+      const x=side*(w/2-0.32);
+      b.box(x,roofY*0.5+0.04,zFront+0.18,0.29,roofY-0.08,0.34,PALETTE.woodDark);
+      for(let f=0;f<floors;f++) b.box(x,f*floorH+1.6,zFront+0.37,0.11,1.85,0.06,PALETTE.warmBrass);
+    }
+  }
   const signY = roofY + 0.32;
   const signCol =
     facadeStyle === "aegean"

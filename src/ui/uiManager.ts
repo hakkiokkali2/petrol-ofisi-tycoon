@@ -1173,7 +1173,7 @@ export class UIManager {
 
     // Keyboard Escape dismissal for Management Modal and Daily Z-Report dialog
     window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || document.querySelector('dialog.level-compare[open]')) return;
       if (this.confirmDialog.open || this.importDialog.open) return;
       if (this.activeZReport) {
         e.preventDefault();
@@ -3621,7 +3621,7 @@ export class UIManager {
           <h2 class="section-title">${iconSvg('building', 15)} Yönetim Ofisi</h2>
           <span class="section-hint">Sv.${officeLevel}/${OFFICE_MAX_LEVEL} • Ana Merkez</span>
         </div>
-        <article class="office-hq-card ${officeCheck.ok ? 'is-ready' : ''} ${officeCheck.isMax ? 'is-maxed' : ''}" data-card-id="office-hq">
+        <article class="office-hq-card ${officeCheck.ok ? 'is-ready' : ''} ${officeCheck.isMax ? 'is-maxed' : ''}" data-card-id="office-hq" data-max-level="5">
           <div class="office-hq-top">
             <div class="office-hq-title-wrap">
               <span class="office-hq-badge">${iconSvg('crown', 12)} Sv.${officeLevel}/${OFFICE_MAX_LEVEL} • ${escapeHtml(officeDef.name)}</span>
@@ -4580,7 +4580,7 @@ export class UIManager {
         `;
 
     return `
-      <article class="upgrade-card parking-upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="upgrade-parkingLot">
+      <article class="upgrade-card parking-upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="upgrade-parkingLot" data-max-level="5">
         <div class="${iconClass}">${iconSvg(def.icon, variant === 'facility' ? 22 : 20)}</div>
         <div class="card-info">
           <div class="card-head">
@@ -4664,7 +4664,7 @@ export class UIManager {
         `;
 
     return `
-      <article class="upgrade-card parking-upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="upgrade-airWater">
+      <article class="upgrade-card parking-upgrade-card ${lvl > 0 ? 'is-built' : ''}" data-card-id="upgrade-airWater" data-max-level="3">
         <div class="${iconClass}">${iconSvg(def.icon, variant === 'facility' ? 22 : 20)}</div>
         <div class="card-info">
           <div class="card-head">
@@ -4712,7 +4712,7 @@ export class UIManager {
 
       if (isNew) {
         return `
-          <article class="upgrade-card ${rearLandLocked || officeLocked ? 'is-expansion-capped' : ''}" data-card-id="facility-${def.id}">
+          <article class="upgrade-card ${rearLandLocked || officeLocked ? 'is-expansion-capped' : ''}" data-card-id="facility-${def.id}" data-max-level="${def.maxLevel}">
             <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 22)}</div>
             <div class="card-info">
               <div class="card-head">
@@ -4759,7 +4759,7 @@ export class UIManager {
       const subMaxTotal = subDefs.reduce((sum, sub) => sum + sub.maxLevel, 0);
 
       return `
-        <article class="upgrade-card facility-built-card is-built ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="facility-${def.id}">
+        <article class="upgrade-card facility-built-card is-built ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="facility-${def.id}" data-max-level="${def.maxLevel}">
           <div class="facility-card-top">
             <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 21)}</div>
             <div class="card-info">
@@ -4888,7 +4888,8 @@ export class UIManager {
           </div>
         </article>
       `;
-    } else {
+    }
+    {
       const rearCardsHtml = REAR_FACILITY_IDS.map((rid) => {
         const def = REAR_FACILITY_UPGRADES.find((u) => u.id === rid);
         if (!def) return '';
@@ -4901,13 +4902,14 @@ export class UIManager {
         const canBuy = check.ok;
         const iconName = rearIconMap[rid] ?? 'building';
         return `
-          <article class="upgrade-card rear-facility-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="rear-${def.id}">
+          <article class="upgrade-card rear-facility-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="rear-${def.id}" data-max-level="${def.maxLevel}">
             <div class="card-icon card-icon-emerald">${iconSvg(iconName, 21)}</div>
             <div class="card-info">
               <div class="card-head">
                 <h3>${escapeHtml(def.name)}</h3>
                 <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
               </div>
+              ${!god && !this.state.rearLandUnlocked ? `<div class="office-gate-pill">Kilitli · ${rearName} gerekli · ${formatTL(cost)}</div>` : ''}
               <p class="card-desc">${escapeHtml(def.description)}</p>
               <div class="card-effect">${escapeHtml(def.effectText(lvl))}</div>
               ${
@@ -4934,7 +4936,7 @@ export class UIManager {
           </article>
         `;
       }).join('');
-      rearLandSectionContentHtml = `<div class="cards-grid">${rearCardsHtml}</div>`;
+      rearLandSectionContentHtml += `<div class="cards-grid">${rearCardsHtml}</div>`;
     }
 
     // v19.0 Live Supply Chain Panel
@@ -5095,7 +5097,7 @@ export class UIManager {
     }
 
     let hospitalityCardsHtml = '';
-    if (this.state.eastWingUnlocked || god) {
+    {
       const hCards = HOSPITALITY_FACILITY_IDS.map((hid) => {
         const def = HOSPITALITY_FACILITY_DEFS[hid];
         const check = canBuyHospitalityUpgrade(this.state, hid);
@@ -5128,13 +5130,14 @@ export class UIManager {
         }
 
         return `
-          <article class="upgrade-card hospitality-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="hospitality-${hid}">
+          <article class="upgrade-card hospitality-card ${lvl > 0 ? 'is-built' : ''} ${officeLocked ? 'is-expansion-capped' : ''}" data-card-id="hospitality-${hid}" data-max-level="${def.maxLevel}">
             <div class="card-icon card-icon-gold">${iconSvg(iconName, 21)}</div>
             <div class="card-info">
               <div class="card-head">
                 <h3>${escapeHtml(def.name)}</h3>
                 <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
               </div>
+              ${!god && !this.state.eastWingUnlocked ? `<div class="office-gate-pill">Kilitli · Konaklama Plazası gerekli · ${formatTL(cost)}</div>` : ''}
               <p class="card-desc">${escapeHtml(def.description)}</p>
               <div class="card-effect">${escapeHtml(liveSummary)}</div>
               ${
@@ -5168,7 +5171,7 @@ export class UIManager {
       <div class="panel-section">
         <div class="section-row">
           <h2 class="section-title">Yan Tesisler &amp; Kompleks</h2>
-          <span class="section-hint">Açılan her tesis sahnede anında inşa edilir</span>
+          <span class="section-hint">Seviyeleri karşılaştırmak için bina görseline dokun</span>
         </div>
         <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
       </div>
@@ -5178,7 +5181,7 @@ export class UIManager {
       <div id="rear-land-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('expand', 15)} ${splitWest ? 'Karşı Yaka' : 'Arka Arazi Kompleksi'}</h2>
-          <span class="section-hint">${parallel ? 'Önce yol kenarı, ardından arka parsel' : splitWest ? 'İki bağımsız parsel' : this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
+          <span class="section-hint">${parallel ? 'Önce yol kenarı, ardından arka parsel' : splitWest ? 'İki bağımsız parsel' : this.state.rearLandUnlocked ? '4 tesis · 5 seviye' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
         </div>
         ${splitWest && this.state.rearLandUnlocked ? parcelCard(false) : ''}
         ${rearLandSectionContentHtml}
@@ -5188,7 +5191,7 @@ export class UIManager {
       <div id="east-wing-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('crown', 15)} Konaklama &amp; Yaşam Plazası</h2>
-          <span class="section-hint">${this.state.eastWingUnlocked ? '3 Seviyeli Doğu Kanadı Tesisi' : `${rearName} + Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL}`}</span>
+          <span class="section-hint">${this.state.eastWingUnlocked ? '3 tesis · Otel ve lokanta 5, pist 3 seviye' : `${rearName} + Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL}`}</span>
         </div>
         ${eastWingBannerHtml}
         ${hospitalityCardsHtml}

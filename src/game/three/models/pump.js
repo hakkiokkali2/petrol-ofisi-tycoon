@@ -212,6 +212,12 @@ function buildStandardPumpCap(b, headerY, capStyle, prestige, smart, dual) {
     }
   }
 
+  if (prestige >= 2) {
+    for (const side of [-1,1]) {
+      b.box(side*0.61,headerY,0,0.07,0.34,0.94,PALETTE.warmBrass);
+      if (prestige >= 3) b.fixture(side*0.61,headerY,0.48,0.07,0.24,0.04);
+    }
+  }
   if (smart) {
     // Sleek smart-automation status module (controlled emissive, no PointLight)
     b.soft(0, smartY, 0, 0.72, 0.16, 0.34, PALETTE.anthracite);
@@ -292,7 +298,7 @@ function buildStandardPump(b, ctx, stateRef) {
   const dual = Boolean(u.dualSideFueling);
   const turbo = Number(u.turboNozzle || 0) > 0;
   const smart = Boolean(u.smartAutomation);
-  const prestige = Boolean(u.prestigeCanopy);
+  const prestige = Number(u.prestigeCanopy) || 0;
   const label = u.label || "1";
   const capStyle = getPartStyle(b, "cap");
   const claddingStyle = getPartStyle(b, "cladding");
@@ -360,6 +366,12 @@ function buildStandardPump(b, ctx, stateRef) {
     islandUtilityStand(b, baseY, -0.84);
   }
 
+  if (tier >= 3) {
+    for (const side of [-1,1]) {
+      b.box(side*0.47,headerY,0.415,0.12,0.23,0.06,PALETTE.warmBrass);
+      if(tier===4) b.brand(side*0.49,baseY+1.2,0.38,0.08,1.12,0.06);
+    }
+  }
   // 6. Clean island number sign on top header
   b.signBoard({
     text: String(label),
@@ -552,7 +564,7 @@ export function createPump(originX = 0, originZ = 0, options = {}) {
     turboNozzle: Number(options.turboNozzle || 0),
     fuelQuality: Number(options.fuelQuality || 0),
     smartAutomation: Boolean(options.smartAutomation),
-    prestigeCanopy: Boolean(options.prestigeCanopy),
+    prestigeCanopy: Number(options.prestigeCanopy) || 0,
   };
 
   const stateRef = () => upgradeState;
@@ -598,7 +610,7 @@ export function createPump(originX = 0, originZ = 0, options = {}) {
         turboNozzle: Number(next.turboNozzle || 0),
         fuelQuality: Number(next.fuelQuality || 0),
         smartAutomation: Boolean(next.smartAutomation),
-        prestigeCanopy: Boolean(next.prestigeCanopy),
+        prestigeCanopy: Number(next.prestigeCanopy) || 0,
       };
       const tier = computePumpTier(merged);
       const nextSig = JSON.stringify([

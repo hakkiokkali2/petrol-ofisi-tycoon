@@ -1,3 +1,4 @@
+import { bayFacade } from "./levelDetails.js";
 import {
   GROUND_Y,
   PALETTE,
@@ -235,11 +236,12 @@ function buildTireServiceTier(b, ctx, subRef) {
     fontSize: 42,
   });
 
+  bayFacade(b, lv, bayW, bayD, roofBase, false);
   return {
     meta: {
       roofY: roofBase + 0.62,
-      height: roofBase + (lv >= 6 ? 1.15 : 0.72),
-      starY: roofBase + 0.88,
+      height: roofBase + (lv >= 6 ? 1.86 : lv >= 3 ? 1.56 : 0.72),
+      starY: roofBase + (lv >= 3 ? 2 : 0.88),
       starZ: signZ + 0.02,
     },
   };

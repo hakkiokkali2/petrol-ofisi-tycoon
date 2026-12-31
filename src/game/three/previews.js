@@ -39,7 +39,7 @@ const station = {
 };
 const prefixes = { carWash:"carwash_", highwayCafe:"cafe_", tireService:"tire_", evCharger:"ev_" };
 
-export function previewSpec(card, s, brandHex) {
+export function previewSpec(card, s, brandHex, previewLevel) {
   const { cardId = "", decorId } = card;
   const [kind, key] = cardId.split("-");
   const id = decorId ? "decor" : station[cardId] ??
@@ -60,7 +60,7 @@ export function previewSpec(card, s, brandHex) {
   } else {
     const level = id === "office" ? s.officeLevel :
       s.facilities[id] ?? s.rearFacilities[id] ?? s.hospitality[id] ?? u[id];
-    opts.level = Math.max(1,level || 1);
+    opts.level = previewLevel ?? Math.max(1,level || 1);
     if (prefixes[id]) {
       for (const [name,value] of Object.entries(s.facilitySubUpgrades))
         if (name.startsWith(prefixes[id])) opts[name] = value;
@@ -242,6 +242,41 @@ export function renderStyleThumbnail(style, selection, emblem) {
   }
 }
 
+// Reuse the catalogue renderer and LRU. Browsing never mutates the live level.
+function compareLevels(card, state, brand, spec, max, trigger) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "level-compare";
+  dialog.setAttribute("aria-labelledby","level-title");
+  dialog.innerHTML = '<header><strong id="level-title"></strong><button type="button" aria-label="Kapat">×</button></header>'+
+    '<section><figure><img alt=""><figcaption></figcaption></figure><figure><img alt=""><figcaption aria-live="polite"></figcaption></figure></section>'+
+    '<footer><button type="button">‹ Önceki</button><span></span><button type="button">Sonraki ›</button></footer>';
+  const [close,prev,next] = dialog.querySelectorAll("button");
+  const [current,other] = dialog.querySelectorAll("img");
+  const [label,caption] = dialog.querySelectorAll("figcaption");
+  const level = spec.opts.level;
+  let selected = level < max ? level+1 : max-1;
+  dialog.querySelector("strong").textContent = card.querySelector("h3")?.textContent || "Yönetim Ofisi";
+  current.src = trigger.src;
+  const built = spec.id === "office" || (state.facilities[spec.id] ?? state.upgrades[spec.id] ??
+    state.rearFacilities[spec.id] ?? state.hospitality[spec.id] ?? 0) > 0;
+  label.textContent = (built ? "Mevcut · " : "İlk inşaat · ") + level;
+  function draw() {
+    const url = cache.get(previewSpec(card.dataset,state,brand,selected));
+    if (url) other.src = url;
+    caption.textContent = url ? "Seviye " + selected : "Önizleme kullanılamıyor";
+    dialog.querySelector("footer span").textContent = selected + " / " + max;
+    prev.disabled = selected===1;
+    next.disabled = selected===max;
+  }
+  prev.onclick = () => { selected--; draw(); };
+  next.onclick = () => { selected++; draw(); };
+  close.onclick = () => dialog.close();
+  dialog.onclose = () => { dialog.remove(); if(trigger.isConnected) trigger.focus({preventScroll:true}); };
+  document.body.append(dialog);
+  dialog.showModal();
+  draw();
+}
+
 let observer, frame;
 export function mountPreviews(root,state,brand) {
   observer?.disconnect();
@@ -297,6 +332,24 @@ export function mountPreviews(root,state,brand) {
       img.alt = "";
       img.src = src;
       img.className = "model-thumbnail";
+      const max = Number(card.dataset.maxLevel);
+      if (max > 1) {
+        img.classList.add("compare-trigger");
+        img.tabIndex = 0;
+        img.setAttribute("role","button");
+        img.alt = (card.querySelector("h3")?.textContent || "Yönetim Ofisi") + " seviyelerini karşılaştır";
+        img.title = img.alt;
+        img.onclick = event => {
+          event.stopPropagation();
+          compareLevels(card,state,brand,spec,max,img);
+        };
+        img.onkeydown = event => {
+          if(event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            img.click();
+          }
+        };
+      }
       slot.replaceWith(img);
     }
     const cached = cache.peek(spec.cacheKey);

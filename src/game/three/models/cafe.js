@@ -1,3 +1,4 @@
+import { skyRoom } from "./levelDetails.js";
 import {
   GROUND_Y,
   PALETTE,
@@ -391,8 +392,8 @@ function buildCafeTier(b, ctx, subRef) {
     });
   }
   b.brand(0, baseY + h + 0.14, zFront + 0.24, w + 0.44, 0.1, 0.05);
-  b.hvacUnit(-w * 0.26, roofY, zMid - 0.6, { w: 0.92, h: 0.48, d: 0.76 });
-  if (lv >= 5) {
+  if (lv < 8) b.hvacUnit(-w * 0.26, roofY, zMid - 0.6, { w: 0.92, h: 0.48, d: 0.76 });
+  if (lv >= 5 && lv < 8) {
     // Clerestory café skylight lantern on roof
     const lanternCol =
       facadeStyle === "aegean"
@@ -439,6 +440,13 @@ function buildCafeTier(b, ctx, subRef) {
 
   // 7. Architectural café signboard frame
   const signW = Math.min(4.8, w - 0.6);
+  if (lv >= 2) {
+    for (const side of [-1,1]) {
+      b.box(side*(w/2-0.18),baseY+h/2,zFront+0.11,0.24,h,0.25,CAFE_ESPRESSO);
+      b.planter(side*(w/2-0.36),baseY,zFront+0.43,{size:0.55,potColor:CAFE_ESPRESSO});
+    }
+  }
+  const crown = lv === 8 ? skyRoom(b,roofY,zMid-0.39,w-1.1,d-1.48,CAFE_ESPRESSO,true) : 0;
   const signY = roofY + 0.24;
   if (signStyle === "aegean") {
     b.soft(0, signY, zFront + 0.12, signW + 0.24, 0.72, 0.28, AEGEAN_CANVAS);
@@ -470,9 +478,9 @@ function buildCafeTier(b, ctx, subRef) {
 
   return {
     meta: {
-      roofY,
-      height: signY + 0.5,
-      starY: signY + 0.6,
+      roofY: crown || roofY,
+      height: crown || signY + 0.5,
+      starY: crown ? crown + 0.3 : signY + 0.6,
       starZ: zFront + 0.28,
     },
   };

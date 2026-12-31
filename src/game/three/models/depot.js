@@ -118,6 +118,12 @@ function buildDepotTier(b, ctx, upgRef) {
     b.cyl(tx, bundY + 1.25, -2.85, 0.14, 0.14, 0.08, SAFETY_RED, 8, Math.PI / 2, 0, 0);
   }
 
+  if(tankCap >= 4){
+    const deck = bundY+tankH+0.3;
+    b.box(-7.4,deck,-4.4,4.65,0.12,0.86,PIPE_STEEL);
+    if(tankCap>=6) for(const z of [-4.8,-4])
+      b.railing(-9.65,z,-5.15,z,deck+0.06,{h:0.68,color:PALETTE.warmBrass});
+  }
   if (megaReserve) {
     for (let j = 0; j < 3; j++) {
       const mx = -2.2 + j * 2.75;

@@ -947,6 +947,17 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.3',
+    date: '1 Ocak 2027',
+    title: 'Binaların gelişimi',
+    items: [
+      'Tesisler menüsünde kilitli binaları ve açılma koşullarını görebilirsin.',
+      'Bina görseline dokunarak seviyeleri satın almadan yan yana karşılaştırabilirsin.',
+      'Yıkama tüneli, servisler, şarj alanı, teraslar ve yardımcı tesislerin seviye modelleri yenilendi.',
+      'İnşaat önerileri, yakın noktalar doluysa arazinin farklı bölgelerinde de uygun yol bağlantısı arıyor.',
+    ],
+  },
+  {
     version: 'Beta v1.2.1',
     date: '1 Ocak 2027',
     title: 'Tek oyun, tek başlangıç',

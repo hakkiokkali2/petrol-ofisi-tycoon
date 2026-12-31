@@ -62,6 +62,19 @@ try {
     await p.click('[data-action="buy-facility"][data-id="market"]');
     await p.waitForSelector(".build-place-strip:visible");
   };
+  await p.click('[data-tab="facilities"]');
+  assert.equal(await p.locator('#tab-content [data-max-level]').count(), 14);
+  const locked = p.locator('[data-card-id="hospitality-motel"]');
+  assert.match(await locked.innerText(), /Konaklama Plazası gerekli/);
+  assert.ok(await locked.locator('[data-action="buy-hospitality"]').isDisabled());
+  await locked.scrollIntoViewIfNeeded();
+  await locked.locator('img.compare-trigger').click();
+  const compare = p.locator('dialog.level-compare');
+  await compare.locator('footer button:last-child').click();
+  assert.match(await compare.innerText(), /Seviye 3/);
+  assert.equal(await p.evaluate(() => window.__POT_DEBUG__.getState().hospitality.motel), 0);
+  await p.keyboard.press('Escape');
+  assert.ok(await locked.isVisible());
   await buy();
   const before = await state();
   await p.click('.build-place-strip [data-action="cancel"]');
@@ -105,7 +118,7 @@ try {
   assert.ok(beta[0] && beta[1]);
   await p.click(".release-archive > summary");
   const notes = await p.locator(".release-archive").innerText();
-  assert.match(notes, /Beta v1\.2\.1/);
+  assert.match(notes, /Beta v1\.3/);
   assert.doesNotMatch(notes, /v23.0|Paket 9/);
   await openMode("3d");
   assert.equal(await name(), "Beta Again");

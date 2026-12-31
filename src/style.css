@@ -8445,3 +8445,19 @@ span.model-thumbnail { display: grid; place-items: center; }
   min-height: 44px;
   padding-inline: 6px;
 }
+
+/* Building level comparison */
+img.model-thumbnail.compare-trigger { pointer-events:auto; cursor:zoom-in; outline-offset:3px; }
+.compare-trigger:focus-visible { outline:3px solid #159971; }
+.level-compare {
+  width:min(560px,94vw); max-height:92dvh; margin:auto; padding:16px; border:0;
+  color:#153433; background:#f4f8f6; border-radius:20px; box-shadow:0 16px 56px #071e2955;
+}
+.level-compare::backdrop {background:#061f2bcc}
+.level-compare :is(header,footer,section) {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.level-compare figure {margin:10px 0;flex:1;min-width:0;text-align:center;font-weight:700}
+.level-compare img {display:block;width:100%;aspect-ratio:4/3;object-fit:contain;border-radius:12px;background:linear-gradient(#f0f6f9,#cbded8);margin-bottom:6px}
+.level-compare button {min-height:44px;min-width:44px;background:#145947;color:white;border:0;border-radius:12px;padding:0 12px;cursor:pointer}
+.level-compare header button {font-size:24px}
+.level-compare button:disabled {opacity:.45;cursor:default}
+@media(max-height:470px){.level-compare img{height:36dvh}.level-compare{padding:8px 14px}}
