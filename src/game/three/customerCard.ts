@@ -48,6 +48,19 @@ const VEHICLE_LABELS: Record<string, string> = {
   crossover: "Crossover",
   family_mpv: "Aile MPV",
   microcar: "Mikro Otomobil",
+  pickup_double: "Çift Kabin Pickup",
+  pickup_single: "Tek Kabin Pickup",
+  offroad: "Off-Road Arazi Aracı",
+  safari: "Safari Aracı",
+  lifted_suv: "Yükseltilmiş SUV",
+  tuned_car: "Modifiyeli Otomobil",
+  small_panelvan: "Küçük Panelvan",
+  passenger_van: "Camlı Ticari",
+  flatbed: "Açık Kasalı Kamyonet",
+  refrigerated_van: "Soğutuculu Kamyonet",
+  service_van: "Teknik Servis Aracı",
+  dolmus: "Dolmuş",
+  staff_shuttle: "Personel Servisi",
 };
 
 const FUEL_LABELS: Record<string, string> = {

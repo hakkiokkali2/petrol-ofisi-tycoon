@@ -11763,10 +11763,10 @@ test("9H_1 Oto yıkama sırasında renk değişmiyor ve ortak model kaynağı ku
   // Trigger visit start (idle -> arrival)
   wash.tick(s, 60, { route: net.shops.carWash.arrival, layoutRevision: 1, net });
   assert.equal(wash.phase, "arrival");
-  assert.equal(wash.vehicleModel, "suv");
   assert.ok(wash.look, "carWash visit must create look at visit start");
   const washLook = wash.look!;
-  assert.equal(washLook.base, "suv");
+  assert.equal(wash.vehicleModel, washLook.base);
+  assert.ok(["sedan", "suv", "van"].includes(washLook.base));
 
   // Arrival -> service -> exit: paint stays identical while dirt cleans monotonically!
   updateGuest(guest, wash, net.shops.carWash, false, 0.05);
@@ -12097,7 +12097,9 @@ test("9H_2A 10 binek gövdesi: katalog, fizik sınırları, kapasite ve bağıms
       paintsByBody.get(uLook.bodyId)!.add(uLook.paint);
     }
   }
-  assert.equal(seenBodies.size, 10, "all 10 passenger bodies must be reachable: " + [...seenBodies].join(","));
+  for (const id of expectedIds) {
+    assert.ok(seenBodies.has(id), `passenger body ${id} must remain reachable`);
+  }
   assert.ok(origSedan > 150 && origSedan < 340, "original sedan must remain selectable (~40%): " + origSedan);
   assert.ok(origSuv > 150 && origSuv < 340, "original suv must remain selectable (~40%): " + origSuv);
   for (const id of expectedIds) {
@@ -12436,4 +12438,470 @@ test("9H_2A Gerçek Three.js geometri sınırları: 10 gövde LOD 0/1/2 fiziksel
   }
 
   assert.deepEqual(violations, [], "Real vertex bounds violations:\n" + violations.join("\n"));
+});
+
+// ============================================================================
+// PAKET 9H.2B — 6 Arazi ve 7 Ticari Araç Gövdesi + Uyumlu Oto Yıkama Seçimi
+// ============================================================================
+
+test("9H_2B 6 arazi ve 7 ticari gövde: katalog, kapasite, seçim, oto yıkama uyumluluğu ve güvenlik", async () => {
+  const {
+    PASSENGER_BODIES,
+    ADVENTURE_BODIES,
+    COMMERCIAL_BODIES,
+    ALL_BODIES,
+    variantsFor,
+    getBodyVariant,
+    capacity,
+    fitsWash,
+    washBodies,
+  } = (await loadBodyVariants9H2A()) as any;
+  const { makeLook, makeWashLook, pickPaintForModel } = (await loadVisitLook9H1()) as any;
+  const { models } = await import("../src/game/three/vehicles.js");
+  const {
+    getVehicleMaxOccupants,
+    resolveCustomerGroup,
+    clearCustomerGroupCache,
+  } = await import("../src/game/three/customers.js");
+
+  // 1, 2, 3, 4, 5. Exact counts (6 adventure, 7 commercial, 10 passenger = 23 unique IDs; 25 base models)
+  assert.equal(ADVENTURE_BODIES.length, 6);
+  assert.equal(COMMERCIAL_BODIES.length, 7);
+  assert.equal(PASSENGER_BODIES.length, 10);
+  assert.equal(ALL_BODIES.length, 23);
+  assert.equal(new Set(ALL_BODIES.map((b: any) => b.id)).size, 23);
+  assert.equal(Object.keys(models).length, 25);
+
+  const expectedAdventure = [
+    "pickup_double",
+    "pickup_single",
+    "offroad",
+    "safari",
+    "lifted_suv",
+    "tuned_car",
+  ];
+  const expectedCommercial = [
+    "small_panelvan",
+    "passenger_van",
+    "flatbed",
+    "refrigerated_van",
+    "service_van",
+    "dolmus",
+    "staff_shuttle",
+  ];
+  for (const id of [...expectedAdventure, ...expectedCommercial]) {
+    const b = getBodyVariant(id);
+    assert.ok(b, `missing 9H.2B body: ${id}`);
+    assert.ok(Object.hasOwn(models, b.base), `invalid base ${b.base} for ${id}`);
+    assert.ok(variantsFor(b.base).some((x: any) => x.id === id));
+  }
+
+  // 6 & 7. Determinism + every single one of the 23 bodies selectable in real traffic + 40% originals preserved
+  const det1 = makeLook("9h2b-det-42", "van");
+  const det2 = makeLook("9h2b-det-42", "van");
+  assert.deepEqual(det1, det2);
+
+  const seenAll = new Set<string>();
+  const origCounts: Record<string, number> = { sedan: 0, suv: 0, van: 0, minibus: 0 };
+  for (const base of ["sedan", "suv", "van", "minibus"]) {
+    for (let i = 0; i < 600; i++) {
+      const tok = `9h2b-mix-${base}-${i}`;
+      const lk = makeLook(tok, base);
+      assert.equal(lk.paint, pickPaintForModel(tok, base), "paint must stay independent of body");
+      if (lk.bodyId === null) origCounts[base]++;
+      else seenAll.add(lk.bodyId);
+    }
+    assert.ok(
+      origCounts[base] > 150 && origCounts[base] < 340,
+      `original ${base} ratio should stay ~40%: ${origCounts[base]}/600`,
+    );
+  }
+  assert.equal(seenAll.size, 23, "all 23 bodies must be reachable in traffic: " + [...seenAll].join(","));
+
+  // 11 & 12. Capacities strictly enforced (single-cab pickup & 2-seat commercial <= 2)
+  assert.equal(capacity("pickup_single"), 2);
+  assert.equal(capacity("tuned_car"), 2);
+  assert.equal(capacity("small_panelvan"), 2);
+  assert.equal(capacity("flatbed"), 2);
+  assert.equal(capacity("refrigerated_van"), 2);
+  assert.equal(capacity("service_van"), 2);
+  assert.equal(capacity("pickup_double"), 4);
+  assert.equal(capacity("offroad"), 4);
+  assert.equal(capacity("safari"), 4);
+  assert.equal(capacity("lifted_suv"), 4);
+  assert.equal(capacity("passenger_van"), 4);
+  assert.equal(capacity("dolmus"), 4);
+  assert.equal(capacity("staff_shuttle"), 4);
+
+  clearCustomerGroupCache();
+  for (const twoSeat of [
+    ["suv", "pickup_single"],
+    ["sedan", "tuned_car"],
+    ["van", "small_panelvan"],
+    ["van", "flatbed"],
+    ["van", "refrigerated_van"],
+    ["van", "service_van"],
+  ] as const) {
+    assert.equal(getVehicleMaxOccupants(twoSeat[0], twoSeat[1]), 2);
+    for (let i = 0; i < 60; i++) {
+      const grp = resolveCustomerGroup("9h2b-cap-" + i, twoSeat[0], {
+        sourceKind: "parking",
+        bodyId: twoSeat[1],
+      });
+      assert.ok(grp.members.length <= 2, `${twoSeat[1]} spawned ${grp.members.length} occupants`);
+    }
+  }
+
+  // 15 & 16. Car wash compatibility (washBodies & fitsWash)
+  const washable = washBodies();
+  assert.ok(washable.length > 1, "washBodies must offer multiple compatible bodies");
+  assert.ok(washable.every(fitsWash), "every body in washBodies() must satisfy fitsWash()");
+  const washableIds = new Set(washable.map((b: any) => b.id));
+  for (const mustExclude of [
+    "cabrio",
+    "safari",
+    "pickup_double",
+    "pickup_single",
+    "offroad",
+    "lifted_suv",
+    "flatbed",
+    "refrigerated_van",
+    "dolmus",
+    "staff_shuttle",
+  ]) {
+    assert.equal(fitsWash(getBodyVariant(mustExclude)), false, `${mustExclude} must NOT fit wash`);
+    assert.equal(washableIds.has(mustExclude), false, `${mustExclude} must NOT appear in washBodies()`);
+  }
+  const seenWashBodies = new Set<string>();
+  for (let i = 0; i < 300; i++) {
+    const wl = makeWashLook("wash-sel-" + i);
+    if (wl.bodyId) {
+      assert.ok(washableIds.has(wl.bodyId), `makeWashLook selected non-washable ${wl.bodyId}`);
+      seenWashBodies.add(wl.bodyId);
+    }
+  }
+  assert.ok(seenWashBodies.size >= 8, "carWash selection should use diverse compatible bodies: " + seenWashBodies.size);
+
+  // 20, 23, 24. Zero Math.random, invalid/prototype safety, special vehicles preserved
+  const origRandom = Math.random;
+  let rngCalls = 0;
+  Math.random = () => {
+    rngCalls++;
+    return 0.5;
+  };
+  try {
+    for (let i = 0; i < 40; i++) {
+      makeLook("rng-2b-" + i, "van");
+      makeLook("rng-2b-mb-" + i, "minibus");
+      makeWashLook("rng-2b-wash-" + i);
+    }
+    assert.equal(rngCalls, 0, "body & wash selection must never call Math.random()");
+  } finally {
+    Math.random = origRandom;
+  }
+  for (const bad of ["unknown_2b", "constructor", "toString", "__proto__"]) {
+    assert.equal(getBodyVariant(bad), null);
+    assert.equal(variantsFor(bad).length, 0);
+    assert.equal(fitsWash(bad as any), false);
+  }
+  for (const sp of ["police", "ambulance", "taxi", "supply_truck", "helicopter", "influencer", "ev", "ev_sedan", "ev_suv"]) {
+    assert.equal(variantsFor(sp).length, 0);
+  }
+});
+
+test("9H_2B Geometrik ayrım, müşteri kartı etiketleri ve oto yıkama yaşam döngüsü", async () => {
+  const { animate } = await import("../src/game/three/animate.js");
+  const { updateGuest } = await import("../src/game/three/routes.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const { fitsWash, getBodyVariant } = (await loadBodyVariants9H2A()) as any;
+  const T = await import("three");
+
+  // 8, 9, 10. Real geometric distinctions with same color & angle
+  const paint = 0x326a9c;
+  const sig = (base: string, bodyId: string | null, lod = 2) => {
+    const rec = makeDetailedRecordingKit9H2A();
+    vehicle(rec, base, 0, 0, 0, 0, lod >= 1, 0.06, { lod, paint, bodyId });
+    return {
+      parts: rec.parts,
+      counts: rec.counts(),
+      key: rec.parts
+        .filter((p) => p.layer !== "tube" && p.y > 0.12)
+        .map((p) => `${p.layer}:${p.y.toFixed(2)}:${p.z.toFixed(2)}:${p.w.toFixed(2)}:${p.h.toFixed(2)}:${p.d.toFixed(2)}:${p.color}`)
+        .sort()
+        .join("|"),
+    };
+  };
+
+  const pDouble = sig("suv", "pickup_double");
+  const pSingle = sig("suv", "pickup_single");
+  const flatbed = sig("van", "flatbed");
+  const panelvan = sig("van", "small_panelvan");
+  const passVan = sig("van", "passenger_van");
+  const reefer = sig("van", "refrigerated_van");
+  const svcVan = sig("van", "service_van");
+  const dolmus = sig("minibus", "dolmus");
+  const shuttle = sig("minibus", "staff_shuttle");
+  const offroad = sig("suv", "offroad");
+  const safari = sig("suv", "safari");
+  const lifted = sig("suv", "lifted_suv");
+  const baseSuv = sig("suv", null);
+  const tuned = sig("sedan", "tuned_car");
+  const coupe = sig("sedan", "coupe");
+
+  assert.notEqual(pDouble.key, pSingle.key, "single and double cab pickups must differ geometrically");
+  assert.notEqual(pSingle.key, flatbed.key, "pickup and commercial flatbed must differ");
+  assert.notEqual(panelvan.key, passVan.key, "panelvan and windowed passenger van must differ");
+  assert.notEqual(dolmus.key, shuttle.key, "dolmus and staff shuttle must differ");
+  assert.notEqual(lifted.key, baseSuv.key, "lifted SUV must differ from standard SUV");
+  assert.notEqual(offroad.key, safari.key, "offroad and safari must differ");
+  assert.notEqual(tuned.key, coupe.key, "tuned car and coupe must differ");
+  // Refrigerated van keeps white insulated cargo box even when cab paint is ocean blue
+  assert.ok(
+    reefer.parts.some((p) => p.color === 0xf1f3f5 && p.d > 2.2),
+    "refrigerated_van must have light/white insulated cargo box",
+  );
+  // Distant LOD 0 keeps pickup, dolmus, and refrigerated van silhouettes distinct
+  assert.equal(
+    new Set([
+      sig("suv", "pickup_double", 0).key,
+      sig("minibus", "dolmus", 0).key,
+      sig("van", "refrigerated_van", 0).key,
+    ]).size,
+    3,
+    "distant LOD 0 silhouettes must stay distinct",
+  );
+  // Every new body keeps soft channel <= 3
+  for (const [b, id] of [
+    ["suv", "pickup_double"],
+    ["suv", "pickup_single"],
+    ["suv", "offroad"],
+    ["suv", "safari"],
+    ["suv", "lifted_suv"],
+    ["sedan", "tuned_car"],
+    ["van", "small_panelvan"],
+    ["van", "passenger_van"],
+    ["van", "flatbed"],
+    ["van", "refrigerated_van"],
+    ["van", "service_van"],
+    ["minibus", "dolmus"],
+    ["minibus", "staff_shuttle"],
+  ] as const) {
+    assert.ok(sig(b, id).counts[1] <= 3, `${id} exceeds 3 soft parts`);
+  }
+
+  // 13. Customer card displays all 13 new Turkish labels accurately
+  const s = createRuntimeState(createInitialSaveData("9H2B-CardWash"), false);
+  s.started = true;
+  s.facilities.carWash = 1;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+
+  const oldDoc = globalThis.document;
+  const oldWin = globalThis.window;
+  const { host, card, children } = createCardMockHost9H1();
+  (globalThis as any).document = { createElement: () => card };
+  (globalThis as any).window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    const ctrl = createCustomerInspectionCard(
+      host,
+      { getCustomers: () => [], setSelectedCustomerId() {} },
+      op,
+      [],
+      s,
+    );
+    const expectedLabels: Record<string, string> = {
+      pickup_double: "Çift Kabin Pickup",
+      pickup_single: "Tek Kabin Pickup",
+      offroad: "Off-Road Arazi Aracı",
+      safari: "Safari Aracı",
+      lifted_suv: "Yükseltilmiş SUV",
+      tuned_car: "Modifiyeli Otomobil",
+      small_panelvan: "Küçük Panelvan",
+      passenger_van: "Camlı Ticari",
+      flatbed: "Açık Kasalı Kamyonet",
+      refrigerated_van: "Soğutuculu Kamyonet",
+      service_van: "Teknik Servis Aracı",
+      dolmus: "Dolmuş",
+      staff_shuttle: "Personel Servisi",
+    };
+    const baseSnap: any = {
+      id: "c1",
+      token: "t1",
+      name: "Ali Kaya",
+      profileId: "regular",
+      profileLabel: "Düzenli Müşteri",
+      ageGroup: "adult",
+      isLeader: true,
+      groupId: "g1",
+      groupSize: 1,
+      memberIndex: 0,
+      sourceKind: "parking",
+      linkedVehicleKey: "park:1",
+      vehicleModel: "",
+      vehicleColorHex: paint,
+      destination: "market",
+      activity: "Markete yürüyor",
+      spentAmount: 0,
+      purchaseSuccess: false,
+      fuelLiters: 0,
+      fuelType: "",
+      fuelSpentAmount: 0,
+      carrying: "none",
+    };
+    for (const [bid, label] of Object.entries(expectedLabels)) {
+      ctrl.open({ ...baseSnap, vehicleModel: bid });
+      assert.equal(children['[data-val="vehicle"]'].textContent, label);
+    }
+    ctrl.destroy();
+  } finally {
+    globalThis.document = oldDoc;
+    globalThis.window = oldWin;
+  }
+
+  // 17, 18, 19. Car wash visit keeps constant identity/bodyId, cleans dirt, settles ONCE
+  const draw = animate();
+  const wash = new ServiceVisit("carWash");
+  const guest = new T.Group();
+  guest.visible = false;
+  const guests: any = { carWash: guest };
+  const cashBefore = s.cash;
+  let payouts = 0;
+
+  wash.tick(s, 60, { route: net.shops.carWash.arrival, layoutRevision: 1, net });
+  assert.equal(wash.phase, "arrival");
+  assert.ok(wash.look);
+  const washLook = wash.look!;
+  assert.equal(wash.vehicleModel, washLook.base);
+  if (washLook.bodyId) {
+    assert.ok(fitsWash(getBodyVariant(washLook.bodyId)), "selected wash body must fit wash cabin");
+  }
+  updateGuest(guest, wash, net.shops.carWash, false, 0.05);
+  draw(makeDetailedRecordingKit9H2A(), op, [], [wash], guests, net, 0.05, false, "high", 20);
+  const startPose = draw.poses.get("carWash");
+  assert.equal(startPose.bodyId, washLook.bodyId);
+  assert.equal(startPose.paint, washLook.paint);
+
+  for (let i = 0; i < 600 && wash.phase === "arrival"; i++) {
+    payouts += wash.tick(s, 0.05, { route: net.shops.carWash.arrival, layoutRevision: 1, net }) > 0 ? 1 : 0;
+  }
+  assert.equal(wash.phase, "service");
+  for (let i = 0; i < 600 && wash.phase === "service"; i++) {
+    payouts += wash.tick(s, 0.05, { layoutRevision: 1, net }) > 0 ? 1 : 0;
+    updateGuest(guest, wash, net.shops.carWash, false, 0.05);
+    draw(makeDetailedRecordingKit9H2A(), op, [], [wash], guests, net, 0.05, false, "high", 20);
+    assert.deepEqual(wash.look, washLook);
+    assert.equal(draw.poses.get("carWash")?.bodyId, washLook.bodyId);
+  }
+  assert.equal(wash.phase, "exit");
+  updateGuest(guest, wash, net.shops.carWash, false, 0.05);
+  draw(makeDetailedRecordingKit9H2A(), op, [], [wash], guests, net, 0.05, false, "high", 20);
+  assert.equal(draw.poses.get("carWash")?.dirt, 0, "wash exit must be spotless");
+  assert.equal(draw.poses.get("carWash")?.bodyId, washLook.bodyId);
+  for (let i = 0; i < 600 && wash.phase === "exit"; i++) {
+    payouts += wash.tick(s, 0.05, { route: net.shops.carWash.exit, layoutRevision: 1, net }) > 0 ? 1 : 0;
+  }
+  assert.equal(wash.phase, "idle");
+  assert.equal(payouts, 1, "car wash must settle strictly once");
+  assert.equal(s.stats.carsWashed, 1);
+  assert.ok(s.cash > cashBefore);
+});
+
+test("9H_2B Gerçek Three.js 69 geometri sınır kontrolü (23 gövde x 3 LOD) ve yoğun sahne kit bütçesi", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const { ALL_BODIES, CAR_WASH_LIMITS, fitsWash } = (await loadBodyVariants9H2A()) as any;
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+
+  assert.equal(ALL_BODIES.length, 23);
+  const scene = new T.Scene();
+  const liveKit = kit(scene, false);
+  const instancedMeshes = scene.children.filter((c: any) => c.isInstancedMesh);
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const v = new T.Vector3();
+  const violations: string[] = [];
+  let checked = 0;
+
+  for (const body of ALL_BODIES) {
+    const prof = getVehicleProfile(body.base);
+    const washEligible = fitsWash(body);
+    for (const lod of [0, 1, 2]) {
+      checked++;
+      liveKit.begin();
+      vehicle(liveKit, body.base, 0, 0, 0, 0, lod >= 1, 0.06, {
+        lod,
+        paint: 0x326a9c,
+        bodyId: body.id,
+        steer: 0,
+        pitch: 0,
+        rollTilt: 0,
+        heave: 0,
+        doorOpen: 0,
+        fuelCapOpen: 0,
+      });
+      liveKit.end();
+
+      let maxAbsX = 0;
+      let maxAbsZ = 0;
+      let maxRelY = 0;
+      let minWheelY = Infinity;
+
+      for (const mesh of instancedMeshes as any[]) {
+        const posAttr = mesh.geometry.attributes.position;
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, mat);
+          mesh.getColorAt(i, col);
+          const isGroundShadow =
+            col.getHex() === 0x565956 && Math.abs(mat.elements[13] - 0.095) < 0.02;
+          if (isGroundShadow) continue;
+          const isTire = mesh === instancedMeshes[2] && col.getHex() === 0x202b34;
+          for (let vi = 0; vi < posAttr.count; vi++) {
+            v.fromBufferAttribute(posAttr, vi).applyMatrix4(mat);
+            const ax = Math.abs(v.x);
+            const az = Math.abs(v.z);
+            const ry = v.y - 0.06;
+            if (ax > maxAbsX) maxAbsX = ax;
+            if (az > maxAbsZ) maxAbsZ = az;
+            if (ry > maxRelY) maxRelY = ry;
+            if (isTire && v.y < minWheelY) minWheelY = v.y;
+          }
+        }
+      }
+
+      if (maxAbsX > prof.halfWidth + 0.001) {
+        violations.push(`${body.id} LOD ${lod}: maxAbsX=${maxAbsX.toFixed(4)} > ${prof.halfWidth.toFixed(3)}`);
+      }
+      if (maxAbsZ > prof.halfLength + 0.001) {
+        violations.push(`${body.id} LOD ${lod}: maxAbsZ=${maxAbsZ.toFixed(4)} > ${prof.halfLength.toFixed(3)}`);
+      }
+      if (washEligible && maxRelY > CAR_WASH_LIMITS.maxHeight + 0.001) {
+        violations.push(`${body.id} LOD ${lod}: wash height ${maxRelY.toFixed(4)} > ${CAR_WASH_LIMITS.maxHeight}`);
+      }
+      // Neutral ground contact check (vehicle y=0.06 -> wheel bottom must sit at 0.06 ± 0.01)
+      if (Math.abs(minWheelY - 0.06) > 0.012) {
+        violations.push(`${body.id} LOD ${lod}: wheel bottom y=${minWheelY.toFixed(4)} !== 0.06`);
+      }
+    }
+  }
+
+  assert.equal(checked, 69, "must check all 23 bodies x 3 LODs = 69 geometries");
+  assert.deepEqual(violations, [], "69-geometry vertex violations:\n" + violations.join("\n"));
+
+  // 25. Dense scene stress: drawing all 23 bodies simultaneously at LOD 2 stays well within live kit limits
+  liveKit.begin();
+  for (let i = 0; i < ALL_BODIES.length; i++) {
+    const b = ALL_BODIES[i];
+    vehicle(liveKit, b.base, (i % 6) * 5, Math.floor(i / 6) * 6, 0, 0, true, 0.06, {
+      lod: 2,
+      paint: 0x326a9c,
+      bodyId: b.id,
+    });
+  }
+  liveKit.end();
+  const [boxN, softN, tubeN, ballN] = liveKit.counts();
+  assert.ok(boxN < 3200 && softN < 320 && tubeN < 900 && ballN < 420);
 });

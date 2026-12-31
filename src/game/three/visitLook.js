@@ -1,6 +1,6 @@
 import { customerHashUnit } from "./customers.js";
 import { models } from "./vehicles.js";
-import { getBodyVariant, variantsFor } from "./bodyVariants.js";
+import { getBodyVariant, variantsFor, washBodies } from "./bodyVariants.js";
 
 // ============================================================================
 // Paket 9H.1 — Persistent Visit Identity & 32-Color Vehicle Paint Variations
@@ -355,4 +355,29 @@ export function makeLook(token, base, bodyOverride = undefined) {
     paint,
     bodyId,
   });
+}
+
+// Car wash look selection: picks ONLY physically tunnel-compatible bodies
+// (~25% original SUV + ~75% washBodies()) with zero Math.random().
+export function makeWashLook(token) {
+  const safeToken =
+    typeof token === "string" && token.length > 0
+      ? token
+      : typeof token === "number" && Number.isFinite(token)
+        ? String(token)
+        : nextVisitToken("wash");
+  const pool = washBodies();
+  if (!pool.length) {
+    return makeLook(safeToken, "suv", null);
+  }
+  const u = customerHashUnit(safeToken + ":9h:wash");
+  if (u < 0.25) {
+    return makeLook(safeToken, "suv", null);
+  }
+  const idx = Math.min(
+    pool.length - 1,
+    Math.floor(((u - 0.25) / 0.75) * pool.length),
+  );
+  const chosen = pool[idx];
+  return makeLook(safeToken, chosen.base, chosen.id);
 }

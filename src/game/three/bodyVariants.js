@@ -1,7 +1,9 @@
 // ============================================================================
-// Paket 9H.2A — 10 Distinct Low-Poly Passenger Vehicle Body Variants
+// Paket 9H.2A + 9H.2B — Low-Poly Vehicle Body Variants
+// - 10 Passenger (9H.2A) + 6 Adventure (9H.2B) + 7 Commercial (9H.2B) = 23 bodies.
 // - Pure frozen descriptors (zero runtime allocs, zero Math.random).
 // - Every body sits strictly inside its base physics profile bounds and seat cap.
+// - Car wash compatibility derived from real models/carWash.js tunnel envelope.
 // - Prototype-safe lookups via Object.create(null) + Object.hasOwn.
 // ============================================================================
 
@@ -70,6 +72,7 @@ export const PASSENGER_BODIES = Object.freeze([
     wheelWidth: 0.25,
     wheelInset: 0.79,
     axles: Object.freeze([1.34, -1.3]),
+    openCabin: true,
   }),
   Object.freeze({
     id: "retro_sedan",
@@ -138,13 +141,221 @@ export const PASSENGER_BODIES = Object.freeze([
   }),
 ]);
 
+export const ADVENTURE_BODIES = Object.freeze([
+  Object.freeze({
+    id: "pickup_double",
+    label: "Çift Kabin Pickup",
+    base: "suv",
+    seats: 4,
+    length: 4.78,
+    width: 1.92,
+    height: 1.88,
+    wheelRadius: 0.4,
+    wheelWidth: 0.29,
+    wheelInset: 0.81,
+    axles: Object.freeze([1.52, -1.48]),
+    openBed: true,
+  }),
+  Object.freeze({
+    id: "pickup_single",
+    label: "Tek Kabin Pickup",
+    base: "suv",
+    seats: 2,
+    length: 4.62,
+    width: 1.9,
+    height: 1.84,
+    wheelRadius: 0.39,
+    wheelWidth: 0.28,
+    wheelInset: 0.8,
+    axles: Object.freeze([1.44, -1.42]),
+    openBed: true,
+  }),
+  Object.freeze({
+    id: "offroad",
+    label: "Off-Road Arazi Aracı",
+    base: "suv",
+    seats: 4,
+    length: 4.38,
+    width: 1.9,
+    height: 2.08,
+    wheelRadius: 0.44,
+    wheelWidth: 0.32,
+    wheelInset: 0.79,
+    axles: Object.freeze([1.38, -1.36]),
+  }),
+  Object.freeze({
+    id: "safari",
+    label: "Safari Aracı",
+    base: "suv",
+    seats: 4,
+    length: 4.46,
+    width: 1.88,
+    height: 2.1,
+    wheelRadius: 0.43,
+    wheelWidth: 0.31,
+    wheelInset: 0.78,
+    axles: Object.freeze([1.4, -1.38]),
+    openCabin: true,
+  }),
+  Object.freeze({
+    id: "lifted_suv",
+    label: "Yükseltilmiş SUV",
+    base: "suv",
+    seats: 4,
+    length: 4.54,
+    width: 1.92,
+    height: 2.2,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.8,
+    axles: Object.freeze([1.44, -1.42]),
+  }),
+  Object.freeze({
+    id: "tuned_car",
+    label: "Modifiyeli Otomobil",
+    base: "sedan",
+    seats: 2,
+    length: 4.28,
+    width: 1.84,
+    height: 1.4,
+    wheelRadius: 0.34,
+    wheelWidth: 0.25,
+    wheelInset: 0.79,
+    axles: Object.freeze([1.36, -1.34]),
+  }),
+]);
+
+export const COMMERCIAL_BODIES = Object.freeze([
+  Object.freeze({
+    id: "small_panelvan",
+    label: "Küçük Panelvan",
+    base: "van",
+    seats: 2,
+    length: 4.18,
+    width: 1.84,
+    height: 1.98,
+    wheelRadius: 0.35,
+    wheelWidth: 0.26,
+    wheelInset: 0.78,
+    axles: Object.freeze([1.34, -1.32]),
+  }),
+  Object.freeze({
+    id: "passenger_van",
+    label: "Camlı Ticari",
+    base: "van",
+    seats: 4,
+    length: 4.42,
+    width: 1.88,
+    height: 1.98,
+    wheelRadius: 0.36,
+    wheelWidth: 0.27,
+    wheelInset: 0.8,
+    axles: Object.freeze([1.44, -1.4]),
+  }),
+  Object.freeze({
+    id: "flatbed",
+    label: "Açık Kasalı Kamyonet",
+    base: "van",
+    seats: 2,
+    length: 4.76,
+    width: 1.92,
+    height: 2.02,
+    wheelRadius: 0.38,
+    wheelWidth: 0.28,
+    wheelInset: 0.81,
+    axles: Object.freeze([1.54, -1.46]),
+    openBed: true,
+  }),
+  Object.freeze({
+    id: "refrigerated_van",
+    label: "Soğutuculu Kamyonet",
+    base: "van",
+    seats: 2,
+    length: 4.86,
+    width: 1.94,
+    height: 2.42,
+    wheelRadius: 0.39,
+    wheelWidth: 0.28,
+    wheelInset: 0.82,
+    axles: Object.freeze([1.58, -1.5]),
+    boxCargo: true,
+  }),
+  Object.freeze({
+    id: "service_van",
+    label: "Teknik Servis Aracı",
+    base: "van",
+    seats: 2,
+    length: 4.46,
+    width: 1.88,
+    height: 2.02,
+    wheelRadius: 0.37,
+    wheelWidth: 0.27,
+    wheelInset: 0.8,
+    axles: Object.freeze([1.44, -1.4]),
+  }),
+  Object.freeze({
+    id: "dolmus",
+    label: "Dolmuş",
+    base: "minibus",
+    seats: 4,
+    length: 4.74,
+    width: 1.92,
+    height: 2.24,
+    wheelRadius: 0.38,
+    wheelWidth: 0.28,
+    wheelInset: 0.81,
+    axles: Object.freeze([1.52, -1.46]),
+  }),
+  Object.freeze({
+    id: "staff_shuttle",
+    label: "Personel Servisi",
+    base: "minibus",
+    seats: 4,
+    length: 4.94,
+    width: 1.94,
+    height: 2.34,
+    wheelRadius: 0.39,
+    wheelWidth: 0.28,
+    wheelInset: 0.82,
+    axles: Object.freeze([1.6, -1.52]),
+  }),
+]);
+
+export const ALL_BODIES = Object.freeze([
+  ...PASSENGER_BODIES,
+  ...ADVENTURE_BODIES,
+  ...COMMERCIAL_BODIES,
+]);
+
+// Physical envelope of Level 1 Car Wash tunnel (models/carWash.js):
+// - Tunnel bayD = 5.20m -> maxLength 4.68m keeps >= 0.26m front/rear margin
+// - Wheel curbs at ±1.41m, rigid gantry legs at ±1.76m -> maxWidth 1.94m (with mirrors <= 1.045m)
+// - Overhead roller brush bottom at 2.12m, crossbeam at 2.87m -> maxHeight 2.04m
+// - Open cabins (cabrio, safari), open beds (pickups, flatbed), and tall box cargo excluded
+export const CAR_WASH_LIMITS = Object.freeze({
+  maxLength: 4.68,
+  maxWidth: 1.94,
+  maxHeight: 2.04,
+});
+
+export function fitsWash(body) {
+  if (!body || typeof body !== "object") return false;
+  if (typeof body.id !== "string" || !Object.hasOwn(BY_ID, body.id)) return false;
+  if (body.openCabin || body.openBed || body.boxCargo) return false;
+  return (
+    body.length <= CAR_WASH_LIMITS.maxLength &&
+    body.width <= CAR_WASH_LIMITS.maxWidth &&
+    body.height <= CAR_WASH_LIMITS.maxHeight
+  );
+}
+
 const EMPTY_BODIES = Object.freeze([]);
 const BY_ID = Object.create(null);
 const BY_BASE_MUT = Object.create(null);
 const LABELS_MUT = Object.create(null);
 
-for (let i = 0; i < PASSENGER_BODIES.length; i++) {
-  const b = PASSENGER_BODIES[i];
+for (let i = 0; i < ALL_BODIES.length; i++) {
+  const b = ALL_BODIES[i];
   BY_ID[b.id] = b;
   LABELS_MUT[b.id] = b.label;
   if (!Object.hasOwn(BY_BASE_MUT, b.base)) {
@@ -159,6 +370,8 @@ for (const key of Object.keys(BY_BASE_MUT)) {
 }
 Object.freeze(BY_ID);
 Object.freeze(BY_BASE);
+
+const WASH_COMPATIBLE = Object.freeze(ALL_BODIES.filter(fitsWash));
 
 export const BODY_LABELS = Object.freeze(LABELS_MUT);
 
@@ -179,4 +392,8 @@ export function getBodyVariant(id) {
 export function capacity(id) {
   const body = getBodyVariant(id);
   return body ? body.seats : 2;
+}
+
+export function washBodies() {
+  return WASH_COMPATIBLE;
 }

@@ -10,11 +10,24 @@ export interface Body {
   readonly wheelWidth: number;
   readonly wheelInset: number;
   readonly axles: readonly number[];
+  readonly openCabin?: boolean;
+  readonly openBed?: boolean;
+  readonly boxCargo?: boolean;
 }
 
 export const PASSENGER_BODIES: readonly Body[];
+export const ADVENTURE_BODIES: readonly Body[];
+export const COMMERCIAL_BODIES: readonly Body[];
+export const ALL_BODIES: readonly Body[];
+export const CAR_WASH_LIMITS: Readonly<{
+  maxLength: number;
+  maxWidth: number;
+  maxHeight: number;
+}>;
 export const BODY_LABELS: Readonly<Record<string, string>>;
 
 export function variantsFor(base: string): readonly Body[];
 export function getBodyVariant(id: string | null | undefined): Body | null;
 export function capacity(id: string | null | undefined): number;
+export function fitsWash(body: Body | null | undefined): boolean;
+export function washBodies(): readonly Body[];

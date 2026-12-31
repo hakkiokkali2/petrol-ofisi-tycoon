@@ -25,3 +25,4 @@ export function makeLook(
   base: string,
   bodyOverride?: string | null,
 ): VisitLook;
+export function makeWashLook(token: string | number | undefined): VisitLook;
