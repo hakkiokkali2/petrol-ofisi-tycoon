@@ -25,7 +25,6 @@ import type {
   FlagStyle,
   FuelMarketTier,
   FuelType,
-  GameRuntimeMode,
   HospitalityFacilityDef,
   HospitalityFacilityId,
   InvestmentId,
@@ -948,19 +947,16 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
-    version: 'v23.0',
-    date: '27 Aralık 2026',
-    title: 'Yeni Araçlar, Motosikletler, Hafriyat Kamyonları & Gerçekçi İnsan Kadrosu',
+    version: 'Beta v1.2.1',
+    date: '1 Ocak 2027',
+    title: 'Tek oyun, tek başlangıç',
     items: [
-      '7 yeni binek ve ticari araç (Hatchback, 4x4 Pick-up, Nostalji Sedan, Servis Minibüsü, Zırhlı Banka Aracı, Soğuk Zincir Frigo) 3-yönlü 2.5D HiDPI olarak oyuna eklendi.',
-      '4 yeni motosiklet çeşidi (Kurye Scooter, Chopper/Cruiser, Enduro Macera Motoru, Elektrikli Moped) kasklı sürücüleriyle eklendi.',
-      '4 dev ağır vasıta ve şantiye aracı (Damperli Hafriyat Kamyonu, Beton Mikseri, Mini Ekskavatörlü Lowbed, İtfaiye Aracı) otoyol ve TIR peronuna eklendi.',
-      'NPC müşteri çeşitliliği 3 tipten 12 gerçekçi 2.5D karaktere çıkarıldı (şantiye baretli şoför, deri ceketli motorcu, iş insanı, turist, kurye vb.) ve indikleri araçla eşleştirildi.',
-      'Tüm çalışanlar (Pompacı, Teknisyen, Güvenlik, Oto Yıkama, Barista, Depo Görevlisi) farklı saç/ten varyasyonları, role özel iş kıyafetleri, el aletleri ve Sv.4+ kıdemli yaka şeridiyle gerçekçi insan olarak yenilendi.',
+      'Oyun artık her bağlantıdan doğrudan 3D istasyonda açılıyor. Klasik sürüm ve görünüm değiştirme düğmesi kaldırıldı.',
+      'Mevcut 3D kayıtlar ve yedekleri korunuyor. Grafikler başlatılamazsa yeniden deneme ekranı gösteriliyor.',
     ],
   },
   {
-    version: '3D Beta v1.2',
+    version: 'Beta v1.2',
     date: '31 Aralık 2026',
     title: 'Personel Yönetimi ve Arayüz Yenilemesi',
     items: [
@@ -977,7 +973,7 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
-    version: '3D Beta v1.1.1',
+    version: 'Beta v1.1.1',
     date: '31 Aralık 2026',
     title: 'Geleneksel Anadolu köyü ve 6 ürünlü tarlalar',
     items: [
@@ -988,7 +984,7 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
-    version: '3D Beta v1.1',
+    version: 'Beta v1.1',
     date: '31 Aralık 2026',
     title: 'Karşı Yaka ve yenilenen kır manzarası',
     items: [
@@ -999,7 +995,7 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
-    version: '3D Beta v1.0.3',
+    version: 'Beta v1.0.3',
     date: '31 Aralık 2026',
     title: '61 araçlık koleksiyon',
     items: [
@@ -1009,7 +1005,7 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
-    version: '3D Beta v1.0.2',
+    version: 'Beta v1.0.2',
     date: '31 Aralık 2026',
     title: '36 yeni araç görünümü ve 32 renk',
     items: [
@@ -1020,7 +1016,7 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
-    version: '3D Beta v1.0.1',
+    version: 'Beta v1.0.1',
     date: '31 Aralık 2026',
     title: 'İstasyon trafiği ve yaya yolları',
     items: [
@@ -1030,358 +1026,10 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
-    version: '3D Beta v1.0',
+    version: 'Beta v1.0',
     date: '30 Aralık 2026',
     title: 'Tek taraftan başlayan istasyon',
     items: ['Klasik ve 3D artık ayrı kaydedilir. Sıfırlama yalnız açık oyunu etkiler.', 'Yeni istasyonda ofis, depo, fiyat tabelası ve ilk pompa aynı tarafta.', 'Karşı yakadaki iki eşit parseli ayrı ayrı satın alabilirsin.', 'Marketin yerini ilk inşaatta seçebilirsin.'],
-  },
-  {
-    version: '3D Beta · Paket 9I.4.1',
-    date: '30 Aralık 2026',
-    title: 'Atölye kayıt güvenliği',
-    items: ['Renk satın alımı ve tamamlanmamış isim değişiklikleri koruma altına alındı.'],
-  },
-  {
-    version: '3D Beta · Paket 9I.4',
-    date: '30 Aralık 2026',
-    title: 'Marka Kimliği, Çevre Tonları ve Tasarımlarım Galerisi',
-    items: [
-      'İstasyon Tasarım Atölyesi beş sekmeye genişletildi: Stiller, Yapılar, Kimlik, Çevre ve Tasarımlarım (mobilde yatay kaydırılabilir sekme şeridi).',
-      'Kimlik sekmesinde canlı istasyon adı düzenleme, 4 marka rengi için güvenli kilitli önizleme/satın alma, 3 özgün geometrik amblem (Damla, Yol, Dağ) + Amblemsiz seçenek ve kalıcı sıcak/soğuk gece ışığı tonu eklendi.',
-      'Çevre sekmesinde bordür ve yaya zemini tonları (Standart, Açık taş, Sıcak kum, Grafit) bağımsız seçilebilir hale getirildi; elle boyanan zemin hücreleri, ana asfalt ve yol çizgileri korundu.',
-      'Gerçek 12 dekorasyon kataloğundan mimari aileye uygun dekorasyon önerileri ve mevcut dekor mağazasına 3 seçenekli güvenli geçiş eklendi.',
-      'Tasarımlarım sekmesinde 3 sabit tasarım yuvası, paylaşılan 3D kart önizlemeleri, geçici Önizle, tek adımlı Taslağa yükle, yeniden adlandırma, üzerine yazma ve orta yuvayı güvenle silme eklendi.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9I.3',
-    date: '30 Aralık 2026',
-    title: 'Tüm Tesislerin Mimari Dönüşümü (14 Yeni Tesis)',
-    items: [
-      'Yerleşimde bir yapı seçip Görünüm’e geçtiğinde atölye doğrudan o yapının ayarlarını açar.',
-      'İstasyon Tasarım Atölyesi 14 yeni tesise genişletildi: Kafe, Lokanta, Motel, Oto Yıkama, Lastikçi, EV Şarj, Yakıt Deposu, Yakıt Silosu, Şoför Dinlenme, Detay Garajı, Yeşil Park, Helikopter Pisti, Otopark ve Hava & Su.',
-      'Her tesis Klasik, Ege, Kent ve Anadolu ailelerinde gerçek 3D cephe, saçak, doğrama, balkon, portal ve tabela detaylarıyla ayrı ayrı veya parça bazında kişiselleştirilebilir.',
-      'Yapılar listesi 6 kategoriye ayrıldı; Motel balkon seçimi yalnızca balkonlu seviyelerde (Sv.3+) gösterilir, katalog önizlemeleri istasyon tasarımıyla eşleşir.',
-      'Onay penceresi açıkken klavye odak tuzağı ve arka plan etkileşim kilidi eklendi; tüm aktif yıkama, lojistik depo ve POT6 kayıt uyumluluğu korundu.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9I.2.1',
-    date: '30 Aralık 2026',
-    title: 'Tasarım Atölyesi Güvenilirlik ve Optimizasyon',
-    items: [
-      'Mobil ve tarayıcı geri tuşuna tam taslak koruması eklendi: kaydedilmemiş değişiklikte 3 seçenekli onay penceresi (Uygula ve çık, Vazgeç, Düzenlemeye dön) açılır.',
-      'Ana stili istasyondan alma ile yapıyı tamamen sıfırlama işlemleri ayrıldı; özel parça sayısı ve yapı durumu rozetleri netleştirildi.',
-      'Tümüne uygula ve Sıfırla işlemleri yalnızca aktif yapılara uygulanarak gizli veya henüz alınmamış yapıların kayıtlı tercihleri korundu.',
-      'Mimari çözümleyici sabit karelerde sıfır gereksiz hesaplama yapacak şekilde optimize edildi; 360×800 küçük ekranlar ve onay kilidi güçlendirildi.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9I.2',
-    date: '30 Aralık 2026',
-    title: 'İstasyon Tasarım Atölyesi ve Dört Mimari Aile',
-    items: [
-      'Kalem simgesinden Yerleşim ve Görünüm arasında 3 seçenekli güvenli geçişle tam İstasyon Tasarım Atölyesi açılır.',
-      'Klasik, Ege, Kent ve Anadolu mimari aileleri gerçek 3D siluet, saçak, çerçeve ve malzeme detaylarıyla eklendi.',
-      'Tüm normal pompalar (toplu veya tekil), TIR pompası, Market (8 seviye), Yönetim Ofisi (5 seviye) ve Fiyat Totemi yapı ve parça bazında kişiselleştirilebilir.',
-      'Canlı önizleme, Önce/Sonra karşılaştırması, 20 adımlı Geri al/İleri al, doğrudan 3D yapı seçimi ve daraltılabilir mobil alt panel eklendi.',
-      'Tüm mimari tercihler tamamen kozmetik ve ücretsizdir; POT6 kayıt, şube geçişi ve ekonomi akışıyla uyumludur.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9I.1',
-    date: '29 Aralık 2026',
-    title: 'İstasyon mimarisi • Ege',
-    items: [
-      'Kalem simgesinden Görünüm’e gir. Pompa 1, market ve fiyat toteminde Klasik ile Ege’yi aynı açıdan karşılaştır.',
-      'Işığı ve kamerayı değiştirebilirsin. Oyun deneme boyunca durur. Uygula seçimini ücretsiz kaydeder.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9G',
-    date: '29 Aralık 2026',
-    title: 'Yaşayan dünya ve atmosfer',
-    items: [
-      'Uzaklaştırma ve alçak bakışta zemin sınırları genişletildi. Kamera ve düzenleme düğmeleri aynı sırada.',
-      'Pompacıların yürüyüşü, araçların yakın plan detayları ve otoparkta bardak toplama hareketi yenilendi.',
-      'Kamera menüsünden motor, doğa ve hizmet seslerini ayrı ayrı ayarlayabilirsin.',
-      'Yağmurda su sıçramaları ve ışık izleri, sonbaharda yapraklar, kışın egzoz buharı ve market çatısında kar eklendi.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9F',
-    date: '29 Aralık 2026',
-    title: 'İstasyonu izle ve yönet',
-    items: [
-      'Kamera & analiz üzerinden sinematik tura çık, tesislere odaklan veya serbest kamerayla fotoğraf çek.',
-      'Araç seç ile araçları, bilgi kartlarıyla müşteri ve çalışanları takip et.',
-      'Son 60 oyun saniyesinin yoğunluk haritasını incele. Otomatik sipariş eşiklerini, nakit rezervini ve mola politikasını belirle.',
-    ],
-  },
-  {
-    version: 'Paket 9E.8',
-    date: '29 Aralık 2026',
-    title: 'Saha büyütme ve teslimat güvenliği',
-    items: [
-      'Klasik görünümde saha büyütüldüğünde yoldaki yakıt ve ürün siparişlerinin kalan miktarı stoklara aktarılır.',
-      'Onay ve kayıt yükleme pencereleri açıkken klasik sahnedeki etkileşimler engellenir.',
-      '3D yerleşimde çakışma nedeniyle gizlenen tesislerin ışıkları, zemin işaretleri ve bina ayrıntıları da gizlenir.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9E.7',
-    date: '29 Aralık 2026',
-    title: 'Sistem Sağlamlaştırma ve Hata Düzeltmeleri',
-    items: [
-      'Otomatik tedarik sistemi 2D ve 3D modlarında ortak karara bağlandı: nakit toplu siparişe yetmediğinde en düşük stoklu karşılanabilir tesise tekil sipariş verilir; kapalı veya yoldaki tesisler toplu maliyeti şişirmez.',
-      'Şube geçişlerinde bekleyen teslimatlar, eski gelir hızı, vardiya yorgunluğu, kampanyalar, açık modallar, inceleme kartları ve geçici 3D ekipmanların eksiksiz temizlenmesi sağlandı.',
-      'Kayıt sistemi POT6 uyumluluğu korunarak null/NaN/Infinity değerlere karşı sertleştirildi; geçerli sıfır değerlerinin (0 TL, %0 stok, 0 personel/enerji) korunması sağlandı.',
-      'Finans özeti kasiyer, barista ve güneş enerjisi pasif gelirleriyle hizalandı; anında personel rotasyonunda kadro enerjisi, taşınan bank/ofis davranışları ve depo çalışanının koli taşıma aşamaları senkronize edildi.',
-      'Arayüzde ESC ile kapatma, düzenleme modundayken modal çakışmasının önlenmesi, Tesisler sekmesi kaydırma kararlılığı, GPU doku/ağaç bellek temizliği ve mobil ses devamlılığı iyileştirildi.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9E.6',
-    date: '29 Aralık 2026',
-    title: 'Teslimatlar',
-    items: ['Gece teslimatlarının görünümü iyileştirildi.'],
-  },
-  {
-    version: '3D Beta · Paket 9E.5',
-    date: '29 Aralık 2026',
-    title: 'Teslimatlar',
-    items: ['Kamyonlara dokunarak teslimat bilgilerini inceleyebilirsin.'],
-  },
-  {
-    version: '3D Beta · Paket 9E.4',
-    date: '29 Aralık 2026',
-    title: 'Teslimatlar',
-    items: ['Yükleme alanı ve stok görünümü depo seviyesine göre değişiyor.'],
-  },
-  {
-    version: '3D Beta · Paket 9E.3',
-    date: '29 Aralık 2026',
-    title: 'Teslimatlar',
-    items: ['Depo çalışanı teslimat sırasında kasa taşımaya başladı.'],
-  },
-  {
-    version: '3D Beta · Paket 9E.2',
-    date: '29 Aralık 2026',
-    title: 'Teslimatlar',
-    items: ['Tedarik kamyonunun kapıları ve kasa boşaltma hareketleri yenilendi.'],
-  },
-  {
-    version: '3D Beta · Paket 9E.1',
-    date: '29 Aralık 2026',
-    title: 'Teslimatlar',
-    items: ['Yakıt tankerinde hortum bağlantısı ve dolum hareketleri eklendi.'],
-  },
-  {
-    version: '3D Beta · Paket 9E',
-    date: '29 Aralık 2026',
-    title: 'Yaşayan Lojistik ve Gerçekçi Teslimatlar',
-    items: [
-      'Yakıt tankeri artık yanaşma, servis hazırlığı, kauçuk hortum bağlantısı, yakıt aktarımı ve ayrılış aşamalarıyla çalışır; taşınmış veya döndürülmüş depoyla tam senkron kalır.',
-      'Tedarik kamyonuna dışa açılan çift arka kapı ve sipariş içeriğine göre kademeli boşalan kraft koli/palet yükleri eklendi.',
-      'Depo çalışanı (9D vardiya ve mola sistemiyle uyumlu) aktif tedarik teslimatlarında kamyon arkasından rıhtıma iki eliyle koli taşır; çalışan yokken teslimatlar sorunsuz tamamlanır.',
-      'Depo doğu yükleme rıhtımına rulo kapı, platform, çelik raflar ve gerçek ürün stokuna bağlı 4 kademeli dinamik stok görselleri eklendi.',
-      '3D sahnede yakıt tankerine veya tedarik kamyonuna dokunarak gerçek teslimat durumunu, yakıt/yük özetini, canlı ilerleme çubuğunu ve kalan süreyi salt-okunur inceleme kartından görebilirsin.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9D',
-    date: '29 Aralık 2026',
-    title: 'İstasyonda bir vardiya',
-    items: [
-      '3D sahnede çalışana dokunarak görevini, seviyesini, XP ve enerjisini gör.',
-      'Molaya çıkan ekip boş banklara veya ofise yönelir. Vardiya değişiminde müsait çalışanlar ofise uğrar.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9C',
-    date: '29 Aralık 2026',
-    title: 'Anadolu Yolunda Bir Mola',
-    items: [
-      'İstasyonun çevresine kiremit çatılı köy evleri, tarlalar, kavaklar ve ormanlık tepeler eklendi.',
-      'Tarlalar mevsime göre renk değiştiriyor. Yağmurdan sonra yol kenarları yavaşça kuruyor, akşamları köyün pencereleri aydınlanıyor.',
-      'Otoyolda karavanlardan otobüslere kadar farklı araçlar geçiyor. Yüksek kalitede tarlaların üzerinde kuşlar ve bulut gölgesi görülebiliyor.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9B.4',
-    date: '29 Aralık 2026',
-    title: 'Otopark erişimi ve güvenli inşaat',
-    items: [
-      'Otoparka ulaşabilen pompa yoksa inşa etmeden veya düzeni uygulamadan önce uyarı alırsın. İstersen yine de devam edebilirsin.',
-      'İnşaat bedeli son yol kontrolünden sonra kesilir. 2D’de aldığın tesislerin ücretsiz yerleşimi diğer satın alımları etkilemez.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9B.3',
-    date: '29 Aralık 2026',
-    title: 'Merkezi Sahiplik, Satın Alırken Konum Seçme, Simetrik İstasyon Haritası & Yaya Yol Verme',
-    items: [
-      'Satın alınmamış binaların görünmez alan, parsel, servis yolu, çarpışma kutusu ve duvar engeli rezervasyonları kaldırıldı; tüm 3D sistemler tek merkezi sahiplik ve aktiflik kontrolüne bağlandı.',
-      'Yeni yapılar ilk kez satın alınırken 3D haritada gerçek boyutlu yarı saydam hayalet önizleme ile konum seçme, 90° döndürme, akıllı ilk boş hücre önerisi ve atomik tek-seferli satın alma akışı eklendi; 2D görünümde dolu varsayılan slota alınan yapılar için ücretsiz güvenli yerleşim desteği eklendi.',
-      'Doğu ve Batı istasyon sahaları ana yol (X = 0) ekseninde tam simetrik hale getirildi (her iki tarafta 50 x 104 m = 5.200 m², Z = [-52, +52], yapı sınırı ±48 ve kapılar ±50); Doğu Kanadı duvar/çit geometrisi varsayılan Kafe ve Otopark yapılarıyla çakışmayacak biçimde hizalandı.',
-      'Tüm Alan (overview) kamerası yeni simetrik ±52 sınırlara göre ana yol merkezinde her iki tarafı eşit ölçekle kadrajlayacak biçimde hizalandı.',
-      '3D yayaların araç yaklaşırken kaymadan gerçek dünya konumunda durup yol vermesi, aile üyelerinin liderle uyumlu beklemesi ve araç geçince ışınlanmadan yumuşakça yürümeye devam etmesi sağlandı.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9B.2',
-    date: '29 Aralık 2026',
-    title: 'Müşteriler',
-    items: ['Müşteri kartları ve dokunma algılama iyileştirildi.'],
-  },
-  {
-    version: '3D Beta · Paket 9B.1',
-    date: '29 Aralık 2026',
-    title: 'Müşteriler',
-    items: ['Müşterilere farklı profiller, aile grupları ve yürüyüşler eklendi.'],
-  },
-  {
-    version: '3D Beta · Paket 9B',
-    date: '29 Aralık 2026',
-    title: '3D Yaşayan Müşteriler, Aile Grupları ve Müşteri İnceleme Kartı',
-    items: [
-      '8 müşteri profili (Aceleci Sürücü, Aile Müşterisi, Uzun Yol Şoförü, Turist, İş İnsanı, Düzenli Müşteri, Elektrikli Araç ve Motosikletli Müşteri) ve 14 temel görsel arketiple gerçek boy ve çocuk oranları eklendi.',
-      'Uygun araç kapasitesine göre 2-4 kişilik aile ve arkadaş grupları eklendi; tüm grup tek ekonomik satışla yönetilir, dar alanda tek sıraya geçer ve araç çıkışında eksiksiz araca biner.',
-      'Gerçek satış sonucuna bağlı market poşeti ve kahve bardağı, yağmurda şemsiye, mesafeye bağlı yürüyüş, bekleme mikro davranışları ve taşınabilir park bankında oturma eklendi.',
-      'Görünür müşterilere tıklama/dokunma ile açılan kompakt Müşteri İnceleme Kartı eklendi; duvar arkası AABB gizleme koruması, canlı faaliyet ve gerçek harcama takibi, ESC/dışarı tıklama ve ayrılışta otomatik kapanma desteklenir.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 9A.1',
-    date: '29 Aralık 2026',
-    title: 'Araçlar',
-    items: ['Park eden araçların görünümü, tekerlekleri ve kapı hareketleri düzeltildi.'],
-  },
-  {
-    version: '3D Beta · Paket 9A',
-    date: '29 Aralık 2026',
-    title: '3D Gerçekçi Araç Animasyonları, Kirlenme ve Senkron Oto Yıkama',
-    items: [
-      'Tüm 3D araç sınıflarına ve depo kamyonlarına gerçek mesafeye bağlı tekerlek dönüşü ve yumuşak ön aks direksiyon hareketi eklendi.',
-      'Kalkış, frenleme ve virajlarda sınıfına göre ölçeklenen dengeli ağırlık transferi ve süspansiyon hareketi eklendi.',
-      'Akıllı fren lambaları, manevraya göre faz farklı dönüş sinyalleri, geri vites lambası ve park ile trafik beklemesini ayıran gece far davranışı geliştirildi.',
-      'Pompa dolumu sırasında araca uygun tarafta açılıp kapanan yakıt kapağı, elektrikli araç şarj göstergesi ve otoparkta yolcu iniş-binişine bağlı kapı animasyonu eklendi.',
-      'Araçlara deterministik yol kiri ve yağmur tonu eklendi; oto yıkama araçları hizmet ilerledikçe kademeli olarak temizlenip parlak biçimde çıkış yapar.',
-    ],
-  },
-  {
-    version: '3D Beta · Paket 8',
-    date: '29 Aralık 2026',
-    title: 'Satılık araziler',
-    items: ['İstasyon zemini birleştirildi. Satılık arazilere çit ve tabela eklendi.'],
-  },
-  {
-    version: '3D Beta · Paket 7',
-    date: '29 Aralık 2026',
-    title: 'Araç geçişleri',
-    items: ['Bina ve tank çevresindeki araç rotaları ile giriş ve çıkış işaretleri yenilendi.'],
-  },
-  {
-    version: '3D Beta · Paket 6',
-    date: '29 Aralık 2026',
-    title: 'İstasyonda vardiya',
-    items: ['Çalışanların görevleri, müşterilerin yürüyüşleri, gece aydınlatması ve zemin detayları yenilendi.'],
-  },
-  {
-    version: '3D Beta · Paket 5',
-    date: '29 Aralık 2026',
-    title: 'Trafik ve düzenleme',
-    items: ['Araç hızları eşitlendi. Yapıları anında taşıma ve döndürme eklendi.'],
-  },
-  {
-    version: '3D Beta · Paket 1–4',
-    date: '29 Aralık 2026',
-    title: 'İlk 3D istasyon',
-    items: ['Ofis, market, pompalar ve hizmet tesisleri üç boyutlu modellere kavuştu.', 'Zemini boyama, üç yerleşim planı kaydetme ve kamera yakınlaştırma eklendi.'],
-  },
-  {
-    version: 'v22.3',
-    date: '27 Aralık 2026',
-    title: 'Ultra Net HiDPI Grafik Motoru & Mipmap Keskinleştirme',
-    items: [
-      'Oyun sahnesi artık cihazın gerçek ekran yoğunluğunda (Retina 2x / Mobil 3x DPR) çizilir; uzaktan bakışta ve yakınlaştırmada bulanıklık ve piksellenme giderildi.',
-      'Tüm dükkan cepheleri, yönetim ofisi, pompalar, araçlar, dekorlar, tabelalar ve zemin dokuları 2x-3x yüksek çözünürlükle yeniden üretildi.',
-      'WebGL trilinear mipmap ve anisotropic filtreleme eklendi; dükkan tabelaları, pompa ekranları ve ince çizgiler uzak görünümde bile net ve okunaklı hale getirildi.',
-      'Dekorasyon mağazası ve 16 araçlık galeri önizleme görselleri 2x yüksek çözünürlüğe yükseltildi.',
-      'Başlangıç ekranı kapandıktan sonra sahne tıklama/zoom kilidi ve HiDPI kamera kaydırma hassasiyeti düzeltildi.',
-    ],
-  },
-  {
-    version: 'v22.0',
-    date: '26 Aralık 2026',
-    title: '3-Yönlü Araçlar, Dekorasyon Dükkanı, Plakalar & Bayram Temaları',
-    items: [
-      'Tüm araçlar (29 tip) için 2.5D Ön, Arka ve Yan görünümler eklendi; dikey hareketlerde yan yan kayma sorunu tamamen çözüldü ve far/stop yönleri hizalandı.',
-      '12 çeşit özel çizimli 2.5D peyzaj ve dekorasyon ürünü (Taş Fıskiye, Saat Kulesi, Süs Havuzu, Bronz Heykel, Kamelya, Dondurma Arabası vb.) ile istasyon genelinde 14 yerleştirme alanı eklendi.',
-      'İstasyona girişte ve Konaklama Plazası ayrımında 2.5D yön tabelaları eklendi.',
-      'Araçlara Türk şehir plakaları (34, 06, 35, 07...) ve memnun müşteri teşekkür baloncukları eklendi.',
-      'Ayarlar sekmesine Özel Gün & Festival Teması (Yılbaşı Işıkları, Bahar Çiçek Festivali, Bayram Süslemesi) eklendi.',
-    ],
-  },
-  {
-    version: 'v21.0',
-    date: '26 Aralık 2026',
-    title: 'Hay Day Tarzı 2.5D Önden Açılı Diorama Devrimi',
-    items: [
-      'Oyun kuş bakışından tamamen 2.5D önden açılı diorama görünümüne (Hay Day tarzı) geçirildi.',
-      'Tüm binalar (Ofis, Market, Kafe, Oto Yıkama, Lastik Bakım, Arka Arazi ve Konaklama Plazası) çatılı, cam vitrinli, balkonlu ve sıcak gece ışıklı tam ön cephe olarak yeniden çizildi.',
-      'Ayakta duran 3D yakıt pompaları, 3D totem, çiçekli konfor tabelası, gövdeli ağaçlar ve şirin 2.5D yürüyen karakterler eklendi.',
-      'Tüm araçlar, tanker, TIR ve helikopter 3/4 yan profil görünüme geçirildi; gerçek ön–arka derinlik (Y-sorting) sistemi eklendi.',
-      'En uzak zoom\'da serbest kaydırma, 2 parmak yakınlaştırma ve pencere arkası tıklama koruması korundu.',
-    ],
-  },
-  {
-    version: 'v19.0',
-    date: '26 Aralık 2026',
-    title: 'Konaklama Plazası, Tedarik Zinciri, İsimli Kadro & Araç Galerisi',
-    items: [
-      'Doğu Kanadı Konaklama Plazası (₺6.500.000, Ofis Sv.4): Mini Otel / Motel, 24 Saat Drive-Thru Lokanta ve VIP Helikopter Pisti eklendi.',
-      'Canlı Tedarik Zinciri: 7/24 Market, Otoyol Kafe ve Drive-Thru Lokanta için raf stoğu, toptan kamyonet ikmali ve Depo & Tedarik Görevlisi eklendi.',
-      'İsimli Personel Kadrosu & Terfi: Tüm kadro artık gerçek isim, enerji, gündüz/gece vardiyası ve Sv.1-Sv.5 terfi hız bonusu ile yönetilir.',
-      '16 Araçlık Koleksiyon Galerisi: İstasyona gelen standart, nadir, servis ve VIP araçlar ilk keşifte ₺150-₺5.000 arası ödül kazandırır.',
-      'Gün Sonu Z-Raporu: Her gece yarısı günün cirosu, gideri, net kârı, en çok kazandıran tesisi ve keşfedilen araçları özetler.',
-      'Klasik Araba Buluşması (+%45 gelir) ve Motosiklet Kulübü Konvoyu (+%50 dükkan geliri) dinamik etkinlikleri ile yeni sentezlenmiş ses efektleri eklendi.',
-    ],
-  },
-  {
-    version: 'v18.0',
-    date: '25 Aralık 2026',
-    title: 'Geniş Arka Arazi, God Mode, Mevsimler & Güvenlik',
-    items: [
-      'Arka arazi yukarı doğru büyütüldü (380px); iki sıra arasına geniş asfalt iç yol ve VIP garaj, şoför dinlenme ile yakıt silosu için gerçek araç giriş/çıkış cepleri eklendi.',
-      'Ayarlar sekmesine God Mode (sınırsız para, yakıt ve kilit bypass) eklendi.',
-      'Sürpriz hediye paketi ve kurdele açılışı artık tüm seviye atlamalarda çalışıyor (Ayarlardan yalnızca yeni açılışta gösterilebilir).',
-      'Güvenlik kameraları ve kaçak yakıt olayı eklendi; kaçak aracı yakalayarak veya güvenlik personeliyle ek ödül kazanılır.',
-      '4 mevsim döngüsü (İlkbahar, Yaz, Sonbahar, Kış), kışın hafif kar yağışı ve mevsimsel trafik/kafe bonusları eklendi.',
-      'Kişiselleştirilebilir kurumsal bayrak stilleri ve yeni sentezlenmiş ses efektleri eklendi.',
-    ],
-  },
-  {
-    version: 'v17.0',
-    date: '25 Aralık 2026',
-    title: 'Yönetim Ofisi, Arka Arazi, Finans & Yorumlar',
-    items: [
-      'Yönetim Ofisi (Sv.1–Sv.5): Saha büyütme, pompa sayısı, dükkan seviyesi, personel limiti ve büyük yatırımlar ofis seviyesine bağlandı.',
-      'Arka Arazi (₺2.500.000): Ofis Sv.3 ile açılan arka parselde EV Hızlı Şarj ve 4 yeni tesis eklendi (Ana Yakıt Silosu, TIR & Şoför Dinlenme Tesisi, VIP Detay & Kaplama Garajı, Yeşil Park & Oturma Alanı).',
-      'Finans Özeti & Yatırım Kredisi: Dakikalık gelir-gider dağılımı, net kâr marjı, 3 isteğe bağlı kredi paketi ve erken kapama desteği eklendi.',
-      'Canlı Müşteri Yorumları: Fiyat politikası, yakıt stokları, otopark, dükkanlar ve arka arazi tesislerine anlık tepki veren değerlendirmeler eklendi.',
-      'Tam Kayıt Uyumluluğu: Eski kayıtlar mevcut ilerlemeye göre otomatik ofis seviyesi ve arka arazi korumasıyla sorunsuz aktarılır.',
-    ],
-  },
-  {
-    version: 'v16.0',
-    date: '24 Aralık 2026',
-    title: 'Dükkan Yönetimi, Otopark & Alt Yükseltmeler',
-    items: [
-      'Her dükkan için 3 alt yükseltme, fiyat kademesi (Uygun / Normal / Yüksek) ve gelir takibi eklendi.',
-      'Otopark, Vale ve Hava & Su İstasyonu ile çapraz satış komboları eklendi.',
-      'Gece aydınlatma tonu (Sıcak / Soğuk) ve kurumsal marka renk temaları eklendi.',
-    ],
   },
 ];
 
@@ -1936,47 +1584,6 @@ export const SHIFT_MODES: Record<ShiftMode, ShiftModeDef> = {
     profitMult: 1.12,
     salaryMult: 1.25,
     shiftPremiumPct: 25,
-  },
-};
-
-export interface ClassicShiftDef {
-  id: ShiftMode;
-  label: string;
-  desc: string;
-  speedMult: number;
-  profitMult: number;
-  fatiguePerSec: number;
-  wagePerSec: number;
-}
-
-/** b5e7023 Classic-mode shift rules kept independent from 3D Beta v1.2 daily salaries. */
-export const CLASSIC_SHIFT_MODES: Record<ShiftMode, ClassicShiftDef> = {
-  standard: {
-    id: 'standard',
-    label: 'Standart Vardiya',
-    desc: 'Dengeli çalışma temposu, ekstra vardiya ücreti yok.',
-    speedMult: 1.0,
-    profitMult: 1.0,
-    fatiguePerSec: 0.55,
-    wagePerSec: 0,
-  },
-  extended: {
-    id: 'extended',
-    label: 'Yoğun Mesai',
-    desc: 'Yüksek dolum hızı ve kâr, ancak personel daha hızlı yorulur.',
-    speedMult: 1.22,
-    profitMult: 1.12,
-    fatiguePerSec: 1.15,
-    wagePerSec: 3.5,
-  },
-  double: {
-    id: 'double',
-    label: 'Çift Vardiya',
-    desc: 'Çok düşük yorgunluk ve istikrarlı yüksek verimlilik.',
-    speedMult: 1.12,
-    profitMult: 1.08,
-    fatiguePerSec: 0.2,
-    wagePerSec: 5.0,
   },
 };
 
@@ -3486,7 +3093,6 @@ export function buildSyncedStaffRoster(
   staffCounts: Record<StaffId, number>,
   existingRoster: StaffMember[] = [],
   dayTimeHours = 10.5,
-  mode: GameRuntimeMode = '3d'
 ): StaffMember[] {
   const shift: 'day' | 'night' = dayTimeHours >= 7 && dayTimeHours < 19 ? 'day' : 'night';
   const result: StaffMember[] = [];
@@ -3529,21 +3135,12 @@ export function buildSyncedStaffRoster(
         level: Math.max(1, Math.min(STAFF_MAX_LEVEL, Math.floor(m.level))),
         xp: Number.isFinite(m.xp) ? Math.max(0, Math.min(100, m.xp)) : 0,
         status:
-          mode === 'classic'
-            ? m.status === 'resting' || m.status === 'swap'
-              ? m.status
-              : 'working'
-            : m.status === 'swap'
+          m.status === 'swap'
               ? 'swap'
               : 'working',
         shift: m.shift === 'night' ? 'night' : 'day',
       };
-      if (mode === 'classic') {
-        baseMember.energy =
-          typeof m.energy === 'number' && Number.isFinite(m.energy)
-            ? Math.max(0, Math.min(100, m.energy))
-            : 100;
-      }
+
       return baseMember;
     };
 
@@ -3573,9 +3170,7 @@ export function buildSyncedStaffRoster(
         status: 'working',
         shift,
       };
-      if (mode === 'classic') {
-        freshMember.energy = 100;
-      }
+
       kept.push(freshMember);
     }
     result.push(...kept);
@@ -3721,9 +3316,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
 export function createRuntimeState(
   save: SaveDataV6 | SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
   hasExistingSave: boolean,
-  runtimeMode: GameRuntimeMode = '3d'
 ): RuntimeGameState {
-  const mode: GameRuntimeMode = runtimeMode === 'classic' ? 'classic' : '3d';
   const defaults = createInitialSaveData(save.stationName);
   const maybeV5 = save as Partial<SaveDataV6>;
   const rawTier = Number(maybeV5.stationExpansion ?? 1);
@@ -3742,14 +3335,12 @@ export function createRuntimeState(
   const loyalty: LoyaltyState = maybeV5.loyalty
     ? { ...defaults.loyalty, ...maybeV5.loyalty }
     : defaults.loyalty;
-  const rawFatigue = Number(maybeV5.staffOps?.fatigue ?? 0);
-  const rawResting = Number(maybeV5.staffOps?.restingSec ?? 0);
   const staffOps: StaffOpsState = maybeV5.staffOps
     ? {
         ...defaults.staffOps,
         ...maybeV5.staffOps,
-        fatigue: mode === 'classic' && Number.isFinite(rawFatigue) ? Math.max(0, Math.min(100, rawFatigue)) : 0,
-        restingSec: mode === 'classic' && Number.isFinite(rawResting) ? Math.max(0, Math.min(120, rawResting)) : 0,
+        fatigue: 0,
+        restingSec: 0,
         training: {
           ...defaults.staffOps.training,
           ...(maybeV5.staffOps.training ?? {}),
@@ -3888,25 +3479,16 @@ export function createRuntimeState(
             name: typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 32) : 'Personel',
             level: Number.isFinite(m.level) ? Math.max(1, Math.min(5, Math.floor(m.level))) : 1,
             xp: Number.isFinite(m.xp) ? Math.max(0, Math.min(100, m.xp)) : 0,
-            status: (mode === 'classic'
-              ? m.status === 'resting' || m.status === 'swap'
-                ? m.status
-                : 'working'
-              : m.status === 'swap'
+            status: (m.status === 'swap'
                 ? 'swap'
                 : 'working') as StaffMember['status'],
             shift: (m.shift === 'night' ? 'night' : 'day') as StaffMember['shift'],
           };
-          if (mode === 'classic') {
-            item.energy =
-              typeof m.energy === 'number' && Number.isFinite(m.energy)
-                ? Math.max(0, Math.min(100, m.energy))
-                : 100;
-          }
+
           return item;
         })
     : [];
-  const staffRoster = buildSyncedStaffRoster(staff, rawRoster, save.dayTimeHours ?? 10.5, mode);
+  const staffRoster = buildSyncedStaffRoster(staff, rawRoster, save.dayTimeHours ?? 10.5);
 
   const vehicleCatalog: Record<VehicleCatalogId, VehicleCatalogEntry> = createInitialVehicleCatalog();
   if (maybeV5.vehicleCatalog) {
@@ -4046,7 +3628,6 @@ export function createRuntimeState(
     decorations,
     ownedDecorations,
     dailyTracker: normalizeDailyTracker(maybeV5.dailyTracker),
-    runtimeMode: mode,
     motelGuestsCheckedIn: Math.max(0, Math.min(12, Math.floor(Number(maybeV5.motelGuestsCheckedIn) || 0))),
     supplyTruckActive: false,
     lastDawnCheckoutDay: -1,

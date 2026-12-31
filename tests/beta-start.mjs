@@ -38,9 +38,12 @@ try {
   };
   const keys = prefix => p.evaluate(k => ["", "_bak", "_tmp"].map(end => localStorage.getItem(k + end)), prefix);
   await mark("Beta Test");
+  await p.evaluate(() => {
+    for (const suffix of ["", "_bak", "_tmp"]) localStorage.setItem("petrol_ofisi_tycoon_save_v6"+suffix, "untouched");
+  });
   await openMode("classic");
-  assert.notEqual(await name(), "Beta Test");
-  await mark("Classic Test");
+  assert.equal(await name(), "Beta Test");
+  assert.equal(await p.locator(".view-switch").count(), 0);
   await openMode("3d");
   assert.equal(await name(), "Beta Test");
   const classic = await keys("petrol_ofisi_tycoon_save_v6");
@@ -97,20 +100,22 @@ try {
   await p.goto(server.resolvedUrls.local[0] + "?view=classic");
   await p.click(".btn-start");
   await p.click('[data-tab="settings"]');
-  assert.equal(await name(), "Classic Test");
+  assert.equal(await name(), "Beta Again");
   const beta = await keys("3d:petrol_ofisi_tycoon_save_v6");
   assert.ok(beta[0] && beta[1]);
   await p.click(".release-archive > summary");
   const notes = await p.locator(".release-archive").innerText();
-  assert.match(notes, /v23.0/);
-  assert.doesNotMatch(notes, /3D Beta|Paket 9/);
-  await p.click('[data-action="reset-save"]');
-  await p.click('#confirm-dialog-ok');
-  await p.waitForFunction(() => window.__POT_DEBUG__.getState().stationName !== "Classic Test");
-  assert.deepEqual(await keys("3d:petrol_ofisi_tycoon_save_v6"), beta);
+  assert.match(notes, /Beta v1\.2\.1/);
+  assert.doesNotMatch(notes, /v23.0|Paket 9/);
   await openMode("3d");
   assert.equal(await name(), "Beta Again");
   assert.deepEqual(errors, []);
+  const blocked = await b.newPage();
+  await blocked.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+  await blocked.goto(root + "?view=classic&keep=1#yard");
+  await blocked.getByRole("button", {name:"Tekrar dene"}).waitFor();
+  assert.equal(blocked.url(), root + "?keep=1#yard");
+  assert.equal(await blocked.evaluate(() => localStorage.length), 0);
   console.log("PASS beta-start");
 } finally {
   await b?.close();

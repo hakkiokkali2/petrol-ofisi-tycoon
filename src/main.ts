@@ -24,30 +24,25 @@ import { EventBus } from './core/eventBus';
 import { formatTL } from './core/format';
 import {
   clearSavedGame,
-  selectSaveMode,
   extractSaveData,
   loadGameSafe,
   saveGameAtomic,
 } from './core/saveSystem';
-import type { FuelType, GameRuntimeMode, SupplyId } from './core/types';
-type StationFactory = typeof import('./game/createGame').createStationGame | typeof import('./game/three/station').createStationGame;
+import type { FuelType, SupplyId } from './core/types';
+type StationFactory = typeof import('./game/three/station').createStationGame;
 import { UIManager } from './ui/uiManager';
 
 import {computeNightFactor} from './core/daylight';
 
 function bootstrap(createStationGame: StationFactory): void {
-  const beta = new URLSearchParams(location.search).get('view') === '3d';
-  const runtimeMode: GameRuntimeMode = beta ? '3d' : 'classic';
-  selectSaveMode(runtimeMode);
   const loaded = loadGameSafe();
-  const state = createRuntimeState(loaded.data, loaded.found, runtimeMode);
+  const state = createRuntimeState(loaded.data, loaded.found);
   function initializeSite() {
-    if (!beta) return;
     state.westLayout = 'parallel';
     state.westSouthUnlocked = false;
     state.layout3d = starterLayout();
   }
-  if (beta) state.settings.showDailyReport = true;
+  state.settings.showDailyReport = true;
   if (!loaded.found) initializeSite();
   const bus = new EventBus();
   bus.on('game:branchExpanded', initializeSite);
@@ -204,7 +199,7 @@ function bootstrap(createStationGame: StationFactory): void {
     },
     onImportSave: (data, migratedFromV1) => {
       saveGameAtomic(data);
-      Object.assign(state, createRuntimeState(data, true, runtimeMode));
+      Object.assign(state, createRuntimeState(data, true));
       state.started = true;
       syncOrientation(true);
       soundEngine.configure(
@@ -233,7 +228,7 @@ function bootstrap(createStationGame: StationFactory): void {
         ftueStep: 0,
         ftueCompleted: false,
       };
-      Object.assign(state, createRuntimeState(fresh, false, runtimeMode));
+      Object.assign(state, createRuntimeState(fresh, false));
       initializeSite();
       performSave();
       syncOrientation(true);
@@ -437,7 +432,7 @@ function bootstrap(createStationGame: StationFactory): void {
     }
   }, 100);
 
-  // Mobile lifecycle handling: save, pause audio & sleep Phaser loop on backgrounding (mobile-game-dev)
+  // Mobile lifecycle handling: save, pause audio & sleep render loop on backgrounding (mobile-game-dev)
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (state.started) performSave();
@@ -471,30 +466,34 @@ function bootstrap(createStationGame: StationFactory): void {
 
 async function start() {
   const url = new URL(location.href);
-  if (!url.search) {
-    url.searchParams.set('view', '3d');
+  if (url.searchParams.has('view')) {
+    url.searchParams.delete('view');
     history.replaceState(history.state, '', url);
   }
-  if (url.searchParams.get('view') === '3d') {
-    const canvas = document.createElement('canvas');
-    if (!canvas.getContext('webgl2', { antialias: true, alpha: false })) {
-      url.searchParams.set('view', 'classic');
-      location.replace(url);
-      return;
-    }
-    const { createStationGame } = await import('./game/three/station');
-    const create3D: typeof createStationGame = (id, state, bus) => createStationGame(id, state, bus, canvas);
-    bootstrap(create3D);
-  } else {
-    bootstrap((await import('./game/createGame')).createStationGame);
+  const canvas = document.createElement('canvas');
+  if (!canvas.getContext('webgl2', { antialias: true, alpha: false })) {
+    showError('WebGL 2 başlatılamadı. Tarayıcınızın grafik hızlandırmasını kontrol edin.');
+    return;
   }
+  const { createStationGame } = await import('./game/three/station');
+  bootstrap((id, state, bus) => createStationGame(id, state, bus, canvas));
 }
-void start().catch((err) => {
-  console.error('Başlatma hatası:', err);
-  const url = new URL(location.href);
-  if (url.searchParams.get('view') === '3d') {
-    url.searchParams.set('view', 'classic');
-    location.replace(url);
-  }
-});
 
+function showError(message: string) {
+  const panel = document.createElement('main');
+  panel.setAttribute('role', 'alert');
+  panel.style.cssText = 'background:#142c38;color:white;padding:2rem;text-align:center;min-height:100vh';
+  const title = document.createElement('h1');
+  title.textContent = 'Petrol Ofisi Tycoon';
+  const detail = document.createElement('p');
+  detail.textContent = message;
+  const retry = document.createElement('button');
+  retry.textContent = 'Tekrar dene';
+  retry.onclick = () => location.reload();
+  panel.append(title, detail, retry);
+  document.body.replaceChildren(panel);
+}
+void start().catch(err => {
+  console.error('Başlatma hatası', err);
+  showError('Oyun başlatılamadı. Sayfayı yeniden yükleyin.');
+});

@@ -197,7 +197,6 @@ export interface SupplyState {
   dinerStock: number;
 }
 
-export type GameRuntimeMode = '3d' | 'classic';
 
 export interface StaffMember {
   id: string;
@@ -205,9 +204,7 @@ export interface StaffMember {
   name: string;
   level: number;
   xp: number;
-  /** Classic mode energy (0..100); ignored in 3D Beta v1.2. */
-  energy?: number;
-  status: 'working' | 'resting' | 'swap';
+  status: 'working' | 'swap';
   shift: 'day' | 'night';
 }
 
@@ -770,8 +767,6 @@ export interface SaveDataV6
 export type SaveData = SaveDataV6;
 
 export interface RuntimeGameState extends SaveDataV6 {
-  /** Trusted application runtime mode ('3d' | 'classic'); never deserialized from save data. */
-  runtimeMode?: GameRuntimeMode;
   dayCount: number;
   eastWingUnlocked: boolean;
   hospitality: Record<HospitalityFacilityId, number>;

@@ -7,21 +7,18 @@ let browser;
 try {
   await server.listen();
   browser = await chromium.launch({channel:"msedge",args:["--enable-unsafe-swiftshader","--mute-audio"]});
-  for (const [width,height,mode] of [[390,844,"3d"],[844,390,"3d"],[1280,720,"classic"]]) {
+  for (const [width,height] of [[390,844],[844,390],[1280,720]]) {
     const p = await browser.newPage({viewport:{width,height},hasTouch:true,serviceWorkers:"block"});
     p.setDefaultTimeout(10000);
     const errors = [];
     p.on("pageerror",e=>errors.push(e.message));
-    await p.goto(server.resolvedUrls.local[0]+"?view="+mode);
+    await p.goto(server.resolvedUrls.local[0]);
     await p.tap(".btn-start");
-    if (mode==="3d") await p.evaluate(()=>{
+    await p.evaluate(()=>{
       window.__POT_DEBUG__.getState().vehicleGallery3d = { taxi:{unlocked:true,count:16,firstSeenDay:1} };
     });
     await p.tap("[data-tab=stats]");
-    if (mode==="classic") {
-      await p.waitForSelector(".catalog-card");
-      assert.equal(await p.locator(".catalog-card").count(),16);
-    } else {
+    {
       const ids = [];
       for (let i=0;i<8;i++) {
         await p.waitForSelector(".garage-tile");
@@ -40,7 +37,7 @@ try {
       assert.equal(await p.locator(".garage-tile.seen").count(),0);
     }
     assert.deepEqual(errors,[]);
-    console.log(mode,width,"PASS");
+    console.log(width,"PASS");
     await p.close();
   }
 } finally {

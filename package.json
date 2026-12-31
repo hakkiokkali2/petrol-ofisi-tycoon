@@ -12,7 +12,6 @@
     "test:3d": "node tests/station3d.mjs"
   },
   "dependencies": {
-    "phaser": "^4.3.0",
     "three": "^0.170.0"
   },
   "devDependencies": {

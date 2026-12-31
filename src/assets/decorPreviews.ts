@@ -1,28 +1,5 @@
-import Phaser from 'phaser';
-import { createHiDpiCanvasTexture } from './hiDpiTexture';
-
-/**
- * Petrol Ofisi Tycoon v22.0 — Hay Day / Cozy Tycoon 2.5D Decorations,
- * Empty Slot Marker, Wayfinding Signs & Shop Preview Renderer.
- *
- * Perspective: ~40 deg Front-Facing Oblique standing diorama with warm
- * sunlit top-left highlights, crisp 1.4-1.8px espresso/slate storybook
- * outlines (#2b241d / #1e293b), grounded soft contact shadows, and warm
- * golden practical night glows (#fde68a / #fbbf24, BlendModes.ADD).
- * ZERO Unicode emojis, ZERO harsh neon.
- */
-
-export const DECOR_TEX_W = 128;
-export const DECOR_TEX_H = 128;
-
-export const DECOR_SLOT_EMPTY_W = 84;
-export const DECOR_SLOT_EMPTY_H = 56;
-
-export const WAYFINDING_SIGN_W = 124;
-export const WAYFINDING_SIGN_H = 110;
-
-export const DECOR_PREVIEW_SIZE = 144;
-
+const DECOR_PREVIEW_SIZE = 144;
+// Canvas previews used by the 3D decoration shop.
 export type DecorArtId =
   | 'stone_fountain'
   | 'flower_bed'
@@ -37,41 +14,8 @@ export type DecorArtId =
   | 'koi_pond'
   | 'cafe_cart';
 
-const ALL_DECOR_IDS: readonly DecorArtId[] = [
-  'stone_fountain',
-  'flower_bed',
-  'park_bench',
-  'olive_planter',
-  'flag_trio',
-  'clock_tower',
-  'horse_statue',
-  'gazebo_pergola',
-  'lantern_post',
-  'topiary_arch',
-  'koi_pond',
-  'cafe_cart',
-];
-
 const INK_WARM = '#2b241d';
 const INK_SLATE = '#1e293b';
-
-export function getDecorTextureKey(id: DecorArtId, night = false): string {
-  return `decor_${id}_${night ? 'night' : 'day'}`;
-}
-
-// ============================================================================
-// 1. SHARED 2.5D HAY DAY DIORAMA PRIMITIVES
-// ============================================================================
-
-function makeTex(
-  scene: Phaser.Scene,
-  key: string,
-  w: number,
-  h: number,
-  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
-): void {
-  createHiDpiCanvasTexture(scene, key, w, h, draw);
-}
 
 function createRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -123,42 +67,7 @@ function drawContactShadow(
   ctx.restore();
 }
 
-function drawWarmGlow(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  coreAlpha = 0.85,
-  midAlpha = 0.34,
-  tint: 'gold' | 'amber' | 'aqua' = 'gold'
-): void {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(1, ry / Math.max(1, rx));
-  const g = ctx.createRadialGradient(0, 0, 0.8, 0, 0, rx);
-  if (tint === 'aqua') {
-    g.addColorStop(0, `rgba(254, 243, 199, ${coreAlpha.toFixed(3)})`);
-    g.addColorStop(0.35, `rgba(125, 211, 252, ${midAlpha.toFixed(3)})`);
-    g.addColorStop(0.75, `rgba(251, 191, 36, ${(midAlpha * 0.32).toFixed(3)})`);
-    g.addColorStop(1, 'rgba(251, 191, 36, 0)');
-  } else if (tint === 'amber') {
-    g.addColorStop(0, `rgba(254, 240, 178, ${coreAlpha.toFixed(3)})`);
-    g.addColorStop(0.42, `rgba(251, 191, 36, ${midAlpha.toFixed(3)})`);
-    g.addColorStop(0.76, `rgba(245, 158, 11, ${(midAlpha * 0.35).toFixed(3)})`);
-    g.addColorStop(1, 'rgba(245, 158, 11, 0)');
-  } else {
-    g.addColorStop(0, `rgba(255, 251, 224, ${coreAlpha.toFixed(3)})`);
-    g.addColorStop(0.38, `rgba(253, 230, 138, ${midAlpha.toFixed(3)})`);
-    g.addColorStop(0.74, `rgba(251, 191, 36, ${(midAlpha * 0.35).toFixed(3)})`);
-    g.addColorStop(1, 'rgba(251, 191, 36, 0)');
-  }
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, rx, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
+
 
 function drawSpeckle(
   ctx: CanvasRenderingContext2D,
@@ -552,28 +461,7 @@ function drawStoneFountainDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawStoneFountainNight(ctx: CanvasRenderingContext2D): void {
-  // Subtle warm underwater glow + turquoise-gold basin reflection
-  drawWarmGlow(ctx, 64, 79, 44, 18, 0.56, 0.28, 'aqua');
-  drawWarmGlow(ctx, 64, 53, 25, 11, 0.52, 0.24, 'aqua');
-  drawWarmGlow(ctx, 64, 33, 12, 12, 0.42, 0.16, 'gold');
 
-  // Delicate illuminated water droplets
-  ctx.save();
-  ctx.fillStyle = 'rgba(254, 243, 199, 0.72)';
-  for (const [sx, sy, r] of [
-    [38, 78, 2.4],
-    [90, 78, 2.4],
-    [50, 81, 2],
-    [78, 81, 2],
-    [64, 25, 1.8],
-  ] as const) {
-    ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
 
 // --- 2. FLOWER BED ---
 
@@ -768,10 +656,7 @@ function drawFlowerBedDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawFlowerBedNight(ctx: CanvasRenderingContext2D): void {
-  drawWarmGlow(ctx, 99, 45, 22, 22, 0.84, 0.34, 'gold');
-  drawWarmGlow(ctx, 84, 62, 34, 18, 0.3, 0.14, 'amber');
-}
+
 
 // --- 3. PARK BENCH ---
 
@@ -966,12 +851,7 @@ function drawParkBenchDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawParkBenchNight(ctx: CanvasRenderingContext2D): void {
-  // Glowing lantern glass core
-  drawWarmGlow(ctx, 99, 37, 26, 26, 0.92, 0.42, 'gold');
-  // Soft warm light wash onto bench slats and stone path
-  drawWarmGlow(ctx, 74, 86, 44, 22, 0.36, 0.16, 'amber');
-}
+
 
 // --- 4. OLIVE PLANTER ---
 
@@ -1126,11 +1006,7 @@ function drawOlivePlanterDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawOlivePlanterNight(ctx: CanvasRenderingContext2D): void {
-  // Subtle warm uplight grazing the travertine planter and lower olive canopy
-  drawWarmGlow(ctx, 64, 96, 30, 14, 0.45, 0.18, 'amber');
-  drawWarmGlow(ctx, 64, 52, 26, 22, 0.34, 0.14, 'gold');
-}
+
 
 // --- 5. FLAG TRIO ---
 
@@ -1313,13 +1189,7 @@ function drawFlagTrioDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawFlagTrioNight(ctx: CanvasRenderingContext2D): void {
-  // Ceremonial warm stone-plinth uplights
-  drawWarmGlow(ctx, 42, 86, 15, 10, 0.46, 0.2, 'gold');
-  drawWarmGlow(ctx, 63, 84, 18, 12, 0.54, 0.24, 'gold');
-  drawWarmGlow(ctx, 84, 86, 15, 10, 0.46, 0.2, 'gold');
-  drawWarmGlow(ctx, 68, 36, 30, 22, 0.24, 0.1, 'amber');
-}
+
 
 // --- 6. CLOCK TOWER ---
 
@@ -1521,13 +1391,7 @@ function drawClockTowerDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawClockTowerNight(ctx: CanvasRenderingContext2D): void {
-  // Warm backlit cream clock dial glow
-  drawWarmGlow(ctx, 64, 38.8, 22, 22, 0.9, 0.38, 'gold');
-  // Subtle warm slit window & doorway glow
-  drawWarmGlow(ctx, 64, 71, 10, 12, 0.52, 0.2, 'amber');
-  drawWarmGlow(ctx, 64, 96, 16, 13, 0.62, 0.25, 'amber');
-}
+
 
 // --- 7. HORSE STATUE ---
 
@@ -1736,12 +1600,7 @@ function drawHorseStatueDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawHorseStatueNight(ctx: CanvasRenderingContext2D): void {
-  // Twin warm ground uplight pools grazing pedestal & rearing bronze horse
-  drawWarmGlow(ctx, 32, 95, 16, 12, 0.78, 0.32, 'gold');
-  drawWarmGlow(ctx, 96, 95, 16, 12, 0.78, 0.32, 'gold');
-  drawWarmGlow(ctx, 64, 70, 32, 36, 0.34, 0.16, 'amber');
-}
+
 
 // --- 8. GAZEBO PERGOLA ---
 
@@ -1970,12 +1829,7 @@ function drawGazeboPergolaDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawGazeboPergolaNight(ctx: CanvasRenderingContext2D): void {
-  // Warm golden hanging lantern core & halo
-  drawWarmGlow(ctx, 64, 54, 26, 26, 0.9, 0.42, 'gold');
-  // Cozy warm pool over bistro table, chairs & flagstone floor
-  drawWarmGlow(ctx, 64, 88, 42, 20, 0.44, 0.18, 'amber');
-}
+
 
 // --- 9. LANTERN POST ---
 
@@ -2145,13 +1999,7 @@ function drawLanternPostDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawLanternPostNight(ctx: CanvasRenderingContext2D): void {
-  // Vivid double golden street-globe halos
-  drawWarmGlow(ctx, 38, 28.5, 29, 29, 0.94, 0.45, 'gold');
-  drawWarmGlow(ctx, 90, 28.5, 29, 29, 0.94, 0.45, 'gold');
-  // Warm golden pool falling onto cobblestone collar below
-  drawWarmGlow(ctx, 64, 102, 42, 16, 0.42, 0.18, 'amber');
-}
+
 
 // --- 10. TOPIARY ARCH ---
 
@@ -2272,24 +2120,7 @@ function drawTopiaryArchDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawTopiaryArchNight(ctx: CanvasRenderingContext2D): void {
-  // Warm golden fairy-light twinkles woven along the archway
-  const lights: readonly [number, number][] = [
-    [31, 76],
-    [30, 56],
-    [38, 38],
-    [51, 26],
-    [64, 22],
-    [77, 26],
-    [90, 38],
-    [98, 56],
-    [97, 76],
-  ];
-  for (const [lx, ly] of lights) {
-    drawWarmGlow(ctx, lx, ly, 10, 10, 0.78, 0.3, 'gold');
-  }
-  drawWarmGlow(ctx, 64, 96, 26, 12, 0.28, 0.12, 'amber');
-}
+
 
 // --- 11. KOI POND ---
 
@@ -2540,13 +2371,7 @@ function drawKoiPondDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawKoiPondNight(ctx: CanvasRenderingContext2D): void {
-  // Warm golden bridgehead post lantern glow
-  drawWarmGlow(ctx, 98.5, 55, 24, 24, 0.9, 0.4, 'gold');
-  // Gentle golden lantern reflection dancing on the pond water
-  drawWarmGlow(ctx, 84, 86, 30, 14, 0.44, 0.2, 'amber');
-  drawWarmGlow(ctx, 50, 82, 22, 10, 0.22, 0.1, 'aqua');
-}
+
 
 // --- 12. CAFE CART ---
 
@@ -2795,390 +2620,10 @@ function drawCafeCartDay(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawCafeCartNight(ctx: CanvasRenderingContext2D): void {
-  // Warm Edison hanging bulb under striped canopy
-  drawWarmGlow(ctx, 64, 51, 25, 22, 0.92, 0.42, 'gold');
-  // Inviting warm counter & cart-front glow
-  drawWarmGlow(ctx, 64, 68, 34, 18, 0.38, 0.16, 'amber');
-}
+
 
 // ============================================================================
 // 3. EMPTY DECOR PLOT MARKER (84 x 56) & WAYFINDING ROAD SIGNS (124 x 110)
-// ============================================================================
-
-function drawDecorSlotEmpty(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
-  const cx = w / 2;
-  const cy = 35;
-  ctx.save();
-
-  // Soft sunlit meadow pad tint
-  const padG = ctx.createRadialGradient(cx, cy, 4, cx, cy, 36);
-  padG.addColorStop(0, 'rgba(254, 249, 195, 0.24)');
-  padG.addColorStop(0.75, 'rgba(134, 200, 76, 0.14)');
-  padG.addColorStop(1, 'rgba(134, 200, 76, 0)');
-  ctx.fillStyle = padG;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, 36, 15.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Dashed inviting meadow ring (crisp shadow + warm ivory-sage dashes)
-  ctx.save();
-  ctx.setLineDash([6, 4.5]);
-  ctx.strokeStyle = 'rgba(43, 36, 29, 0.34)';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 1, 33.5, 13.5, 0, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(254, 249, 215, 0.85)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, 33.5, 13.5, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  // Contact shadow under wooden garden stake
-  ctx.fillStyle = 'rgba(28, 21, 14, 0.26)';
-  ctx.beginPath();
-  ctx.ellipse(cx + 2, cy + 1, 8.5, 3.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Charming 2.5D wooden plot stake post
-  const postG = ctx.createLinearGradient(cx - 2.5, 16, cx + 2.5, 36);
-  postG.addColorStop(0, '#cf8a4c');
-  postG.addColorStop(1, '#8c5124');
-  ctx.fillStyle = postG;
-  ctx.strokeStyle = INK_WARM;
-  ctx.lineWidth = 1.4;
-  rrect(ctx, cx - 2.5, 19, 5, 16.5, 1.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Small slanted wooden plaque tag at top of stake
-  const tagG = ctx.createLinearGradient(cx - 11, 10, cx + 11, 23);
-  tagG.addColorStop(0, '#f5e6cc');
-  tagG.addColorStop(1, '#d9ba8c');
-  ctx.fillStyle = tagG;
-  rrect(ctx, cx - 10.5, 11, 21, 12, 3);
-  ctx.fill();
-  ctx.strokeStyle = INK_WARM;
-  ctx.lineWidth = 1.45;
-  ctx.stroke();
-
-  // Crisp subtle '+' symbol carved in warm espresso ink
-  ctx.strokeStyle = '#6f4221';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(cx - 3.6, 17);
-  ctx.lineTo(cx + 3.6, 17);
-  ctx.moveTo(cx, 13.4);
-  ctx.lineTo(cx, 20.6);
-  ctx.stroke();
-
-  // Tiny meadow grass blades around base of stake
-  drawGrassTuft(ctx, cx - 7, cy + 2, 0.65);
-  drawGrassTuft(ctx, cx + 7.5, cy + 1.5, 0.6);
-  ctx.restore();
-}
-
-function drawDirectionalPlaque(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  dir: 'left' | 'right',
-  fillTop: string,
-  fillBot: string,
-  borderCol: string,
-  text: string,
-  textCol: string
-): void {
-  const tip = 10;
-  ctx.save();
-
-  const buildArrowPath = (oy: number): void => {
-    ctx.beginPath();
-    if (dir === 'right') {
-      ctx.moveTo(x + 2, y + oy);
-      ctx.lineTo(x + w - tip, y + oy);
-      ctx.lineTo(x + w, y + oy + h / 2);
-      ctx.lineTo(x + w - tip, y + oy + h);
-      ctx.lineTo(x + 2, y + oy + h);
-      ctx.quadraticCurveTo(x, y + oy + h, x, y + oy + h - 2);
-      ctx.lineTo(x, y + oy + 2);
-      ctx.quadraticCurveTo(x, y + oy, x + 2, y + oy);
-    } else {
-      ctx.moveTo(x + tip, y + oy);
-      ctx.lineTo(x + w - 2, y + oy);
-      ctx.quadraticCurveTo(x + w, y + oy, x + w, y + oy + 2);
-      ctx.lineTo(x + w, y + oy + h - 2);
-      ctx.quadraticCurveTo(x + w, y + oy + h, x + w - 2, y + oy + h);
-      ctx.lineTo(x + tip, y + oy + h);
-      ctx.lineTo(x, y + oy + h / 2);
-    }
-    ctx.closePath();
-  };
-
-  // Subtle drop shadow + 2.5D bottom edge thickness
-  ctx.fillStyle = 'rgba(26, 20, 14, 0.28)';
-  buildArrowPath(3.2);
-  ctx.fill();
-
-  ctx.fillStyle = '#3b2b1d';
-  buildArrowPath(2.1);
-  ctx.fill();
-  ctx.strokeStyle = INK_WARM;
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  // Main arrow face
-  const g = ctx.createLinearGradient(x, y, x, y + h);
-  g.addColorStop(0, fillTop);
-  g.addColorStop(1, fillBot);
-  ctx.fillStyle = g;
-  buildArrowPath(0);
-  ctx.fill();
-  ctx.strokeStyle = INK_WARM;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Inner crisp decorative trim line
-  ctx.save();
-  ctx.strokeStyle = borderCol;
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  if (dir === 'right') {
-    ctx.moveTo(x + 3.5, y + 3);
-    ctx.lineTo(x + w - tip - 1, y + 3);
-    ctx.lineTo(x + w - 4, y + h / 2);
-    ctx.lineTo(x + w - tip - 1, y + h - 3);
-    ctx.lineTo(x + 3.5, y + h - 3);
-    ctx.closePath();
-  } else {
-    ctx.moveTo(x + tip + 1, y + 3);
-    ctx.lineTo(x + w - 3.5, y + 3);
-    ctx.lineTo(x + w - 3.5, y + h - 3);
-    ctx.lineTo(x + tip + 1, y + h - 3);
-    ctx.lineTo(x + 4, y + h / 2);
-    ctx.closePath();
-  }
-  ctx.stroke();
-  ctx.restore();
-
-  // Clean legible wayfinding label
-  ctx.fillStyle = textCol;
-  ctx.font = 'bold 10.5px "Trebuchet MS", "Segoe UI", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const textCx = dir === 'right' ? x + (w - tip) * 0.5 + 1.5 : x + tip + (w - tip) * 0.5 - 1.5;
-  ctx.fillText(text, textCx, y + h * 0.52);
-
-  // Small iron mounting bolts near center post
-  ctx.fillStyle = '#334155';
-  const boltX = dir === 'right' ? x + 8 : x + w - 8;
-  ctx.beginPath();
-  ctx.arc(boltX, y + 5.2, 1.2, 0, Math.PI * 2);
-  ctx.arc(boltX, y + h - 5.2, 1.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawWayfindingEntrance(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
-  const cx = w / 2;
-  ctx.save();
-  drawContactShadow(ctx, cx, 98, 30, 10, 0.25);
-
-  // Small cobblestone-and-grass collar at post base
-  ctx.fillStyle = '#d8ccb7';
-  ctx.strokeStyle = '#736554';
-  ctx.lineWidth = 1.3;
-  ctx.beginPath();
-  ctx.ellipse(cx, 97, 22, 7.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Steel footing collar & sturdy square cedar timber highway post
-  ctx.fillStyle = '#334155';
-  ctx.strokeStyle = INK_SLATE;
-  ctx.lineWidth = 1.4;
-  rrect(ctx, cx - 7, 87, 14, 11, 2);
-  ctx.fill();
-  ctx.stroke();
-
-  const postG = ctx.createLinearGradient(cx - 5, 14, cx + 5, 14);
-  postG.addColorStop(0, '#d59152');
-  postG.addColorStop(0.55, '#ad6832');
-  postG.addColorStop(1, '#82491f');
-  ctx.fillStyle = postG;
-  ctx.strokeStyle = INK_WARM;
-  ctx.lineWidth = 1.55;
-  ctx.fillRect(cx - 5, 15, 10, 74);
-  ctx.strokeRect(cx - 5, 15, 10, 74);
-
-  // Chamfered steel-and-copper weather cap at post top
-  ctx.fillStyle = '#334155';
-  ctx.beginPath();
-  ctx.moveTo(cx - 7.5, 16);
-  ctx.lineTo(cx, 9);
-  ctx.lineTo(cx + 7.5, 16);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = INK_SLATE;
-  ctx.lineWidth = 1.45;
-  ctx.stroke();
-
-  // Stacked 2.5D directional arrow plaques: OTOYOL, YIKAMA, MARKET
-  drawDirectionalPlaque(
-    ctx,
-    38,
-    21,
-    78,
-    18,
-    'right',
-    '#16a34a',
-    '#15803d',
-    'rgba(240, 253, 244, 0.72)',
-    'OTOYOL',
-    '#ffffff'
-  );
-  drawDirectionalPlaque(
-    ctx,
-    8,
-    43,
-    78,
-    18,
-    'left',
-    '#e08a24',
-    '#b86214',
-    'rgba(254, 243, 199, 0.75)',
-    'YIKAMA',
-    '#fffef5'
-  );
-  drawDirectionalPlaque(
-    ctx,
-    36,
-    65,
-    78,
-    18,
-    'right',
-    '#dc2626',
-    '#991b1b',
-    'rgba(254, 242, 242, 0.75)',
-    'MARKET',
-    '#ffffff'
-  );
-
-  // Charming tiny shrub & golden wildflowers at base
-  drawShrubCluster(ctx, cx - 15, 95, 0.68);
-  drawBlossom(ctx, cx - 18, 92, 2.5, '#fbbf24', '#92400e');
-  drawBlossom(ctx, cx - 12, 95, 2.3, '#fef3c7', '#f59e0b');
-  drawGrassTuft(ctx, cx + 17, 99, 0.78);
-  ctx.restore();
-}
-
-function drawWayfindingPlaza(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
-  const cx = w / 2;
-  ctx.save();
-  drawContactShadow(ctx, cx, 99, 32, 10, 0.26);
-
-  // Carved travertine stone base pedestal
-  const stoneG = ctx.createLinearGradient(cx - 22, 84, cx + 22, 102);
-  stoneG.addColorStop(0, '#f5eee1');
-  stoneG.addColorStop(0.55, '#dfd2bc');
-  stoneG.addColorStop(1, '#b8a78e');
-  ctx.fillStyle = stoneG;
-  ctx.strokeStyle = INK_WARM;
-  ctx.lineWidth = 1.5;
-  rrect(ctx, cx - 22, 93, 44, 8.5, 2.5);
-  ctx.fill();
-  ctx.stroke();
-
-  rrect(ctx, cx - 15, 84, 30, 10, 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Warm walnut & stone composite sign pillar
-  const pillarG = ctx.createLinearGradient(cx - 6, 16, cx + 6, 16);
-  pillarG.addColorStop(0, '#9a5b2c');
-  pillarG.addColorStop(0.55, '#78421d');
-  pillarG.addColorStop(1, '#582f14');
-  ctx.fillStyle = pillarG;
-  ctx.fillRect(cx - 5.5, 16, 11, 69);
-  ctx.strokeRect(cx - 5.5, 16, 11, 69);
-
-  // Warm terracotta-and-brass architectural top cap
-  const capG = ctx.createLinearGradient(cx - 10, 8, cx + 10, 18);
-  capG.addColorStop(0, '#e37b4b');
-  capG.addColorStop(0.6, '#c2572e');
-  capG.addColorStop(1, '#8f391b');
-  ctx.fillStyle = capG;
-  ctx.beginPath();
-  ctx.moveTo(cx - 10.5, 18);
-  ctx.lineTo(cx, 8.5);
-  ctx.lineTo(cx + 10.5, 18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Brass top finial bead
-  ctx.fillStyle = '#facc15';
-  ctx.beginPath();
-  ctx.arc(cx, 7.2, 2.3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = INK_WARM;
-  ctx.lineWidth = 1.1;
-  ctx.stroke();
-
-  // Stacked refined plaza directional plaques: MOTEL, DİNER, HELİPORT
-  drawDirectionalPlaque(
-    ctx,
-    9,
-    22,
-    78,
-    18,
-    'left',
-    '#924c22',
-    '#6d3515',
-    'rgba(254, 243, 199, 0.72)',
-    'MOTEL',
-    '#fef3c7'
-  );
-  drawDirectionalPlaque(
-    ctx,
-    37,
-    44,
-    78,
-    18,
-    'right',
-    '#c82828',
-    '#991b1b',
-    'rgba(254, 243, 199, 0.76)',
-    'D\u0130NER',
-    '#ffffff'
-  );
-  drawDirectionalPlaque(
-    ctx,
-    8,
-    66,
-    80,
-    18,
-    'left',
-    '#25476f',
-    '#1b3352',
-    'rgba(253, 230, 138, 0.72)',
-    'HEL\u0130PORT',
-    '#fef9c3'
-  );
-
-  // Manicured boxwood shrubs flanking travertine base
-  drawShrubCluster(ctx, cx - 21, 95, 0.56);
-  drawShrubCluster(ctx, cx + 21, 95, 0.56);
-  ctx.restore();
-}
-
-// ============================================================================
-// 4. PAINTER DISPATCH MAP, TEXTURE GENERATOR & MEMOIZED SHOP PREVIEW RENDERER
 // ============================================================================
 
 const DECOR_DAY_PAINTERS: Record<DecorArtId, (ctx: CanvasRenderingContext2D) => void> = {
@@ -3195,56 +2640,6 @@ const DECOR_DAY_PAINTERS: Record<DecorArtId, (ctx: CanvasRenderingContext2D) => 
   koi_pond: drawKoiPondDay,
   cafe_cart: drawCafeCartDay,
 };
-
-const DECOR_NIGHT_PAINTERS: Record<DecorArtId, (ctx: CanvasRenderingContext2D) => void> = {
-  stone_fountain: drawStoneFountainNight,
-  flower_bed: drawFlowerBedNight,
-  park_bench: drawParkBenchNight,
-  olive_planter: drawOlivePlanterNight,
-  flag_trio: drawFlagTrioNight,
-  clock_tower: drawClockTowerNight,
-  horse_statue: drawHorseStatueNight,
-  gazebo_pergola: drawGazeboPergolaNight,
-  lantern_post: drawLanternPostNight,
-  topiary_arch: drawTopiaryArchNight,
-  koi_pond: drawKoiPondNight,
-  cafe_cart: drawCafeCartNight,
-};
-
-export function generateV22DecorTextures(scene: Phaser.Scene): void {
-  for (const id of ALL_DECOR_IDS) {
-    makeTex(scene, getDecorTextureKey(id, false), DECOR_TEX_W, DECOR_TEX_H, (ctx) => {
-      DECOR_DAY_PAINTERS[id](ctx);
-    });
-    makeTex(scene, getDecorTextureKey(id, true), DECOR_TEX_W, DECOR_TEX_H, (ctx) => {
-      DECOR_NIGHT_PAINTERS[id](ctx);
-    });
-  }
-
-  makeTex(
-    scene,
-    'decor_slot_empty',
-    DECOR_SLOT_EMPTY_W,
-    DECOR_SLOT_EMPTY_H,
-    drawDecorSlotEmpty
-  );
-
-  makeTex(
-    scene,
-    'sign_wayfinding_entrance',
-    WAYFINDING_SIGN_W,
-    WAYFINDING_SIGN_H,
-    drawWayfindingEntrance
-  );
-
-  makeTex(
-    scene,
-    'sign_wayfinding_plaza',
-    WAYFINDING_SIGN_W,
-    WAYFINDING_SIGN_H,
-    drawWayfindingPlaza
-  );
-}
 
 const previewDataUrlCache = new Map<DecorArtId, string>();
 

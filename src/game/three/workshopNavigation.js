@@ -1,7 +1,7 @@
 // History API & popstate / beforeunload lifecycle guard for the Design Workshop.
 // Prevents mobile/browser back gestures from silently discarding unsaved drafts,
 // avoids history bloat across repeated open/close cycles, and preserves existing
-// history.state fields and URL parameters (?view=3d, ?view=classic, hash).
+// history.state fields and URL parameters and hash.
 
 const TOKEN_KEY = "__potWorkshopToken";
 

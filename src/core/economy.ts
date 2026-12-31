@@ -6,7 +6,6 @@ import {
   BRANCHES,
   BRAND_COLOR_THEMES,
   CAMPAIGN_DEFS,
-  CLASSIC_SHIFT_MODES,
   CONTRACT_TEMPLATES,
   DAILY_HISTORY_MAX_DAYS,
   DECISION_POOL,
@@ -122,12 +121,8 @@ export function isGodMode(state: RuntimeGameState): boolean {
   return Boolean(state.settings?.godMode);
 }
 
-export function isClassicEconomy(state: RuntimeGameState): boolean {
-  return state.runtimeMode === 'classic';
-}
-
 function getV12RoleBonusMultiplier(state: RuntimeGameState, role: StaffId): number {
-  return isClassicEconomy(state) ? 1.0 : getRosterRoleSpeedMultiplier(state, role);
+  return getRosterRoleSpeedMultiplier(state, role);
 }
 
 function recordExpenseBucket(
@@ -646,8 +641,8 @@ export function buyWestParcel(state: RuntimeGameState, side: 'north' | 'south') 
   return true;
 }
 
-export function buyRearLand(state: RuntimeGameState, mode: 'classic' | '3d' = '3d'): { ok: boolean; reason?: string } {
-  if (mode === '3d' && state.westLayout === 'parallel') return { ok: false, reason: 'Karşı Yaka bölümünden parsel seç.' };
+export function buyRearLand(state: RuntimeGameState): { ok: boolean; reason?: string } {
+  if (state.westLayout === 'parallel') return { ok: false, reason: 'Karşı Yaka bölümünden parsel seç.' };
   const check = canBuyRearLand(state);
   if (!check.ok) return check;
   spendCash(state, REAR_LAND_COST);
@@ -1024,9 +1019,7 @@ export function getSupplyOrderQuote(
       : [target];
   const clerkLvl = Math.max(0, Math.min(4, Math.floor(state.staff?.warehouseClerk ?? 0)));
   const clerkBonusMult = getV12RoleBonusMultiplier(state, 'warehouseClerk');
-  const discountPct = isClassicEconomy(state)
-    ? clerkLvl * 6
-    : Math.min(45, Math.round(clerkLvl * 6 * clerkBonusMult * 10) / 10);
+  const discountPct = Math.min(45, Math.round(clerkLvl * 6 * clerkBonusMult * 10) / 10);
   const discountMult = Math.max(0.5, 1 - discountPct / 100);
   const pending = pendingDeliveries ?? state.prepaidSupplies;
 
@@ -1153,8 +1146,7 @@ export function shouldAutoOrderSupply(state: RuntimeGameState): SupplyId | 'all'
 
 export function syncStaffRosterWithCounts(state: RuntimeGameState): void {
   const existing = Array.isArray(state.staffRoster) ? state.staffRoster : [];
-  const mode = isClassicEconomy(state) ? 'classic' : '3d';
-  state.staffRoster = buildSyncedStaffRoster(state.staff, existing, state.dayTimeHours, mode);
+  state.staffRoster = buildSyncedStaffRoster(state.staff, existing, state.dayTimeHours);
 }
 
 export function getMemberLevelBonusPct(level: number): number {
@@ -1396,7 +1388,6 @@ export function stepStaffRoster(state: RuntimeGameState, dt: number): { shiftSwa
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
   const currentShift: 'day' | 'night' =
     state.dayTimeHours >= 7 && state.dayTimeHours < 19 ? 'day' : 'night';
-  const classic = isClassicEconomy(state);
   let shiftSwapped = false;
 
   if (state.lastShiftPeriod && state.lastShiftPeriod !== currentShift) {
@@ -1405,50 +1396,13 @@ export function stepStaffRoster(state: RuntimeGameState, dt: number): { shiftSwa
     for (const member of state.staffRoster) {
       member.shift = currentShift;
       member.status = 'swap';
-      if (classic) {
-        const curEnergy = typeof member.energy === 'number' && Number.isFinite(member.energy) ? member.energy : 100;
-        member.energy = Math.min(100, Math.max(curEnergy, 75));
-      }
+
     }
     return { shiftSwapped };
   }
   state.lastShiftPeriod = currentShift;
 
   if (safeDt <= 0 || state.staffRoster.length === 0) {
-    return { shiftSwapped };
-  }
-
-  if (classic) {
-    const globalRest = (state.staffOps?.restingSec ?? 0) > 0;
-    const baseDrain =
-      state.staffOps?.shiftMode === 'extended'
-        ? 1.4
-        : state.staffOps?.shiftMode === 'double'
-          ? 0.45
-          : 0.85;
-    for (const member of state.staffRoster) {
-      member.shift = currentShift;
-      if (member.status === 'swap') {
-        member.status = 'working';
-      }
-      const curEnergy = typeof member.energy === 'number' && Number.isFinite(member.energy) ? member.energy : 100;
-      if (globalRest || member.status === 'resting') {
-        member.energy = Math.min(100, Math.round((curEnergy + 8.5 * safeDt) * 100) / 100);
-        if (member.energy >= 80 && !globalRest) {
-          member.status = 'working';
-        }
-      } else {
-        const levelDamp = Math.max(0.6, 1 - (Math.max(1, member.level) - 1) * 0.08);
-        member.energy = Math.max(
-          0,
-          Math.round((curEnergy - baseDrain * levelDamp * safeDt) * 100) / 100
-        );
-        member.xp = Math.min(100, Math.round((member.xp + 0.6 * safeDt) * 100) / 100);
-        if (member.energy <= 18) {
-          member.status = 'resting';
-        }
-      }
-    }
     return { shiftSwapped };
   }
 
@@ -1767,13 +1721,7 @@ export function getStaffEfficiencyMultiplier(state: RuntimeGameState): number {
   const shiftDef = SHIFT_MODES[ops.shiftMode] ?? SHIFT_MODES.standard;
   const totalTraining = STAFF_ID_LIST.reduce((acc, id) => acc + (ops.training[id] ?? 0), 0);
   const trainingMult = 1 + totalTraining * 0.03;
-  if (isClassicEconomy(state)) {
-    const fatigue = Math.max(0, Math.min(100, ops.fatigue ?? 0));
-    const fatigueMult = fatigue <= 25 ? 1.0 : Math.max(0.65, 1 - ((fatigue - 25) / 75) * 0.35);
-    const restMult = (ops.restingSec ?? 0) > 0 ? 0.72 : 1.0;
-    const raw = shiftDef.speedMult * trainingMult * fatigueMult * restMult;
-    return Math.round(Math.max(0.5, Math.min(1.8, raw)) * 1000) / 1000;
-  }
+
   const raw = shiftDef.speedMult * trainingMult;
   return Math.round(Math.max(0.5, Math.min(1.8, raw)) * 1000) / 1000;
 }
@@ -3606,12 +3554,7 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
   let staffBaseSalaryPerMin = 0;
   let shiftPremiumPerMin = 0;
   let staffWagePerMin = 0;
-  if (isClassicEconomy(state)) {
-    const activeStaffCount = STAFF_ID_LIST.reduce((acc, role) => acc + Math.max(0, Math.floor(state.staff[role] ?? 0)), 0);
-    const classicShift = CLASSIC_SHIFT_MODES[state.staffOps?.shiftMode ?? 'standard'] ?? CLASSIC_SHIFT_MODES.standard;
-    staffWagePerMin = activeStaffCount > 0 ? Math.max(0, Math.round(classicShift.wagePerSec * 60)) : 0;
-    shiftPremiumPerMin = staffWagePerMin;
-  } else {
+  {
     const payroll = getStaffPayrollSummary(state);
     staffBaseSalaryPerMin = Math.max(0, Math.round(payroll.baseSalaryPerMin));
     shiftPremiumPerMin = Math.max(0, Math.round(payroll.shiftPremiumPerMin));
@@ -3858,38 +3801,6 @@ export type EconomyTickResult = TickEvents;
 
 function chargeStaffPayrollStep(state: RuntimeGameState, stepSimDt: number, god: boolean): void {
   if (!(stepSimDt > 0)) return;
-  if (isClassicEconomy(state)) {
-    const activeStaffCount = STAFF_ID_LIST.reduce(
-      (acc, role) => acc + Math.max(0, Math.floor(state.staff[role] ?? 0)),
-      0
-    );
-    if (activeStaffCount <= 0) return;
-    const classicShift =
-      CLASSIC_SHIFT_MODES[state.staffOps.shiftMode] ?? CLASSIC_SHIFT_MODES.standard;
-    if ((state.staffOps.restingSec ?? 0) > 0) {
-      state.staffOps.restingSec = Math.max(0, (state.staffOps.restingSec ?? 0) - stepSimDt);
-      state.staffOps.fatigue = Math.max(0, (state.staffOps.fatigue ?? 0) - 2.6 * stepSimDt);
-    } else {
-      const totalTraining = STAFF_ID_LIST.reduce(
-        (acc, role) => acc + (state.staffOps.training[role] ?? 0),
-        0
-      );
-      const avgTraining = totalTraining / STAFF_ID_LIST.length;
-      const trainingDamp = Math.max(0.55, 1 - avgTraining * 0.14);
-      state.staffOps.fatigue = Math.min(
-        100,
-        (state.staffOps.fatigue ?? 0) + classicShift.fatiguePerSec * trainingDamp * stepSimDt
-      );
-    }
-    if (!god && classicShift.wagePerSec > 0 && state.cash > 0) {
-      const wage = Math.min(state.cash, classicShift.wagePerSec * stepSimDt);
-      if (wage > 0) {
-        state.cash = Math.max(0, state.cash - wage);
-        recordExpenseBucket(state, wage, 'shiftPremium');
-      }
-    }
-    return;
-  }
 
   state.staffOps.fatigue = 0;
   state.staffOps.restingSec = 0;
@@ -4255,7 +4166,7 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
     priceWarDragPerMin;
   adjustMarketShare(state, (netSharePerMin * simDt) / 60);
 
-  // Named staff roster XP and day/night shift swap updates (classic keeps energy/rest; 3D is fatigue-free)
+  // Named staff roster XP and day/night shift swap updates
   const rosterStep = stepStaffRoster(state, simDt);
   out.shiftSwapped = rosterStep.shiftSwapped;
 

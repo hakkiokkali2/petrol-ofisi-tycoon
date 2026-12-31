@@ -8,9 +8,8 @@ import {
   resolveBuyPlacementRequest,
   type PurchaseCategory,
 } from '../game/three/buyPlacement';
-import { getVehicleCatalogPreviewDataUrl } from '../assets/v19ExpansionTextures';
 import { VehicleGallery } from './vehicleGallery';
-import { getDecorationPreviewDataUrl } from '../assets/v22DecorTextures';
+import { getDecorationPreviewDataUrl } from '../assets/decorPreviews';
 import { soundEngine } from '../core/audio';
 import {
   ACHIEVEMENTS,
@@ -18,7 +17,6 @@ import {
   BRAND_COLOR_IDS,
   BRAND_COLOR_THEMES,
   CAMPAIGN_LIST,
-  CLASSIC_SHIFT_MODES,
   DECORATION_DEFS,
   DECORATION_IDS,
   DECOR_SLOT_DEFS,
@@ -29,7 +27,6 @@ import {
   FACILITY_ID_LIST,
   FACILITY_PRICE_POLICIES,
   FACILITY_UPGRADES,
-  FESTIVAL_THEMES,
   FLAG_STYLES,
   FUEL_MARKET_TIERS,
   FUEL_TYPES,
@@ -58,7 +55,6 @@ import {
   STATION_UPGRADES,
   SUPPLY_DEFS,
   SUPPLY_IDS,
-  VEHICLE_CATALOG_DEFS,
   VEHICLE_CATALOG_IDS,
   getBrandColorTheme,
   getFacilitySubUpgradesFor,
@@ -90,7 +86,6 @@ import {
   claimAchievement,
   claimActiveMission,
   expandStation,
-  getActiveFestivalTheme,
   getActiveMission,
   getAirWaterFee,
   getAirWaterReputationBonus,
@@ -179,7 +174,6 @@ import type {
   FacilityId,
   FacilityPriceTier,
   FacilitySubUpgradeId,
-  FestivalThemeId,
   FlagStyle,
   FontSizeMode,
   FpsMode,
@@ -273,7 +267,6 @@ export class UIManager {
   private lastDecisionIconName = '';
   private lastComboIconName = '';
   private lastFtueStepRendered = -1;
-  private readonly beta = new URLSearchParams(location.search).get('view') === '3d';
   private appearanceDraft?: { color: BrandColorId; flag: FlagStyle };
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
   private staffSubTab: 'hire' | 'team' | 'training' = 'hire';
@@ -1198,7 +1191,7 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
 
-      if (this.beta && this.state.activeTab === 'settings') {
+      if (this.state.activeTab === 'settings') {
         const color = this.appearanceDraft?.color ?? this.state.brandColor;
         const flag = this.appearanceDraft?.flag ?? this.state.settings.flagStyle ?? 'classic';
         if (action === 'select-brand-color' || action === 'set-flag-style' || action === 'cancel-appearance') {
@@ -1296,7 +1289,7 @@ export class UIManager {
         this.bus.emit('state:changed');
         this.showToast(this.state.westLayout === 'parallel' ? (north ? 'Yol Kenarı açıldı.' : 'Arka parsel açıldı.') : north ? 'Kuzey parseli açıldı.' : 'Güney parseli açıldı.', 'gold');
       } else if (action === 'buy-rear-land') {
-        const res = buyRearLand(this.state, this.beta ? '3d' : 'classic');
+        const res = buyRearLand(this.state);
         if (res.ok) {
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic([14, 24, 14]);
@@ -1898,37 +1891,6 @@ export class UIManager {
             : 'God Mode kapatıldı. Normal ekonomi aktif.',
           nextEnabled ? 'gold' : 'info'
         );
-      } else if (!this.beta && action === 'toggle-daily-report') {
-        const nextVal = this.state.settings.showDailyReport === false;
-        this.state.settings.showDailyReport = nextVal;
-        if (!nextVal) {
-          this.dismissZReport(true);
-        }
-        soundEngine.playUiClick();
-        soundEngine.triggerHaptic(10);
-        this.bus.emit('settings:changed');
-        this.callbacks.onManualSave();
-        this.renderActiveTab(true);
-        this.showToast(
-          nextVal ? 'Gün Sonu Z-Raporu kartı açıldı.' : 'Gün Sonu Z-Raporu kartı kapatıldı.',
-          'info'
-        );
-      } else if (!this.beta && action === 'set-gift-mode') {
-        const onlyOnUnlock = btn.dataset.val === 'unlock';
-        if (this.state.settings.giftOnlyOnUnlock !== onlyOnUnlock) {
-          this.state.settings.giftOnlyOnUnlock = onlyOnUnlock;
-          soundEngine.playUiClick();
-          soundEngine.triggerHaptic(10);
-          this.bus.emit('settings:changed');
-          this.callbacks.onManualSave();
-          this.renderActiveTab(true);
-          this.showToast(
-            onlyOnUnlock
-              ? 'Hediye paketi sadece ilk açılışta gösterilecek.'
-              : 'Hediye paketi her seviye yükseltmesinde gösterilecek.',
-            'info'
-          );
-        }
       } else if (action === 'select-decor-slot') {
         const slotId = btn.dataset.id as DecorSlotId | undefined;
         if (slotId && DECOR_SLOT_DEFS[slotId]) {
@@ -1984,19 +1946,6 @@ export class UIManager {
           this.callbacks.onManualSave();
           this.renderActiveTab(true);
           this.showToast(`Bayrak stili: ${found.label}`, 'success');
-        }
-      } else if (!this.beta && action === 'set-festival-theme') {
-        const raw = btn.dataset.val as FestivalThemeId | undefined;
-        const found = FESTIVAL_THEMES.find((t) => t.id === raw);
-        if (found) {
-          this.state.settings.festivalTheme = found.id;
-          soundEngine.playUiClick();
-          soundEngine.triggerHaptic(10);
-          this.bus.emit('festival:changed', { theme: found.id });
-          this.bus.emit('settings:changed');
-          this.callbacks.onManualSave();
-          this.renderActiveTab(true);
-          this.showToast(`Festival teması: ${found.label}`, 'success');
         }
       } else if (action === 'set-weather') {
         this.state.settings.weatherMode = btn.dataset.val as WeatherMode;
@@ -2110,7 +2059,7 @@ export class UIManager {
       } else if (action === 'reset-save') {
         soundEngine.triggerHaptic(10);
         this.openConfirmDialog(
-          new URLSearchParams(location.search).get('view') === '3d' ? '3D kaydını sıfırla' : 'Klasik kaydı sıfırla',
+          'Kaydı sıfırla',
           'Diğer oyunun kaydı korunacak. İstasyonunuzdaki tüm yükseltmeler, personel, tesisler, başarımlar ve istatistikler kalıcı olarak silinecek ve oyun baştan başlayacak. Emin misin?',
           'Evet, Sıfırla',
           true,
@@ -2207,14 +2156,12 @@ export class UIManager {
       .replace('.', ',');
     const marketShareRounded = Math.round(this.state.competitor.marketShare);
 
-    const in3D = new URLSearchParams(location.search).get("view") === "3d";
     this.startOverlayEl.innerHTML = `
       <div class="start-card">
-        <a class="view-switch" href="${in3D ? '?view=classic':'?view=3d'}">${in3D ? 'Klasik görünüme dön':'3D istasyona geç'}</a>
         <div class="start-brand">
           <div class="start-emblem">${iconSvg('pump', 30)}</div>
           <div>
-            <p class="start-kicker">${in3D ? '3D':'2.5D'} AKARYAKIT YÖNETİM SİMÜLASYONU</p>
+            <p class="start-kicker">3D AKARYAKIT YÖNETİM SİMÜLASYONU</p>
             <h1 class="start-title">Petrol Ofisi Tycoon</h1>
           </div>
         </div>
@@ -2881,17 +2828,8 @@ export class UIManager {
     }
   }
 
-  private isIn3DMode(): boolean {
-    if (this.state.runtimeMode === 'classic') return false;
-    if (this.state.runtimeMode === '3d') return true;
-    return (
-      typeof location !== 'undefined' &&
-      new URLSearchParams(location.search).get('view') === '3d'
-    );
-  }
-
   private tryStart3DBuyPlacement(category: PurchaseCategory, id: string): boolean {
-    if (!this.isIn3DMode()) return false;
+
     const freePending = findPendingFreePlacements(this.state).find(
       (r) => r.category === category && r.economyId === id
     );
@@ -3112,7 +3050,7 @@ export class UIManager {
       const facLvlsSig = FACILITY_ID_LIST.map((id) => s.facilities[id] ?? 0).join(',');
       const rearLvlsSig = REAR_FACILITY_IDS.map((id) => s.rearFacilities?.[id] ?? 0).join(',');
       const hospLvlsSig = HOSPITALITY_FACILITY_IDS.map((id) => s.hospitality?.[id] ?? 0).join(',');
-      const catalogSig = s.vehicleGallery3d && this.isIn3DMode()
+      const catalogSig = s.vehicleGallery3d
         ? Object.entries(s.vehicleGallery3d).map(([id, e]) => id + e.count).join(',')
         : VEHICLE_CATALOG_IDS.map((vid) => {
         const entry = s.vehicleCatalog?.[vid];
@@ -3147,8 +3085,7 @@ export class UIManager {
       if (unlockedBrands.includes(id) || def.cost <= 0) return 'U';
       return god || s.cash >= def.cost ? '1' : '0';
     }).join('');
-    const classic = this.beta ? '' : `sn:${getCurrentSeason(s).id}|fest:${s.settings.festivalTheme ?? 'auto'}|dr:${s.settings.showDailyReport !== false ? 1 : 0}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}`;
-    return `set|${godSig}|${classic}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
+    return `set|${godSig}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -3177,7 +3114,7 @@ export class UIManager {
     const preservePanel =
       this.state.activeTab === 'staff' ||
       this.state.activeTab === 'achievements' ||
-      (this.beta && (this.state.activeTab === 'settings' || this.state.activeTab === 'station'));
+      ((this.state.activeTab === 'settings' || this.state.activeTab === 'station'));
     const savedScroll = forceResetSig && !preservePanel ? -1 : this.tabContentEl.scrollTop;
     const focusables = '.settings-list :is(summary,button,input), .office-hq-card :is(summary,button)';
     const focusIndex = preservePanel
@@ -3602,13 +3539,8 @@ export class UIManager {
     }).join('');
 
     const expansionSectionHtml = `
-      ${this.beta ? `<details id="expansion-section" class="capacity-details">
-        <summary>Saha Kapasitesi · Sv.${curExp.tier}/4</summary>` : `
-      <div id="expansion-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('expand', 15)} İstasyon Büyütme</h2>
-          <span class="section-hint">${escapeHtml(curExp.shortLabel)} / 4</span>
-        </div>` }
+      ${`<details id="expansion-section" class="capacity-details">
+        <summary>Saha Kapasitesi · Sv.${curExp.tier}/4</summary>` }
         <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''} ${expOfficeLocked ? 'is-office-locked' : ''}">
           <div class="expansion-top">
             <div class="expansion-title-wrap">
@@ -3680,7 +3612,7 @@ export class UIManager {
           `
           }
         </div>
-      ${this.beta ? "</details>" : "</div>"}
+      ${"</details>"}
     `;
 
     const officeSectionHtml = `
@@ -3759,7 +3691,7 @@ export class UIManager {
             </div>
           `
           }
-          ${this.beta ? expansionSectionHtml : ""}
+          ${expansionSectionHtml}
         </article>
       </div>
     `;
@@ -3810,7 +3742,7 @@ export class UIManager {
           </div>
           <button
             type="button"
-            class="buy-btn ${!maxed && !officeLocked && !cappedByExpansion && this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'station', def.id) ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${!maxed && !officeLocked && !cappedByExpansion && isBuyToPlaceEligible(this.state, 'station', def.id) ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-station"
             data-id="${def.id}"
             ${!canBuy ? 'disabled' : ''}
@@ -3822,7 +3754,7 @@ export class UIManager {
                   ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
                   : cappedByExpansion
                     ? `<span>Saha Sv.${requiredTier}</span>`
-                    : this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'station', def.id)
+                    : isBuyToPlaceEligible(this.state, 'station', def.id)
                       ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
                       : `<span>${formatTL(cost)}</span>`
             }
@@ -3863,7 +3795,7 @@ export class UIManager {
           </div>
           <button
             type="button"
-            class="buy-btn ${!maxed && !officeLocked && !tierLocked && this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'investment', def.id) ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${!maxed && !officeLocked && !tierLocked && isBuyToPlaceEligible(this.state, 'investment', def.id) ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-investment"
             data-id="${def.id}"
             ${!canBuy ? 'disabled' : ''}
@@ -3875,7 +3807,7 @@ export class UIManager {
                   ? `<span>Ofis Sv.${reqOffice} Gerekli</span>`
                   : tierLocked
                     ? `<span>Saha Sv.${invCheck.requiredTier}</span>`
-                    : this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'investment', def.id)
+                    : isBuyToPlaceEligible(this.state, 'investment', def.id)
                       ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
                       : `<span>${formatTL(cost)}</span>`
             }
@@ -3886,8 +3818,6 @@ export class UIManager {
 
     return `
       ${officeSectionHtml}
-
-      ${this.beta ? '' : expansionSectionHtml}
 
       <div class="panel-section">
         <div class="section-row">
@@ -4104,10 +4034,6 @@ export class UIManager {
       this.staffRoleFilter = 'all';
     }
 
-    const isClassic = !this.isIn3DMode();
-    const activeClassicShift = CLASSIC_SHIFT_MODES[ops.shiftMode] ?? CLASSIC_SHIFT_MODES.standard;
-    const classicWagePerMin = payroll.totalStaff > 0 ? Math.round(activeClassicShift.wagePerSec * 60) : 0;
-
     const summaryBarHtml = `
       <div class="staff-summary-bar" data-card-id="staff-summary-bar">
         <div class="staff-kpi">
@@ -4119,8 +4045,8 @@ export class UIManager {
           <strong class="staff-kpi-val">${payroll.totalStaff > 0 ? `Sv. ${payroll.averageLevel.toFixed(1).replace('.', ',')}` : '—'}</strong>
         </div>
         <div class="staff-kpi">
-          <span class="staff-kpi-label">${isClassic ? 'Vardiya Gideri' : 'Günlük Maaş'}</span>
-          <strong class="staff-kpi-val is-salary">${isClassic ? `${formatTL(classicWagePerMin)}/dk` : this.formatSalaryTL(payroll.totalDailySalary)}</strong>
+          <span class="staff-kpi-label">Günlük Maaş</span>
+          <strong class="staff-kpi-val is-salary">${this.formatSalaryTL(payroll.totalDailySalary)}</strong>
         </div>
         <div class="staff-kpi">
           <span class="staff-kpi-label">Ort. Verim</span>
@@ -4136,17 +4062,12 @@ export class UIManager {
     const shiftModesHtml = (['standard', 'double', 'extended'] as ShiftMode[])
       .map((modeId) => {
         const def = SHIFT_MODES[modeId];
-        const classicDef = CLASSIC_SHIFT_MODES[modeId];
         const active = ops.shiftMode === modeId;
         const shortName =
           modeId === 'standard' ? 'Standart' : modeId === 'double' ? 'Çift Vardiya' : 'Yoğun Mesai';
         const speedPct = Math.round(def.speedMult * 100);
         const premDaily = Math.round(payroll.baseDailySalary * (def.salaryMult - 1) * 100) / 100;
-        const costMeta = isClassic
-          ? classicDef.wagePerSec <= 0
-            ? 'Ek ücret yok'
-            : `${formatTL(Math.round(classicDef.wagePerSec * 60))}/dk`
-          : def.shiftPremiumPct <= 0
+        const costMeta = def.shiftPremiumPct <= 0
             ? 'Ek prim yok'
             : payroll.baseDailySalary > 0
               ? `+%${def.shiftPremiumPct} (+${this.formatSalaryTL(premDaily)}/gün)`
@@ -4158,7 +4079,7 @@ export class UIManager {
             data-action="set-shift-mode"
             data-mode="${modeId}"
             aria-pressed="${active ? 'true' : 'false'}"
-            title="${escapeHtml(isClassic ? classicDef.desc : def.desc)}"
+            title="${escapeHtml(def.desc)}"
           >
             <span class="shift-mode-name">${shortName}</span>
             <span class="shift-mode-meta">Hız %${speedPct} · ${costMeta}</span>
@@ -4253,7 +4174,7 @@ export class UIManager {
               </div>
               <div class="staff-metric-row">
                 <span>Günlük temel maaş</span>
-                <strong>${isClassic ? 'Klasik vardiya modeli' : `${this.formatSalaryTL(baseSalary)} / gün`}</strong>
+                <strong>${`${this.formatSalaryTL(baseSalary)} / gün`}</strong>
               </div>
               <div class="staff-metric-row">
                 <span>Katkı</span>
@@ -4465,9 +4386,7 @@ export class UIManager {
                             : ''
                         }
                         ${
-                          isClassic
-                            ? ''
-                            : `
+                          `
                               <div class="roster-detail-row">
                                 <span>Günlük maaş</span>
                                 <strong>${this.formatSalaryTL(curSalary)}</strong>
@@ -4624,7 +4543,7 @@ export class UIManager {
     const iconClass = variant === 'facility' ? 'card-icon card-icon-cyan' : 'card-icon';
     const levelLabel = variant === 'facility' && isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`;
 
-    const parkingPlaceLabel = this.isIn3DMode() && isNew ? 'Konum Seç' : isNew ? 'İnşa Et' : 'Yükselt';
+    const parkingPlaceLabel = isNew ? 'Konum Seç' : 'Yükselt';
     const btnHtml =
       variant === 'facility'
         ? `
@@ -4645,7 +4564,7 @@ export class UIManager {
         : `
           <button
             type="button"
-            class="buy-btn ${this.isIn3DMode() && isNew ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${isNew ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-station"
             data-id="parkingLot"
             ${!canBuy ? 'disabled' : ''}
@@ -4653,7 +4572,7 @@ export class UIManager {
             ${
               maxed
                 ? `${iconSvg('check', 15)} <span>MAKS</span>`
-                : this.isIn3DMode() && isNew
+                : isNew
                   ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
                   : `<span>${formatTL(cost)}</span>`
             }
@@ -4708,7 +4627,7 @@ export class UIManager {
     const iconClass = variant === 'facility' ? 'card-icon card-icon-cyan' : 'card-icon';
     const levelLabel = variant === 'facility' && isNew ? 'Kilitli' : `Sv.${lvl}/${def.maxLevel}`;
 
-    const airWaterPlaceLabel = this.isIn3DMode() && isNew ? 'Konum Seç' : isNew ? 'İnşa Et' : 'Yükselt';
+    const airWaterPlaceLabel = isNew ? 'Konum Seç' : 'Yükselt';
     const btnHtml =
       variant === 'facility'
         ? `
@@ -4729,7 +4648,7 @@ export class UIManager {
         : `
           <button
             type="button"
-            class="buy-btn ${this.isIn3DMode() && isNew ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
+            class="buy-btn ${isNew ? 'buy-btn-stacked ' : ''}${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
             data-action="buy-station"
             data-id="airWater"
             ${!canBuy ? 'disabled' : ''}
@@ -4737,7 +4656,7 @@ export class UIManager {
             ${
               maxed
                 ? `${iconSvg('check', 15)} <span>MAKS</span>`
-                : this.isIn3DMode() && isNew
+                : isNew
                   ? `<span class="buy-btn-label">Konum Seç</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
                   : `<span>${formatTL(cost)}</span>`
             }
@@ -4764,8 +4683,7 @@ export class UIManager {
   }
 
   private get splitWest(): boolean {
-    return this.state.westSouthUnlocked !== undefined &&
-      new URLSearchParams(location.search).get('view') === '3d';
+    return this.state.westSouthUnlocked !== undefined;
   }
 
   private buildFacilitiesTab(): string {
@@ -4823,7 +4741,7 @@ export class UIManager {
                   ? `<span class="buy-btn-label">${rearName}</span><span class="buy-btn-cost">Gerekli</span>`
                   : officeLocked
                     ? `<span class="buy-btn-label">Ofis Sv.${reqOffice}</span><span class="buy-btn-cost">Gerekli</span>`
-                    : `<span class="buy-btn-label">${this.isIn3DMode() && isBuyToPlaceEligible(this.state, 'facility', def.id) ? 'Konum Seç' : 'İnşa Et'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                    : `<span class="buy-btn-label">${isBuyToPlaceEligible(this.state, 'facility', def.id) ? 'Konum Seç' : 'İnşa Et'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
               }
             </button>
           </article>
@@ -5010,7 +4928,7 @@ export class UIManager {
                   ? `${iconSvg('check', 15)} <span>Maks</span>`
                   : officeLocked
                     ? `<span class="buy-btn-label">Ofis Sv.${reqOffice}</span><span class="buy-btn-cost">Gerekli</span>`
-                    : `<span class="buy-btn-label">${lvl === 0 ? (this.isIn3DMode() ? 'Konum Seç' : 'İnşa Et') : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                    : `<span class="buy-btn-label">${lvl === 0 ? 'Konum Seç' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
               }
             </button>
           </article>
@@ -5237,7 +5155,7 @@ export class UIManager {
                   ? `${iconSvg('check', 15)} <span>MAKS</span>`
                   : officeLocked
                     ? `<span class="buy-btn-label">Ofis Sv.${def.requiredOfficeLevel}</span><span class="buy-btn-cost">Gerekli</span>`
-                    : `<span class="buy-btn-label">${lvl === 0 ? (this.isIn3DMode() ? 'Konum Seç' : 'İnşa Et') : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
+                    : `<span class="buy-btn-label">${lvl === 0 ? 'Konum Seç' : 'Yükselt'}</span><span class="buy-btn-cost">${formatTL(cost)}</span>`
               }
             </button>
           </article>
@@ -5448,7 +5366,7 @@ export class UIManager {
               <span class="decor-shop-icon">${iconSvg('sparkles', 17)}</span>
               <div>
                 <h2 class="decor-shop-title">Dekorasyon &amp; Peyzaj</h2>
-                <p class="decor-shop-sub">İstasyonuna 2.5D peyzaj dekorları yerleştir, yıldız puanını yükselt</p>
+                <p class="decor-shop-sub">İstasyonuna peyzaj dekorları yerleştir, yıldız puanını yükselt</p>
               </div>
             </div>
             <span class="decor-summary-pill">
@@ -5471,7 +5389,7 @@ export class UIManager {
           <div class="decor-step-block">
             <div class="decor-step-head">
               <span class="decor-step-badge">2</span>
-              <span class="decor-step-title">2.5D Dekorasyon Kataloğu (12 Parça)</span>
+              <span class="decor-step-title">Dekorasyon Kataloğu (12 Parça)</span>
             </div>
             <div class="decor-catalog-grid">
               ${catalogHtml}
@@ -6365,54 +6283,7 @@ export class UIManager {
   }
 
   private buildVehicleCatalogSection(): string {
-    if (this.isIn3DMode()) return this.gallery.render(this.state);
-    const categoryLabelMap: Record<'standard' | 'rare' | 'service' | 'vip', string> = {
-      standard: 'Standart',
-      rare: 'Nadir',
-      service: 'Servis',
-      vip: 'VIP',
-    };
-    let unlockedCount = 0;
-    const cardsHtml = VEHICLE_CATALOG_IDS.map((vid) => {
-      const def = VEHICLE_CATALOG_DEFS[vid];
-      const entry = this.state.vehicleCatalog?.[vid] ?? { unlocked: false, count: 0, firstSeenDay: -1 };
-      if (entry.unlocked) unlockedCount += 1;
-      const imgSrc = getVehicleCatalogPreviewDataUrl(def.id, !entry.unlocked);
-      const catLabel = categoryLabelMap[def.category] ?? 'Standart';
-      return `
-        <article class="catalog-card ${entry.unlocked ? 'is-unlocked' : 'is-locked'} is-cat-${def.category}" data-vehicle-id="${def.id}">
-          <div class="catalog-img-wrap">
-            <img class="catalog-veh-img" src="${imgSrc}" alt="${escapeHtml(def.name)}" loading="lazy" />
-          </div>
-          <div class="catalog-card-body">
-            <div class="catalog-card-top">
-              <span class="catalog-cat-pill is-cat-${def.category}">${catLabel}</span>
-              ${
-                entry.unlocked
-                  ? `<span class="catalog-count-pill">${entry.count} kez</span>`
-                  : `<span class="catalog-reward-pill">+${formatTL(def.discoveryReward)}</span>`
-              }
-            </div>
-            <h3 class="catalog-veh-name">${entry.unlocked ? escapeHtml(def.name) : '???'}</h3>
-            <p class="catalog-veh-desc">${
-              entry.unlocked
-                ? escapeHtml(def.description)
-                : `${catLabel} kategorisinde keşfedilmeyi bekliyor.`
-            }</p>
-          </div>
-        </article>
-      `;
-    }).join('');
-
-    return `
-      <div class="panel-section" data-card-id="stats-vehicle-catalog">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('car', 15)} Araç Koleksiyonu &amp; Galeri</h2>
-          <span class="catalog-progress-badge">Keşfedilen: ${unlockedCount} / ${VEHICLE_CATALOG_IDS.length}</span>
-        </div>
-        <div class="catalog-grid">${cardsHtml}</div>
-      </div>
-    `;
+    return this.gallery.render(this.state);
   }
 
   private renderFlagPreviewSvg(style: FlagStyle, colorHex: string): string {
@@ -6433,9 +6304,8 @@ export class UIManager {
   }
 
   private buildSettingsTab(): string {
-    const beta = this.beta;
-    const releases = PATCH_NOTES.filter(note => beta !== note.version.startsWith('v'));
-    const currentVersion = beta ? releases[0].version : 'Klasik ' + releases[0].version;
+    const releases = PATCH_NOTES;
+    const currentVersion = releases[0].version;
     const st = this.state.settings;
     const god = isGodMode(this.state);
     const color = this.appearanceDraft?.color ?? this.state.brandColor;
@@ -6472,25 +6342,18 @@ export class UIManager {
       const theme = BRAND_COLOR_THEMES[colorId];
       const isActive = color === colorId;
       const isUnlocked = unlockedBrands.includes(colorId) || theme.cost <= 0;
-      const canAfford = isUnlocked || god || this.state.cash >= theme.cost;
-      const statusText = beta
-        ? (isActive ? '✓ ' : '') + (isUnlocked ? 'Sahip' : 'Kilitli · ' + formatTL(theme.cost))
-        : isActive
-        ? 'Aktif'
-        : isUnlocked
-          ? 'Seç'
-          : formatTL(theme.cost);
+      const statusText = (isActive ? '✓ ' : '') + (isUnlocked ? 'Sahip' : 'Kilitli · ' + formatTL(theme.cost));
       return `
         <button
           type="button"
-          class="brand-swatch-btn ${isActive ? 'is-active' : ''} ${!beta && !canAfford ? 'is-locked' : ''}"
+          class="brand-swatch-btn ${isActive ? 'is-active' : ''} "
           data-action="select-brand-color"
           data-brand-color="${colorId}"
           aria-pressed="${isActive ? 'true' : 'false'}"
-          ${!beta && !canAfford ? 'disabled' : ''}
+
           style="--swatch-color:${theme.primaryHex}"
         >
-          <span class="brand-swatch-dot" style="background:linear-gradient(120deg,${theme.primaryHex} 60%,${beta ? theme.accentHex : theme.primaryHex} 60%)" aria-hidden="true"></span>
+          <span class="brand-swatch-dot" style="background:linear-gradient(120deg,${theme.primaryHex} 60%,${theme.accentHex} 60%)" aria-hidden="true"></span>
           <span class="brand-swatch-meta">
             <span class="brand-swatch-name">${escapeHtml(theme.name)}</span>
             <span class="brand-swatch-status">${escapeHtml(statusText)}</span>
@@ -6504,7 +6367,7 @@ export class UIManager {
           <summary>${iconSvg('clipboard', 17)} Güncelleme Notları <small>${escapeHtml(currentVersion)}</small></summary>
           ${releases.map(entry => `
             <details class="release-row">
-              <summary><strong>${escapeHtml(entry.version.replace('3D Beta · ', ''))}</strong><span>${escapeHtml(entry.date)}</span></summary>
+              <summary><strong>${escapeHtml(entry.version)}</strong><span>${escapeHtml(entry.date)}</span></summary>
               <h4>${escapeHtml(entry.title)}</h4>
               <ul>${entry.items.map(item => '<li>' + escapeHtml(item) + '</li>').join('')}</ul>
             </details>`).join('')}
@@ -6525,38 +6388,10 @@ export class UIManager {
           </button>
         </div>
     `;
-    const legacyRows = beta ? '' : `
-        <div class="setting-row setting-col" data-card-id="settings-gift-mode">
-          <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('sparkles', 17)}<span>Hediye Paketi Sıklığı</span></h3>
-            <p>İnşaat ve seviye yükseltmelerinde kurdeleli hediye kutusu açılışı</p>
-          </div>
-          ${seg('set-gift-mode', st.giftOnlyOnUnlock ? 'unlock' : 'all', [
-            { val: 'all', label: 'Her Seviyede' },
-            { val: 'unlock', label: 'Sadece Açılışta' },
-          ])}
-        </div>
-        <div class="setting-row season-info-row" data-card-id="settings-season-info">
-          <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('sun', 17)}<span>Aktif Mevsim</span></h3>
-            <p>Gün döngüsüyle otomatik değişir; trafik ve kafe/market talebini etkiler</p>
-          </div>
-          <span class="season-status-pill">${escapeHtml(getCurrentSeason(this.state).label)}</span>
-        </div>
-        <div class="setting-row" data-card-id="settings-daily-report">
-          <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('clipboard', 17)}<span>Gün Sonu Z-Raporu</span></h3>
-            <p>Her gece yarısı günlük ciro, gider, net kâr ve keşif özet kartını gösterir</p>
-          </div>
-          <button type="button" class="toggle-btn ${st.showDailyReport !== false ? 'is-on' : ''}" data-action="toggle-daily-report" aria-pressed="${st.showDailyReport !== false ? 'true' : 'false'}">
-            ${st.showDailyReport !== false ? 'Açık' : 'Kapalı'}
-          </button>
-        </div>
-    `;
     const themeRows = `
         <div class="setting-row setting-col">
           <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('contrast', 17)}<span>${beta ? 'Arayüz teması' : 'Tema (Görünüm)'}</span></h3>
+            <h3 class="setting-heading-icon">${iconSvg('contrast', 17)}<span>Arayüz teması</span></h3>
             <p>Göz yormayan açık veya karanlık tema seçimi (Sistem: ${osSchemeLabel})</p>
           </div>
           ${seg('set-theme', st.themeMode, [
@@ -6567,8 +6402,8 @@ export class UIManager {
         </div>
         <div class="setting-row setting-col" data-card-id="settings-brand-color">
           <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('sparkle', 17)}<span>${beta ? 'İstasyon Rengi' : 'İstasyon Marka Rengi'}</span></h3>
-            <p>${beta ? 'Kilitli renkleri önizleyebilir, ücretini bir kez ödeyerek açabilirsin.' : 'Kanopi, totem ve üst marka logosu rengini özelleştir'}</p>
+            <h3 class="setting-heading-icon">${iconSvg('sparkle', 17)}<span>İstasyon Rengi</span></h3>
+            <p>Kilitli renkleri önizleyebilir, ücretini bir kez ödeyerek açabilirsin.</p>
           </div>
           <div class="brand-color-grid" role="group" aria-label="İstasyon Marka Rengi">
             ${brandColorButtonsHtml}
@@ -6593,13 +6428,13 @@ export class UIManager {
                   style="--flag-accent:${brandHex}"
                 >
                   ${this.renderFlagPreviewSvg(f.id, brandHex)}
-                  <span class="flag-style-label">${isActive && beta ? '✓ ' : ''}${escapeHtml(f.label)}</span>
-                  ${beta ? '<small>' + escapeHtml(f.desc) + '</small>' : ''}
+                  <span class="flag-style-label">${isActive ? '✓ ' : ''}${escapeHtml(f.label)}</span>
+                  ${'<small>' + escapeHtml(f.desc) + '</small>'}
                 </button>
               `;
             }).join('')}
           </div>
-          ${beta ? `
+          ${`
             <div class="appearance-preview">
               <svg viewBox="0 0 140 72" width="140" role="img" aria-label="Pompa ve tabela önizlemesi">
                 <path d="M21 57V12h58v45M115 58V16" stroke="#64748b" stroke-width="6" fill="none"/>
@@ -6617,49 +6452,8 @@ export class UIManager {
                 ${!changed || price > this.state.cash ? 'disabled' : ''}>
                 ${price > this.state.cash ? 'Yetersiz bakiye' : 'Uygula'} · ${price ? formatTL(price) : 'Ücretsiz'}
               </button>
-            </div>` : ''}
+            </div>`}
         </div>
-    `;
-    const festivalRows = beta ? '' : `
-        ${(() => {
-          const prefFestival: FestivalThemeId = st.festivalTheme ?? 'auto';
-          const resolvedFestival = getActiveFestivalTheme(this.state);
-          const shortLabels: Record<FestivalThemeId, string> = {
-            auto: 'Otomatik',
-            new_year: 'Yılbaşı Işıkları',
-            spring_fest: 'Bahar Festivali',
-            republic_fest: 'Bayram Süslemesi',
-            none: 'Kapalı',
-          };
-          const resolvedLabel = shortLabels[resolvedFestival];
-          const activeLabel =
-            prefFestival === 'auto' ? `Otomatik (${resolvedLabel})` : shortLabels[prefFestival];
-          return `
-            <div class="setting-row setting-col" data-card-id="settings-festival-theme">
-              <div class="setting-info">
-                <h3 class="setting-heading-icon">${iconSvg('sparkles', 17)}<span>Özel Gün &amp; Festival Teması</span></h3>
-                <p>Aktif: ${escapeHtml(activeLabel)} — İstasyon süsleme ışıkları ve bayram flamaları</p>
-              </div>
-              <div class="festival-grid" role="group" aria-label="Özel Gün ve Festival Teması">
-                ${FESTIVAL_THEMES.map((t) => {
-                  const isActive = prefFestival === t.id;
-                  return `
-                    <button
-                      type="button"
-                      class="festival-btn ${isActive ? 'is-active' : ''}"
-                      data-action="set-festival-theme"
-                      data-val="${t.id}"
-                      aria-pressed="${isActive ? 'true' : 'false'}"
-                      title="${escapeHtml(t.desc)}"
-                    >
-                      <span class="festival-btn-label">${escapeHtml(shortLabels[t.id])}</span>
-                    </button>
-                  `;
-                }).join('')}
-              </div>
-            </div>
-          `;
-        })()}
     `;
     const lightRows = `
         <div class="setting-row setting-col" data-card-id="settings-night-light-tone">
@@ -6894,15 +6688,14 @@ export class UIManager {
         <summary>${title}</summary>
         <div class="settings-list">${content}</div>
       </details>`;
-    const rows = beta ? [
+    const rows = [
       section('general', 'Genel', generalRows + testModeRows, true),
       section('appearance', 'Görünüm', themeRows + lightRows),
       section('sound', 'Ses ve titreşim', soundRows),
       section('graphics', 'Grafik ve performans', graphicsRows),
       section('accessibility', 'Erişilebilirlik', accessRows),
       section('save', 'Kayıt ve sürüm bilgileri', backupRows + archiveRows, true),
-    ] : [archiveRows, testModeRows, legacyRows, themeRows, festivalRows, lightRows, accessRows,
-      soundRows, graphicsRows, generalRows, backupRows];
+    ];
     return `<div class="panel-section settings-list">${rows.join('')}</div>`;
   }
 

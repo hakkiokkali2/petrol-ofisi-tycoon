@@ -23,7 +23,7 @@ try {
 
   const baseUrl = server.resolvedUrls.local[0];
   const prevUrl = baseUrl + "?prev=landing";
-  const gameUrl = baseUrl + "?view=3d&keep=yes#yard";
+  const gameUrl = baseUrl + "?keep=yes#yard";
 
   const openWorkshop = async () => {
     await page.tap(".plan-open");
@@ -187,12 +187,12 @@ try {
   await page.waitForURL(prevUrl);
   assert.equal(page.url(), prevUrl, "Single back after closed workshop must return to previous page");
 
-  // Scenario 10: 3D <-> 2D (?view=classic) transition stays intact
+  // Scenario 10: Legacy URL (?view=classic) transition stays intact
   await page.goto(baseUrl + "?view=3d");
   await page.waitForSelector(".btn-start");
   await page.goto(baseUrl + "?view=classic");
   await page.waitForSelector(".btn-start");
-  assert.ok(page.url().includes("view=classic"));
+  assert.equal(page.url(), baseUrl);
 
   assert.deepEqual(errors, []);
   await page.close();

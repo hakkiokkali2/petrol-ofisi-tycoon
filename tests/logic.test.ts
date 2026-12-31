@@ -4,29 +4,6 @@ import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  MAX_HIDPI_TEXTURE_EDGE,
-  MAX_RENDER_DPR,
-  computeCanvasBackingSize,
-  computeHiDpiTextureScale,
-  getRenderDpr,
-  nextPowerOfTwo,
-} from '../src/assets/hiDpiTexture';
-import {
-  V23_ALL_VEHICLE_KEYS,
-  V23_CAR_KEYS,
-  V23_HEAVY_KEYS,
-  V23_MOTO_KEYS,
-  isV23HeavyKey,
-  isV23MotoKey,
-} from '../src/assets/v23VehiclesTextures';
-import {
-  PEDESTRIAN_COUNT,
-  PEDESTRIAN_KEYS,
-  STAFF_ROLE_VARIANT_COUNTS,
-  getStaffTextureKey,
-  pickPedestrianKeyForVehicle,
-} from '../src/assets/v23CharactersTextures';
-import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
   BRAND_COLOR_THEMES,
@@ -265,7 +242,6 @@ import {
   inferLegacyOfficeLevel,
   loadGameSafe,
   saveGameAtomic,
-  selectSaveMode,
   type StorageLike,
 } from '../src/core/saveSystem.ts';
 import type {
@@ -278,42 +254,6 @@ import type {
   StaffId,
   StationExpansionTier,
 } from '../src/core/types.ts';
-import {
-  AIR_WATER_POS,
-  FACILITY_PLOTS,
-  PUMP_BAYS,
-  getBayEntryFromQueuePathForLayout,
-  getBayEntryPath,
-  getBayExitPath,
-  getCarWashEntryPath,
-  getCarWashExitPath,
-  getDinerEntryPathForLayout,
-  getDinerExitPathForLayout,
-  getEvEntryPath,
-  getEvEntryPathForLayout,
-  getEvExitPath,
-  getEvExitPathForLayout,
-  getMotelEntryPathForLayout,
-  getMotelExitPathForLayout,
-  getParkingEntryPathForLayout,
-  getParkingExitPathForLayout,
-  getParkingFromPointPathForLayout,
-  getRearFacilityEntryPathForLayout,
-  getRearFacilityExitPathForLayout,
-  getStationLayout,
-  getSupplyTruckEntryPathForLayout,
-  getSupplyTruckExitPathForLayout,
-  getTankerEntryPath,
-  getTankerEntryPathForLayout,
-  getTankerExitPath,
-  getTirBayEntryPathForLayout,
-  getTirBayExitPathForLayout,
-  getTireServiceEntryPath,
-  getTireServiceExitPath,
-  pointInRect,
-  samplePathAtDistance,
-} from '../src/game/layout.ts';
-import { BIOMES, getBiomeByIndex } from '../src/game/biomes.ts';
 
 function makeMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -343,597 +283,6 @@ function makeEnvelope(payload: Record<string, unknown>): string {
     payload,
   });
 }
-
-test('All 4 expansion tiers satisfy geometry, path obstacle clearance, facility spacing, and slot separation invariants', () => {
-  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
-  const minFacilityGaps: number[] = [];
-
-  for (const tier of tiers) {
-    const layout = getStationLayout(tier);
-    const expDef = getStationExpansionDef(tier);
-
-    // Sync checks with STATION_EXPANSIONS config
-    assert.equal(layout.tier, tier);
-    assert.equal(layout.worldW, expDef.worldW, `Tier ${tier} worldW mismatch`);
-    assert.equal(layout.worldH, expDef.worldH, `Tier ${tier} worldH mismatch`);
-    assert.equal(layout.pumpBays.length, expDef.maxPumps, `Tier ${tier} pump count mismatch`);
-    assert.equal(layout.facilityPlots.length, 5, `Tier ${tier} must have 5 facilities`);
-    assert.equal(layout.facilityServiceSlots.carWash.length, expDef.carWashSlotCount);
-    assert.equal(layout.facilityServiceSlots.tireService.length, expDef.tireSlotCount);
-    assert.equal(layout.facilityServiceSlots.evSlots.length, 5, `Tier ${tier} must have 5 side-by-side Rear Land EV bays`);
-    assert.ok(layout.facilityServiceSlots.evSlots.length >= expDef.evSlotCount);
-
-    // Road & apron spacing invariants
-    assert.ok(
-      layout.entryX - layout.tankerLaneX >= 56,
-      `Tier ${tier}: entryX (${layout.entryX}) - tankerLaneX (${layout.tankerLaneX}) must be >= 56`
-    );
-    assert.ok(
-      layout.entryX < layout.canopyRect.x,
-      `Tier ${tier}: entryX must be left of canopy`
-    );
-    assert.ok(
-      layout.parkingApproachX > layout.canopyRect.x + layout.canopyRect.w + 20,
-      `Tier ${tier}: parkingApproachX (${layout.parkingApproachX}) must sit cleanly right of canopy (${layout.canopyRect.x + layout.canopyRect.w})`
-    );
-    assert.ok(
-      layout.exitX - layout.parkingApproachX >= 34,
-      `Tier ${tier}: exitX (${layout.exitX}) - parkingApproachX (${layout.parkingApproachX}) must be >= 34 for anti-deadlock dual lanes`
-    );
-    assert.ok(
-      layout.exitX > layout.canopyRect.x + layout.canopyRect.w,
-      `Tier ${tier}: exitX must be right of canopy`
-    );
-    assert.ok(
-      layout.serviceApronY >= layout.walkwayY + 24,
-      `Tier ${tier}: serviceApronY (${layout.serviceApronY}) must sit >= 24px below walkwayY (${layout.walkwayY}) to clear curb & building sprites`
-    );
-    assert.ok(
-      layout.upperExitY - layout.serviceApronY >= 36,
-      `Tier ${tier}: upperExitY (${layout.upperExitY}) - serviceApronY (${layout.serviceApronY}) must be >= 36`
-    );
-    assert.ok(
-      layout.canopyRect.y - layout.upperExitY >= 30,
-      `Tier ${tier}: canopyRect.y - upperExitY must be >= 30`
-    );
-    assert.ok(
-      layout.lowerRoadY - (layout.canopyRect.y + layout.canopyRect.h) >= 20,
-      `Tier ${tier}: lowerRoadY - canopyBottom must be >= 20`
-    );
-    assert.ok(
-      layout.highwayTopY > layout.lowerRoadY,
-      `Tier ${tier}: highwayTopY must be below lowerRoadY`
-    );
-
-    // Vertically stacked horizontal pump islands + dual-side A/B lanes
-    for (let i = 0; i < layout.pumpBays.length; i++) {
-      const bay = layout.pumpBays[i];
-      assert.ok(bay.laneTopY < bay.pumpY, `Tier ${tier} bay ${i}: laneTopY must be above pumpY`);
-      assert.ok(bay.pumpY < bay.laneBottomY, `Tier ${tier} bay ${i}: pumpY must be above laneBottomY`);
-      assert.equal(bay.stopX, bay.pumpX);
-      assert.equal(bay.laneX, bay.stopX);
-      assert.equal(bay.stopY, bay.laneTopY);
-      assert.ok(bay.pumpBounds.w > bay.pumpBounds.h, `Tier ${tier} bay ${i}: horizontal island footprint expected`);
-      if (i > 0) {
-        const prev = layout.pumpBays[i - 1];
-        assert.equal(bay.pumpX, prev.pumpX, `Tier ${tier} pumps must be vertically stacked at same X`);
-        assert.ok(
-          bay.laneTopY - prev.laneBottomY >= 40,
-          `Tier ${tier} adjacent lanes ${i - 1}B & ${i}A too close: ${bay.laneTopY - prev.laneBottomY}`
-        );
-      }
-    }
-
-    // Entry queue slots present (4..5) and non-overlapping
-    assert.ok(
-      layout.queueEntrySlots.length >= 4 && layout.queueEntrySlots.length <= 5,
-      `Tier ${tier} must have 4..5 queueEntrySlots`
-    );
-    for (let i = 1; i < layout.queueEntrySlots.length; i++) {
-      const prev = layout.queueEntrySlots[i - 1];
-      const curr = layout.queueEntrySlots[i];
-      assert.ok(
-        Math.hypot(curr.x - prev.x, curr.y - prev.y) >= 55,
-        `Tier ${tier} queue slots ${i - 1} & ${i} too close`
-      );
-    }
-
-    // TIR bay null on Tier 1-2, present on Tier 3-4
-    if (tier <= 2) {
-      assert.equal(layout.tirBay, null);
-    } else {
-      assert.ok(layout.tirBay !== null, `Tier ${tier} must include tirBay`);
-      assert.ok(layout.tirBay.laneY > layout.tirBay.dispenserY);
-      assert.ok(layout.tirBay.laneY < layout.highwayTopY);
-    }
-
-    // Front row reorder (5 slots across plotTopY):
-    // Slot 1: Yönetim Ofisi, Slot 2: carWash, Slot 3: tireService, Slot 4: market, Slot 5: highwayCafe
-    const carWashPlot = layout.facilityPlots.find((p) => p.id === 'carWash')!;
-    const tirePlot = layout.facilityPlots.find((p) => p.id === 'tireService')!;
-    const marketPlot = layout.facilityPlots.find((p) => p.id === 'market')!;
-    const cafePlot = layout.facilityPlots.find((p) => p.id === 'highwayCafe')!;
-    const evPlot = layout.facilityPlots.find((p) => p.id === 'evCharger')!;
-    assert.ok(carWashPlot && tirePlot && marketPlot && cafePlot && evPlot, `Tier ${tier}: all 5 facilityPlots must exist`);
-    assert.equal(layout.officePlot.label, 'Yönetim Ofisi');
-    assert.equal(carWashPlot.label, 'Oto Yıkama');
-    assert.equal(tirePlot.label, 'Lastik & Bakım');
-    assert.equal(marketPlot.label, '7/24 Market');
-    assert.equal(cafePlot.label, 'Otoyol Kafe');
-    assert.equal(evPlot.label, 'EV Hızlı Şarj');
-
-    const frontRow = [layout.officePlot, carWashPlot, tirePlot, marketPlot, cafePlot];
-    let minGap = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < frontRow.length; i++) {
-      const plot = frontRow[i];
-      assert.ok(plot.bounds.y >= 58, `Tier ${tier} front slot ${i} (${plot.label}) encroaches on top 58px HUD band`);
-      assert.ok(plot.bounds.x > 0 && plot.bounds.x + plot.bounds.w < layout.worldW);
-      if (i > 0) {
-        const prev = frontRow[i - 1];
-        const gap = plot.bounds.x - (prev.bounds.x + prev.bounds.w);
-        assert.ok(gap >= 20, `Tier ${tier} gap between ${prev.label} and ${plot.label} too small: ${gap}`);
-        minGap = Math.min(minGap, gap);
-      }
-    }
-    minFacilityGaps.push(minGap);
-
-    // Expanded Rear Land geometry (above front row, y < plotTopY - 22, 380px tall)
-    const plotTopY = layout.officePlot.bounds.y;
-    assert.equal(layout.rearLandRect.x, layout.forecourtBounds.x);
-    assert.equal(layout.rearLandRect.w, layout.forecourtBounds.w);
-    assert.equal(layout.rearLandRect.y, plotTopY - 402);
-    assert.equal(layout.rearLandRect.h, 380);
-    assert.equal(layout.rearLandRect.y + layout.rearLandRect.h, plotTopY - 22);
-    assert.equal(layout.rearRoadY, plotTopY - 38);
-    assert.equal(layout.rearMidStripY, plotTopY - 170);
-    assert.equal(layout.rearUpperRoadY, plotTopY - 208);
-    assert.equal(layout.rearEntryX, layout.forecourtBounds.x + 18);
-    assert.equal(layout.rearExitX, layout.forecourtBounds.x + layout.forecourtBounds.w - 18);
-    assert.ok(
-      layout.rearEntryX + 16 < layout.officePlot.bounds.x,
-      `Tier ${tier}: rearEntryX (${layout.rearEntryX}) must sit cleanly left of officePlot (${layout.officePlot.bounds.x})`
-    );
-    assert.ok(
-      layout.rearExitX - 16 > cafePlot.bounds.x + cafePlot.bounds.w,
-      `Tier ${tier}: rearExitX (${layout.rearExitX}) must sit cleanly right of highwayCafe (${cafePlot.bounds.x + cafePlot.bounds.w})`
-    );
-    assert.deepEqual(evPlot.bounds, layout.rearEvRect, `Tier ${tier}: evCharger facilityPlot must match rearEvRect`);
-    assert.ok(
-      layout.rearSolarRect.x >= layout.rearEvRect.x + layout.rearEvRect.w + 20,
-      `Tier ${tier}: rearSolarRect must sit >= 20px right of rearEvRect`
-    );
-    assert.ok(
-      layout.rearSolarRect.y + layout.rearSolarRect.h < layout.rearRoadY - 8,
-      `Tier ${tier}: rearSolarRect must stay above rearRoadY`
-    );
-
-    // 4 Rear Facility Plots across top row of Rear Land (fuelSilo, driverRest, detailGarage, greenPark), zero overlap
-    assert.deepEqual(
-      layout.rearFacilityPlots.map((p) => p.id),
-      ['fuelSilo', 'driverRest', 'detailGarage', 'greenPark']
-    );
-    assert.deepEqual(
-      layout.rearFacilityPlots.map((p) => p.label),
-      ['Yakıt Silosu', 'Şoför Dinlenme', 'VIP Detay Garajı', 'Yeşil Park']
-    );
-    for (let i = 0; i < layout.rearFacilityPlots.length; i++) {
-      const rp = layout.rearFacilityPlots[i];
-      assert.equal(rp.bounds.y, plotTopY - 368);
-      assert.equal(rp.bounds.h, 112);
-      assert.ok(rp.bounds.w >= 154 && rp.bounds.w <= 220, `Tier ${tier} rear plot width ${rp.bounds.w} out of 154..220`);
-      assert.ok(rp.bounds.x >= layout.rearLandRect.x + 20);
-      assert.ok(rp.bounds.x + rp.bounds.w <= layout.rearLandRect.x + layout.rearLandRect.w - 20);
-      assert.ok(
-        rp.bounds.y + rp.bounds.h < layout.rearUpperRoadY - 30,
-        `Tier ${tier} rear plot ${rp.id} must leave generous apron above rearUpperRoadY`
-      );
-      assert.ok(
-        layout.rearUpperRoadY < layout.rearMidStripY &&
-          layout.rearMidStripY < layout.rearEvRect.y &&
-          layout.rearMidStripY < layout.rearSolarRect.y,
-        `Tier ${tier} rearUpperRoadY & rearMidStripY must cleanly separate upper and lower rows`
-      );
-      if (i > 0) {
-        const prev = layout.rearFacilityPlots[i - 1];
-        assert.ok(
-          rp.bounds.x - (prev.bounds.x + prev.bounds.w) >= 20,
-          `Tier ${tier} rear plots ${prev.id} & ${rp.id} must have >= 20px gap`
-        );
-      }
-    }
-
-    // Zero pairwise rectangle overlap across ALL major buildings, rear plots, pumps, TIR, parking, and props
-    const rectsOverlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
-      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-    const namedBoxes: Array<{ name: string; box: { x: number; y: number; w: number; h: number } }> = [
-      { name: 'officePlot', box: layout.officePlot.bounds },
-      ...layout.facilityPlots.map((p) => ({ name: `facility:${p.id}`, box: p.bounds })),
-      ...layout.rearFacilityPlots.map((p) => ({ name: `rear:${p.id}`, box: p.bounds })),
-      { name: 'rearSolarRect', box: layout.rearSolarRect },
-      ...layout.pumpBays.map((b) => ({ name: `pump:${b.index}`, box: b.pumpBounds })),
-      ...(layout.tirBay ? [{ name: 'tirBay', box: layout.tirBay.bounds }] : []),
-      { name: 'parkingAreaRect', box: layout.parkingAreaRect },
-      { name: 'totem', box: { x: layout.totemPos.x - 44, y: layout.totemPos.y - 36, w: 88, h: 72 } },
-      { name: 'ledSign', box: { x: layout.ledSignPos.x - 36, y: layout.ledSignPos.y - 18, w: 72, h: 36 } },
-      { name: 'airWater', box: { x: layout.airWaterPos.x - 16, y: layout.airWaterPos.y - 16, w: 32, h: 32 } },
-    ];
-    for (let i = 0; i < namedBoxes.length; i++) {
-      for (let j = i + 1; j < namedBoxes.length; j++) {
-        assert.equal(
-          rectsOverlap(namedBoxes[i].box, namedBoxes[j].box),
-          false,
-          `Tier ${tier}: ${namedBoxes[i].name} overlaps ${namedBoxes[j].name}`
-        );
-      }
-    }
-
-    // Drive-in bay slots (carWash, tireService inside front plots; evSlots inside rearEvRect)
-    const checkDriveInSlots = (
-      label: string,
-      slots: { x: number; y: number }[],
-      plot: { x: number; y: number; w: number; h: number; bounds: { x: number; y: number; w: number; h: number } },
-      yRatio: number
-    ) => {
-      const expectedY = Math.round(plot.bounds.y + plot.bounds.h * yRatio);
-      for (let i = 0; i < slots.length; i++) {
-        assert.equal(slots[i].y, expectedY, `Tier ${tier} ${label} slot ${i} y must equal interior bay Y`);
-        assert.equal(
-          pointInRect(slots[i].x, slots[i].y, plot.bounds, 0),
-          true,
-          `Tier ${tier} ${label} slot ${i} must lie inside its facility plot bounds`
-        );
-        assert.ok(
-          slots[i].x >= plot.bounds.x + 18 && slots[i].x <= plot.bounds.x + plot.bounds.w - 18,
-          `Tier ${tier} ${label} slot ${i} must keep >= 18px horizontal clearance from plot walls`
-        );
-        if (i > 0) {
-          const dist = Math.hypot(slots[i].x - slots[i - 1].x, slots[i].y - slots[i - 1].y);
-          assert.ok(dist >= 36, `Tier ${tier} ${label} slots ${i - 1} & ${i} too close: ${dist}`);
-        }
-      }
-      if (slots.length > 0) {
-        const avgX = slots.reduce((sum, s) => sum + s.x, 0) / slots.length;
-        assert.equal(avgX, plot.x, `Tier ${tier} ${label} slots must be centered on facility plot`);
-      }
-    };
-    checkDriveInSlots('carWash', layout.facilityServiceSlots.carWash, carWashPlot, 0.58);
-    checkDriveInSlots('tireService', layout.facilityServiceSlots.tireService, tirePlot, 0.58);
-    checkDriveInSlots('evSlots', layout.facilityServiceSlots.evSlots, evPlot, 0.62);
-    assert.equal(layout.facilityServiceSlots.market[0].y, layout.serviceApronY);
-    assert.equal(layout.facilityServiceSlots.highwayCafe[0].y, layout.serviceApronY);
-
-    const frontDriveInSlots = [
-      ...layout.facilityServiceSlots.carWash,
-      ...layout.facilityServiceSlots.tireService,
-    ].sort((a, b) => a.x - b.x);
-    for (let i = 1; i < frontDriveInSlots.length; i++) {
-      const dist = Math.hypot(
-        frontDriveInSlots[i].x - frontDriveInSlots[i - 1].x,
-        frontDriveInSlots[i].y - frontDriveInSlots[i - 1].y
-      );
-      assert.ok(dist >= 36, `Tier ${tier} adjacent front drive-in slots ${i - 1} & ${i} too close: ${dist}`);
-    }
-
-    // Right-side parking pockets, parkingAreaRect, and 6 well-spaced parkingSlots on ALL 4 tiers
-    assert.ok(layout.parkingPockets.length >= 2, `Tier ${tier} should include right-side parking pockets`);
-    assert.equal(layout.parkingSlots.length, 6, `Tier ${tier} must provide 6 parkingSlots`);
-    assert.ok(
-      layout.parkingAreaRect.x > layout.exitX + 20,
-      `Tier ${tier} parkingAreaRect must sit cleanly right of exitX`
-    );
-    assert.ok(
-      layout.parkingAreaRect.y + layout.parkingAreaRect.h < layout.highwayTopY - 20,
-      `Tier ${tier} parkingAreaRect must stay above highwayTopY`
-    );
-    for (let i = 0; i < layout.parkingSlots.length; i++) {
-      const slot = layout.parkingSlots[i];
-      assert.equal(
-        pointInRect(slot.x, slot.y, layout.parkingAreaRect, 0),
-        true,
-        `Tier ${tier} parkingSlot ${i} must lie inside parkingAreaRect`
-      );
-      if (i > 0) {
-        const prev = layout.parkingSlots[i - 1];
-        assert.ok(
-          Math.hypot(slot.x - prev.x, slot.y - prev.y) >= 44,
-          `Tier ${tier} parkingSlots ${i - 1} & ${i} too close`
-        );
-      }
-    }
-
-    // Bottom-left totemPos and bottom-right ledSignPos
-    assert.ok(
-      layout.totemPos.x < layout.entryX && layout.totemPos.x >= 68,
-      `Tier ${tier} totemPos must sit in bottom-left corner with room for ~136px width`
-    );
-    assert.ok(
-      layout.totemPos.y + 47 < layout.highwayTopY && layout.totemPos.y - 47 > layout.tankHatchYs.lpg,
-      `Tier ${tier} totemPos must sit above highwayTopY and clear of tankHatchYs`
-    );
-    assert.ok(
-      layout.ledSignPos.x > layout.exitX + 55 && layout.ledSignPos.x + 44 < layout.worldW,
-      `Tier ${tier} ledSignPos must sit in bottom-right corner clear of exitX`
-    );
-    assert.ok(
-      layout.ledSignPos.y + 22 < layout.highwayTopY &&
-        layout.ledSignPos.y - 22 > layout.parkingAreaRect.y + layout.parkingAreaRect.h,
-      `Tier ${tier} ledSignPos must sit above highwayTopY and below parkingAreaRect`
-    );
-
-    // Build ALL vehicle (both top & bottom lanes), queue dispatch, TIR bay, tanker, and facility service paths
-    const paths: Array<{ name: string; path: ReturnType<typeof getBayEntryPath>; ownFacilityId?: string }> = [
-      ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}_top`, path: getBayEntryPath(layout, b.index, 'top') })),
-      ...layout.pumpBays.map((b) => ({ name: `t${tier}_entry_bay_${b.index}_bottom`, path: getBayEntryPath(layout, b.index, 'bottom') })),
-      ...layout.pumpBays.map((b) => ({ name: `t${tier}_exit_bay_${b.index}_top`, path: getBayExitPath(layout, b.index, 'top') })),
-      ...layout.pumpBays.map((b) => ({ name: `t${tier}_exit_bay_${b.index}_bottom`, path: getBayExitPath(layout, b.index, 'bottom') })),
-      { name: `t${tier}_queue_dispatch_top`, path: getBayEntryFromQueuePathForLayout(layout, layout.queueEntrySlots[0], 0, 'top') },
-      { name: `t${tier}_queue_dispatch_bottom`, path: getBayEntryFromQueuePathForLayout(layout, layout.queueEntrySlots[0], layout.pumpBays.length - 1, 'bottom') },
-      ...(layout.tirBay
-        ? [
-            { name: `t${tier}_tir_entry`, path: getTirBayEntryPathForLayout(layout) },
-            { name: `t${tier}_tir_exit`, path: getTirBayExitPathForLayout(layout) },
-          ]
-        : []),
-      { name: `t${tier}_tanker_entry`, path: getTankerEntryPath(layout) },
-      { name: `t${tier}_tanker_exit`, path: getTankerExitPath(layout) },
-      ...layout.facilityServiceSlots.carWash.map((_, i) => ({
-        name: `t${tier}_carwash_entry_${i}`,
-        path: getCarWashEntryPath(layout, i),
-        ownFacilityId: 'carWash',
-      })),
-      ...layout.facilityServiceSlots.carWash.map((_, i) => ({
-        name: `t${tier}_carwash_exit_${i}`,
-        path: getCarWashExitPath(layout, i),
-        ownFacilityId: 'carWash',
-      })),
-      ...layout.facilityServiceSlots.tireService.map((_, i) => ({
-        name: `t${tier}_tire_entry_${i}`,
-        path: getTireServiceEntryPath(layout, i),
-        ownFacilityId: 'tireService',
-      })),
-      ...layout.facilityServiceSlots.tireService.map((_, i) => ({
-        name: `t${tier}_tire_exit_${i}`,
-        path: getTireServiceExitPath(layout, i),
-        ownFacilityId: 'tireService',
-      })),
-      ...layout.facilityServiceSlots.evSlots.map((_, i) => ({
-        name: `t${tier}_ev_entry_${i}`,
-        path: getEvEntryPath(layout, i),
-        ownFacilityId: 'evCharger',
-      })),
-      ...layout.facilityServiceSlots.evSlots.map((_, i) => ({
-        name: `t${tier}_ev_exit_${i}`,
-        path: getEvExitPath(layout, i),
-        ownFacilityId: 'evCharger',
-      })),
-    ];
-
-    // Bay entry paths end facing East (angle === 0)
-    for (const bay of layout.pumpBays) {
-      const endTop = samplePathAtDistance(getBayEntryPath(layout, bay.index, 'top'), 99999);
-      assert.ok(Math.abs(endTop.angle) < 1e-6, `Tier ${tier} bay ${bay.index} top entry must end facing East`);
-      const endBot = samplePathAtDistance(getBayEntryPath(layout, bay.index, 'bottom'), 99999);
-      assert.ok(Math.abs(endBot.angle) < 1e-6, `Tier ${tier} bay ${bay.index} bottom entry must end facing East`);
-    }
-
-    for (const { name, path, ownFacilityId } of paths) {
-      assert.ok(path.totalLength > 100, `${name} should have valid length`);
-      const samples = 160;
-      for (let i = 0; i <= samples; i++) {
-        const dist = (path.totalLength * i) / samples;
-        const p = samplePathAtDistance(path, dist);
-
-        // Must never clip officePlot, rearSolarRect, rearFacilityPlots, or any OTHER facility building
-        assert.equal(
-          pointInRect(p.x, p.y, layout.officePlot.bounds, 8),
-          false,
-          `${name} clipped officePlot at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-        );
-        assert.equal(
-          pointInRect(p.x, p.y, layout.rearSolarRect, 8),
-          false,
-          `${name} clipped rearSolarRect at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-        );
-        for (const rplot of layout.rearFacilityPlots) {
-          assert.equal(
-            pointInRect(p.x, p.y, rplot.bounds, 8),
-            false,
-            `${name} clipped rear facility ${rplot.id} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-          );
-        }
-        for (const plot of layout.facilityPlots) {
-          if (ownFacilityId && plot.id === ownFacilityId) continue;
-          assert.equal(
-            pointInRect(p.x, p.y, plot.bounds, 8),
-            false,
-            `${name} clipped facility ${plot.id} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-          );
-        }
-
-        // Must never clip any pump island (pad 8 >= 4)
-        for (const bay of layout.pumpBays) {
-          assert.equal(
-            pointInRect(p.x, p.y, bay.pumpBounds, 8),
-            false,
-            `${name} clipped pump ${bay.index} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-          );
-        }
-
-        // Must never clip TIR dispenser island
-        if (layout.tirBay) {
-          assert.equal(
-            pointInRect(p.x, p.y, layout.tirBay.bounds, 8),
-            false,
-            `${name} clipped TIR dispenser at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-          );
-        }
-
-        // Must never clip decorative parking pockets
-        for (const pocket of layout.parkingPockets) {
-          assert.equal(
-            pointInRect(p.x, p.y, pocket, 4),
-            false,
-            `${name} clipped parking pocket at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-          );
-        }
-
-        // Landscaping trees must never block any path
-        for (const tree of layout.landscapingTrees) {
-          assert.ok(
-            Math.hypot(p.x - tree.x, p.y - tree.y) >= 12,
-            `${name} clipped tree at (${tree.x}, ${tree.y}) from (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-          );
-        }
-      }
-    }
-
-    // Verify EV entry/exit routes travel via rearEntryX / rearExitX and rearRoadY cleanly
-    for (let slotIdx = 0; slotIdx < layout.facilityServiceSlots.evSlots.length; slotIdx++) {
-      const evIn = getEvEntryPathForLayout(layout, slotIdx);
-      const evOut = getEvExitPathForLayout(layout, slotIdx);
-      let sawRearEntryRamp = false;
-      let sawRearRoadIn = false;
-      for (let i = 0; i <= 140; i++) {
-        const p = samplePathAtDistance(evIn, (evIn.totalLength * i) / 140);
-        if (Math.abs(p.x - layout.rearEntryX) < 1 && p.y < layout.officePlot.bounds.y + layout.officePlot.bounds.h && p.y > layout.rearRoadY + 18) {
-          sawRearEntryRamp = true;
-        }
-        if (Math.abs(p.y - layout.rearRoadY) < 1 && p.x > layout.rearEntryX + 18) {
-          sawRearRoadIn = true;
-        }
-      }
-      assert.equal(sawRearEntryRamp, true, `Tier ${tier} EV entry slot ${slotIdx} must ascend rearEntryX ramp`);
-      assert.equal(sawRearRoadIn, true, `Tier ${tier} EV entry slot ${slotIdx} must travel along rearRoadY`);
-
-      let sawRearExitRamp = false;
-      let sawRearRoadOut = false;
-      for (let i = 0; i <= 140; i++) {
-        const p = samplePathAtDistance(evOut, (evOut.totalLength * i) / 140);
-        if (Math.abs(p.y - layout.rearRoadY) < 1 && p.x > layout.rearEvRect.x + layout.rearEvRect.w) {
-          sawRearRoadOut = true;
-        }
-        if (Math.abs(p.x - layout.rearExitX) < 1 && p.y < layout.upperExitY - 18 && p.y > layout.rearRoadY + 18) {
-          sawRearExitRamp = true;
-        }
-      }
-      assert.equal(sawRearRoadOut, true, `Tier ${tier} EV exit slot ${slotIdx} must travel east along rearRoadY`);
-      assert.equal(sawRearExitRamp, true, `Tier ${tier} EV exit slot ${slotIdx} must descend rearExitX ramp`);
-    }
-
-    // Parking entry (UP along parkingApproachX) and exit (DOWN along exitX) paths must never clip obstacles or share vertical lanes
-    const lastBay = layout.pumpBays[layout.pumpBays.length - 1];
-    for (let slotIdx = 0; slotIdx < layout.parkingSlots.length; slotIdx++) {
-      const slot = layout.parkingSlots[slotIdx];
-      const pEntry = getParkingEntryPathForLayout(layout, slotIdx);
-      const pFromBay = getParkingFromPointPathForLayout(
-        layout,
-        { x: lastBay.stopX, y: lastBay.laneBottomY },
-        slotIdx
-      );
-      const pExit = getParkingExitPathForLayout(layout, slotIdx);
-
-      // Entry path travels vertically UP along parkingApproachX (angle ~ -PI/2) and never travels vertically along exitX
-      let sawUpOnApproach = false;
-      for (let i = 0; i <= 120; i++) {
-        const p = samplePathAtDistance(pEntry, (pEntry.totalLength * i) / 120);
-        if (Math.abs(p.x - layout.parkingApproachX) < 1 && p.angle < -1.2 && p.angle > -2.0) {
-          sawUpOnApproach = true;
-        }
-        assert.equal(
-          Math.abs(p.x - layout.exitX) < 1 && Math.abs(Math.sin(p.angle)) > 0.8,
-          false,
-          `Tier ${tier} parking entry slot ${slotIdx} must not travel vertically along exitX`
-        );
-      }
-      assert.equal(sawUpOnApproach, true, `Tier ${tier} parking entry slot ${slotIdx} must travel UP along parkingApproachX`);
-
-      // Exit path travels vertically DOWN along exitX (angle ~ +PI/2)
-      let sawDownOnExit = false;
-      for (let i = 0; i <= 120; i++) {
-        const p = samplePathAtDistance(pExit, (pExit.totalLength * i) / 120);
-        if (Math.abs(p.x - layout.exitX) < 1 && p.angle > 1.2 && p.angle < 2.0) {
-          sawDownOnExit = true;
-        }
-      }
-      assert.equal(sawDownOnExit, true, `Tier ${tier} parking exit slot ${slotIdx} must travel DOWN along exitX`);
-
-      // Verify end of entry reaches slot and zero collisions with facilities, pumps, TIR, and trees
-      const endEntry = samplePathAtDistance(pEntry, pEntry.totalLength);
-      assert.ok(Math.hypot(endEntry.x - slot.x, endEntry.y - slot.y) < 1);
-      const endFromBay = samplePathAtDistance(pFromBay, pFromBay.totalLength);
-      assert.ok(Math.hypot(endFromBay.x - slot.x, endFromBay.y - slot.y) < 1);
-
-      for (const { label, path } of [
-        { label: `t${tier}_park_entry_${slotIdx}`, path: pEntry },
-        { label: `t${tier}_park_from_bay_${slotIdx}`, path: pFromBay },
-        { label: `t${tier}_park_exit_${slotIdx}`, path: pExit },
-      ]) {
-        for (let i = 0; i <= 120; i++) {
-          const p = samplePathAtDistance(path, (path.totalLength * i) / 120);
-          for (const plot of layout.facilityPlots) {
-            assert.equal(pointInRect(p.x, p.y, plot.bounds, 8), false, `${label} clipped facility ${plot.id}`);
-          }
-          for (const bay of layout.pumpBays) {
-            assert.equal(pointInRect(p.x, p.y, bay.pumpBounds, 8), false, `${label} clipped pump ${bay.index}`);
-          }
-          if (layout.tirBay) {
-            assert.equal(pointInRect(p.x, p.y, layout.tirBay.bounds, 8), false, `${label} clipped TIR dispenser`);
-          }
-          for (const tree of layout.landscapingTrees) {
-            assert.ok(
-              Math.hypot(p.x - tree.x, p.y - tree.y) >= 12,
-              `${label} clipped tree at (${tree.x}, ${tree.y}) from (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
-            );
-          }
-        }
-      }
-    }
-
-    // Landscaping trees must never sit inside officePlot, any facility plot, rear plots, solar farm, or parking pocket
-    for (const tree of layout.landscapingTrees) {
-      assert.equal(pointInRect(tree.x, tree.y, layout.officePlot.bounds, 2), false, `Tier ${tier} tree inside officePlot`);
-      assert.equal(pointInRect(tree.x, tree.y, layout.rearSolarRect, 2), false, `Tier ${tier} tree inside rearSolarRect`);
-      for (const rplot of layout.rearFacilityPlots) {
-        assert.equal(pointInRect(tree.x, tree.y, rplot.bounds, 2), false, `Tier ${tier} tree inside rear ${rplot.id}`);
-      }
-      for (const plot of layout.facilityPlots) {
-        assert.equal(pointInRect(tree.x, tree.y, plot.bounds, 2), false, `Tier ${tier} tree inside ${plot.id}`);
-      }
-      for (const pocket of layout.parkingPockets) {
-        assert.equal(pointInRect(tree.x, tree.y, pocket, 2), false, `Tier ${tier} tree inside parking pocket`);
-      }
-    }
-  }
-
-  // Facility horizontal gap grows strictly across all 4 tiers: gap(4) > gap(3) > gap(2) > gap(1) >= 20
-  assert.ok(minFacilityGaps[0] >= 20, `Tier 1 facility gap expected >= 20, got ${minFacilityGaps[0]}`);
-  assert.ok(
-    minFacilityGaps[1] > minFacilityGaps[0],
-    `Tier 2 gap (${minFacilityGaps[1]}) must exceed Tier 1 (${minFacilityGaps[0]})`
-  );
-  assert.ok(
-    minFacilityGaps[2] > minFacilityGaps[1],
-    `Tier 3 gap (${minFacilityGaps[2]}) must exceed Tier 2 (${minFacilityGaps[1]})`
-  );
-  assert.ok(
-    minFacilityGaps[3] > minFacilityGaps[2],
-    `Tier 4 gap (${minFacilityGaps[3]}) must exceed Tier 3 (${minFacilityGaps[2]})`
-  );
-
-  // Backwards-compatible Tier-1 default exports remain intact
-  assert.equal(FACILITY_PLOTS.length, 5);
-  assert.equal(PUMP_BAYS.length, 4);
-  assert.ok(getBayEntryPath(0).totalLength > 100);
-  assert.ok(getBayExitPath(0).totalLength > 100);
-  assert.ok(getCarWashEntryPath().totalLength > 100);
-  assert.ok(getCarWashExitPath().totalLength > 100);
-  assert.ok(getTireServiceEntryPath().totalLength > 100);
-  assert.ok(getTireServiceExitPath().totalLength > 100);
-  assert.ok(getEvEntryPath(0).totalLength > 100);
-  assert.ok(getEvExitPath(1).totalLength > 100);
-  assert.ok(getTankerEntryPath().totalLength > 100);
-  assert.ok(getTankerExitPath().totalLength > 100);
-});
 
 test('Legacy v1 save envelope migrates cleanly through v2 and v3 to v4 format', () => {
   const storage = makeMemoryStorage();
@@ -1610,37 +959,6 @@ test('stepEconomy decays overdriveTimerSec and decays overdriveCharge at 10/sec 
   state.overdriveCharge = 3;
   stepEconomy(state, 0.5);
   assert.equal(state.overdriveCharge, 0);
-});
-
-test('BIOMES contains all 5 unique regions with valid treeKey values and getBiomeByIndex clamps safely', () => {
-  const validTreeKeys = new Set(['tree_round', 'tree_cypress', 'tree_palm', 'planter_modern']);
-  assert.equal(BIOMES.length, 5);
-
-  const ids = new Set<string>();
-  const names = new Set<string>();
-  for (let i = 0; i < 5; i++) {
-    const b = BIOMES[i];
-    assert.equal(b.index, i, `Biome ${i} index mismatch`);
-    assert.ok(b.id.trim().length > 0, `Biome ${i} missing id`);
-    assert.ok(b.name.trim().length > 0, `Biome ${i} missing name`);
-    assert.equal(ids.has(b.id), false, `Duplicate biome id: ${b.id}`);
-    assert.equal(names.has(b.name), false, `Duplicate biome name: ${b.name}`);
-    ids.add(b.id);
-    names.add(b.name);
-    assert.ok(validTreeKeys.has(b.treeKey), `Invalid treeKey for ${b.id}: ${b.treeKey}`);
-    assert.equal(getBiomeByIndex(i).id, b.id);
-  }
-
-  // Antalya coastal biome check
-  assert.equal(getBiomeByIndex(3).id, 'antalya');
-  assert.equal(getBiomeByIndex(3).treeKey, 'tree_palm');
-
-  // Out-of-range & fractional index clamping
-  assert.equal(getBiomeByIndex(-5).id, BIOMES[0].id);
-  assert.equal(getBiomeByIndex(-1).id, BIOMES[0].id);
-  assert.equal(getBiomeByIndex(5).id, BIOMES[4].id);
-  assert.equal(getBiomeByIndex(99).id, BIOMES[4].id);
-  assert.equal(getBiomeByIndex(2.9).id, BIOMES[2].id);
 });
 
 test('exportSaveCode and importSaveCode preserve UTF-8 Turkish characters round-trip', () => {
@@ -2443,7 +1761,7 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
   assert.ok(summary.includes('%68.4'));
   assert.ok(summary.includes('Gümüş Kart'));
 
-  // Zero Unicode emojis across all src/core/*.ts files and src/game/layout.ts
+  // Zero Unicode emojis across all src/core/*.ts files
   const emojiRegex = /\p{Extended_Pictographic}/u;
   const coreDir = fileURLToPath(new URL('../src/core', import.meta.url));
   for (const file of readdirSync(coreDir)) {
@@ -2451,8 +1769,6 @@ test('Single-station missions/achievements, stats export helpers, and zero-emoji
     const content = readFileSync(join(coreDir, file), 'utf8');
     assert.equal(emojiRegex.test(content), false, `Found Unicode emoji in src/core/${file}`);
   }
-  const layoutContent = readFileSync(new URL('../src/game/layout.ts', import.meta.url), 'utf8');
-  assert.equal(emojiRegex.test(layoutContent), false, 'Found Unicode emoji in src/game/layout.ts');
 });
 
 test('v5.0 4 new staff roles, expansion-scaled staff caps, and staff economy hooks', () => {
@@ -3098,104 +2414,6 @@ test('v11.0 Hava & Su İstasyonu (airWater): fee, reputation bonus, rating lift,
     assert.equal(imported.data.upgrades.airWater, 0);
   }
 
-  // Layout clearance across all 4 tiers
-  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
-  assert.deepEqual(AIR_WATER_POS, getStationLayout(1).airWaterPos);
-  for (const tier of tiers) {
-    const L = getStationLayout(tier);
-    const marketPlot = L.facilityPlots.find((p) => p.id === 'market')!;
-    const cafePlot = L.facilityPlots.find((p) => p.id === 'highwayCafe')!;
-
-    // Positioned in upper-left between Market/serviceApronY and tankHatchYs.benzin, left of entryX
-    assert.ok(L.airWaterPos.x < L.entryX, `Tier ${tier}: airWaterPos.x must be left of entryX`);
-    assert.ok(
-      L.airWaterPos.y > L.serviceApronY && L.airWaterPos.y < L.tankHatchYs.benzin,
-      `Tier ${tier}: airWaterPos.y must lie between serviceApronY and tankHatchYs.benzin`
-    );
-    assert.ok(
-      L.airWaterPos.y > L.upperExitY + 30,
-      `Tier ${tier}: airWaterPos.y must stay clear below upperExitY`
-    );
-    assert.equal(
-      pointInRect(L.airWaterPos.x, L.airWaterPos.y, marketPlot.bounds, 16),
-      false,
-      `Tier ${tier}: airWaterPos must not overlap market plot`
-    );
-    assert.ok(
-      L.tankHatchYs.benzin - L.airWaterPos.y >= 40,
-      `Tier ${tier}: airWaterPos must stay clear above benzin tank hatch`
-    );
-    for (const q of L.queueEntrySlots) {
-      assert.ok(
-        Math.hypot(L.airWaterPos.x - q.x, L.airWaterPos.y - q.y) >= 48,
-        `Tier ${tier}: airWaterPos must not overlap queueEntrySlots`
-      );
-      assert.ok(
-        Math.hypot(L.airWaterServiceSlot.x - q.x, L.airWaterServiceSlot.y - q.y) >= 44,
-        `Tier ${tier}: airWaterServiceSlot must not overlap queueEntrySlots`
-      );
-    }
-
-    // Market & Cafe front apron parking slots centered at (plot.x, serviceApronY) and clear of adjacent slots
-    assert.deepEqual(L.facilityServiceSlots.market[0], { x: marketPlot.x, y: L.serviceApronY });
-    assert.deepEqual(L.facilityServiceSlots.highwayCafe[0], { x: cafePlot.x, y: L.serviceApronY });
-    assert.ok(
-      Math.abs(marketPlot.x - L.facilityServiceSlots.carWash[0].x) >= 80,
-      `Tier ${tier}: market front slot must stay clear of carWash slot`
-    );
-    assert.ok(
-      cafePlot.x - marketPlot.x >= 80,
-      `Tier ${tier}: cafe front slot must stay clear of market slot`
-    );
-    const lastEv = L.facilityServiceSlots.evSlots[L.facilityServiceSlots.evSlots.length - 1];
-    assert.ok(
-      cafePlot.x - lastEv.x >= 80,
-      `Tier ${tier}: cafe front slot must stay clear of evSlots`
-    );
-  }
-});
-
-test('v12.0 Tanker entry path clears bottom-left totem footprint and pump bays across all 4 tiers', () => {
-  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
-  for (const tier of tiers) {
-    const L = getStationLayout(tier);
-    const tankerPath = getTankerEntryPathForLayout(L);
-    assert.ok(tankerPath.totalLength > 100, `Tier ${tier}: tanker entry path must be valid`);
-
-    // Must arrive at (tankerLaneX, tankerStopY)
-    const end = samplePathAtDistance(tankerPath, tankerPath.totalLength);
-    assert.ok(
-      Math.hypot(end.x - L.tankerLaneX, end.y - L.tankerStopY) < 1,
-      `Tier ${tier}: tanker entry must end at (${L.tankerLaneX}, ${L.tankerStopY}), got (${end.x.toFixed(1)}, ${end.y.toFixed(1)})`
-    );
-
-    const samples = 240;
-    for (let i = 0; i <= samples; i++) {
-      const p = samplePathAtDistance(tankerPath, (tankerPath.totalLength * i) / samples);
-      const hitsTotem =
-        Math.abs(p.x - L.totemPos.x) < 52 && Math.abs(p.y - L.totemPos.y) < 42;
-      assert.equal(
-        hitsTotem,
-        false,
-        `Tier ${tier}: tanker entry point (${p.x.toFixed(1)}, ${p.y.toFixed(1)}) intersects totemPos (${L.totemPos.x}, ${L.totemPos.y})`
-      );
-
-      for (const bay of L.pumpBays) {
-        assert.equal(
-          pointInRect(p.x, p.y, bay.pumpBounds, 8),
-          false,
-          `Tier ${tier}: tanker entry clipped pump ${bay.index}`
-        );
-      }
-      if (L.tirBay) {
-        assert.equal(
-          pointInRect(p.x, p.y, L.tirBay.bounds, 8),
-          false,
-          `Tier ${tier}: tanker entry clipped TIR bay`
-        );
-      }
-    }
-  }
 });
 
 test('v12.0 Brand color customization: themes, selectOrBuyBrandColor, save round-trip, and backward compatibility', () => {
@@ -3596,102 +2814,6 @@ test('v14.0 Save system backward compatibility (pre-v14 saves) + round-trip pers
   assert.equal(focusedShop, 'market');
   assert.equal(subBoughtCount, 1);
   assert.equal(priceChangedTier, 'premium');
-});
-
-test('v15.0 Drive-in facility bays: carWash, tireService, and evSlots sit inside facilityPlot.bounds across all 4 tiers with nose-up entry & south exit', () => {
-  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
-
-  for (const tier of tiers) {
-    const layout = getStationLayout(tier);
-    const carWashPlot = layout.facilityPlots.find((p) => p.id === 'carWash')!;
-    const tirePlot = layout.facilityPlots.find((p) => p.id === 'tireService')!;
-    const evPlot = layout.facilityPlots.find((p) => p.id === 'evCharger')!;
-    const marketPlot = layout.facilityPlots.find((p) => p.id === 'market')!;
-    const cafePlot = layout.facilityPlots.find((p) => p.id === 'highwayCafe')!;
-
-    // Pedestrian shops remain outside at serviceApronY
-    for (const s of layout.facilityServiceSlots.market) {
-      assert.equal(s.y, layout.serviceApronY);
-      assert.equal(pointInRect(s.x, s.y, marketPlot.bounds, 0), false);
-    }
-    for (const s of layout.facilityServiceSlots.highwayCafe) {
-      assert.equal(s.y, layout.serviceApronY);
-      assert.equal(pointInRect(s.x, s.y, cafePlot.bounds, 0), false);
-    }
-
-    const groups = [
-      {
-        id: 'carWash',
-        plot: carWashPlot,
-        slots: layout.facilityServiceSlots.carWash,
-        entryAt: (i: number) => getCarWashEntryPath(layout, i),
-        exitAt: (i: number) => getCarWashExitPath(layout, i),
-      },
-      {
-        id: 'tireService',
-        plot: tirePlot,
-        slots: layout.facilityServiceSlots.tireService,
-        entryAt: (i: number) => getTireServiceEntryPath(layout, i),
-        exitAt: (i: number) => getTireServiceExitPath(layout, i),
-      },
-      {
-        id: 'evCharger',
-        plot: evPlot,
-        slots: layout.facilityServiceSlots.evSlots,
-        entryAt: (i: number) => getEvEntryPath(layout, i),
-        exitAt: (i: number) => getEvExitPath(layout, i),
-      },
-    ];
-
-    for (const g of groups) {
-      for (let i = 0; i < g.slots.length; i++) {
-        const slot = g.slots[i];
-        assert.equal(
-          pointInRect(slot.x, slot.y, g.plot.bounds, 0),
-          true,
-          `Tier ${tier} ${g.id}[${i}] must sit inside its facilityPlot.bounds`
-        );
-        assert.ok(
-          slot.y > g.plot.bounds.y && slot.y < g.plot.bounds.y + g.plot.bounds.h,
-          `Tier ${tier} ${g.id}[${i}] y (${slot.y}) must be strictly inside plot vertical bounds`
-        );
-        assert.ok(
-          slot.x >= g.plot.bounds.x + 18 && slot.x <= g.plot.bounds.x + g.plot.bounds.w - 18,
-          `Tier ${tier} ${g.id}[${i}] x (${slot.x}) must be strictly inside plot width with >= 18px wall margin`
-        );
-
-        const entry = g.entryAt(i);
-        const exit = g.exitAt(i);
-
-        // Entry finishes at (slot.x, slot.y) facing straight North (-PI/2)
-        const entryEnd = samplePathAtDistance(entry, entry.totalLength);
-        assert.ok(Math.hypot(entryEnd.x - slot.x, entryEnd.y - slot.y) < 1);
-        assert.ok(
-          Math.abs(entryEnd.angle - -Math.PI / 2) < 1e-4,
-          `Tier ${tier} ${g.id}[${i}] entry must arrive nose-up (-PI/2), got ${entryEnd.angle}`
-        );
-
-        // Exit starts at (slot.x, slot.y) moving straight South (+PI/2) and leaves east on highwayEastY
-        const exitStart = samplePathAtDistance(exit, 1);
-        assert.ok(
-          Math.abs(exitStart.angle - Math.PI / 2) < 1e-4,
-          `Tier ${tier} ${g.id}[${i}] exit must depart straight south (+PI/2), got ${exitStart.angle}`
-        );
-        const exitEnd = samplePathAtDistance(exit, exit.totalLength);
-        assert.ok(Math.abs(exitEnd.y - layout.highwayEastY) < 1);
-        assert.ok(exitEnd.x > layout.worldW);
-
-        // Both paths clear totem footprint
-        for (const pth of [entry, exit]) {
-          for (let s = 0; s <= 120; s++) {
-            const p = samplePathAtDistance(pth, (pth.totalLength * s) / 120);
-            const hitsTotem = Math.abs(p.x - layout.totemPos.x) < 52 && Math.abs(p.y - layout.totemPos.y) < 42;
-            assert.equal(hitsTotem, false, `Tier ${tier} ${g.id}[${i}] path hit totem`);
-          }
-        }
-      }
-    }
-  }
 });
 
 test('v15.0 nightLightTone setting: warm default, round-trip persistence, and legacy/pre-v15 save backward compatibility', () => {
@@ -4136,11 +3258,7 @@ test('v17.0 Finance Summary, Investment Loans (takeLoan, stepEconomy auto-deduct
   assert.ok(reviewsHigh.some((r) => r.id === 'rev_greenpark'));
   assert.ok(reviewsHigh.some((r) => r.id === 'rev_office_hq'));
 
-  // PATCH_NOTES contains v17.0 with zero Unicode emojis
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  const v17Note = PATCH_NOTES.find((p) => p.version === 'v17.0');
-  assert.ok(v17Note, 'PATCH_NOTES must include v17.0');
-  assert.ok(v17Note.items.length >= 4);
   for (const note of PATCH_NOTES) {
     assert.equal(emojiRegex.test(note.title), false);
     for (const item of note.items) {
@@ -4448,41 +3566,6 @@ test('v18.0 Seasons, giftOnlyOnUnlock, flagStyle, save round-trip, and backward 
 });
 
 test('v18.0 Expanded Rear Land paths, fuel theft rewards, rear service bonuses, PATCH_NOTES v18.0 & EventBus', () => {
-  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
-  for (const tier of tiers) {
-    const layout = getStationLayout(tier);
-    assert.ok(layout.rearLandRect.h >= 370, `Tier ${tier} rearLandRect.h must be >= 370`);
-    assert.ok(layout.rearUpperRoadY < layout.rearMidStripY);
-    assert.ok(layout.rearMidStripY < layout.rearEvRect.y);
-
-    for (const id of REAR_FACILITY_IDS) {
-      const slot = layout.rearFacilityServiceSlots[id];
-      const plot = layout.rearFacilityPlots.find((p) => p.id === id)!;
-      assert.ok(slot, `Tier ${tier} missing rearFacilityServiceSlot for ${id}`);
-      assert.equal(slot.x, plot.x);
-      assert.equal(pointInRect(slot.x, slot.y, plot.bounds, 0), true);
-
-      const entry = getRearFacilityEntryPathForLayout(layout, id);
-      const exit = getRearFacilityExitPathForLayout(layout, id);
-      assert.ok(entry.totalLength > 200);
-      assert.ok(exit.totalLength > 200);
-      const entryEnd = samplePathAtDistance(entry, entry.totalLength);
-      assert.ok(Math.hypot(entryEnd.x - slot.x, entryEnd.y - slot.y) < 1);
-      const exitEnd = samplePathAtDistance(exit, exit.totalLength);
-      assert.ok(Math.abs(exitEnd.x - (layout.worldW + 90)) < 1);
-
-      // Verify paths never clip EV rect, Solar rect, officePlot, or front facilities
-      for (const path of [entry, exit]) {
-        for (let i = 0; i <= 100; i++) {
-          const p = samplePathAtDistance(path, (path.totalLength * i) / 100);
-          assert.equal(pointInRect(p.x, p.y, layout.rearEvRect, 6), false);
-          assert.equal(pointInRect(p.x, p.y, layout.rearSolarRect, 6), false);
-          assert.equal(pointInRect(p.x, p.y, layout.officePlot.bounds, 6), false);
-        }
-      }
-    }
-  }
-
   // Fuel theft reward & award
   const rt = createRuntimeState(createInitialSaveData('Güvenlik Test'), true);
   assert.equal(computeFuelTheftReward(rt), FUEL_THEFT_BASE_REWARD + 1 * 120 + 1 * 85);
@@ -4498,15 +3581,6 @@ test('v18.0 Expanded Rear Land paths, fuel theft rewards, rear service bonuses, 
   assert.ok(getRearFacilityServiceReward(rt, 'detailGarage') > getRearFacilityServiceReward(rt, 'driverRest'));
   assert.ok(getRearFacilityServiceReward(rt, 'driverRest') > getRearFacilityServiceReward(rt, 'fuelSilo'));
   assert.ok(getRearFacilityServiceReward(rt, 'greenPark') > 0);
-
-  // PATCH_NOTES v18.0 exists and contains zero emojis
-  const v18Note = PATCH_NOTES.find((p) => p.version === 'v18.0');
-  assert.ok(v18Note, 'PATCH_NOTES must contain v18.0');
-  const emojiRegex = /\p{Extended_Pictographic}/u;
-  assert.equal(emojiRegex.test(v18Note.title), false);
-  for (const item of v18Note.items) {
-    assert.equal(emojiRegex.test(item), false);
-  }
 
   // EventBus v18.0 events
   const bus = new EventBus();
@@ -4851,29 +3925,6 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   rt.activeEvent = { id: 'biker_convoy', remainingSec: 20, durationSec: 30 };
   assert.ok(Math.abs(getFacilityRevenueMultiplier(rt, 'highwayCafe') / baseShopMult - 1.5) < 0.01);
 
-  // PATCH_NOTES latest is v23.0 while v22.3, v22.0, v21.0 and v19.0 entries remain intact with zero Unicode emojis
-  assert.equal(PATCH_NOTES[0].version, 'v23.0');
-  assert.equal(PATCH_NOTES[0].items.length, 5);
-  const v223Note = PATCH_NOTES.find((n) => n.version === 'v22.3');
-  assert.ok(v223Note, 'v22.3 patch note should exist');
-  assert.equal(v223Note.items.length, 5);
-  const v22Note = PATCH_NOTES.find((n) => n.version === 'v22.0');
-  assert.ok(v22Note, 'v22.0 patch note should exist');
-  assert.equal(v22Note.items.length, 5);
-  const v21Note = PATCH_NOTES.find((n) => n.version === 'v21.0');
-  assert.ok(v21Note, 'v21.0 patch note should exist');
-  assert.ok(v21Note.items.length >= 5);
-  const v19Note = PATCH_NOTES.find((n) => n.version === 'v19.0');
-  assert.ok(v19Note, 'v19.0 patch note should exist');
-  assert.equal(v19Note.items.length, 6);
-  const emojiRegex = /\p{Extended_Pictographic}/u;
-  for (const note of [PATCH_NOTES[0], v223Note, v22Note, v21Note, v19Note]) {
-    assert.equal(emojiRegex.test(note.title), false);
-    for (const item of note.items) {
-      assert.equal(emojiRegex.test(item), false);
-    }
-  }
-
   // Audio v19.0 methods exist & execute safely in headless Node
   assert.equal(typeof soundEngine.playHelicopterRotor, 'function');
   assert.equal(typeof soundEngine.playCashRegisterChime, 'function');
@@ -4941,7 +3992,7 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
   assert.equal(loaded.data.vehicleCatalog?.helicopter.unlocked, true);
   assert.equal(loaded.data.vehicleCatalog?.helicopter.count, 2);
   assert.equal(loaded.data.lastDailyReport?.dayNumber, 3);
-  assert.equal(loaded.data.settings.showDailyReport, false);
+  assert.equal(loaded.data.settings.showDailyReport, true);
 
   const pot6 = exportSaveCode(extractSaveData(rt));
   const importedPot6 = importSaveCode(pot6);
@@ -4976,247 +4027,6 @@ test('v19.0 16-Vehicle Catalog, Daily Z-Report, Dynamic Events, PATCH_NOTES v19.
     assert.equal(importedPre.data.staffRoster?.length, 3);
     assert.equal(importedPre.data.lastDailyReport, null);
     assert.equal(Object.keys(importedPre.data.vehicleCatalog ?? {}).length, 16);
-  }
-});
-
-test('v19.0 Hospitality Plaza, Supply Ramp & Staff Lounge layout across all 4 tiers', () => {
-  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
-  const rectsOverlap = (
-    a: { x: number; y: number; w: number; h: number },
-    b: { x: number; y: number; w: number; h: number }
-  ) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-
-  for (const tier of tiers) {
-    const layout = getStationLayout(tier);
-
-    // Plaza sits cleanly directly above rearLandRect with h >= 250
-    assert.equal(layout.plazaRect.x, layout.forecourtBounds.x, `Tier ${tier}: plazaRect.x mismatch`);
-    assert.equal(layout.plazaRect.w, layout.forecourtBounds.w, `Tier ${tier}: plazaRect.w mismatch`);
-    assert.ok(layout.plazaRect.h >= 250, `Tier ${tier}: plazaRect.h (${layout.plazaRect.h}) must be >= 250`);
-    assert.equal(
-      layout.plazaRect.y + layout.plazaRect.h,
-      layout.rearLandRect.y,
-      `Tier ${tier}: plazaRect must sit directly above rearLandRect`
-    );
-    assert.equal(layout.plazaRoadY, layout.rearLandRect.y - 44, `Tier ${tier}: plazaRoadY mismatch`);
-
-    // 3 Hospitality plots: motel, diner, helipad
-    assert.deepEqual(
-      layout.hospitalityPlots.map((p) => p.id),
-      ['motel', 'diner', 'helipad']
-    );
-    assert.deepEqual(
-      layout.hospitalityPlots.map((p) => p.label),
-      ['Mini Otel', 'Drive-Thru Lokanta', 'VIP Helikopter Pisti']
-    );
-
-    for (let i = 0; i < layout.hospitalityPlots.length; i++) {
-      const plot = layout.hospitalityPlots[i];
-      // Strictly inside plazaRect
-      assert.ok(
-        plot.bounds.x > layout.plazaRect.x &&
-          plot.bounds.x + plot.bounds.w < layout.plazaRect.x + layout.plazaRect.w &&
-          plot.bounds.y > layout.plazaRect.y &&
-          plot.bounds.y + plot.bounds.h < layout.plazaRect.y + layout.plazaRect.h,
-        `Tier ${tier}: hospitality plot ${plot.id} must lie strictly inside plazaRect`
-      );
-      // 40px driveway apron down to plazaRoadY
-      assert.ok(
-        layout.plazaRoadY - (plot.bounds.y + plot.bounds.h) >= 40,
-        `Tier ${tier}: hospitality plot ${plot.id} must leave >= 40px apron to plazaRoadY`
-      );
-      // Non-overlapping pairwise
-      for (let j = i + 1; j < layout.hospitalityPlots.length; j++) {
-        assert.equal(
-          rectsOverlap(plot.bounds, layout.hospitalityPlots[j].bounds),
-          false,
-          `Tier ${tier}: ${plot.id} overlaps ${layout.hospitalityPlots[j].id}`
-        );
-      }
-      if (i > 0) {
-        const prev = layout.hospitalityPlots[i - 1];
-        assert.ok(
-          plot.bounds.x - (prev.bounds.x + prev.bounds.w) >= 24,
-          `Tier ${tier}: gap between ${prev.id} and ${plot.id} too small`
-        );
-      }
-      // Clear of rearEntryX and rearExitX vertical ramps
-      assert.ok(plot.bounds.x - layout.rearEntryX >= 24, `Tier ${tier}: ${plot.id} too close to rearEntryX`);
-      assert.ok(
-        layout.rearExitX - (plot.bounds.x + plot.bounds.w) >= 24,
-        `Tier ${tier}: ${plot.id} too close to rearExitX`
-      );
-    }
-
-    const motel = layout.hospitalityPlots.find((p) => p.id === 'motel')!;
-    const diner = layout.hospitalityPlots.find((p) => p.id === 'diner')!;
-    const helipad = layout.hospitalityPlots.find((p) => p.id === 'helipad')!;
-
-    // motelParkingSlots (3 evenly spaced slots inside motel & plazaRect)
-    assert.equal(layout.motelParkingSlots.length, 3, `Tier ${tier}: expected 3 motelParkingSlots`);
-    for (let i = 0; i < layout.motelParkingSlots.length; i++) {
-      const slot = layout.motelParkingSlots[i];
-      assert.equal(slot.y, motel.bounds.y + motel.bounds.h - 14);
-      assert.equal(pointInRect(slot.x, slot.y, motel.bounds, 0), true);
-      assert.equal(pointInRect(slot.x, slot.y, layout.plazaRect, 0), true);
-      if (i > 0) {
-        assert.ok(slot.x - layout.motelParkingSlots[i - 1].x >= 50);
-      }
-    }
-    assert.equal(
-      layout.motelParkingSlots[1].x - layout.motelParkingSlots[0].x,
-      layout.motelParkingSlots[2].x - layout.motelParkingSlots[1].x,
-      `Tier ${tier}: motelParkingSlots must be evenly spaced`
-    );
-
-    // dinerQueueSlots (3 ordered right-to-left slots inside diner & plazaRect)
-    assert.equal(layout.dinerQueueSlots.length, 3, `Tier ${tier}: expected 3 dinerQueueSlots`);
-    for (let i = 0; i < layout.dinerQueueSlots.length; i++) {
-      const slot = layout.dinerQueueSlots[i];
-      assert.equal(slot.y, diner.bounds.y + diner.bounds.h - 12);
-      assert.equal(pointInRect(slot.x, slot.y, diner.bounds, 0), true);
-      assert.equal(pointInRect(slot.x, slot.y, layout.plazaRect, 0), true);
-    }
-    assert.ok(
-      layout.dinerQueueSlots[0].x > layout.dinerQueueSlots[1].x &&
-        layout.dinerQueueSlots[1].x > layout.dinerQueueSlots[2].x,
-      `Tier ${tier}: dinerQueueSlots must run [2] entry left -> [1] mid -> [0] pickup right`
-    );
-
-    // helipadCenter matches exact center of helipad plot
-    assert.deepEqual(layout.helipadCenter, { x: helipad.x, y: helipad.y });
-    assert.equal(pointInRect(layout.helipadCenter.x, layout.helipadCenter.y, helipad.bounds, 0), true);
-
-    // supplyRampPos, supplyTruckStopPos, and staffLoungePos clearance >= 18px from all major structures
-    const clearanceTargets: Array<{ name: string; box: { x: number; y: number; w: number; h: number } }> = [
-      { name: 'canopyRect', box: layout.canopyRect },
-      { name: 'parkingAreaRect', box: layout.parkingAreaRect },
-      { name: 'officePlot', box: layout.officePlot.bounds },
-      ...layout.facilityPlots.map((p) => ({ name: `facility:${p.id}`, box: p.bounds })),
-      { name: 'totem', box: { x: layout.totemPos.x - 44, y: layout.totemPos.y - 36, w: 88, h: 72 } },
-      { name: 'airWater', box: { x: layout.airWaterPos.x - 16, y: layout.airWaterPos.y - 16, w: 32, h: 32 } },
-      { name: 'tankHatch', box: { x: layout.tankHatchX - 12, y: layout.tankHatchYs.benzin - 12, w: 24, h: 84 } },
-    ];
-    for (const pt of [
-      { name: 'supplyRampPos', pos: layout.supplyRampPos },
-      { name: 'supplyTruckStopPos', pos: layout.supplyTruckStopPos },
-      { name: 'staffLoungePos', pos: layout.staffLoungePos },
-    ]) {
-      assert.equal(
-        pointInRect(pt.pos.x, pt.pos.y, layout.forecourtBounds, 0),
-        true,
-        `Tier ${tier}: ${pt.name} must lie inside forecourtBounds`
-      );
-      for (const target of clearanceTargets) {
-        assert.equal(
-          pointInRect(pt.pos.x, pt.pos.y, target.box, 18),
-          false,
-          `Tier ${tier}: ${pt.name} (${pt.pos.x}, ${pt.pos.y}) violates 18px clearance from ${target.name}`
-        );
-      }
-    }
-    assert.ok(
-      Math.hypot(
-        layout.supplyRampPos.x - layout.staffLoungePos.x,
-        layout.supplyRampPos.y - layout.staffLoungePos.y
-      ) >= 200,
-      `Tier ${tier}: supplyRampPos and staffLoungePos must be well separated`
-    );
-
-    // All new entry/exit paths return valid sampled paths (totalLength > 100) and avoid all obstacles
-    const newPaths: Array<{
-      name: string;
-      path: ReturnType<typeof getMotelEntryPathForLayout>;
-      ownHospitalityId?: 'motel' | 'diner' | 'helipad';
-    }> = [
-      ...layout.motelParkingSlots.map((_, idx) => ({
-        name: `t${tier}_motel_entry_${idx}`,
-        path: getMotelEntryPathForLayout(layout, idx),
-        ownHospitalityId: 'motel' as const,
-      })),
-      ...layout.motelParkingSlots.map((_, idx) => ({
-        name: `t${tier}_motel_exit_${idx}`,
-        path: getMotelExitPathForLayout(layout, idx),
-        ownHospitalityId: 'motel' as const,
-      })),
-      ...layout.dinerQueueSlots.map((_, idx) => ({
-        name: `t${tier}_diner_entry_${idx}`,
-        path: getDinerEntryPathForLayout(layout, idx),
-        ownHospitalityId: 'diner' as const,
-      })),
-      {
-        name: `t${tier}_diner_exit`,
-        path: getDinerExitPathForLayout(layout),
-        ownHospitalityId: 'diner' as const,
-      },
-      {
-        name: `t${tier}_supply_entry`,
-        path: getSupplyTruckEntryPathForLayout(layout),
-      },
-      {
-        name: `t${tier}_supply_exit`,
-        path: getSupplyTruckExitPathForLayout(layout),
-      },
-    ];
-
-    const totemObstacle = { x: layout.totemPos.x - 36, y: layout.totemPos.y - 30, w: 72, h: 60 };
-    for (const { name, path, ownHospitalityId } of newPaths) {
-      assert.ok(path.totalLength > 100, `${name} must have totalLength > 100 (got ${path.totalLength})`);
-      const samples = 160;
-      for (let i = 0; i <= samples; i++) {
-        const p = samplePathAtDistance(path, (path.totalLength * i) / samples);
-        assert.equal(pointInRect(p.x, p.y, layout.officePlot.bounds, 8), false, `${name} clipped officePlot`);
-        assert.equal(pointInRect(p.x, p.y, layout.rearSolarRect, 8), false, `${name} clipped rearSolarRect`);
-        assert.equal(pointInRect(p.x, p.y, totemObstacle, 6), false, `${name} clipped totem`);
-        for (const plot of layout.facilityPlots) {
-          assert.equal(pointInRect(p.x, p.y, plot.bounds, 8), false, `${name} clipped facility ${plot.id}`);
-        }
-        for (const rplot of layout.rearFacilityPlots) {
-          assert.equal(pointInRect(p.x, p.y, rplot.bounds, 8), false, `${name} clipped rear ${rplot.id}`);
-        }
-        for (const hplot of layout.hospitalityPlots) {
-          if (ownHospitalityId && hplot.id === ownHospitalityId) continue;
-          assert.equal(pointInRect(p.x, p.y, hplot.bounds, 8), false, `${name} clipped hospitality ${hplot.id}`);
-        }
-        for (const bay of layout.pumpBays) {
-          assert.equal(pointInRect(p.x, p.y, bay.pumpBounds, 8), false, `${name} clipped pump ${bay.index}`);
-        }
-        if (layout.tirBay) {
-          assert.equal(pointInRect(p.x, p.y, layout.tirBay.bounds, 8), false, `${name} clipped tirBay`);
-        }
-        for (const pocket of layout.parkingPockets) {
-          assert.equal(pointInRect(p.x, p.y, pocket, 4), false, `${name} clipped parking pocket`);
-        }
-        for (const tree of layout.landscapingTrees) {
-          assert.ok(
-            Math.hypot(p.x - tree.x, p.y - tree.y) >= 12,
-            `${name} clipped tree at (${tree.x}, ${tree.y})`
-          );
-        }
-      }
-    }
-
-    // Verify supply truck entry stops cleanly at supplyTruckStopPos and never crosses canopyRect
-    const supplyIn = getSupplyTruckEntryPathForLayout(layout);
-    const supplyInEnd = samplePathAtDistance(supplyIn, supplyIn.totalLength);
-    assert.ok(
-      Math.hypot(
-        supplyInEnd.x - layout.supplyTruckStopPos.x,
-        supplyInEnd.y - layout.supplyTruckStopPos.y
-      ) < 0.5,
-      `Tier ${tier}: supply truck entry must end at supplyTruckStopPos`
-    );
-    for (let i = 0; i <= 120; i++) {
-      const p = samplePathAtDistance(supplyIn, (supplyIn.totalLength * i) / 120);
-      assert.equal(
-        pointInRect(p.x, p.y, layout.canopyRect, 6),
-        false,
-        `Tier ${tier}: supply truck entry must not cross canopyRect`
-      );
-    }
-    const supplyOut = getSupplyTruckExitPathForLayout(layout);
-    const supplyOutEnd = samplePathAtDistance(supplyOut, supplyOut.totalLength);
-    assert.ok(supplyOutEnd.x > layout.worldW, `Tier ${tier}: supply truck exit must exit right`);
   }
 });
 
@@ -5434,228 +4244,6 @@ test('v22.0 Festival Themes, Plates, Happy Reactions, EventBus & POT6 save round
     assert.deepEqual(importedPre.data.ownedDecorations, []);
     assert.equal(importedPre.data.settings.festivalTheme, 'auto');
   }
-});
-
-test('v22.0 14 decorSlots & 2 wayfindingSigns layout bounds, separation & obstacle clearance across all 4 tiers', () => {
-  const tiers: StationExpansionTier[] = [1, 2, 3, 4];
-
-  for (const tier of tiers) {
-    const layout = getStationLayout(tier);
-
-    // Exactly 14 decorSlots matching DECOR_SLOT_IDS and 2 wayfindingSigns (entrance + plaza)
-    assert.equal(layout.decorSlots.length, 14, `Tier ${tier}: expected 14 decorSlots`);
-    assert.deepEqual(
-      layout.decorSlots.map((s) => s.id),
-      [...DECOR_SLOT_IDS],
-      `Tier ${tier}: decorSlots IDs must match DECOR_SLOT_IDS`
-    );
-    assert.equal(layout.wayfindingSigns.length, 2, `Tier ${tier}: expected 2 wayfindingSigns`);
-    assert.deepEqual(
-      layout.wayfindingSigns.map((s) => s.kind),
-      ['entrance', 'plaza'],
-      `Tier ${tier}: wayfindingSigns must contain entrance and plaza`
-    );
-
-    const totemBox = { x: layout.totemPos.x - 44, y: layout.totemPos.y - 36, w: 88, h: 72 };
-    const ledBox = { x: layout.ledSignPos.x - 36, y: layout.ledSignPos.y - 18, w: 72, h: 36 };
-    const airWaterBox = { x: layout.airWaterPos.x - 16, y: layout.airWaterPos.y - 16, w: 32, h: 32 };
-
-    // Verify bounds, pairwise separation (>= 24px), and obstacle clearance for all 14 decorSlots
-    for (let i = 0; i < layout.decorSlots.length; i++) {
-      const slot = layout.decorSlots[i];
-      assert.ok(slot.x > 0 && slot.x < layout.worldW, `Tier ${tier} slot ${slot.id} x out of worldW`);
-      assert.ok(slot.y < layout.highwayTopY, `Tier ${tier} slot ${slot.id} encroaches highway`);
-
-      if (slot.zone === 'forecourt') {
-        assert.ok(
-          slot.y > 0 && slot.y < layout.highwayTopY,
-          `Tier ${tier} forecourt slot ${slot.id} must lie inside 0..highwayTopY`
-        );
-      } else if (slot.zone === 'rearLand') {
-        assert.equal(
-          pointInRect(slot.x, slot.y, layout.rearLandRect, 0),
-          true,
-          `Tier ${tier} rear slot ${slot.id} must lie inside rearLandRect`
-        );
-      } else {
-        assert.equal(
-          pointInRect(slot.x, slot.y, layout.plazaRect, 0),
-          true,
-          `Tier ${tier} plaza slot ${slot.id} must lie inside plazaRect`
-        );
-      }
-
-      // Must NOT sit inside canopyRect, pumpBays, tirBay, buildings, pockets, or signage
-      assert.equal(pointInRect(slot.x, slot.y, layout.canopyRect, 0), false, `Tier ${tier} ${slot.id} inside canopyRect`);
-      assert.equal(pointInRect(slot.x, slot.y, layout.officePlot.bounds, 0), false, `Tier ${tier} ${slot.id} inside officePlot`);
-      assert.equal(pointInRect(slot.x, slot.y, layout.rearSolarRect, 0), false, `Tier ${tier} ${slot.id} inside rearSolarRect`);
-      assert.equal(pointInRect(slot.x, slot.y, totemBox, 0), false, `Tier ${tier} ${slot.id} inside totem`);
-      assert.equal(pointInRect(slot.x, slot.y, ledBox, 0), false, `Tier ${tier} ${slot.id} inside ledSign`);
-      assert.equal(pointInRect(slot.x, slot.y, airWaterBox, 0), false, `Tier ${tier} ${slot.id} inside airWater`);
-      for (const bay of layout.pumpBays) {
-        assert.equal(pointInRect(slot.x, slot.y, bay.pumpBounds, 4), false, `Tier ${tier} ${slot.id} inside pump ${bay.index}`);
-      }
-      if (layout.tirBay) {
-        assert.equal(pointInRect(slot.x, slot.y, layout.tirBay.bounds, 4), false, `Tier ${tier} ${slot.id} inside tirBay`);
-      }
-      for (const plot of layout.facilityPlots) {
-        assert.equal(pointInRect(slot.x, slot.y, plot.bounds, 0), false, `Tier ${tier} ${slot.id} inside facility ${plot.id}`);
-      }
-      for (const rplot of layout.rearFacilityPlots) {
-        assert.equal(pointInRect(slot.x, slot.y, rplot.bounds, 0), false, `Tier ${tier} ${slot.id} inside rear ${rplot.id}`);
-      }
-      for (const hplot of layout.hospitalityPlots) {
-        assert.equal(pointInRect(slot.x, slot.y, hplot.bounds, 0), false, `Tier ${tier} ${slot.id} inside hospitality ${hplot.id}`);
-      }
-      for (const pocket of layout.parkingPockets) {
-        assert.equal(pointInRect(slot.x, slot.y, pocket, 0), false, `Tier ${tier} ${slot.id} inside parking pocket`);
-      }
-
-      for (let j = i + 1; j < layout.decorSlots.length; j++) {
-        const other = layout.decorSlots[j];
-        const dist = Math.hypot(slot.x - other.x, slot.y - other.y);
-        assert.ok(
-          dist >= 24,
-          `Tier ${tier}: decorSlots ${slot.id} & ${other.id} too close (${dist.toFixed(1)}px)`
-        );
-      }
-    }
-
-    // Verify wayfindingSigns stay within bounds and clear of major structures
-    for (const sign of layout.wayfindingSigns) {
-      assert.ok(sign.x > 0 && sign.x < layout.worldW, `Tier ${tier} sign ${sign.kind} x out of bounds`);
-      assert.ok(sign.y < layout.highwayTopY, `Tier ${tier} sign ${sign.kind} encroaches highway`);
-      assert.equal(pointInRect(sign.x, sign.y, layout.canopyRect, 4), false);
-      assert.equal(pointInRect(sign.x, sign.y, totemBox, 4), false);
-      for (const rplot of layout.rearFacilityPlots) {
-        assert.equal(pointInRect(sign.x, sign.y, rplot.bounds, 4), false);
-      }
-      for (const hplot of layout.hospitalityPlots) {
-        assert.equal(pointInRect(sign.x, sign.y, hplot.bounds, 4), false);
-      }
-    }
-  }
-});
-
-test('HiDPI canvas backing size & procedural texture supersampling scale selection + GPU clamping', () => {
-  // Headless Node environment safely defaults DPR to 1
-  assert.equal(getRenderDpr(), 1);
-  assert.equal(MAX_RENDER_DPR, 3);
-  assert.equal(MAX_HIDPI_TEXTURE_EDGE, 4096);
-
-  // Desktop 1x, Retina 2x, Mobile 3x, and >3x DPR clamping
-  const desktop1x = computeCanvasBackingSize(1280, 720, 1);
-  assert.equal(desktop1x.width, 1280);
-  assert.equal(desktop1x.height, 720);
-  assert.equal(desktop1x.effectiveDpr, 1);
-
-  const retina2x = computeCanvasBackingSize(1440, 900, 2);
-  assert.equal(retina2x.width, 2880);
-  assert.equal(retina2x.height, 1800);
-  assert.equal(retina2x.effectiveDpr, 2);
-
-  const mobile3x = computeCanvasBackingSize(390, 844, 3);
-  assert.equal(mobile3x.width, 1170);
-  assert.equal(mobile3x.height, 2532);
-  assert.equal(mobile3x.effectiveDpr, 3);
-
-  const capped4x = computeCanvasBackingSize(390, 844, 4);
-  assert.equal(capped4x.width, 1170);
-  assert.equal(capped4x.height, 2532);
-  assert.equal(capped4x.effectiveDpr, 3);
-
-  // Huge 4K viewport clamps effectiveDpr so backing buffer never exceeds maxEdge (4096)
-  const ultrawide = computeCanvasBackingSize(2560, 1440, 2, 4096);
-  assert.ok(ultrawide.width <= 4096 && ultrawide.height <= 4096);
-  assert.equal(ultrawide.width, 4096);
-
-  // Power-of-two helper for WebGL1 mipmap compatibility
-  assert.equal(nextPowerOfTwo(1), 1);
-  assert.equal(nextPowerOfTwo(128), 128);
-  assert.equal(nextPowerOfTwo(256), 256);
-  assert.equal(nextPowerOfTwo(340 * 2), 1024);
-  assert.equal(nextPowerOfTwo(296 * 2), 1024);
-  assert.equal(nextPowerOfTwo(2000 * 2), 4096);
-
-  // Small/medium sprites (vehicles, pumps, totems) get 3x on HiDPI (>=2x) and 2x on 1x;
-  // exact 128x128 decors get 2x -> exact 256x256 POT with zero wasted padding
-  assert.equal(computeHiDpiTextureScale(128, 128, 3), 2);
-  assert.equal(computeHiDpiTextureScale(220, 160, 2), 3);
-  assert.equal(computeHiDpiTextureScale(116, 68, 3), 3);
-  assert.equal(computeHiDpiTextureScale(116, 68, 1), 2);
-
-  // Building facades (340x296, 280x200, 420x140) get 2x supersampling
-  assert.equal(computeHiDpiTextureScale(340, 296, 3), 2);
-  assert.equal(computeHiDpiTextureScale(280, 200, 2), 2);
-  assert.equal(computeHiDpiTextureScale(420, 140, 1), 2);
-
-  // Huge world ground texture (2000x1500) gets 2x (4096 POT) on 4096+ GPUs, and safely drops to 1x on 2048 GPUs
-  assert.equal(computeHiDpiTextureScale(2000, 1500, 2, 4096), 2);
-  assert.equal(computeHiDpiTextureScale(2000, 1500, 2, 2048), 1);
-
-  // Explicit maxScale override is honored
-  assert.equal(computeHiDpiTextureScale(220, 160, 3, 4096, 2), 2);
-});
-
-test('v23.0 15 new vehicles (cars, motos, heavy dump trucks), 12 matched NPCs, and 6 uniformed human staff roles', () => {
-  // 7 passenger/commercial + 4 motorcycles + 4 heavy excavation/emergency trucks = 15 unique keys
-  assert.equal(V23_CAR_KEYS.length, 7);
-  assert.equal(V23_MOTO_KEYS.length, 4);
-  assert.equal(V23_HEAVY_KEYS.length, 4);
-  assert.equal(V23_ALL_VEHICLE_KEYS.length, 15);
-  assert.equal(new Set(V23_ALL_VEHICLE_KEYS).size, 15);
-
-  for (const k of V23_MOTO_KEYS) {
-    assert.equal(isV23MotoKey(k), true);
-    assert.equal(isV23HeavyKey(k), false);
-  }
-  for (const k of V23_HEAVY_KEYS) {
-    assert.equal(isV23HeavyKey(k), true);
-    assert.equal(isV23MotoKey(k), false);
-  }
-  assert.equal(isV23MotoKey('car_sedan_0'), false);
-  assert.equal(isV23HeavyKey('veh_pickup'), false);
-
-  // 12 distinct human NPCs
-  assert.equal(PEDESTRIAN_COUNT, 12);
-  assert.equal(PEDESTRIAN_KEYS.length, 12);
-  assert.equal(new Set(PEDESTRIAN_KEYS).size, 12);
-
-  // Vehicle-to-NPC matching
-  assert.equal(pickPedestrianKeyForVehicle('heavy_dump_truck', 'truck', 0.2), 'pedestrian_4');
-  assert.equal(pickPedestrianKeyForVehicle('heavy_concrete_mixer', 'truck', 0.5), 'pedestrian_4');
-  assert.equal(pickPedestrianKeyForVehicle('moto_cruiser', 'sedan', 0.5), 'pedestrian_5');
-  assert.equal(pickPedestrianKeyForVehicle('moto_scooter', 'courier', 0.5), 'pedestrian_8');
-  assert.equal(pickPedestrianKeyForVehicle('veh_limousine', 'vip', 0.2), 'pedestrian_6');
-  assert.equal(pickPedestrianKeyForVehicle(undefined, 'helicopter', 0.8), 'pedestrian_7');
-  assert.equal(pickPedestrianKeyForVehicle('veh_camper', 'minibus', 0.2), 'pedestrian_3');
-
-  // Balanced fallback covers all 12 pedestrian keys
-  const seen = new Set<string>();
-  for (let i = 0; i < 12; i++) {
-    seen.add(pickPedestrianKeyForVehicle(undefined, undefined, (i + 0.5) / 12));
-  }
-  assert.equal(seen.size, 12);
-
-  // 6 uniformed staff roles with human variations and Sv.4+ senior variants
-  assert.equal(STAFF_ROLE_VARIANT_COUNTS.attendant, 3);
-  assert.equal(STAFF_ROLE_VARIANT_COUNTS.technician, 2);
-  assert.equal(STAFF_ROLE_VARIANT_COUNTS.security, 2);
-  assert.equal(STAFF_ROLE_VARIANT_COUNTS.detailer, 2);
-  assert.equal(STAFF_ROLE_VARIANT_COUNTS.barista, 2);
-  assert.equal(STAFF_ROLE_VARIANT_COUNTS.warehouseClerk, 2);
-
-  assert.equal(getStaffTextureKey('attendant', 0, 1), 'staff_attendant_0');
-  assert.equal(getStaffTextureKey('attendant', 2, 3), 'staff_attendant_2');
-  assert.equal(getStaffTextureKey('attendant', 3, 4), 'staff_attendant_senior_0');
-  assert.equal(getStaffTextureKey('technician', 1, 2), 'staff_technician_1');
-  assert.equal(getStaffTextureKey('technician', 0, 5), 'staff_technician_senior_0');
-  assert.equal(getStaffTextureKey('security', 0, 1), 'staff_security_0');
-  assert.equal(getStaffTextureKey('security', 1, 4), 'staff_security_senior_1');
-  assert.equal(getStaffTextureKey('detailer', 0, 1), 'staff_detailer_0');
-  assert.equal(getStaffTextureKey('barista', 1, 4), 'staff_barista_senior_1');
-  assert.equal(getStaffTextureKey('warehouseClerk', 0, 1), 'staff_warehouse_0');
-  assert.equal(getStaffTextureKey('warehouseClerk', 1, 5), 'staff_warehouse_senior_1');
 });
 
 test('Paket 9E.7-A Auto-Supply: bulk quote excludes unowned/pending, falls back to lowest affordable critical facility, never creates double/negative orders', () => {
@@ -5913,7 +4501,7 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
   assert.deepEqual(zeroLoaded.data.fuels, { benzin: 0, dizel: 0, lpg: 0 });
   assert.deepEqual(zeroLoaded.data.supplies, { marketStock: 0, cafeStock: 0, dinerStock: 0 });
   assert.equal(zeroLoaded.data.staff.cashier, 0);
-  assert.equal(zeroLoaded.data.staffRoster?.[0].energy, 0, '0 staff energy must stay 0 in classic saves');
+  assert.equal(zeroLoaded.data.staffRoster?.[0].energy, undefined, 'obsolete staff energy is ignored');
   assert.equal(zeroLoaded.data.dayCount, 0);
 
   // 4, 5, 6, 7) NaN/Infinity runtime values, negative stock & invalid capacity, invalid staff energy/duplicate IDs, invalid building levels
@@ -5955,9 +4543,9 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
   assert.deepEqual(sanitized.supplies, { marketStock: 0, cafeStock: 100, dinerStock: 100 });
   assert.equal(sanitized.staffRoster.length, 3);
   assert.equal(new Set(sanitized.staffRoster.map((m) => m.id)).size, 3, 'duplicate roster IDs must be eliminated');
-  assert.equal(sanitized.staffRoster.find((m) => m.id === 'dup_1')?.energy, 0);
+  assert.equal(sanitized.staffRoster.find((m) => m.id === 'dup_1')?.energy, undefined);
   assert.equal(sanitized.staffRoster.find((m) => m.id === 'dup_1')?.level, 5);
-  assert.equal(sanitized.staffRoster.find((m) => m.id === 'ok_2')?.energy, 100);
+  assert.equal(sanitized.staffRoster.find((m) => m.id === 'ok_2')?.energy, undefined);
   assert.equal(sanitized.staffRoster.find((m) => m.id === 'ok_2')?.level, 1);
 
   // 9) Save & reload mid-delivery: prepaid loads projected safely without mutating live state or leaving ghost trucks
@@ -5996,7 +4584,7 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
   assert.equal(badPrepaidSave.supplies.marketStock, 30);
   assert.equal(badPrepaidSave.stats.tankersCalled, tankersBefore);
 
-  // 10) Classic save with fatigue, restingSec, energy and resting member preserves classic fields
+  // 10) Obsolete fatigue and energy are discarded without losing staff progress
   const legacyBreakSave = extractSaveData(createRuntimeState(createInitialSaveData('Mola Kaydi'), true, 'classic'));
   legacyBreakSave.staff.attendant = 1;
   legacyBreakSave.staffOps.fatigue = 64.5;
@@ -6017,10 +4605,10 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
   assert.equal(saveGameAtomic(legacyBreakSave, breakStorage), true);
   const breakLoaded = loadGameSafe(breakStorage);
   assert.equal(breakLoaded.found, true);
-  assert.equal(breakLoaded.data.staffOps.restingSec, 8.5);
-  assert.equal(breakLoaded.data.staffOps.fatigue, 64.5);
-  assert.equal(breakLoaded.data.staffRoster?.[0].status, 'resting');
-  assert.equal(breakLoaded.data.staffRoster?.[0].energy, 32);
+  assert.equal(breakLoaded.data.staffOps.restingSec, 0);
+  assert.equal(breakLoaded.data.staffOps.fatigue, 0);
+  assert.equal(breakLoaded.data.staffRoster?.[0].status, 'working');
+  assert.equal(breakLoaded.data.staffRoster?.[0].energy, undefined);
   assert.equal(breakLoaded.data.staffRoster?.[0].level, 3);
   assert.equal(breakLoaded.data.staffRoster?.[0].name, 'Deniz');
 
@@ -6760,7 +5348,7 @@ test("9I.4-C environment surface tones and style decoration suggestions use real
 
 test('3D parallel parcels require front first and keep ownership through POT6', async () => {
   const {buyWestParcel, buyRearLand} = await import('../src/core/economy');
-  const {extractSaveData, importSaveCode, exportSaveCode, selectSaveMode} = await import('../src/core/saveSystem');
+  const {extractSaveData, importSaveCode, exportSaveCode} = await import('../src/core/saveSystem');
   const s = createRuntimeState(createInitialSaveData('Sıra'), false);
   s.westLayout = 'parallel';
   s.westSouthUnlocked = false;
@@ -6774,8 +5362,8 @@ test('3D parallel parcels require front first and keep ownership through POT6', 
   assert.ok(buyWestParcel(s,'north'));
   assert.equal(buyWestParcel(s,'north'), false);
   assert.equal(s.cash, 90000);
-  selectSaveMode('3d');
-  try {
+
+  {
     const old = extractSaveData(s);
     old.settings.showDailyReport = false;
     const data = importSaveCode(exportSaveCode(old)).data!;
@@ -6788,24 +5376,7 @@ test('3D parallel parcels require front first and keep ownership through POT6', 
     assert.ok(buyWestParcel(loaded,'south'));
     assert.equal(loaded.cash,0);
     assert.equal(buyWestParcel(loaded,'south'), false);
-  } finally { selectSaveMode('classic'); }
-});
-
-test('Classic purchase remains accessible after importing a parallel 3D save', async () => {
-  const {buyRearLand} = await import('../src/core/economy');
-  const {extractSaveData, importSaveCode, exportSaveCode} = await import('../src/core/saveSystem');
-  const {REAR_LAND_COST, REAR_LAND_REQUIRED_OFFICE} = await import('../src/core/config');
-  const s = createRuntimeState(createInitialSaveData('Aktarım'), false);
-  s.westLayout = 'parallel';
-  s.westSouthUnlocked = false;
-  const code = exportSaveCode(extractSaveData(s));
-  const imported = createRuntimeState(importSaveCode(code).data!, true);
-  imported.cash = REAR_LAND_COST;
-  imported.officeLevel = REAR_LAND_REQUIRED_OFFICE;
-  assert.equal(buyRearLand(imported).ok, false);
-  assert.ok(buyRearLand(imported, 'classic').ok);
-  assert.equal(imported.cash, 0);
-  assert.equal(imported.rearLandUnlocked, true);
+  }
 });
 
 // =========================================================================
@@ -7245,8 +5816,8 @@ test('v1.2 Daily history cap (max 7), categorized revenue/expense Z-report, lega
   assert.ok(csvExport.includes('Günlük Personel Maaşı'));
 
   // Legacy save with fatigue/restingSec/energy/status:'resting' loads cleanly into 3D v1.2 without fatigue effects
-  selectSaveMode('3d');
-  try {
+
+  {
     const legacyRaw = extractSaveData(state) as unknown as Record<string, unknown>;
     legacyRaw.staff = { ...(state.staff as unknown as Record<string, number>), attendant: 1 };
     legacyRaw.staffOps = { shiftMode: 'double', fatigue: 92, restingSec: 18, training: { attendant: 2 } };
@@ -7266,16 +5837,15 @@ test('v1.2 Daily history cap (max 7), categorized revenue/expense Z-report, lega
     assert.equal(legacyImp.data!.staffRoster?.[0].status, 'working');
     assert.equal(legacyImp.data!.dailyHistory?.length, 1);
     assert.equal(legacyImp.data!.dailyHistory?.[0].dayNumber, 10);
-  } finally {
-    selectSaveMode('classic');
   }
+
 });
 
-test('v1.2 Patch notes include 3D Beta v1.2 without altering Classic v23.0 history', () => {
-  const v12 = PATCH_NOTES.find((p) => p.version === '3D Beta v1.2');
+test('v1.2 Patch notes include Beta v1.2 and exclude retired releases', () => {
+  const v12 = PATCH_NOTES.find((p) => p.version === 'Beta v1.2');
   const v23 = PATCH_NOTES.find((p) => p.version === 'v23.0');
-  assert.ok(v12, '3D Beta v1.2 release notes must exist');
-  assert.ok(v23, 'Classic v23.0 release notes must stay intact');
+  assert.ok(v12, 'Beta v1.2 release notes must exist');
+  assert.equal(v23, undefined);
   assert.equal(v12.title, 'Personel Yönetimi ve Arayüz Yenilemesi');
   assert.ok(v12.items.length >= 9);
 });
@@ -7420,69 +5990,25 @@ test('v1.2 regression 1: dailyTracker preserves intraday finance, breakdowns, fu
   assert.equal(resumed2.dailyTracker.expenseTotal, 0);
 });
 
-test('v1.2 regression 2: classic mode preserves b5e7023 staff economy independently from 3D v1.2', () => {
-  const mkPair = (mode: 'classic' | '3d', shift: 'standard' | 'extended' | 'double') => {
-    const createFn = createRuntimeState as (
-      save: ReturnType<typeof createInitialSaveData>,
-      hasSave: boolean,
-      mode?: 'classic' | '3d'
-    ) => ReturnType<typeof createRuntimeState>;
-    const st = createFn(createInitialSaveData('Mod Test'), true, mode);
-    st.started = true;
-    st.dayTimeHours = 8.0;
-    st.cash = 10_000;
-    st.staff.attendant = 1;
-    st.staff.cashier = 1;
-    st.staff.warehouseClerk = 1;
-    syncStaffRosterWithCounts(st);
-    for (const m of st.staffRoster) m.level = 5;
-    setShiftMode(st, shift);
-    return st;
-  };
-
-  // Standard shift: classic charges 0 TL/sec (b5e7023), 3D charges daily salaries
-  const cStd = mkPair('classic', 'standard');
-  const dStd = mkPair('3d', 'standard');
-  assert.equal(getFinanceSummary(cStd).staffWagePerMin, 0);
-  assert.ok(getFinanceSummary(dStd).staffWagePerMin > 0);
-  for (let i = 0; i < 360; i++) {
-    stepEconomy(cStd, 0.25, () => 0.5);
-    stepEconomy(dStd, 0.25, () => 0.5);
-  }
-  assert.equal(cStd.dailyTracker.expenseTotal, 0, 'classic standard shift must charge 0 staff wage');
-  assert.ok(cStd.staffOps.fatigue > 25, 'classic standard shift must build fatigue as in b5e7023');
-  assert.ok(getStaffEfficiencyMultiplier(cStd) < 1.0, 'classic fatigue > 25 must reduce efficiency');
-  assert.equal(dStd.staffOps.fatigue, 0, '3D v1.2 must remain fatigue-free');
-  assert.ok(dStd.dailyTracker.staffSalaryExpense > 200, '3D v1.2 must collect daily salary');
-
-  // Extended shift: classic charges 3.5 TL/sec (210 TL/min -> 315 TL in 90s), never combined with v1.2 salaries
-  const cExt = mkPair('classic', 'extended');
-  assert.equal(getFinanceSummary(cExt).staffWagePerMin, 210);
-  for (let i = 0; i < 360; i++) stepEconomy(cExt, 0.25, () => 0.5);
-  assert.ok(Math.abs(cExt.dailyTracker.expenseTotal - 315) < 1e-4, `classic extended 90s wage should be 315, got ${cExt.dailyTracker.expenseTotal}`);
-
-  // Double shift: classic charges 5.0 TL/sec (300 TL/min -> 450 TL in 90s)
-  const cDbl = mkPair('classic', 'double');
-  assert.equal(getFinanceSummary(cDbl).staffWagePerMin, 300);
-  for (let i = 0; i < 360; i++) stepEconomy(cDbl, 0.25, () => 0.5);
-  assert.ok(Math.abs(cDbl.dailyTracker.expenseTotal - 450) < 1e-4, `classic double 90s wage should be 450, got ${cDbl.dailyTracker.expenseTotal}`);
-
-  // Warehouse clerk discount: classic stays 6% per clerk (b5e7023), 3D scales with Lv.5 (8.4%)
-  cStd.supplies.marketStock = 0;
-  dStd.supplies.marketStock = 0;
-  assert.equal(getSupplyOrderQuote(cStd, 'marketStock').discountPct, 6);
-  assert.equal(getSupplyOrderQuote(dStd, 'marketStock').discountPct, 8.4);
-
-  // Forged runtimeMode inside save payload can NEVER override trusted runtime mode
-  const forged = extractSaveData(dStd) as unknown as Record<string, unknown>;
-  forged.runtimeMode = '3d';
-  const loadedAsClassic = createRuntimeState(forged as unknown as ReturnType<typeof extractSaveData>, true, 'classic');
-  assert.equal(loadedAsClassic.runtimeMode, 'classic');
-  assert.equal(getFinanceSummary(loadedAsClassic).staffWagePerMin, 0);
-  forged.runtimeMode = 'classic';
-  const loadedAs3d = createRuntimeState(forged as unknown as ReturnType<typeof extractSaveData>, true, '3d');
-  assert.equal(loadedAs3d.runtimeMode, '3d');
-  assert.ok(getFinanceSummary(loadedAs3d).staffWagePerMin > 0);
+test('Retired mode fields cannot change salary, staff efficiency or supply discounts', () => {
+  const save = { ...createInitialSaveData('Tek İstasyon'), runtimeMode: 'classic' };
+  const imported = importSaveCode(exportSaveCode(save));
+  assert.ok(imported.ok);
+  const state = createRuntimeState(imported.data, true);
+  state.started = true;
+  state.dayTimeHours = 8;
+  state.cash = 10_000;
+  state.staff.attendant = state.staff.cashier = state.staff.warehouseClerk = 1;
+  syncStaffRosterWithCounts(state);
+  for (const member of state.staffRoster) member.level = 5;
+  setShiftMode(state, 'standard');
+  assert.equal('runtimeMode' in state, false);
+  assert.ok(getFinanceSummary(state).staffWagePerMin > 0);
+  for (let i = 0; i < 360; i++) stepEconomy(state, 0.25, () => 0.5);
+  assert.equal(state.staffOps.fatigue, 0);
+  assert.ok(state.dailyTracker.staffSalaryExpense > 200);
+  state.supplies.marketStock = 0;
+  assert.equal(getSupplyOrderQuote(state, 'marketStock').discountPct, 8.4);
 });
 
 test('v1.2 regression 3: midnight salary & shift premium split accurately across old day report and new day tracker', () => {

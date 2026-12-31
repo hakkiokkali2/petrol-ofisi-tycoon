@@ -4384,7 +4384,7 @@ import {
   isOccludedByBuilding,
 } from "../src/game/three/customerHitTest.js";
 import { createCustomerInspectionCard } from "../src/game/three/customerCard.ts";
-import { PATCH_NOTES, SAVE_VERSION } from "../src/core/config.ts";
+import { SAVE_VERSION } from "../src/core/config.ts";
 
 function withMockCanvas9A<T>(fn: () => T): T {
   const oldDoc = globalThis.document;
@@ -5113,9 +5113,6 @@ test("Paket 9A #17, #18, #19 & #20: max-stress 4-channel kit limits, 3-tier LOD 
   });
   assert.equal(truckLights, 0);
 
-  // PATCH_NOTES keeps v23.0 at index 0 & includes Paket 9A without emojis
-  assert.equal(PATCH_NOTES[0].version, "v23.0");
-  assert.ok(PATCH_NOTES.some((p) => p.version.includes("Paket 9A")));
 
   nightFx.dispose();
 });
@@ -6454,9 +6451,6 @@ test("Paket 9B.2 TEST 23: edit mode disables/closes card, tap priority preserves
   assert.ok(idxBoard > idxCustHit && idxLand > idxCustHit, "customer hit-test precedes board/landParcels");
   assert.ok(viewSrc.includes("if (pinched)"), "pinch-zoom guard must prevent accidental tap");
 
-  // PATCH_NOTES invariant: v23.0 stays index 0, Paket 9B present, zero emojis
-  assert.equal(PATCH_NOTES[0].version, "v23.0");
-  assert.ok(PATCH_NOTES.some((p) => p.version.includes("Paket 9B")));
 });
 
 // ============================================================================
@@ -10125,11 +10119,6 @@ test("9I.2-D market (8 tiers), office (5 tiers), and price board support 4 famil
 
 import { stepEconomy as stepEconomy9I } from "../src/core/economy.ts";
 test("9I.2-F architecture changes are purely cosmetic: zero economy, delivery or PATCH_NOTES regression", () => {
-  // PATCH_NOTES keeps v23.0 at index 0 and includes Paket 9I.2 cleanly without emojis
-  assert.equal(PATCH_NOTES[0].version, "v23.0");
-  const note9i2 = PATCH_NOTES.find((n) => n.version.includes("Paket 9I.2"));
-  assert.ok(note9i2, "PATCH_NOTES must include Paket 9I.2");
-  assert.ok(note9i2.items.length >= 4);
 
   // Two identical simulations: one stays classic, one applies mixed 4-family architecture + part overrides.
   // Identical stepEconomy ticks must yield identical cash, fuels, supplies, playTimeSec and carsServed.

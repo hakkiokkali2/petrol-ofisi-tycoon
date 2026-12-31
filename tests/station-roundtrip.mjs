@@ -31,11 +31,11 @@ try {
     await p.locator(".btn-start").first().click();
     await p.waitForFunction(() => window.__POT_DEBUG__.getState().started);
   };
-  const swap = async () => {
+  const reloadSavedGame = async () => {
     await p.evaluate(() =>
       document.querySelector("[data-action=open-menu]").click(),
     );
-    await p.click(".view-switch");
+    await p.reload();
     await ready();
   };
   await p.goto(server.resolvedUrls.local[0] + "?view=classic");
@@ -63,17 +63,18 @@ try {
       s.hospitality,
     ])
       for (const id in rec) rec[id] = 1;
-    s.rearLandUnlocked = s.eastWingUnlocked = true;
+    s.westSouthUnlocked = s.rearLandUnlocked = s.eastWingUnlocked = true;
+    s.layout3d = undefined;
     s.motelGuestsCheckedIn = 1;
     s.decorations.forecourt_sw_1 = "flower_bed";
     s.ownedDecorations = ["flower_bed"];
   });
   await p.waitForFunction(
-    () => window.__POT_DEBUG__.getSceneSnapshot().unlockedPumps > 0,
+    () => window.__POT_DEBUG__.getSceneSnapshot().visiblePumps > 0,
   );
   await p.locator("[data-action=call-tanker]").click();
   await p.waitForFunction(() => window.__POT_DEBUG__.getState().tankerActive);
-  await swap();
+  await reloadSavedGame();
   const snapshot = () =>
     p.evaluate(() => {
       const d = window.__POT_DEBUG__,
@@ -89,24 +90,11 @@ try {
         investment: s.investments.dualSideFueling,
       };
     });
-  const clean = await snapshot();
-  assert.notEqual(clean.name, "Test Avlu");
-  assert.equal(clean.calls, 0);
-  // Explicitly seed a separate 3D fixture to exercise the same prepaid delivery
-  // and full station workload without relying on automatic cross-mode loading.
-  await p.evaluate(() => {
-    const key = "petrol_ofisi_tycoon_save_v6";
-    const fixture = localStorage.getItem(key);
-    if (!fixture) throw new Error("Missing classic fixture");
-    window.addEventListener("pagehide", () => localStorage.setItem("3d:" + key, fixture));
-  });
-  await p.reload();
-  await ready();
   const first = await snapshot();
-  console.log(first);
+  assert.equal(first.name, "Test Avlu");
   assert.ok(
     first.diesel > 100 && first.calls === 1,
-    "paid fuel lost in explicitly seeded 3D fixture",
+    "paid fuel lost in saved 3D fixture",
   );
   assert.equal(first.guests, 1);
   assert.equal(first.decor, "flower_bed");
@@ -115,7 +103,7 @@ try {
     const v = window.__POT_DEBUG__.getSceneSnapshot();
     return v.jobs.length >= 9 && v.sites.length === 9 && v.drawCalls > 0;
   });
-  await p.evaluate(() => { window.__POT_DEBUG__.getState().stationName = "Separate Beta"; });
+  await p.evaluate(() => { window.__POT_DEBUG__.getState().stationName = "Yeni Avlu"; });
   await p.waitForTimeout(6500);
   const metrics = await p.evaluate(() => {
     const v = window.__POT_DEBUG__.getSceneSnapshot();
@@ -130,13 +118,14 @@ try {
   console.log(metrics);
   assert.equal(new Set(metrics.jobs).size, 9);
   assert.ok(metrics.calls < 130 && metrics.static[0] > 100);
-  await swap();
+  await reloadSavedGame();
   const after = await snapshot();
-  for (const k of ["name", "staff", "decor", "investment", "calls"])
+  assert.equal(after.name, "Yeni Avlu");
+  for (const k of ["staff", "decor", "investment", "calls"])
     assert.equal(after[k], first[k], k);
   assert.ok(after.cash > 0 && after.diesel > 0 && after.guests >= 1);
   assert.deepEqual(errors, []);
-  console.log("PASS classic / 3D / classic");
+  console.log("PASS 3D reload");
 } finally {
   await browser?.close();
   await server.close();

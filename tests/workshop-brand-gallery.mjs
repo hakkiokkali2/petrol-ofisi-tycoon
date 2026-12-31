@@ -552,7 +552,7 @@ try {
   await page.waitForTimeout(180);
   const perfAfter = await page.evaluate(() => window.__POT_DEBUG__.getSceneSnapshot());
 
-  // 2D classic round-trip check (?view=classic -> ?view=3d preserves identity & gallery)
+  // Legacy link check (?view=classic -> ?view=3d preserves identity & gallery)
   await page.goto(server.resolvedUrls.local[0] + "?view=classic");
   await page.waitForTimeout(300);
   await page.goto(server.resolvedUrls.local[0] + "?view=3d");

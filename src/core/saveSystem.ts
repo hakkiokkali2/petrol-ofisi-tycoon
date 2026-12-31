@@ -111,20 +111,10 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
-// Bind once at startup, after the WebGL fallback. Classic keeps the original keys.
-let activeMode: 'classic' | '3d' = 'classic';
-
-export function selectSaveMode(mode: typeof activeMode): void {
-  activeMode = mode;
-}
-
-export function getActiveSaveMode(): typeof activeMode {
-  return activeMode;
-}
-
+// Keep the existing 3D namespace for all save, backup and reset operations.
 function activeSaveStorage(): StorageLike {
   const storage = window.localStorage;
-  if (activeMode === 'classic') return storage;
+
   return {
     getItem: key => storage.getItem('3d:' + key),
     setItem: (key, value) => storage.setItem('3d:' + key, value),
@@ -324,11 +314,10 @@ function normalizeLoyalty(raw: unknown): LoyaltyState {
 function normalizeStaffOps(raw: unknown): StaffOpsState {
   const r = asRecord(raw);
   const tr = asRecord(r.training);
-  const isClassic = activeMode === 'classic';
   return {
     shiftMode: normalizeShiftMode(r.shiftMode),
-    fatigue: isClassic ? clampFinite(r.fatigue, 0, 0, 100) : 0,
-    restingSec: isClassic ? clampFinite(r.restingSec, 0, 0, 120) : 0,
+    fatigue: 0,
+    restingSec: 0,
     training: {
       attendant: clampInt(tr.attendant, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       cashier: clampInt(tr.cashier, 0, 0, STAFF_TRAINING_MAX_LEVEL),
@@ -429,7 +418,6 @@ function normalizeStaffRoster(
 ): StaffMember[] {
   const parsed: StaffMember[] = [];
   const seenIds = new Set<string>();
-  const isClassic = activeMode === 'classic';
   if (Array.isArray(raw)) {
     for (const item of raw.slice(0, 80)) {
       if (!item || typeof item !== 'object') continue;
@@ -450,22 +438,16 @@ function normalizeStaffRoster(
             : 'Personel',
         level: clampInt(m.level, 1, 1, 5),
         xp: Math.round(clampFinite(m.xp, 0, 0, 100) * 100) / 100,
-        status: isClassic
-          ? m.status === 'resting' || m.status === 'swap'
-            ? m.status
-            : 'working'
-          : m.status === 'swap'
+        status: m.status === 'swap'
             ? 'swap'
             : 'working',
         shift: m.shift === 'night' ? 'night' : 'day',
       };
-      if (isClassic) {
-        member.energy = Math.round(clampFinite(m.energy, 100, 0, 100) * 100) / 100;
-      }
+
       parsed.push(member);
     }
   }
-  return buildSyncedStaffRoster(staffCounts, parsed, dayTimeHours, isClassic ? 'classic' : '3d');
+  return buildSyncedStaffRoster(staffCounts, parsed, dayTimeHours);
 }
 
 function normalizeVehicleCatalog(raw: unknown): Record<VehicleCatalogId, VehicleCatalogEntry> {
@@ -506,7 +488,7 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
     revenueTotal,
     expenseTotal,
     netProfit: Math.round(clampFinite(r.netProfit, revenueTotal - expenseTotal, -1e12, 1e12)),
-    newVehiclesUnlocked: clampInt(r.newVehiclesUnlocked, 0, 0, activeMode === '3d' ? galleryIds.length : VEHICLE_CATALOG_IDS.length),
+    newVehiclesUnlocked: clampInt(r.newVehiclesUnlocked, 0, 0, galleryIds.length),
   };
   const optionalKeys = [
     'fuelRevenue',
@@ -889,7 +871,7 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
-      showDailyReport: activeMode === '3d' || settings.showDailyReport !== false,
+      showDailyReport: true,
       festivalTheme: normalizeFestivalTheme(settings.festivalTheme),
     },
   };
@@ -1097,7 +1079,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       godMode: Boolean(state.settings.godMode),
       giftOnlyOnUnlock: Boolean(state.settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(state.settings.flagStyle),
-      showDailyReport: activeMode === '3d' || state.settings.showDailyReport !== false,
+      showDailyReport: true,
       festivalTheme: normalizeFestivalTheme(state.settings.festivalTheme),
     },
   };
@@ -1338,7 +1320,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
-      showDailyReport: activeMode === '3d' || settings.showDailyReport !== false,
+      showDailyReport: true,
       festivalTheme: normalizeFestivalTheme(settings.festivalTheme),
     },
   };

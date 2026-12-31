@@ -49,15 +49,6 @@ export default defineConfig({
   ],
   build: {
     target: 'es2022',
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/phaser')) {
-            return 'phaser';
-          }
-        },
-      },
-    },
   },
   server: {
     host: '127.0.0.1',
