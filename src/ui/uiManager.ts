@@ -18,6 +18,7 @@ import {
   BRAND_COLOR_IDS,
   BRAND_COLOR_THEMES,
   CAMPAIGN_LIST,
+  CLASSIC_SHIFT_MODES,
   DECORATION_DEFS,
   DECORATION_IDS,
   DECOR_SLOT_DEFS,
@@ -47,6 +48,10 @@ import {
   REAR_LAND_COST,
   REAR_LAND_REQUIRED_OFFICE,
   SHIFT_MODES,
+  STAFF_DAILY_BASE_SALARY,
+  STAFF_ID_LIST,
+  STAFF_MAX_LEVEL,
+  STAFF_ROLE_META,
   STAFF_TRAINING_MAX_LEVEL,
   STAFF_UPGRADES,
   STATION_EXPANSIONS,
@@ -91,6 +96,7 @@ import {
   getAirWaterReputationBonus,
   getAvailableContracts,
   getBranchMultiplier,
+  getBulkStaffPromotePlan,
   getCurrentSeason,
   getCustomerReviews,
   getDecorationStarBonus,
@@ -102,10 +108,10 @@ import {
   getFuelRetailPrice,
   getHelipadVipPayout,
   getHospitalityUpgradeCost,
-  getInstantRotationCost,
   getMaxFuelCapacity,
   getMaxPumpsAllowed,
   getMaxStaffAllowed,
+  getMemberLevelBonusPct,
   getMotelCapacity,
   getMotelNightlyRate,
   getOfficeUpgradeCost,
@@ -120,7 +126,10 @@ import {
   getRequiredOfficeLevelForPump,
   getRequiredOfficeLevelForRearFacilityLevel,
   getRequiredOfficeLevelForStationUpgrade,
+  getRosterRoleSpeedMultiplier,
   getStaffEfficiencyMultiplier,
+  getStaffMemberDailySalary,
+  getStaffPayrollSummary,
   getStaffPromoteCost,
   getStaffTrainingCost,
   getSupplyOrderQuote,
@@ -135,6 +144,7 @@ import {
   isHeavyTruckBayUnlocked,
   isSupplyEmpty,
   launchCampaign,
+  promoteStaffBulk,
   promoteStaffMember,
   removeDecoration,
   repayLoanEarly,
@@ -146,7 +156,6 @@ import {
   setShiftMode,
   takeLoan,
   trainStaffRole,
-  triggerStaffBreak,
   upgradeLoyaltyTier,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
@@ -193,7 +202,11 @@ import type {
   TimeLockMode,
   WeatherMode,
 } from '../core/types';
-import { renderFuelMarketChartSvg, renderIncomeChartSvg } from './incomeChart';
+import {
+  renderDailyHistoryChartSvg,
+  renderFuelMarketChartSvg,
+  renderIncomeChartSvg,
+} from './incomeChart';
 
 export interface UiCallbacks {
   onManualSave: () => void;
@@ -217,6 +230,7 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: 'staff', label: 'Personel', icon: 'staff' },
   { id: 'facilities', label: 'Tesisler', icon: 'building' },
   { id: 'stats', label: 'İstatistik', icon: 'chart' },
+  { id: 'achievements', label: 'Başarımlar', icon: 'trophy' },
   { id: 'settings', label: 'Ayarlar', icon: 'settings' },
 ];
 
@@ -262,6 +276,12 @@ export class UIManager {
   private readonly beta = new URLSearchParams(location.search).get('view') === '3d';
   private appearanceDraft?: { color: BrandColorId; flag: FlagStyle };
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
+  private staffSubTab: 'hire' | 'team' | 'training' = 'hire';
+  private staffRoleFilter: StaffId | 'all' = 'all';
+  private statsSubTab: 'overview' | 'finance' | 'operations' = 'overview';
+  private selectedHistoryDay: number | null = null;
+  private achFilter: 'all' | 'earned' | 'locked' = 'all';
+  private bulkPromoteInFlight = false;
   private selectedShopId: FacilityId | null = null;
   private selectedDecorSlotId: DecorSlotId = 'forecourt_sw_1';
   private modalOpen = false;
@@ -918,12 +938,6 @@ export class UIManager {
       }
     });
 
-    this.bus.on('staff:breakStarted', () => {
-      if (this.state.activeTab === 'staff') {
-        this.renderActiveTab(true);
-      }
-    });
-
     this.bus.on('day:zReport', (report) => {
       if (!this.state.started || this.state.settings.showDailyReport !== true) return;
       if (this.modalOpen || this.confirmDialog.open || this.importDialog.open) {
@@ -1363,10 +1377,126 @@ export class UIManager {
             level: res.member.level,
           });
           this.bus.emit('state:changed');
+          this.callbacks.onManualSave();
           this.showToast(`${res.member.name} terfi etti! (Sv.${res.member.level}/5)`, 'gold');
         } else {
           soundEngine.playError();
           this.showToast(res.reason ?? 'Terfi için yeterli bakiye yok.', 'warn');
+        }
+      } else if (action === 'set-staff-subtab') {
+        const nextSub = btn.dataset.subtab;
+        if (nextSub === 'hire' || nextSub === 'team' || nextSub === 'training') {
+          if (this.staffSubTab !== nextSub) {
+            this.staffSubTab = nextSub;
+            soundEngine.playUiClick();
+            soundEngine.triggerHaptic(8);
+            this.tabContentEl.scrollTop = 0;
+            this.renderActiveTab(true);
+          }
+        }
+      } else if (action === 'set-staff-role-filter') {
+        const rawRole = btn.dataset.role ?? 'all';
+        const nextRole: StaffId | 'all' =
+          rawRole === 'all' || STAFF_ID_LIST.includes(rawRole as StaffId)
+            ? (rawRole as StaffId | 'all')
+            : 'all';
+        if (this.staffRoleFilter !== nextRole) {
+          this.staffRoleFilter = nextRole;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(6);
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'bulk-promote-staff') {
+        if (this.bulkPromoteInFlight) return;
+        const scope = btn.dataset.scope;
+        const targetRole: StaffId | 'all' =
+          scope === 'role' && this.staffRoleFilter !== 'all'
+            ? this.staffRoleFilter
+            : scope && STAFF_ID_LIST.includes(scope as StaffId)
+              ? (scope as StaffId)
+              : 'all';
+        const plan = getBulkStaffPromotePlan(this.state, targetRole);
+        if (plan.eligibleCount <= 0) {
+          soundEngine.playError();
+          this.showToast('Yükseltilebilecek personel bulunmuyor.', 'info');
+          return;
+        }
+        if (!plan.canAfford) {
+          soundEngine.playError();
+          this.showToast(`Yetersiz bakiye! Gereken tutar: ${formatTL(plan.totalCost)}.`, 'warn');
+          return;
+        }
+        const roleScopeName =
+          targetRole === 'all'
+            ? `${plan.eligibleCount} personel`
+            : `${plan.eligibleCount} ${STAFF_ROLE_META[targetRole].title.toLowerCase()}`;
+        const fmtSal = (v: number) =>
+          Number.isInteger(v) ? formatTL(v) : `₺${v.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const body = [
+          `${roleScopeName} bir seviye yükselecek.`,
+          `Toplam maliyet: ${formatTL(plan.effectiveCost)}`,
+          `Günlük maaş artışı: +${fmtSal(plan.dailySalaryDelta)}/gün`,
+          `İşlem sonrası bakiye: ${formatTL(plan.balanceAfter)}`,
+        ].join('\n');
+        const expectedSig = plan.snapshotSignature;
+        soundEngine.playUiClick();
+        this.openConfirmDialog(
+          'Toplu Personel Yükseltme',
+          body,
+          'Yükseltmeyi Onayla',
+          false,
+          () => {
+            if (this.bulkPromoteInFlight) return;
+            this.bulkPromoteInFlight = true;
+            try {
+              const res = promoteStaffBulk(this.state, targetRole, expectedSig);
+              if (res.ok) {
+                soundEngine.playUpgradeBuy();
+                soundEngine.triggerHaptic(12);
+                this.bus.emit('state:changed');
+                this.callbacks.onManualSave();
+                this.renderActiveTab(true);
+                this.showToast(
+                  `${res.upgradedCount} personel bir seviye yükseldi (-${formatTL(res.cost)}).`,
+                  'gold'
+                );
+              } else {
+                soundEngine.playError();
+                this.showToast(res.reason ?? 'Toplu yükseltme yapılamadı.', 'warn');
+                this.renderActiveTab(true);
+              }
+            } finally {
+              this.bulkPromoteInFlight = false;
+            }
+          }
+        );
+      } else if (action === 'set-stats-subtab') {
+        const nextSub = btn.dataset.subtab;
+        if (nextSub === 'overview' || nextSub === 'finance' || nextSub === 'operations') {
+          if (this.statsSubTab !== nextSub) {
+            this.statsSubTab = nextSub;
+            soundEngine.playUiClick();
+            soundEngine.triggerHaptic(8);
+            this.tabContentEl.scrollTop = 0;
+            this.renderActiveTab(true);
+          }
+        }
+      } else if (action === 'select-history-day') {
+        const dayNum = Number(btn.dataset.day);
+        if (Number.isFinite(dayNum) && dayNum > 0) {
+          this.selectedHistoryDay = dayNum;
+          soundEngine.playUiClick();
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'set-ach-filter') {
+        const nextFilter = btn.dataset.filter;
+        if (nextFilter === 'all' || nextFilter === 'earned' || nextFilter === 'locked') {
+          if (this.achFilter !== nextFilter) {
+            this.achFilter = nextFilter;
+            soundEngine.playUiClick();
+            soundEngine.triggerHaptic(6);
+            this.renderActiveTab(true);
+          }
         }
       } else if (action === 'take-loan') {
         const offerId = btn.dataset.id ?? '';
@@ -1628,30 +1758,6 @@ export class UIManager {
             this.showToast(`Vardiya modu: ${SHIFT_MODES[res.mode].label}`, 'info');
             this.bus.emit('state:changed');
           }
-        }
-      } else if (action === 'staff-break-free') {
-        const res = triggerStaffBreak(this.state, false);
-        if (res.ok) {
-          soundEngine.playUiClick();
-          soundEngine.triggerHaptic(10);
-          this.bus.emit('staff:breakStarted', { instantPaid: false, durationSec: 12 });
-          this.showToast(res.toast, 'info');
-          this.bus.emit('state:changed');
-        } else {
-          soundEngine.playError();
-          this.showToast(res.toast, 'warn');
-        }
-      } else if (action === 'staff-break-paid') {
-        const res = triggerStaffBreak(this.state, true);
-        if (res.ok) {
-          soundEngine.playUpgradeBuy();
-          soundEngine.triggerHaptic(10);
-          this.bus.emit('staff:breakStarted', { instantPaid: true, durationSec: 0 });
-          this.showToast(res.toast, 'success');
-          this.bus.emit('state:changed');
-        } else {
-          soundEngine.playError();
-          this.showToast(res.toast, 'warn');
         }
       } else if (action === 'train-staff') {
         const id = btn.dataset.id as StaffId;
@@ -2587,53 +2693,9 @@ export class UIManager {
     }
 
     if (this.state.activeTab === 'staff') {
-      const ops = this.state.staffOps;
-      const fatigue = Math.max(0, Math.min(100, ops.fatigue));
-      const resting = ops.restingSec > 0;
       const effPct = Math.round(getStaffEfficiencyMultiplier(this.state) * 100);
-      const statusLabel = resting
-        ? `Molada (${Math.ceil(ops.restingSec)}sn)`
-        : fatigue >= 70
-          ? 'Yorgun'
-          : fatigue >= 35
-            ? 'Normal'
-            : 'Dinç';
-
-      const valEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-fatigue-val"]');
-      if (valEl) valEl.textContent = `%${Math.round(fatigue)}`;
-      const statusEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-fatigue-status"]');
-      if (statusEl) {
-        statusEl.textContent = statusLabel;
-        statusEl.className = `fatigue-status-badge ${
-          resting ? 'is-resting' : fatigue >= 70 ? 'is-tired' : fatigue >= 35 ? 'is-normal' : 'is-fresh'
-        }`;
-      }
       const effEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-eff-val"]');
-      if (effEl) effEl.textContent = `Verim %${effPct}`;
-      const barEl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-fatigue-bar"]');
-      if (barEl) {
-        barEl.style.width = `${fatigue.toFixed(1)}%`;
-        barEl.className = `fuel-bar-fill ${
-          resting ? 'tone-ok' : fatigue >= 70 ? 'tone-danger' : fatigue >= 35 ? 'tone-warn' : 'tone-ok'
-        }`;
-      }
-      const restLbl = this.tabContentEl.querySelector<HTMLElement>('[data-bind="staff-rest-btn-label"]');
-      if (restLbl) {
-        restLbl.textContent = resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola (12sn)';
-      }
-
-      if (Array.isArray(this.state.staffRoster)) {
-        for (const member of this.state.staffRoster) {
-          const energy = Math.max(0, Math.min(100, Math.round(member.energy)));
-          const eVal = this.tabContentEl.querySelector<HTMLElement>(`[data-bind="roster-energy-val-${member.id}"]`);
-          if (eVal) eVal.textContent = `%${energy}`;
-          const eBar = this.tabContentEl.querySelector<HTMLElement>(`[data-bind="roster-energy-bar-${member.id}"]`);
-          if (eBar) {
-            eBar.style.width = `${energy}%`;
-            eBar.className = `fuel-bar-fill ${energy >= 50 ? 'tone-ok' : energy >= 22 ? 'tone-warn' : 'tone-danger'}`;
-          }
-        }
-      }
+      if (effEl) effEl.textContent = `Ekip Verimi %${effPct}`;
       return;
     }
 
@@ -2657,6 +2719,9 @@ export class UIManager {
     this.activeZReport = report;
     const isProfit = report.netProfit >= 0;
     const netText = `${isProfit ? '+' : '-'}${formatTL(Math.abs(report.netProfit))}`;
+    const staffSalary = Math.max(0, Math.round(report.staffSalaryExpense ?? 0));
+    const shiftPremium = Math.max(0, Math.round(report.shiftPremiumExpense ?? 0));
+    const otherExpenses = Math.max(0, Math.round(report.expenseTotal - staffSalary - shiftPremium));
     this.zReportOverlayEl.innerHTML = `
       <article class="z-report-card" data-card-id="z-report-modal" role="dialog" aria-modal="true" aria-labelledby="z-report-title">
         <div class="z-report-head">
@@ -2703,6 +2768,12 @@ export class UIManager {
             <strong>${escapeHtml(report.topFacilityName)}</strong>
           </div>
           <span class="z-report-top-rev">${formatTL(report.topFacilityRevenue)}</span>
+        </div>
+
+        <div class="z-report-expense-breakdown">
+          <div class="z-report-exp-row"><span>Personel Maaşları</span><strong>${formatTL(staffSalary)}</strong></div>
+          ${shiftPremium > 0 ? `<div class="z-report-exp-row"><span>Vardiya Primleri</span><strong>${formatTL(shiftPremium)}</strong></div>` : ''}
+          <div class="z-report-exp-row"><span>Diğer İşletme Giderleri</span><strong>${formatTL(otherExpenses)}</strong></div>
         </div>
 
         <div class="z-report-finance-row">
@@ -2789,7 +2860,7 @@ export class UIManager {
   }
 
   private renderTabBar(): void {
-    const statsBadgeCount = getUnclaimedAchievementCount(this.state);
+    const achBadgeCount = getUnclaimedAchievementCount(this.state);
 
     for (const t of TABS) {
       const btn = this.tabBarEl.querySelector<HTMLButtonElement>(`button[data-tab="${t.id}"]`);
@@ -2800,9 +2871,9 @@ export class UIManager {
 
       const badge = btn.querySelector<HTMLElement>(`[data-bind="badge-${t.id}"]`);
       if (badge) {
-        if (t.id === 'stats' && statsBadgeCount > 0) {
+        if (t.id === 'achievements' && achBadgeCount > 0) {
           badge.hidden = false;
-          badge.textContent = String(statsBadgeCount);
+          badge.textContent = String(achBadgeCount);
         } else {
           badge.hidden = true;
         }
@@ -2811,6 +2882,8 @@ export class UIManager {
   }
 
   private isIn3DMode(): boolean {
+    if (this.state.runtimeMode === 'classic') return false;
+    if (this.state.runtimeMode === '3d') return true;
     return (
       typeof location !== 'undefined' &&
       new URLSearchParams(location.search).get('view') === '3d'
@@ -2915,27 +2988,29 @@ export class UIManager {
         const effMax = Math.min(u.maxLevel, getMaxStaffAllowed(s, u.id));
         if (lvl >= u.maxLevel) return 'M';
         if (lvl >= effMax) return 'C';
-        return s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
+        return god || s.cash >= getUpgradeCost(u, lvl) ? '1' : '0';
       }).join('');
       const trainAff = STAFF_UPGRADES.map((u) => {
         const tl = s.staffOps.training[u.id] ?? 0;
         const hired = s.staff[u.id] >= 1;
         if (tl >= STAFF_TRAINING_MAX_LEVEL) return 'M';
         if (!hired) return 'L';
-        return s.cash >= getStaffTrainingCost(u.id, tl) ? '1' : '0';
+        return god || s.cash >= getStaffTrainingCost(u.id, tl) ? '1' : '0';
       }).join('');
       const staffLvls = STAFF_UPGRADES.map((u) => s.staff[u.id]).join(',');
       const trainLvls = STAFF_UPGRADES.map((u) => s.staffOps.training[u.id] ?? 0).join(',');
-      const rotCost = getInstantRotationCost(s);
-      const canRot = s.cash >= rotCost ? '1' : '0';
-      const resting = s.staffOps.restingSec > 0 ? '1' : '0';
       const rosterSig = (Array.isArray(s.staffRoster) ? s.staffRoster : [])
         .map((m) => {
-          const promAff = m.level >= 5 ? 'M' : god || s.cash >= getStaffPromoteCost(m) ? '1' : '0';
-          return `${m.id}:${m.level}:${m.status[0]}:${m.shift[0]}:${promAff}`;
+          const promAff = m.level >= STAFF_MAX_LEVEL ? 'M' : god || s.cash >= getStaffPromoteCost(m) ? '1' : '0';
+          return `${m.id}:${m.level}:${m.shift[0]}:${promAff}`;
         })
         .join(',');
-      return `sf|${godSig}|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|r:${resting}|rot:${canRot}|${staffLvls}|rs:${rosterSig}`;
+      const bulkAllAff = getBulkStaffPromotePlan(s, 'all').canAfford ? '1' : '0';
+      const bulkRoleAff =
+        this.staffRoleFilter !== 'all' && getBulkStaffPromotePlan(s, this.staffRoleFilter).canAfford
+          ? '1'
+          : '0';
+      return `sf|${godSig}|sub:${this.staffSubTab}|flt:${this.staffRoleFilter}|off:${officeLvl}|exp:${s.stationExpansion}|${afford}|tr:${trainAff}|tl:${trainLvls}|sh:${s.staffOps.shiftMode}|ba:${bulkAllAff}:${bulkRoleAff}|${staffLvls}|rs:${rosterSig}`;
     }
     if (s.activeTab === 'facilities') {
       const afford = FACILITY_UPGRADES.map((u) => {
@@ -3048,7 +3123,22 @@ export class UIManager {
       const loanCanRepay = loanActive && s.cash >= Math.ceil(s.loan.remaining) ? 1 : 0;
       const finance = getFinanceSummary(s);
       const netProfitBucket = Math.round(finance.netProfitPerMin / 50);
-      return `stat|off:${officeLvl}|rl:${s.rearLandUnlocked ? 1 : 0}|ew:${s.eastWingUnlocked ? 1 : 0}|pp:${s.pricingPolicy}|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 25)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|fs:${facStatsSig}|fl:${facLvlsSig}|rf:${rearLvlsSig}|hp:${hospLvlsSig}|vc:${catalogSig}|ln:${loanActive ? 1 : 0}:${loanRemBucket}:${loanCanRepay}|np:${netProfitBucket}`;
+      const dt = s.dailyTracker;
+      const dailyBucket = dt
+        ? `${Math.floor(dt.revenueTotal / 50)}:${Math.floor(dt.expenseTotal / 25)}:${dt.carsServed}`
+        : '0:0:0';
+      const histLen = Array.isArray(s.dailyHistory) ? s.dailyHistory.length : 0;
+      return `stat|sub:${this.statsSubTab}|hd:${this.selectedHistoryDay ?? 0}:${histLen}|db:${dailyBucket}|off:${officeLvl}|rl:${s.rearLandUnlocked ? 1 : 0}|ew:${s.eastWingUnlocked ? 1 : 0}|pp:${s.pricingPolicy}|${s.stats.carsServed}|${s.stats.specialServed}|${s.stats.emergencyServed}|${s.stats.influencersServed}|${s.stats.carsWashed}|${s.stats.evCharged}|${s.stats.tiresServiced}|${s.stats.spillsCleaned}|${s.stats.contractsCompleted}|${s.stats.decisionsMade}|sr:${starTenths}|ms:${shareInt}|lm:${s.loyalty.members}|${Math.floor(s.stats.totalEarned / 50)}|${s.stats.incomeHistory.length}|${s.stats.incomeHistory[s.stats.incomeHistory.length - 1] ?? 0}|fs:${facStatsSig}|fl:${facLvlsSig}|rf:${rearLvlsSig}|hp:${hospLvlsSig}|vc:${catalogSig}|ln:${loanActive ? 1 : 0}:${loanRemBucket}:${loanCanRepay}|np:${netProfitBucket}`;
+    }
+    if (s.activeTab === 'achievements') {
+      const statesSig = ACHIEVEMENTS.map((a) => {
+        const claimed = s.claimedAchievements.includes(a.id);
+        const unlocked = a.check(s);
+        const prog = a.progress ? a.progress(s) : null;
+        const pct = prog ? Math.min(20, Math.floor((prog.current / Math.max(1, prog.target)) * 20)) : 0;
+        return `${claimed ? 'C' : unlocked ? 'R' : 'L'}${pct}`;
+      }).join('');
+      return `ach|f:${this.achFilter}|${s.claimedAchievements.length}|${getUnclaimedAchievementCount(s)}|${statesSig}`;
     }
     const unlockedBrands = Array.isArray(s.unlockedBrandColors) ? s.unlockedBrandColors : ['crimson'];
     const brandAff = BRAND_COLOR_IDS.map((id) => {
@@ -3084,7 +3174,10 @@ export class UIManager {
     const revision = ++this.previewRevision;
     this.stopPreviews?.();
     this.stopPreviews = undefined;
-    const preservePanel = this.beta && (this.state.activeTab === 'settings' || this.state.activeTab === 'station');
+    const preservePanel =
+      this.state.activeTab === 'staff' ||
+      this.state.activeTab === 'achievements' ||
+      (this.beta && (this.state.activeTab === 'settings' || this.state.activeTab === 'station'));
     const savedScroll = forceResetSig && !preservePanel ? -1 : this.tabContentEl.scrollTop;
     const focusables = '.settings-list :is(summary,button,input), .office-hq-card :is(summary,button)';
     const focusIndex = preservePanel
@@ -3127,6 +3220,9 @@ export class UIManager {
         }
         break;
       }
+      case 'achievements':
+        this.tabContentEl.innerHTML = this.buildAchievementsTab();
+        break;
       case 'settings': {
         const selector = '[data-settings-group], .release-archive, .release-row';
         const expanded = Array.from(this.tabContentEl.querySelectorAll<HTMLDetailsElement>(selector), el => el.open);
@@ -3985,31 +4081,76 @@ export class UIManager {
     `;
   }
 
+  private formatSalaryTL(val: number): string {
+    const safe = Number.isFinite(val) ? val : 0;
+    const rounded = Math.round(safe * 100) / 100;
+    if (Number.isInteger(rounded)) return formatTL(rounded);
+    return `₺${rounded.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
   private buildStaffTab(): string {
     const ops = this.state.staffOps;
-    const fatigue = Math.max(0, Math.min(100, ops.fatigue));
-    const resting = ops.restingSec > 0;
+    const god = isGodMode(this.state);
+    const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
     const effPct = Math.round(getStaffEfficiencyMultiplier(this.state) * 100);
-    const statusLabel = resting
-      ? `Molada (${Math.ceil(ops.restingSec)}sn)`
-      : fatigue >= 70
-        ? 'Yorgun'
-        : fatigue >= 35
-          ? 'Normal'
-          : 'Dinç';
-    const statusTone = resting ? 'is-resting' : fatigue >= 70 ? 'is-tired' : fatigue >= 35 ? 'is-normal' : 'is-fresh';
-    const barTone = resting ? 'tone-ok' : fatigue >= 70 ? 'tone-danger' : fatigue >= 35 ? 'tone-warn' : 'tone-ok';
-    const rotCost = getInstantRotationCost(this.state);
-    const canPaidRot = (isGodMode(this.state) || this.state.cash >= rotCost) && fatigue > 0;
+    const payroll = getStaffPayrollSummary(this.state);
+    const roster = Array.isArray(this.state.staffRoster) ? this.state.staffRoster : [];
 
-    const shiftModesHtml = (['standard', 'extended', 'double'] as ShiftMode[])
+    // Ensure role filter stays valid if counts changed (e.g. branch reset)
+    if (
+      this.staffRoleFilter !== 'all' &&
+      !roster.some((m) => m.role === this.staffRoleFilter)
+    ) {
+      this.staffRoleFilter = 'all';
+    }
+
+    const isClassic = !this.isIn3DMode();
+    const activeClassicShift = CLASSIC_SHIFT_MODES[ops.shiftMode] ?? CLASSIC_SHIFT_MODES.standard;
+    const classicWagePerMin = payroll.totalStaff > 0 ? Math.round(activeClassicShift.wagePerSec * 60) : 0;
+
+    const summaryBarHtml = `
+      <div class="staff-summary-bar" data-card-id="staff-summary-bar">
+        <div class="staff-kpi">
+          <span class="staff-kpi-label">Personel</span>
+          <strong class="staff-kpi-val">${payroll.totalStaff}</strong>
+        </div>
+        <div class="staff-kpi">
+          <span class="staff-kpi-label">Ort. Seviye</span>
+          <strong class="staff-kpi-val">${payroll.totalStaff > 0 ? `Sv. ${payroll.averageLevel.toFixed(1).replace('.', ',')}` : '—'}</strong>
+        </div>
+        <div class="staff-kpi">
+          <span class="staff-kpi-label">${isClassic ? 'Vardiya Gideri' : 'Günlük Maaş'}</span>
+          <strong class="staff-kpi-val is-salary">${isClassic ? `${formatTL(classicWagePerMin)}/dk` : this.formatSalaryTL(payroll.totalDailySalary)}</strong>
+        </div>
+        <div class="staff-kpi">
+          <span class="staff-kpi-label">Ort. Verim</span>
+          <strong class="staff-kpi-val is-bonus">+%${this.formatPercentTr(payroll.averageBonusPct)}</strong>
+        </div>
+        <div class="staff-kpi">
+          <span class="staff-kpi-label">Maks. Sv.</span>
+          <strong class="staff-kpi-val is-gold">${payroll.maxedCount}</strong>
+        </div>
+      </div>
+    `;
+
+    const shiftModesHtml = (['standard', 'double', 'extended'] as ShiftMode[])
       .map((modeId) => {
         const def = SHIFT_MODES[modeId];
+        const classicDef = CLASSIC_SHIFT_MODES[modeId];
         const active = ops.shiftMode === modeId;
         const shortName =
-          modeId === 'standard' ? 'Standart' : modeId === 'extended' ? 'Yoğun' : 'Çift';
-        const wageLabel = def.wagePerSec > 0 ? formatRateTL(def.wagePerSec) : 'Ücretsiz';
+          modeId === 'standard' ? 'Standart' : modeId === 'double' ? 'Çift Vardiya' : 'Yoğun Mesai';
         const speedPct = Math.round(def.speedMult * 100);
+        const premDaily = Math.round(payroll.baseDailySalary * (def.salaryMult - 1) * 100) / 100;
+        const costMeta = isClassic
+          ? classicDef.wagePerSec <= 0
+            ? 'Ek ücret yok'
+            : `${formatTL(Math.round(classicDef.wagePerSec * 60))}/dk`
+          : def.shiftPremiumPct <= 0
+            ? 'Ek prim yok'
+            : payroll.baseDailySalary > 0
+              ? `+%${def.shiftPremiumPct} (+${this.formatSalaryTL(premDaily)}/gün)`
+              : `+%${def.shiftPremiumPct} prim`;
         return `
           <button
             type="button"
@@ -4017,80 +4158,120 @@ export class UIManager {
             data-action="set-shift-mode"
             data-mode="${modeId}"
             aria-pressed="${active ? 'true' : 'false'}"
-            title="${escapeHtml(def.desc)}"
+            title="${escapeHtml(isClassic ? classicDef.desc : def.desc)}"
           >
             <span class="shift-mode-name">${shortName}</span>
-            <span class="shift-mode-meta">%${speedPct} • ${wageLabel}</span>
+            <span class="shift-mode-meta">Hız %${speedPct} · ${costMeta}</span>
           </button>
         `;
       })
       .join('');
 
-    const god = isGodMode(this.state);
-    const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
-    const resolveStaffIcon = (icon: string): string => {
-      if (icon === 'warehouse') return 'truck';
-      if (icon === 'valet') return 'car';
-      return icon;
-    };
-    const staffRoleLabelMap: Record<StaffId, string> = {
-      attendant: 'Pompacı',
-      cashier: 'Kasiyer',
-      ledSign: 'Tabela Uzmanı',
-      manager: 'İstasyon Müdürü',
-      technician: 'Teknisyen',
-      security: 'Güvenlik',
-      detailer: 'Detay Uzmanı',
-      barista: 'Barista',
-      valet: 'Vale',
-      warehouseClerk: 'Depo Görevlisi',
-    };
-    const cardsHtml = STAFF_UPGRADES.map((def) => {
-      const lvl = this.state.staff[def.id];
-      const effectiveMax = god ? def.maxLevel : Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
-      const maxed = lvl >= def.maxLevel;
-      const cappedByExpansion = !god && !maxed && lvl >= effectiveMax;
-      const reqTier = cappedByExpansion ? getRequiredExpansionTierForStaff(def.id, lvl + 1) : null;
-      const needsHigherOffice =
-        cappedByExpansion &&
-        (reqTier === null || reqTier <= this.state.stationExpansion) &&
-        officeLvl < OFFICE_MAX_LEVEL;
-      const nextOfficeForStaff = Math.min(OFFICE_MAX_LEVEL, officeLvl + 1);
-      const cost = getUpgradeCost(def, lvl);
-      const canBuy = !maxed && (god || (!cappedByExpansion && this.state.cash >= cost));
+    const shiftStripHtml = `
+      <div id="shift-ops-section" class="staff-shift-compact" data-card-id="staff-shift-ops">
+        <div class="staff-shift-head">
+          <span class="staff-shift-title">${iconSvg('gauge', 14)} Vardiya Düzeni</span>
+          <span class="staff-eff-pill" data-bind="staff-eff-val">Ekip Verimi %${effPct}</span>
+        </div>
+        <div class="shift-mode-grid">${shiftModesHtml}</div>
+      </div>
+    `;
 
-      const trainLvl = ops.training[def.id] ?? 0;
-      const trainMaxed = trainLvl >= STAFF_TRAINING_MAX_LEVEL;
-      const trainCost = getStaffTrainingCost(def.id, trainLvl);
-      const canTrain = lvl >= 1 && !trainMaxed && (god || this.state.cash >= trainCost);
+    const subTabsHtml = `
+      <div class="subtab-bar staff-subtab-bar" role="tablist" aria-label="Personel yönetim sekmeleri">
+        <button
+          type="button"
+          role="tab"
+          class="subtab-btn ${this.staffSubTab === 'hire' ? 'is-active' : ''}"
+          data-action="set-staff-subtab"
+          data-subtab="hire"
+          aria-selected="${this.staffSubTab === 'hire' ? 'true' : 'false'}"
+        >
+          ${iconSvg('staff', 14)}
+          <span>İşe Al</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="subtab-btn ${this.staffSubTab === 'team' ? 'is-active' : ''}"
+          data-action="set-staff-subtab"
+          data-subtab="team"
+          aria-selected="${this.staffSubTab === 'team' ? 'true' : 'false'}"
+        >
+          ${iconSvg('award', 14)}
+          <span>Ekibim (${roster.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="subtab-btn ${this.staffSubTab === 'training' ? 'is-active' : ''}"
+          data-action="set-staff-subtab"
+          data-subtab="training"
+          aria-selected="${this.staffSubTab === 'training' ? 'true' : 'false'}"
+        >
+          ${iconSvg('graduationCap', 14)}
+          <span>Eğitim</span>
+        </button>
+      </div>
+    `;
 
-      return `
-        <article class="upgrade-card staff-upgrade-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="staff-${def.id}">
-          <div class="staff-card-top">
-            <div class="card-icon card-icon-gold">${iconSvg(resolveStaffIcon(def.icon), 19)}</div>
-            <div class="card-info">
-              <div class="card-head">
-                <h3>${def.name}</h3>
-                <div class="staff-tags">
-                  <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
-                  <span class="train-tag ${trainLvl > 0 ? 'has-training' : ''}">${iconSvg('graduationCap', 11)} ${trainLvl}/${STAFF_TRAINING_MAX_LEVEL}</span>
+    let bodyHtml = '';
+
+    if (this.staffSubTab === 'hire') {
+      const hireCardsHtml = STAFF_UPGRADES.map((def) => {
+        const hired = this.state.staff[def.id];
+        const effectiveMax = god ? def.maxLevel : Math.min(def.maxLevel, getMaxStaffAllowed(this.state, def.id));
+        const maxed = hired >= def.maxLevel;
+        const cappedByExpansion = !god && !maxed && hired >= effectiveMax;
+        const reqTier = cappedByExpansion ? getRequiredExpansionTierForStaff(def.id, hired + 1) : null;
+        const needsHigherOffice =
+          cappedByExpansion &&
+          (reqTier === null || reqTier <= this.state.stationExpansion) &&
+          officeLvl < OFFICE_MAX_LEVEL;
+        const nextOfficeForStaff = Math.min(OFFICE_MAX_LEVEL, officeLvl + 1);
+        const cost = getUpgradeCost(def, hired);
+        const canBuy = !maxed && (god || (!cappedByExpansion && this.state.cash >= cost));
+        const baseSalary = STAFF_DAILY_BASE_SALARY[def.id] ?? 150;
+        const roleMeta = STAFF_ROLE_META[def.id];
+
+        return `
+          <article class="upgrade-card staff-hire-card ${cappedByExpansion ? 'is-expansion-capped' : ''}" data-card-id="staff-${def.id}">
+            <div class="staff-card-top">
+              <div class="card-icon card-icon-gold">${iconSvg(def.icon, 20)}</div>
+              <div class="card-info">
+                <div class="card-head">
+                  <h3>${escapeHtml(roleMeta?.title ?? def.name)}</h3>
+                  <span class="staff-count-badge">${hired} / ${effectiveMax} çalışan</span>
                 </div>
+                <p class="card-desc">${escapeHtml(def.description)}</p>
               </div>
-              <p class="card-desc">${def.description}</p>
             </div>
-          </div>
-          <div class="staff-card-footer">
-            <div class="staff-card-meta">
-              <div class="card-effect">${def.effectText(lvl)}</div>
-              ${
-                needsHigherOffice
-                  ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${nextOfficeForStaff} Gerekli</span></div>`
-                  : cappedByExpansion && reqTier !== null
-                    ? `<div class="pump-lock-hint staff-lock-hint">${iconSvg('expand', 11)} <span>Saha Sv.${reqTier} gerekli</span></div>`
-                    : ''
-              }
+            <div class="staff-hire-metrics">
+              <div class="staff-metric-row">
+                <span>İşe alım maliyeti</span>
+                <strong>${maxed ? 'Tam Kadro' : formatTL(cost)}</strong>
+              </div>
+              <div class="staff-metric-row">
+                <span>Günlük temel maaş</span>
+                <strong>${isClassic ? 'Klasik vardiya modeli' : `${this.formatSalaryTL(baseSalary)} / gün`}</strong>
+              </div>
+              <div class="staff-metric-row">
+                <span>Katkı</span>
+                <strong>${escapeHtml(def.effectText(Math.max(1, hired)))}</strong>
+              </div>
             </div>
-            <div class="staff-card-actions">
+            <div class="staff-card-footer">
+              <div class="staff-card-meta">
+                ${
+                  needsHigherOffice
+                    ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${nextOfficeForStaff} Gerekli</span></div>`
+                    : cappedByExpansion && reqTier !== null
+                      ? `<div class="pump-lock-hint staff-lock-hint">${iconSvg('expand', 11)} <span>Saha Sv.${reqTier} gerekli</span></div>`
+                      : hired < def.maxLevel && effectiveMax < def.maxLevel
+                        ? `<span class="staff-cap-note">Saha ve ofis yükseldikçe kadro limiti ${def.maxLevel}'e çıkar</span>`
+                        : `<span class="staff-cap-note">${hired > 0 ? `Aktif ekip: ${hired} kişi` : 'İlk personelini işe al'}</span>`
+                }
+              </div>
               <button
                 type="button"
                 class="buy-btn staff-hire-btn ${maxed ? 'is-maxed' : canBuy ? 'can-buy' : ''}"
@@ -4100,178 +4281,314 @@ export class UIManager {
               >
                 ${
                   maxed
-                    ? `${iconSvg('check', 14)} <span>MAKS</span>`
+                    ? `${iconSvg('check', 14)} <span>TAM KADRO</span>`
                     : needsHigherOffice
-                      ? `<span>Ofis Sv.${nextOfficeForStaff} Gerekli</span>`
+                      ? `<span>Ofis Sv.${nextOfficeForStaff}</span>`
                       : cappedByExpansion && reqTier !== null
                         ? `<span>Saha Sv.${reqTier}</span>`
-                        : `<span>${formatTL(cost)}</span>`
+                        : `<span>İşe Al · ${formatTL(cost)}</span>`
                 }
               </button>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      bodyHtml = `
+        <div class="panel-section">
+          <div class="section-row">
+            <h2 class="section-title">Yeni Personel İşe Al</h2>
+            <span class="section-hint">İşe alım çalışan sayısını artırır · Bireysel seviye Ekibim sekmesindedir</span>
+          </div>
+          <div class="cards-grid staff-cards-grid">${hireCardsHtml}</div>
+        </div>
+      `;
+    } else if (this.staffSubTab === 'team') {
+      const bulkAllPlan = getBulkStaffPromotePlan(this.state, 'all');
+      const activeScopePlan = getBulkStaffPromotePlan(this.state, this.staffRoleFilter);
+      const hiredRoles = STAFF_ID_LIST.filter((r) => roster.some((m) => m.role === r));
+
+      const roleFilterHtml =
+        hiredRoles.length > 0
+          ? `
+            <div class="staff-role-filters" role="group" aria-label="Mesleğe göre filtrele">
+              <button
+                type="button"
+                class="role-filter-pill ${this.staffRoleFilter === 'all' ? 'is-active' : ''}"
+                data-action="set-staff-role-filter"
+                data-role="all"
+                aria-pressed="${this.staffRoleFilter === 'all' ? 'true' : 'false'}"
+              >Tümü (${roster.length})</button>
+              ${hiredRoles
+                .map((roleId) => {
+                  const count = roster.filter((m) => m.role === roleId).length;
+                  const roleMult = getRosterRoleSpeedMultiplier(this.state, roleId);
+                  const roleBonusPct = Math.round((roleMult - 1) * 100);
+                  const active = this.staffRoleFilter === roleId;
+                  return `
+                    <button
+                      type="button"
+                      class="role-filter-pill ${active ? 'is-active' : ''}"
+                      data-action="set-staff-role-filter"
+                      data-role="${roleId}"
+                      aria-pressed="${active ? 'true' : 'false'}"
+                    >${escapeHtml(STAFF_ROLE_META[roleId].title)} (${count}${roleBonusPct > 0 ? ` · +%${roleBonusPct}` : ''})</button>
+                  `;
+                })
+                .join('')}
+            </div>
+          `
+          : '';
+
+      const bulkPanelHtml =
+        roster.length > 0
+          ? `
+            <div class="staff-bulk-card" data-card-id="staff-bulk-panel">
+              <div class="staff-bulk-head">
+                <div>
+                  <h3 class="staff-bulk-title">${iconSvg('arrowUp', 15)} Toplu Seviye Yükseltme</h3>
+                  <p class="staff-bulk-sub">Her toplu işlem uygun çalışanları tam 1 seviye yükseltir (Maks. Sv.${STAFF_MAX_LEVEL}).</p>
+                </div>
+                <span class="staff-bulk-scope-badge">${
+                  this.staffRoleFilter === 'all'
+                    ? 'Tüm Kadro'
+                    : escapeHtml(STAFF_ROLE_META[this.staffRoleFilter].title)
+                }</span>
+              </div>
+              <div class="staff-bulk-stats">
+                <div class="staff-bulk-stat"><span>Toplam</span><strong>${activeScopePlan.totalCount}</strong></div>
+                <div class="staff-bulk-stat"><span>Yükseltilebilir</span><strong>${activeScopePlan.eligibleCount}</strong></div>
+                <div class="staff-bulk-stat"><span>Maks. Seviye</span><strong>${activeScopePlan.maxedCount}</strong></div>
+                <div class="staff-bulk-stat"><span>Toplam Maliyet</span><strong>${formatTL(activeScopePlan.effectiveCost)}</strong></div>
+                <div class="staff-bulk-stat"><span>Mevcut Günlük Maaş</span><strong>${this.formatSalaryTL(activeScopePlan.currentDailySalary)}</strong></div>
+                <div class="staff-bulk-stat"><span>Yeni Günlük Maaş</span><strong>${this.formatSalaryTL(activeScopePlan.nextDailySalary)}</strong></div>
+                <div class="staff-bulk-stat is-delta"><span>Günlük Maaş Farkı</span><strong>+${this.formatSalaryTL(activeScopePlan.dailySalaryDelta)}</strong></div>
+              </div>
+              <div class="staff-bulk-actions">
+                <button
+                  type="button"
+                  class="btn ${bulkAllPlan.canAfford ? 'btn-gold' : 'btn-secondary'} staff-bulk-btn"
+                  data-action="bulk-promote-staff"
+                  data-scope="all"
+                  ${!bulkAllPlan.canAfford ? 'disabled' : ''}
+                >
+                  ${iconSvg('arrowUp', 14)}
+                  <span>Tümünü Yükselt${bulkAllPlan.eligibleCount > 0 ? ` (${bulkAllPlan.eligibleCount} · ${formatTL(bulkAllPlan.effectiveCost)})` : ''}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn ${this.staffRoleFilter !== 'all' && activeScopePlan.canAfford ? 'btn-primary' : 'btn-secondary'} staff-bulk-btn"
+                  data-action="bulk-promote-staff"
+                  data-scope="role"
+                  ${this.staffRoleFilter === 'all' || !activeScopePlan.canAfford ? 'disabled' : ''}
+                  title="${this.staffRoleFilter === 'all' ? 'Mesleğe göre yükseltmek için aşağıdan bir meslek seç' : 'Seçili meslekteki tüm uygun çalışanları 1 seviye yükselt'}"
+                >
+                  ${iconSvg('staff', 14)}
+                  <span>${
+                    this.staffRoleFilter === 'all'
+                      ? 'Mesleğe Göre Yükselt (Meslek seç)'
+                      : `${escapeHtml(STAFF_ROLE_META[this.staffRoleFilter].title)} Yükselt (${activeScopePlan.eligibleCount})`
+                  }</span>
+                </button>
+              </div>
+            </div>
+          `
+          : '';
+
+      const filteredRoster =
+        this.staffRoleFilter === 'all'
+          ? roster
+          : roster.filter((m) => m.role === this.staffRoleFilter);
+
+      const rosterHtml =
+        roster.length === 0
+          ? `
+            <div class="roster-empty-hint">
+              Henüz işe alınmış personel yok. <strong>İşe Al</strong> sekmesinden personel aldığında çalışan kartları ve toplu yükseltme seçenekleri burada görünür.
+            </div>
+          `
+          : `
+            <div class="roster-grid">
+              ${filteredRoster
+                .map((member) => {
+                  const lvl = Math.max(1, Math.min(STAFF_MAX_LEVEL, Math.floor(member.level)));
+                  const maxed = lvl >= STAFF_MAX_LEVEL;
+                  const promCost = getStaffPromoteCost(member);
+                  const canPromote = !maxed && (god || this.state.cash >= promCost);
+                  const isDay = member.shift !== 'night';
+                  const roleDef = STAFF_UPGRADES.find((u) => u.id === member.role);
+                  const roleMeta = STAFF_ROLE_META[member.role];
+                  const curBonusPct = getMemberLevelBonusPct(lvl);
+                  const nextBonusPct = maxed ? curBonusPct : getMemberLevelBonusPct(lvl + 1);
+                  const curSalary = getStaffMemberDailySalary(member.role, lvl);
+                  const nextSalary = maxed ? curSalary : getStaffMemberDailySalary(member.role, lvl + 1);
+                  const starsHtml = Array.from({ length: STAFF_MAX_LEVEL }, (_, idx) =>
+                    `<span class="roster-star ${idx < lvl ? 'is-filled' : ''}">${iconSvg('star', 12)}</span>`
+                  ).join('');
+
+                  return `
+                    <article class="roster-card ${maxed ? 'is-max-level' : ''}" data-member-id="${escapeHtml(member.id)}">
+                      <div class="roster-card-head">
+                        <div class="roster-avatar">${iconSvg(roleDef?.icon ?? 'worker', 19)}</div>
+                        <div class="roster-name-wrap">
+                          <strong class="roster-name">${escapeHtml(member.name)}</strong>
+                          <span class="roster-role-badge">${escapeHtml(roleMeta?.title ?? member.role)}</span>
+                        </div>
+                        ${
+                          maxed
+                            ? `<span class="roster-max-badge">${iconSvg('crown', 12)} MAKS</span>`
+                            : `<span class="level-tag roster-lvl-pill">Sv. ${lvl}/${STAFF_MAX_LEVEL}</span>`
+                        }
+                      </div>
+
+                      <div class="roster-meta-row">
+                        <span class="roster-stars" aria-label="Seviye ${lvl} / ${STAFF_MAX_LEVEL}">${starsHtml}</span>
+                        <span class="roster-shift-pill ${isDay ? 'is-day' : 'is-night'}">
+                          ${iconSvg(isDay ? 'sun' : 'moon', 11)}
+                          <span>${isDay ? 'Gündüz' : 'Gece'}</span>
+                        </span>
+                      </div>
+
+                      <div class="roster-details">
+                        <div class="roster-detail-row">
+                          <span>${escapeHtml(roleMeta?.bonusLabel ?? 'Bireysel verim')}</span>
+                          <strong class="is-bonus">${curBonusPct > 0 ? `+%${curBonusPct}` : 'Temel (%100)'}</strong>
+                        </div>
+                        ${
+                          !maxed
+                            ? `
+                              <div class="roster-detail-row">
+                                <span>Sonraki seviye</span>
+                                <strong class="is-next">+%${nextBonusPct}</strong>
+                              </div>
+                            `
+                            : ''
+                        }
+                        ${
+                          isClassic
+                            ? ''
+                            : `
+                              <div class="roster-detail-row">
+                                <span>Günlük maaş</span>
+                                <strong>${this.formatSalaryTL(curSalary)}</strong>
+                              </div>
+                              ${
+                                !maxed
+                                  ? `
+                                    <div class="roster-detail-row">
+                                      <span>Yeni günlük maaş</span>
+                                      <strong>${this.formatSalaryTL(nextSalary)}</strong>
+                                    </div>
+                                  `
+                                  : ''
+                              }
+                            `
+                        }
+                      </div>
+
+                      ${
+                        maxed
+                          ? `<div class="roster-max-footer">${iconSvg('check', 13)} <span>Maksimum Seviye (Sv. 5/5)</span></div>`
+                          : `
+                            <button
+                              type="button"
+                              class="btn ${canPromote ? 'btn-gold' : 'btn-secondary'} roster-promote-btn"
+                              data-action="promote-staff"
+                              data-id="${escapeHtml(member.id)}"
+                              ${!canPromote ? 'disabled' : ''}
+                            >
+                              ${iconSvg('arrowUp', 13)}
+                              <span>Seviye Atlat — ${formatTL(promCost)}</span>
+                            </button>
+                          `
+                      }
+                    </article>
+                  `;
+                })
+                .join('')}
+            </div>
+          `;
+
+      bodyHtml = `
+        <div class="panel-section" data-card-id="staff-roster-panel">
+          ${bulkPanelHtml}
+          ${roleFilterHtml}
+          ${rosterHtml}
+        </div>
+      `;
+    } else {
+      const trainingCardsHtml = STAFF_UPGRADES.map((def) => {
+        const hired = this.state.staff[def.id];
+        const trainLvl = ops.training[def.id] ?? 0;
+        const trainMaxed = trainLvl >= STAFF_TRAINING_MAX_LEVEL;
+        const trainCost = getStaffTrainingCost(def.id, trainLvl);
+        const canTrain = hired >= 1 && !trainMaxed && (god || this.state.cash >= trainCost);
+        const roleMeta = STAFF_ROLE_META[def.id];
+        const curGlobalBonus = trainLvl * 3;
+        const nextGlobalBonus = trainMaxed ? curGlobalBonus : (trainLvl + 1) * 3;
+        const pipsHtml = Array.from({ length: STAFF_TRAINING_MAX_LEVEL }, (_, idx) =>
+          `<span class="train-pip ${idx < trainLvl ? 'is-filled' : ''}"></span>`
+        ).join('');
+
+        return `
+          <article class="upgrade-card staff-training-card" data-card-id="staff-train-${def.id}">
+            <div class="staff-card-top">
+              <div class="card-icon card-icon-cyan">${iconSvg(def.icon, 19)}</div>
+              <div class="card-info">
+                <div class="card-head">
+                  <h3>${escapeHtml(roleMeta?.title ?? def.name)}</h3>
+                  <span class="train-tag ${trainLvl > 0 ? 'has-training' : ''}">${iconSvg('graduationCap', 11)} Eğt. ${trainLvl}/${STAFF_TRAINING_MAX_LEVEL}</span>
+                </div>
+                <p class="card-desc">${escapeHtml(roleMeta?.trainingEffect ?? 'Ekip verimini artırır.')}</p>
+              </div>
+            </div>
+            <div class="staff-train-meta">
+              <div class="train-pips" aria-label="Eğitim seviyesi ${trainLvl} / ${STAFF_TRAINING_MAX_LEVEL}">${pipsHtml}</div>
+              <span class="train-effect-pill">${
+                trainMaxed
+                  ? `Aktif: +%${curGlobalBonus} genel verim`
+                  : `Genel verim: +%${curGlobalBonus} → +%${nextGlobalBonus}`
+              }</span>
+            </div>
+            <div class="staff-card-footer">
+              <span class="staff-cap-note">${hired > 0 ? `${hired} çalışan etkilenir` : 'Eğitim için önce personel işe al'}</span>
               <button
                 type="button"
                 class="train-btn ${trainMaxed ? 'is-maxed' : canTrain ? 'can-buy' : ''}"
                 data-action="train-staff"
                 data-id="${def.id}"
-                aria-label="${def.name} personelini eğit"
-                title="${lvl < 1 ? 'Önce işe al' : '+%12 verim'}"
+                aria-label="${escapeHtml(roleMeta?.title ?? def.name)} meslek eğitimini yükselt"
                 ${!canTrain ? 'disabled' : ''}
               >
                 ${
                   trainMaxed
                     ? `${iconSvg('check', 13)} <span>Eğt. Maks</span>`
-                    : `${iconSvg('graduationCap', 13)} <span>Eğit ${formatTL(trainCost)}</span>`
+                    : hired < 1
+                      ? `<span>Önce İşe Al</span>`
+                      : `${iconSvg('graduationCap', 13)} <span>Eğit — ${formatTL(trainCost)}</span>`
                 }
               </button>
             </div>
-          </div>
-        </article>
-      `;
-    }).join('');
-
-    const roster = Array.isArray(this.state.staffRoster) ? this.state.staffRoster : [];
-    const rosterHtml =
-      roster.length === 0
-        ? `
-          <div class="roster-empty-hint">
-            Henüz işe alınmış personel yok. Yukarıdan personel işe aldığında isimli ekip kartları ve terfi seçenekleri burada görünür.
-          </div>
-        `
-        : `
-          <div class="roster-grid">
-            ${roster
-              .map((member) => {
-                const lvl = Math.max(1, Math.min(5, Math.floor(member.level)));
-                const maxed = lvl >= 5;
-                const promCost = getStaffPromoteCost(member);
-                const canPromote = !maxed && (god || this.state.cash >= promCost);
-                const energy = Math.max(0, Math.min(100, Math.round(member.energy)));
-                const energyTone = energy >= 50 ? 'tone-ok' : energy >= 22 ? 'tone-warn' : 'tone-danger';
-                const isDay = member.shift !== 'night';
-                const statusText =
-                  member.status === 'resting'
-                    ? 'Dinleniyor'
-                    : member.status === 'swap'
-                      ? 'Vardiya Değişimi'
-                      : 'Görevde';
-                const statusCls =
-                  member.status === 'resting'
-                    ? 'is-resting'
-                    : member.status === 'swap'
-                      ? 'is-swap'
-                      : 'is-working';
-                const starsHtml = Array.from({ length: 5 }, (_, idx) =>
-                  `<span class="roster-star ${idx < lvl ? 'is-filled' : ''}">${iconSvg('star', 11)}</span>`
-                ).join('');
-                const roleLabel = staffRoleLabelMap[member.role] ?? member.role;
-                return `
-                  <article class="roster-card" data-member-id="${escapeHtml(member.id)}">
-                    <div class="roster-card-head">
-                      <div class="roster-name-wrap">
-                        <strong class="roster-name">${escapeHtml(member.name)}</strong>
-                        <span class="roster-role-badge">${escapeHtml(roleLabel)}</span>
-                      </div>
-                      <span class="level-tag roster-lvl-pill">Sv.${lvl}/5</span>
-                    </div>
-
-                    <div class="roster-meta-row">
-                      <span class="roster-stars" aria-label="Seviye ${lvl} / 5">${starsHtml}</span>
-                      <div class="roster-pills">
-                        <span class="roster-shift-pill ${isDay ? 'is-day' : 'is-night'}">
-                          ${iconSvg(isDay ? 'sun' : 'moon', 11)}
-                          <span>${isDay ? 'Gündüz' : 'Gece'}</span>
-                        </span>
-                        <span class="roster-status-pill ${statusCls}">${statusText}</span>
-                      </div>
-                    </div>
-
-                    <div class="roster-energy-row">
-                      <span class="roster-energy-label">Enerji</span>
-                      <div class="fuel-bar-track roster-energy-track">
-                        <div class="fuel-bar-fill ${energyTone}" data-bind="roster-energy-bar-${escapeHtml(member.id)}" style="width:${energy}%"></div>
-                      </div>
-                      <span class="roster-energy-val" data-bind="roster-energy-val-${escapeHtml(member.id)}">%${energy}</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      class="btn ${maxed ? 'btn-secondary' : canPromote ? 'btn-gold' : 'btn-secondary'} roster-promote-btn ${maxed ? 'is-maxed' : ''}"
-                      data-action="promote-staff"
-                      data-id="${escapeHtml(member.id)}"
-                      ${!canPromote ? 'disabled' : ''}
-                    >
-                      ${
-                        maxed
-                          ? `${iconSvg('check', 13)} <span>MAKS</span>`
-                          : `${iconSvg('award', 13)} <span>Terfi Et (${formatTL(promCost)})</span>`
-                      }
-                    </button>
-                  </article>
-                `;
-              })
-              .join('')}
-          </div>
+          </article>
         `;
+      }).join('');
+
+      bodyHtml = `
+        <div class="panel-section" data-card-id="staff-training-panel">
+          <div class="section-row">
+            <h2 class="section-title">${iconSvg('graduationCap', 15)} Meslek Eğitimleri</h2>
+            <span class="section-hint">Eğitim tüm meslek grubunu ve genel istasyon verimini kalıcı olarak artırır</span>
+          </div>
+          <div class="cards-grid staff-cards-grid">${trainingCardsHtml}</div>
+        </div>
+      `;
+    }
 
     return `
-      <div id="shift-ops-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('coffeeBreak', 15)} Vardiya &amp; Dinlenme</h2>
-          <span class="staff-eff-pill" data-bind="staff-eff-val">Verim %${effPct}</span>
-        </div>
-        <div class="shift-ops-card">
-          <div class="fatigue-head">
-            <div class="fatigue-meta">
-              <span class="fatigue-title">Yorgunluk</span>
-              <span class="fatigue-status-badge ${statusTone}" data-bind="staff-fatigue-status">${statusLabel}</span>
-            </div>
-            <strong class="fatigue-val" data-bind="staff-fatigue-val">%${Math.round(fatigue)}</strong>
-          </div>
-          <div class="fuel-bar-track fatigue-track">
-            <div class="fuel-bar-fill ${barTone}" data-bind="staff-fatigue-bar" style="width:${fatigue.toFixed(1)}%"></div>
-          </div>
-
-          <div class="shift-controls-strip">
-            <div class="shift-mode-grid">${shiftModesHtml}</div>
-            <div class="break-actions-row">
-              <button
-                type="button"
-                class="btn btn-secondary break-btn"
-                data-action="staff-break-free"
-                ${resting ? 'disabled' : ''}
-              >
-                ${iconSvg('coffeeBreak', 14)}
-                <span data-bind="staff-rest-btn-label">${resting ? `Molada (${Math.ceil(ops.restingSec)}sn)` : 'Mola (12sn)'}</span>
-              </button>
-              <button
-                type="button"
-                class="btn ${canPaidRot ? 'btn-gold' : 'btn-secondary'} break-btn"
-                data-action="staff-break-paid"
-                ${!canPaidRot ? 'disabled' : ''}
-              >
-                ${iconSvg('sparkles', 14)}
-                <span>Yedek ${formatTL(rotCost)}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">Personel Ekibi (${STAFF_UPGRADES.length} Rol)</h2>
-          <span class="section-hint">Saha büyüdükçe kadro limiti artar</span>
-        </div>
-        <div class="cards-grid staff-cards-grid">${cardsHtml}</div>
-      </div>
-
-      <div class="panel-section" data-card-id="staff-roster-panel">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('staff', 15)} Aktif Personel Kadrosu</h2>
-          <span class="section-hint">${roster.length} İsimli Personel • Sv.1–5 Terfi</span>
-        </div>
-        ${rosterHtml}
-      </div>
+      ${summaryBarHtml}
+      ${shiftStripHtml}
+      ${subTabsHtml}
+      ${bodyHtml}
     `;
   }
 
@@ -5338,312 +5655,711 @@ export class UIManager {
   }
 
   private buildStatsTab(): string {
-    const branchMult = getBranchMultiplier(this.state);
-    const achHtml = ACHIEVEMENTS.map((a) => {
-      const claimed = this.state.claimedAchievements.includes(a.id);
-      const unlocked = a.check(this.state);
-      const reward = Math.round(a.reward * branchMult);
-      return `
-        <div class="ach-card ${claimed ? 'is-claimed' : unlocked ? 'is-ready' : ''}">
-          <div class="ach-icon">${iconSvg(a.icon, 19)}</div>
-          <div class="ach-body">
-            <div class="ach-title">${a.title}</div>
-            <div class="ach-desc">${a.description}</div>
-          </div>
-          ${
-            claimed
-              ? `<span class="ach-done">${iconSvg('check', 16)} Alındı</span>`
-              : unlocked
-                ? `<button type="button" class="btn btn-gold ach-btn" data-action="claim-achievement" data-id="${a.id}">+${formatTL(reward)}</button>`
-                : `<span class="ach-locked">+${formatTL(reward)}</span>`
-          }
-        </div>
-      `;
-    }).join('');
+    const dt = this.state.dailyTracker;
+    const history = Array.isArray(this.state.dailyHistory) ? this.state.dailyHistory : [];
+    const prevDay =
+      history.length > 0 ? history[history.length - 1] : this.state.lastDailyReport ?? null;
 
-    const shareFormatted = `%${this.state.competitor.marketShare.toFixed(1).replace('.', ',')}`;
+    const subTabsHtml = `
+      <div class="subtab-bar stats-subtab-bar" role="tablist" aria-label="İstatistik sekmeleri">
+        <button
+          type="button"
+          role="tab"
+          class="subtab-btn ${this.statsSubTab === 'overview' ? 'is-active' : ''}"
+          data-action="set-stats-subtab"
+          data-subtab="overview"
+          aria-selected="${this.statsSubTab === 'overview' ? 'true' : 'false'}"
+        >
+          ${iconSvg('chart', 14)}
+          <span>Genel</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="subtab-btn ${this.statsSubTab === 'finance' ? 'is-active' : ''}"
+          data-action="set-stats-subtab"
+          data-subtab="finance"
+          aria-selected="${this.statsSubTab === 'finance' ? 'true' : 'false'}"
+        >
+          ${iconSvg('coin', 14)}
+          <span>Finans</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="subtab-btn ${this.statsSubTab === 'operations' ? 'is-active' : ''}"
+          data-action="set-stats-subtab"
+          data-subtab="operations"
+          aria-selected="${this.statsSubTab === 'operations' ? 'true' : 'false'}"
+        >
+          ${iconSvg('building', 14)}
+          <span>İşletme</span>
+        </button>
+      </div>
+    `;
 
-    const shopPerfItems = FACILITY_ID_LIST.map((id) => {
-      const def = FACILITY_UPGRADES.find((f) => f.id === id);
-      const lvl = Math.max(0, Math.floor(this.state.facilities[id] ?? 0));
-      const rec = this.state.facilityStats?.[id] ?? { revenue: 0, customers: 0, combos: 0 };
-      return {
-        id,
-        name: def?.name ?? id,
-        icon: def?.icon ?? 'building',
-        lvl,
-        revenue: Math.max(0, rec.revenue ?? 0),
-        customers: Math.max(0, Math.floor(rec.customers ?? 0)),
-        combos: Math.max(0, Math.floor(rec.combos ?? 0)),
+    const currentDayNum = Math.max(1, Math.floor(this.state.dayCount ?? 0) + 1);
+    const todayRev = Math.round(dt?.revenueTotal ?? 0);
+    const todayExp = Math.round(dt?.expenseTotal ?? 0);
+    const todayNet = todayRev - todayExp;
+    const todayCars = Math.max(0, Math.floor(dt?.carsServed ?? 0));
+
+    let bodyHtml = '';
+
+    if (this.statsSubTab === 'overview') {
+      const renderDelta = (cur: number, prev: number | null, invertGood = false): string => {
+        if (prev === null || prev <= 0) return '';
+        const diffPct = Math.round(((cur - prev) / prev) * 100);
+        const sign = diffPct > 0 ? '+' : diffPct < 0 ? '-' : '';
+        const isGood = invertGood ? diffPct <= 0 : diffPct >= 0;
+        return `<span class="kpi-delta ${isGood ? 'is-good' : 'is-bad'}">Önceki gün: <span class="kpi-delta-val">${sign}%${Math.abs(diffPct)}</span></span>`;
       };
-    });
-    const totalShopRevenue = shopPerfItems.reduce((sum, item) => sum + item.revenue, 0);
-    let topShopId: FacilityId | null = null;
-    let topShopRevenue = 0;
-    for (const item of shopPerfItems) {
-      if (item.revenue > topShopRevenue) {
-        topShopRevenue = item.revenue;
-        topShopId = item.id;
-      }
-    }
 
-    const shopPerfHtml = shopPerfItems
-      .map((item) => {
-        const isTop = topShopId !== null && item.id === topShopId;
-        const sharePct = totalShopRevenue > 0 ? Math.min(100, Math.max(0, (item.revenue / totalShopRevenue) * 100)) : 0;
-        const avgBasket = item.customers > 0 ? formatTL(Math.round(item.revenue / item.customers)) : formatTL(0);
-        return `
-          <div class="shop-perf-row ${item.lvl < 1 ? 'is-locked' : ''} ${isTop ? 'is-top' : ''}">
-            <div class="shop-perf-head">
-              <div class="shop-perf-name-wrap">
-                <span class="shop-perf-icon">${iconSvg(item.icon, 15)}</span>
-                <strong class="shop-perf-name">${escapeHtml(item.name)}</strong>
-                <span class="level-tag">${item.lvl >= 1 ? `Sv.${item.lvl}` : 'Kilitli'}</span>
-                ${isTop ? `<span class="shop-top-badge">${iconSvg('trophy', 11)} En Kârlı</span>` : ''}
-              </div>
-              <span class="shop-perf-share">%${Math.round(sharePct)}</span>
-            </div>
-            <div class="shop-perf-bar" aria-hidden="true">
-              <div class="shop-perf-bar-fill ${isTop ? 'is-top' : ''}" style="width:${sharePct.toFixed(1)}%"></div>
-            </div>
-            <div class="shop-perf-metrics">
-              <span>Kazanç: <strong>${formatTL(item.revenue)}</strong></span>
-              <span>Müşteri: <strong>${item.customers}</strong></span>
-              <span>Ort. Sepet: <strong>${avgBasket}</strong></span>
-              ${item.combos > 0 ? `<span class="is-combo">Kombo: <strong>${item.combos}</strong></span>` : ''}
-            </div>
+      const netDeltaHtml =
+        prevDay !== null
+          ? `<span class="kpi-delta ${todayNet >= prevDay.netProfit ? 'is-good' : 'is-bad'}">Önceki gün: <span class="kpi-delta-val">${prevDay.netProfit >= 0 ? '+' : '-'}${formatTL(Math.abs(prevDay.netProfit))}</span></span>`
+          : '';
+
+      bodyHtml = `
+        <div class="panel-section" data-card-id="stats-overview-kpis">
+          <div class="section-row">
+            <h2 class="section-title">${iconSvg('chart', 15)} Günlük Özet</h2>
+            <span class="section-hint">Gün #${currentDayNum} (Canlı gerçekleşen)</span>
           </div>
-        `;
-      })
-      .join('');
+          <div class="stats-kpi-grid">
+            <article class="stats-kpi-card is-income">
+              <div class="stats-kpi-top">
+                <span class="stats-kpi-icon">${iconSvg('trendUp', 16)}</span>
+                <span class="stats-kpi-label">Günlük Gelir</span>
+              </div>
+              <strong class="stats-kpi-value">${formatTL(todayRev)}</strong>
+              ${renderDelta(todayRev, prevDay ? prevDay.revenueTotal : null)}
+            </article>
+            <article class="stats-kpi-card is-expense">
+              <div class="stats-kpi-top">
+                <span class="stats-kpi-icon">${iconSvg('trendDown', 16)}</span>
+                <span class="stats-kpi-label">Günlük Gider</span>
+              </div>
+              <strong class="stats-kpi-value">${formatTL(todayExp)}</strong>
+              ${renderDelta(todayExp, prevDay ? prevDay.expenseTotal : null, true)}
+            </article>
+            <article class="stats-kpi-card ${todayNet >= 0 ? 'is-profit' : 'is-loss'}">
+              <div class="stats-kpi-top">
+                <span class="stats-kpi-icon">${iconSvg('coin', 16)}</span>
+                <span class="stats-kpi-label">Net Kâr</span>
+              </div>
+              <strong class="stats-kpi-value">${todayNet >= 0 ? '+' : '-'}${formatTL(Math.abs(todayNet))}</strong>
+              ${netDeltaHtml}
+            </article>
+            <article class="stats-kpi-card is-neutral">
+              <div class="stats-kpi-top">
+                <span class="stats-kpi-icon">${iconSvg('car', 16)}</span>
+                <span class="stats-kpi-label">Müşteri Sayısı</span>
+              </div>
+              <strong class="stats-kpi-value">${todayCars}</strong>
+              ${renderDelta(todayCars, prevDay ? prevDay.carsServed : null)}
+            </article>
+          </div>
+        </div>
 
-    const finance = getFinanceSummary(this.state);
-    const isProfitable = finance.netProfitPerMin >= 0;
-    const netProfitStr = `${isProfitable ? '+' : '-'}${formatTL(Math.abs(finance.netProfitPerMin))}/dk`;
-    const marginStr =
-      finance.marginPct <= -100
-        ? '%-100+'
-        : `%${this.formatPercentTr(Math.min(100, finance.marginPct))}`;
+        <div class="panel-section">
+          ${renderDailyHistoryChartSvg(history, this.selectedHistoryDay)}
+        </div>
 
-    const loan = this.state.loan;
-    const hasActiveLoan = Boolean(loan?.active && loan.remaining > 0.5);
-    const loanBlockHtml = hasActiveLoan
-      ? (() => {
-          const activeOffer = LOAN_OFFERS.find((o) => o.id === loan.offerId);
-          const remainingCeil = Math.ceil(loan.remaining);
-          const paidRatio = Math.max(
-            0,
-            Math.min(100, ((loan.totalRepay - loan.remaining) / Math.max(1, loan.totalRepay)) * 100)
-          );
-          const canRepay = isGodMode(this.state) || this.state.cash >= remainingCeil;
-          return `
-            <div class="loan-active-box">
-              <div class="loan-active-head">
-                <strong>${escapeHtml(activeOffer?.name ?? 'Aktif Yatırım Kredisi')}</strong>
-                <span class="loan-rate-pill">${formatTL(loan.paymentPerMin)}/dk taksit</span>
+        <div class="panel-section">
+          ${renderIncomeChartSvg(this.state.stats.incomeHistory)}
+        </div>
+
+        ${this.buildVehicleCatalogSection()}
+      `;
+    } else if (this.statsSubTab === 'finance') {
+      const todayFuelRev = Math.round(dt?.fuelRevenue ?? 0);
+      const todayMarketRev = Math.round(dt?.marketRevenue ?? 0);
+      const todayCafeRev = Math.round(dt?.cafeRevenue ?? 0);
+      const todayServiceRev = Math.round(dt?.vehicleServiceRevenue ?? 0);
+      const todayOtherRev = Math.max(
+        0,
+        todayRev - todayFuelRev - todayMarketRev - todayCafeRev - todayServiceRev
+      );
+
+      const todaySalaryExp = Math.round(dt?.staffSalaryExpense ?? 0);
+      const todayShiftExp = Math.round(dt?.shiftPremiumExpense ?? 0);
+      const todayAdExp = Math.round(dt?.adExpense ?? 0);
+      const todayLoanExp = Math.round(dt?.loanExpense ?? 0);
+      const todayStaffCapEx = Math.round((dt?.staffHireExpense ?? 0) + (dt?.staffUpgradeExpense ?? 0));
+      const todayOtherExp = Math.max(
+        0,
+        todayExp - todaySalaryExp - todayShiftExp - todayAdExp - todayLoanExp - todayStaffCapEx
+      );
+
+      const todayMarginPct =
+        todayRev > 0 ? Math.round((todayNet / todayRev) * 1000) / 10 : 0;
+      const todayMarginStr =
+        todayRev <= 0
+          ? '—'
+          : todayMarginPct <= -100
+            ? '%-100+'
+            : `%${this.formatPercentTr(Math.min(100, todayMarginPct))}`;
+
+      const renderBarRows = (
+        items: Array<{ label: string; value: number; tone: string }>,
+        total: number
+      ) =>
+        items
+          .map((item) => {
+            const pct = total > 0 ? Math.min(100, Math.max(0, (item.value / total) * 100)) : 0;
+            return `
+              <div class="fin-bar-row">
+                <div class="fin-bar-head">
+                  <span>${escapeHtml(item.label)}</span>
+                  <strong>${formatTL(item.value)} <small>(%${Math.round(pct)})</small></strong>
+                </div>
+                <div class="fin-bar-track" aria-hidden="true">
+                  <div class="fin-bar-fill ${item.tone}" style="width:${pct.toFixed(1)}%"></div>
+                </div>
               </div>
-              <div class="loan-active-meta">
-                <span>Kalan Borç: <strong>${formatTL(remainingCeil)}</strong></span>
-                <span>Ödenen: <strong>%${Math.round(paidRatio)}</strong></span>
-              </div>
-              <div class="fuel-bar-track loan-progress-track">
-                <div class="fuel-bar-fill tone-gold" style="width:${paidRatio.toFixed(1)}%"></div>
-              </div>
-              <button
-                type="button"
-                class="btn ${canRepay ? 'btn-gold' : 'btn-secondary'} loan-repay-btn"
-                data-action="repay-loan"
-                ${!canRepay ? 'disabled' : ''}
-              >
-                ${iconSvg('check', 14)}
-                <span>Erken Kapat (${formatTL(remainingCeil)})</span>
-              </button>
-            </div>
-          `;
-        })()
-      : `
-        <div class="loan-offers-list">
-          ${LOAN_OFFERS.map(
-            (offer) => `
-              <div class="loan-offer-row">
-                <div class="loan-offer-info">
-                  <div class="loan-offer-title-row">
-                    <strong>${escapeHtml(offer.name)}</strong>
-                    <span class="loan-principal-pill">${formatTL(offer.principal)}</span>
-                  </div>
-                  <div class="loan-offer-meta">
-                    <span>Geri Ödeme: <strong>${formatTL(offer.totalRepay)}</strong></span>
-                    <span>•</span>
-                    <span>Taksit: <strong>${formatTL(offer.paymentPerMin)}/dk</strong></span>
-                  </div>
+            `;
+          })
+          .join('');
+
+      const realizedIncomeRows = renderBarRows(
+        [
+          { label: 'Yakıt Satışları', value: todayFuelRev, tone: 'is-income' },
+          { label: 'Market Gelirleri', value: todayMarketRev, tone: 'is-income' },
+          { label: 'Kafe Gelirleri', value: todayCafeRev, tone: 'is-income' },
+          { label: 'Araç Hizmetleri', value: todayServiceRev, tone: 'is-income' },
+          { label: 'Diğer Gelirler', value: todayOtherRev, tone: 'is-income' },
+        ],
+        todayRev
+      );
+
+      const realizedExpenseRows = renderBarRows(
+        [
+          { label: 'Personel Maaşları', value: todaySalaryExp, tone: 'is-expense' },
+          { label: 'Vardiya Primleri', value: todayShiftExp, tone: 'is-expense' },
+          { label: 'Reklam Giderleri', value: todayAdExp, tone: 'is-expense' },
+          { label: 'Kredi Ödemeleri', value: todayLoanExp, tone: 'is-expense' },
+          { label: 'İşe Alım & Geliştirme', value: todayStaffCapEx, tone: 'is-warn' },
+          { label: 'Diğer İşletme Giderleri', value: todayOtherExp, tone: 'is-expense' },
+        ],
+        todayExp
+      );
+
+      const finance = getFinanceSummary(this.state);
+      const isProfitable = finance.netProfitPerMin >= 0;
+      const netProfitStr = `${isProfitable ? '+' : '-'}${formatTL(Math.abs(finance.netProfitPerMin))}/dk`;
+      const marginStr =
+        finance.marginPct <= -100
+          ? '%-100+'
+          : `%${this.formatPercentTr(Math.min(100, finance.marginPct))}`;
+
+      const loan = this.state.loan;
+      const hasActiveLoan = Boolean(loan?.active && loan.remaining > 0.5);
+      const loanBlockHtml = hasActiveLoan
+        ? (() => {
+            const activeOffer = LOAN_OFFERS.find((o) => o.id === loan.offerId);
+            const remainingCeil = Math.ceil(loan.remaining);
+            const paidRatio = Math.max(
+              0,
+              Math.min(100, ((loan.totalRepay - loan.remaining) / Math.max(1, loan.totalRepay)) * 100)
+            );
+            const canRepay = isGodMode(this.state) || this.state.cash >= remainingCeil;
+            return `
+              <div class="loan-active-box">
+                <div class="loan-active-head">
+                  <strong>${escapeHtml(activeOffer?.name ?? 'Aktif Yatırım Kredisi')}</strong>
+                  <span class="loan-rate-pill">${formatTL(loan.paymentPerMin)}/dk taksit</span>
+                </div>
+                <div class="loan-active-meta">
+                  <span>Kalan Borç: <strong>${formatTL(remainingCeil)}</strong></span>
+                  <span>Ödenen: <strong>%${Math.round(paidRatio)}</strong></span>
+                </div>
+                <div class="fuel-bar-track loan-progress-track">
+                  <div class="fuel-bar-fill tone-gold" style="width:${paidRatio.toFixed(1)}%"></div>
                 </div>
                 <button
                   type="button"
-                  class="btn btn-gold loan-take-btn"
-                  data-action="take-loan"
-                  data-id="${offer.id}"
+                  class="btn ${canRepay ? 'btn-gold' : 'btn-secondary'} loan-repay-btn"
+                  data-action="repay-loan"
+                  ${!canRepay ? 'disabled' : ''}
                 >
-                  <span>Kredi Çek</span>
+                  ${iconSvg('check', 14)}
+                  <span>Erken Kapat (${formatTL(remainingCeil)})</span>
                 </button>
               </div>
-            `
-          ).join('')}
+            `;
+          })()
+        : `
+          <div class="loan-offers-list">
+            ${LOAN_OFFERS.map(
+              (offer) => `
+                <div class="loan-offer-row">
+                  <div class="loan-offer-info">
+                    <div class="loan-offer-title-row">
+                      <strong>${escapeHtml(offer.name)}</strong>
+                      <span class="loan-principal-pill">${formatTL(offer.principal)}</span>
+                    </div>
+                    <div class="loan-offer-meta">
+                      <span>Geri Ödeme: <strong>${formatTL(offer.totalRepay)}</strong></span>
+                      <span>•</span>
+                      <span>Taksit: <strong>${formatTL(offer.paymentPerMin)}/dk</strong></span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-gold loan-take-btn"
+                    data-action="take-loan"
+                    data-id="${offer.id}"
+                  >
+                    <span>Kredi Çek</span>
+                  </button>
+                </div>
+              `
+            ).join('')}
+          </div>
+        `;
+
+      bodyHtml = `
+        <div class="panel-section">
+          <div class="section-row">
+            <h2 class="section-title">${iconSvg('clipboard', 15)} Gerçekleşen Günlük Bilanço</h2>
+            <span class="section-hint">Gün #${currentDayNum} kasa hareketleri</span>
+          </div>
+          <article class="finance-card" data-card-id="stats-finance-realized">
+            <div class="finance-summary-strip finance-summary-quad">
+              <div class="finance-kpi is-positive">
+                <span>Toplam Gelir</span>
+                <strong>${formatTL(todayRev)}</strong>
+              </div>
+              <div class="finance-kpi is-negative">
+                <span>Toplam Gider</span>
+                <strong>${formatTL(todayExp)}</strong>
+              </div>
+              <div class="finance-kpi ${todayNet >= 0 ? 'is-positive' : 'is-negative'}">
+                <span>Net Kâr</span>
+                <strong>${todayNet >= 0 ? '+' : '-'}${formatTL(Math.abs(todayNet))}</strong>
+              </div>
+              <div class="finance-kpi is-margin">
+                <span>Kâr Marjı</span>
+                <strong>${todayMarginStr}</strong>
+              </div>
+            </div>
+            <div class="finance-grid">
+              <div class="finance-col is-income">
+                <div class="finance-col-head">
+                  <span>Gelir Kaynakları</span>
+                  <strong>${formatTL(todayRev)}</strong>
+                </div>
+                ${realizedIncomeRows}
+              </div>
+              <div class="finance-col is-expense">
+                <div class="finance-col-head">
+                  <span>Gider Kalemleri</span>
+                  <strong>${formatTL(todayExp)}</strong>
+                </div>
+                ${realizedExpenseRows}
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-row">
+            <h2 class="section-title">${iconSvg('coin', 15)} Canlı Dakikalık Tahmini Akış</h2>
+            <span class="section-hint">Gerçekleşen kasadan ayrı tahmini hız</span>
+          </div>
+          <article class="finance-card" data-card-id="stats-finance">
+            <div class="finance-summary-strip">
+              <div class="finance-kpi ${isProfitable ? 'is-positive' : 'is-negative'}">
+                <span>Tahmini Net Kâr</span>
+                <strong>${netProfitStr}</strong>
+              </div>
+              <div class="finance-kpi is-margin">
+                <span>Tahmini Marj</span>
+                <strong>${marginStr}</strong>
+              </div>
+            </div>
+            <div class="finance-grid">
+              <div class="finance-col is-income">
+                <div class="finance-col-head">
+                  <span>Tahmini Gelir</span>
+                  <strong>${formatTL(finance.grossIncomePerMin)}/dk</strong>
+                </div>
+                <div class="finance-row"><span>Yakıt Satışları</span><strong>${formatTL(finance.fuelIncomePerMin)}</strong></div>
+                <div class="finance-row"><span>Market</span><strong>${formatTL(finance.marketIncomePerMin)}</strong></div>
+                <div class="finance-row"><span>Kafe</span><strong>${formatTL(finance.cafeIncomePerMin)}</strong></div>
+                <div class="finance-row"><span>Araç Hizmetleri</span><strong>${formatTL(finance.vehicleServiceIncomePerMin)}</strong></div>
+                <div class="finance-row"><span>Otopark &amp; Arka &amp; Plaza</span><strong>${formatTL(finance.parkingIncomePerMin + finance.rearIncomePerMin + finance.hospitalityIncomePerMin + Math.max(0, finance.shopIncomePerMin - finance.marketIncomePerMin - finance.cafeIncomePerMin - finance.vehicleServiceIncomePerMin))}</strong></div>
+              </div>
+              <div class="finance-col is-expense">
+                <div class="finance-col-head">
+                  <span>Tahmini Gider</span>
+                  <strong>${formatTL(finance.totalExpensePerMin)}/dk</strong>
+                </div>
+                <div class="finance-row"><span>Personel Maaşları</span><strong>${formatTL(finance.staffBaseSalaryPerMin)}</strong></div>
+                <div class="finance-row"><span>Vardiya Primleri</span><strong>${formatTL(finance.shiftPremiumPerMin)}</strong></div>
+                <div class="finance-row"><span>Reklam</span><strong>${formatTL(finance.adSpendPerMin)}</strong></div>
+                <div class="finance-row"><span>Kredi Taksiti</span><strong>${formatTL(finance.loanPaymentPerMin)}</strong></div>
+              </div>
+            </div>
+            <div class="finance-loan-section">
+              <div class="finance-loan-head">
+                <strong>${iconSvg('card', 14)} Opsiyonel Yatırım Kredisi</strong>
+                <span class="section-hint">${hasActiveLoan ? 'Gelirden otomatik kesilir' : 'İsteğe bağlı sermaye'}</span>
+              </div>
+              ${loanBlockHtml}
+            </div>
+          </article>
         </div>
       `;
+    } else {
+      const shareFormatted = `%${this.state.competitor.marketShare.toFixed(1).replace('.', ',')}`;
+      const payroll = getStaffPayrollSummary(this.state);
+      const effPct = Math.round(getStaffEfficiencyMultiplier(this.state) * 100);
+      const expDef = STATION_EXPANSIONS.find((e) => e.tier === this.state.stationExpansion) ?? STATION_EXPANSIONS[0];
+      const officeLvl = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
 
-    const reviews = getCustomerReviews(this.state);
-    const reviewsHtml = reviews
-      .map((r) => {
-        const starsCount = Math.max(1, Math.min(5, Math.round(r.stars)));
-        const starsSvg = Array.from({ length: 5 }, (_, idx) =>
-          `<span class="review-star ${idx < starsCount ? 'is-filled' : ''}">${iconSvg('star', 12)}</span>`
-        ).join('');
+      const fuelByType = this.state.stats.fuelLitersByType ?? { benzin: 0, dizel: 0, lpg: 0 };
+      const totalTypedLiters =
+        (fuelByType.benzin ?? 0) + (fuelByType.dizel ?? 0) + (fuelByType.lpg ?? 0);
+      const fuelTypeBarsHtml = FUEL_TYPE_LIST.map((ft) => {
+        const liters = Math.round(fuelByType[ft] ?? 0);
+        const pct = totalTypedLiters > 0 ? Math.min(100, (liters / totalTypedLiters) * 100) : 0;
         return `
-          <article class="review-card">
-            <div class="review-head">
-              <div class="review-author-wrap">
-                <strong class="review-author">${escapeHtml(r.author)}</strong>
-                <span class="review-tag-pill">${escapeHtml(r.tag)}</span>
+          <div class="fin-bar-row">
+            <div class="fin-bar-head">
+              <span class="fuel-type-label"><span class="fuel-dot fuel-dot-${ft}"></span>${FUEL_TYPES[ft].label}</span>
+              <strong>${formatLiters(liters)} <small>(%${Math.round(pct)})</small></strong>
+            </div>
+            <div class="fin-bar-track" aria-hidden="true">
+              <div class="fin-bar-fill" style="width:${pct.toFixed(1)}%;background:${FUEL_TYPES[ft].color}"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const shopPerfItems = FACILITY_ID_LIST.map((id) => {
+        const def = FACILITY_UPGRADES.find((f) => f.id === id);
+        const lvl = Math.max(0, Math.floor(this.state.facilities[id] ?? 0));
+        const rec = this.state.facilityStats?.[id] ?? { revenue: 0, customers: 0, combos: 0 };
+        return {
+          id,
+          name: def?.name ?? id,
+          icon: def?.icon ?? 'building',
+          lvl,
+          revenue: Math.max(0, rec.revenue ?? 0),
+          customers: Math.max(0, Math.floor(rec.customers ?? 0)),
+          combos: Math.max(0, Math.floor(rec.combos ?? 0)),
+        };
+      });
+      const totalShopRevenue = shopPerfItems.reduce((sum, item) => sum + item.revenue, 0);
+      let topShopId: FacilityId | null = null;
+      let topShopRevenue = 0;
+      for (const item of shopPerfItems) {
+        if (item.revenue > topShopRevenue) {
+          topShopRevenue = item.revenue;
+          topShopId = item.id;
+        }
+      }
+
+      const shopPerfHtml = shopPerfItems
+        .map((item) => {
+          const isTop = topShopId !== null && item.id === topShopId;
+          const sharePct =
+            totalShopRevenue > 0 ? Math.min(100, Math.max(0, (item.revenue / totalShopRevenue) * 100)) : 0;
+          const avgBasket =
+            item.customers > 0 ? formatTL(Math.round(item.revenue / item.customers)) : formatTL(0);
+          return `
+            <div class="shop-perf-row ${item.lvl < 1 ? 'is-locked' : ''} ${isTop ? 'is-top' : ''}">
+              <div class="shop-perf-head">
+                <div class="shop-perf-name-wrap">
+                  <span class="shop-perf-icon">${iconSvg(item.icon, 15)}</span>
+                  <strong class="shop-perf-name">${escapeHtml(item.name)}</strong>
+                  <span class="level-tag">${item.lvl >= 1 ? `Sv.${item.lvl}` : 'Kilitli'}</span>
+                  ${isTop ? `<span class="shop-top-badge">${iconSvg('trophy', 11)} En Kârlı</span>` : ''}
+                </div>
+                <span class="shop-perf-share">%${Math.round(sharePct)}</span>
               </div>
-              <div class="review-rating" aria-label="${starsCount} / 5 yıldız">
-                <span class="review-stars-icons">${starsSvg}</span>
-                <span class="review-stars-num">${starsCount}/5</span>
+              <div class="shop-perf-bar" aria-hidden="true">
+                <div class="shop-perf-bar-fill ${isTop ? 'is-top' : ''}" style="width:${sharePct.toFixed(1)}%"></div>
+              </div>
+              <div class="shop-perf-metrics">
+                <span>Kazanç: <strong>${formatTL(item.revenue)}</strong></span>
+                <span>Müşteri: <strong>${item.customers}</strong></span>
+                <span>Ort. Sepet: <strong>${avgBasket}</strong></span>
+                ${item.combos > 0 ? `<span class="is-combo">Kombo: <strong>${item.combos}</strong></span>` : ''}
               </div>
             </div>
-            <p class="review-text">${escapeHtml(r.text)}</p>
-          </article>
-        `;
-      })
-      .join('');
+          `;
+        })
+        .join('');
+
+      const reviews = getCustomerReviews(this.state);
+      const reviewsHtml = reviews
+        .map((r) => {
+          const starsCount = Math.max(1, Math.min(5, Math.round(r.stars)));
+          const starsSvg = Array.from({ length: 5 }, (_, idx) =>
+            `<span class="review-star ${idx < starsCount ? 'is-filled' : ''}">${iconSvg('star', 12)}</span>`
+          ).join('');
+          return `
+            <article class="review-card">
+              <div class="review-head">
+                <div class="review-author-wrap">
+                  <strong class="review-author">${escapeHtml(r.author)}</strong>
+                  <span class="review-tag-pill">${escapeHtml(r.tag)}</span>
+                </div>
+                <div class="review-rating" aria-label="${starsCount} / 5 yıldız">
+                  <span class="review-stars-icons">${starsSvg}</span>
+                  <span class="review-stars-num">${starsCount}/5</span>
+                </div>
+              </div>
+              <p class="review-text">${escapeHtml(r.text)}</p>
+            </article>
+          `;
+        })
+        .join('');
+
+      bodyHtml = `
+        <div class="panel-section" data-card-id="stats-operations-summary">
+          <h2 class="section-title">${iconSvg('station', 15)} İşletme ve İstasyon Gelişimi</h2>
+          <div class="stats-grid">
+            <div class="stat-box"><span>Toplam Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
+            <div class="stat-box"><span>Hizmet Edilen Araç</span><strong>${this.state.stats.carsServed}</strong></div>
+            <div class="stat-box"><span>Satılan Yakıt</span><strong>${formatLiters(this.state.stats.litersSold)}</strong></div>
+            <div class="stat-box"><span>Personel Sayısı</span><strong>${payroll.totalStaff} çalışan</strong></div>
+            <div class="stat-box"><span>Ekip Verimliliği</span><strong>%${effPct}</strong></div>
+            <div class="stat-box"><span>İstasyon Gelişimi</span><strong>${expDef.shortLabel} · Ofis Sv.${officeLvl}</strong></div>
+            <div class="stat-box"><span>Pazar Payı</span><strong>${shareFormatted}</strong></div>
+            <div class="stat-box"><span>Sadakat Üyesi</span><strong>${this.state.loyalty.members}</strong></div>
+            <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${getEffectiveStarRating(this.state).toFixed(1).replace('.', ',')}</strong></div>
+            <div class="stat-box"><span>Özel Müşteri</span><strong>${this.state.stats.specialServed}</strong></div>
+            <div class="stat-box"><span>Acil Öncelik</span><strong>${this.state.stats.emergencyServed}</strong></div>
+            <div class="stat-box"><span>İnfluencer</span><strong>${this.state.stats.influencersServed}</strong></div>
+            <div class="stat-box"><span>VIP Müşteri</span><strong>${this.state.stats.vipServed}</strong></div>
+            <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
+            <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
+            <div class="stat-box"><span>Tanker Sevki</span><strong>${this.state.stats.tankersCalled}</strong></div>
+            <div class="stat-box"><span>Yıkanan Araç</span><strong>${this.state.stats.carsWashed}</strong></div>
+            <div class="stat-box"><span>EV Şarj</span><strong>${this.state.stats.evCharged}</strong></div>
+            <div class="stat-box"><span>Lastik Bakım</span><strong>${this.state.stats.tiresServiced}</strong></div>
+            <div class="stat-box"><span>Temizlenen Leke</span><strong>${this.state.stats.spillsCleaned}</strong></div>
+            <div class="stat-box"><span>Tamamlanan Kontrat</span><strong>${this.state.stats.contractsCompleted}</strong></div>
+            <div class="stat-box"><span>Alınan Karar</span><strong>${this.state.stats.decisionsMade}</strong></div>
+            <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-row">
+            <h2 class="section-title">${iconSvg('drop', 15)} Yakıt Türlerine Göre Satışlar</h2>
+            <span class="section-hint">${totalTypedLiters > 0 ? `${formatLiters(totalTypedLiters)} kayıtlı` : 'Yeni satışlar burada birikir'}</span>
+          </div>
+          <div class="fuel-sales-card" data-card-id="stats-fuel-breakdown">
+            ${fuelTypeBarsHtml}
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-row">
+            <h2 class="section-title">${iconSvg('building', 15)} Tesis Performansı</h2>
+            <span class="section-hint">Toplam: ${formatTL(totalShopRevenue)}</span>
+          </div>
+          <div class="shop-perf-list">${shopPerfHtml}</div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-row">
+            <h2 class="section-title">${iconSvg('star', 15)} Canlı Müşteri Yorumları</h2>
+            <span class="section-hint">${reviews.length} güncel değerlendirme</span>
+          </div>
+          <div class="review-list" data-card-id="stats-reviews">${reviewsHtml}</div>
+        </div>
+
+        <div class="panel-section">
+          <div class="export-stats-card">
+            <div class="export-stats-head">
+              <h2 class="section-title">${iconSvg('download', 17)} İstatistik Dışa Aktar</h2>
+              <p class="card-desc">İstasyon performans verilerini JSON, CSV dosyası olarak indir veya metin özetini kopyala.</p>
+            </div>
+            <div class="export-actions-grid">
+              <button type="button" class="btn btn-secondary export-btn" data-action="export-stats-json">
+                ${iconSvg('download', 16)}
+                <span>JSON İndir</span>
+              </button>
+              <button type="button" class="btn btn-secondary export-btn" data-action="export-stats-csv">
+                ${iconSvg('download', 16)}
+                <span>CSV İndir</span>
+              </button>
+              <button type="button" class="btn btn-gold export-btn" data-action="copy-stats-summary">
+                ${iconSvg('copy', 16)}
+                <span>Özeti Kopyala</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
 
     return `
-      <div class="panel-section">
-        ${renderIncomeChartSvg(this.state.stats.incomeHistory)}
-      </div>
+      ${subTabsHtml}
+      ${bodyHtml}
+    `;
+  }
 
-      <div class="panel-section">
-        <h2 class="section-title">Genel İstatistikler</h2>
-        <div class="stats-grid">
-          <div class="stat-box"><span>Toplam Ciro</span><strong>${formatTL(this.state.stats.totalEarned)}</strong></div>
-          <div class="stat-box"><span>Hizmet Edilen Araç</span><strong>${this.state.stats.carsServed}</strong></div>
-          <div class="stat-box"><span>Satılan Yakıt</span><strong>${formatLiters(this.state.stats.litersSold)}</strong></div>
-          <div class="stat-box"><span>Pazar Payı</span><strong>${shareFormatted}</strong></div>
-          <div class="stat-box"><span>Sadakat Üyesi</span><strong>${this.state.loyalty.members}</strong></div>
-          <div class="stat-box"><span>Özel Müşteri</span><strong>${this.state.stats.specialServed}</strong></div>
-          <div class="stat-box"><span>Acil Öncelik</span><strong>${this.state.stats.emergencyServed}</strong></div>
-          <div class="stat-box"><span>İnfluencer</span><strong>${this.state.stats.influencersServed}</strong></div>
-          <div class="stat-box"><span>VIP Müşteri</span><strong>${this.state.stats.vipServed}</strong></div>
-          <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
-          <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
-          <div class="stat-box"><span>Tanker Sevki</span><strong>${this.state.stats.tankersCalled}</strong></div>
-          <div class="stat-box"><span>Yıkanan Araç</span><strong>${this.state.stats.carsWashed}</strong></div>
-          <div class="stat-box"><span>EV Şarj</span><strong>${this.state.stats.evCharged}</strong></div>
-          <div class="stat-box"><span>Lastik Bakım</span><strong>${this.state.stats.tiresServiced}</strong></div>
-          <div class="stat-box"><span>Temizlenen Leke</span><strong>${this.state.stats.spillsCleaned}</strong></div>
-          <div class="stat-box"><span>Tamamlanan Kontrat</span><strong>${this.state.stats.contractsCompleted}</strong></div>
-          <div class="stat-box"><span>Alınan Karar</span><strong>${this.state.stats.decisionsMade}</strong></div>
-          <div class="stat-box"><span>Yıldız Puanı</span><strong class="stat-star-val">${iconSvg('star', 14)} ${getEffectiveStarRating(this.state).toFixed(1).replace('.', ',')}</strong></div>
-          <div class="stat-box"><span>Oynama Süresi</span><strong>${formatDuration(this.state.stats.playTimeSec)}</strong></div>
-        </div>
-      </div>
+  private buildAchievementsTab(): string {
+    const branchMult = getBranchMultiplier(this.state);
+    const totalCount = ACHIEVEMENTS.length;
+    const items = ACHIEVEMENTS.map((a) => {
+      const claimed = this.state.claimedAchievements.includes(a.id);
+      const unlocked = claimed || a.check(this.state);
+      const ready = !claimed && unlocked;
+      const reward = Math.round(a.reward * branchMult);
+      const prog = a.progress ? a.progress(this.state) : null;
+      const unlockedAt = this.state.achievementUnlockedAt?.[a.id] ?? '';
+      return { def: a, claimed, unlocked, ready, reward, prog, unlockedAt };
+    });
 
-      <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('coin', 15)} Finans &amp; Net Kâr/Zarar</h2>
-          <span class="section-hint">Canlı dakikalık bilanço</span>
-        </div>
-        <article class="finance-card" data-card-id="stats-finance">
-          <div class="finance-summary-strip">
-            <div class="finance-kpi ${isProfitable ? 'is-positive' : 'is-negative'}">
-              <span>Net Kâr</span>
-              <strong>${netProfitStr}</strong>
-            </div>
-            <div class="finance-kpi is-margin">
-              <span>Kâr Marjı</span>
-              <strong>${marginStr}</strong>
-            </div>
+    const earnedCount = items.filter((i) => i.unlocked).length;
+    const lockedCount = totalCount - earnedCount;
+    const readyCount = items.filter((i) => i.ready).length;
+    const pct = totalCount > 0 ? Math.round((earnedCount / totalCount) * 100) : 0;
+
+    const filtered = items.filter((item) => {
+      if (this.achFilter === 'earned') return item.unlocked;
+      if (this.achFilter === 'locked') return !item.unlocked;
+      return true;
+    });
+
+    // Ready-to-claim first, then claimed, then locked
+    const sorted = [...filtered].sort((a, b) => {
+      const rank = (x: typeof a) => (x.ready ? 0 : x.claimed ? 1 : 2);
+      return rank(a) - rank(b);
+    });
+
+    const cardsHtml =
+      sorted.length === 0
+        ? `
+          <div class="ach-empty-hint">
+            ${
+              this.achFilter === 'earned'
+                ? 'Henüz kazanılmış başarım yok. İstasyonda hizmet vererek ilk başarımını aç!'
+                : 'Tüm başarımlar kazanıldı! Tebrikler!'
+            }
           </div>
+        `
+        : sorted
+            .map(({ def: a, claimed, ready, unlocked, reward, prog, unlockedAt }) => {
+              const progPct =
+                prog && prog.target > 0
+                  ? Math.min(100, Math.max(0, (prog.current / prog.target) * 100))
+                  : 0;
+              const formatProgVal = (v: number, unit?: string) => {
+                if (unit === '₺') return formatTL(v);
+                if (unit === 'L') return formatLiters(v);
+                if (unit === '%') return `%${this.formatPercentTr(v)}`;
+                if (unit === 'yıldız') return v.toFixed(1).replace('.', ',');
+                return String(v);
+              };
+              const progressHtml =
+                !claimed && prog
+                  ? `
+                    <div class="ach-progress-wrap">
+                      <div class="ach-progress-track" aria-hidden="true">
+                        <div class="ach-progress-fill ${ready ? 'is-ready' : ''}" style="width:${progPct.toFixed(1)}%"></div>
+                      </div>
+                      <span class="ach-progress-text">${formatProgVal(Math.min(prog.current, prog.target), prog.unit)} / ${formatProgVal(prog.target, prog.unit)}${prog.unit && !['₺', 'L', '%', 'yıldız', 'x'].includes(prog.unit) ? ` ${prog.unit}` : ''}</span>
+                    </div>
+                  `
+                  : '';
 
-          <div class="finance-grid">
-            <div class="finance-col is-income">
-              <div class="finance-col-head">
-                <span>Gelirler</span>
-                <strong>${formatTL(finance.grossIncomePerMin)}/dk</strong>
+              return `
+                <article class="ach-card ${claimed ? 'is-claimed' : ready ? 'is-ready' : 'is-locked'}" data-achievement-id="${a.id}">
+                  <div class="ach-icon ${claimed ? 'is-gold' : ready ? 'is-ready' : 'is-locked'}">
+                    ${iconSvg(unlocked ? a.icon : 'lock', 19)}
+                  </div>
+                  <div class="ach-body">
+                    <div class="ach-title-row">
+                      <div class="ach-title">${escapeHtml(a.title)}</div>
+                      ${
+                        claimed
+                          ? `<span class="ach-status-pill is-claimed">${iconSvg('check', 11)} Kazanıldı</span>`
+                          : ready
+                            ? `<span class="ach-status-pill is-ready">Ödül Hazır</span>`
+                            : `<span class="ach-status-pill is-locked">${iconSvg('lock', 10)} Kilitli</span>`
+                      }
+                    </div>
+                    <div class="ach-desc">${escapeHtml(a.description)}</div>
+                    ${progressHtml}
+                    <div class="ach-footer-meta">
+                      <span class="ach-reward-pill">Ödül: +${formatTL(reward)}</span>
+                      ${claimed && unlockedAt ? `<span class="ach-date-pill">${escapeHtml(unlockedAt)}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="ach-action-col">
+                    ${
+                      claimed
+                        ? `<span class="ach-done" aria-label="Tamamlandı">${iconSvg('check', 16)}</span>`
+                        : ready
+                          ? `<button type="button" class="btn btn-gold ach-btn" data-action="claim-achievement" data-id="${a.id}">Al +${formatTL(reward)}</button>`
+                          : `<span class="ach-locked-icon" aria-hidden="true">${iconSvg('lock', 15)}</span>`
+                    }
+                  </div>
+                </article>
+              `;
+            })
+            .join('');
+
+    return `
+      <div class="panel-section" data-card-id="achievements-header">
+        <div class="ach-hero-card">
+          <div class="ach-hero-top">
+            <div class="ach-hero-title-wrap">
+              <span class="ach-hero-icon">${iconSvg('trophy', 22)}</span>
+              <div>
+                <h2 class="ach-hero-title">Başarımlar</h2>
+                <p class="ach-hero-sub">${
+                  readyCount > 0
+                    ? `${readyCount} başarım ödülü alınmayı bekliyor`
+                    : `${earnedCount} / ${totalCount} başarım tamamlandı`
+                }</p>
               </div>
-              <div class="finance-row"><span>Yakıt</span><strong>${formatTL(finance.fuelIncomePerMin)}</strong></div>
-              <div class="finance-row"><span>Dükkanlar</span><strong>${formatTL(finance.shopIncomePerMin)}</strong></div>
-              <div class="finance-row"><span>Otopark</span><strong>${formatTL(finance.parkingIncomePerMin)}</strong></div>
-              <div class="finance-row"><span>Arka Tesisler</span><strong>${formatTL(finance.rearIncomePerMin)}</strong></div>
-              <div class="finance-row"><span>Konaklama Plazası</span><strong>${formatTL(finance.hospitalityIncomePerMin)}</strong></div>
             </div>
-            <div class="finance-col is-expense">
-              <div class="finance-col-head">
-                <span>Giderler</span>
-                <strong>${formatTL(finance.totalExpensePerMin)}/dk</strong>
-              </div>
-              <div class="finance-row"><span>Personel Maaşı</span><strong>${formatTL(finance.staffWagePerMin)}</strong></div>
-              <div class="finance-row"><span>Reklam</span><strong>${formatTL(finance.adSpendPerMin)}</strong></div>
-              <div class="finance-row"><span>Kredi Taksiti</span><strong>${formatTL(finance.loanPaymentPerMin)}</strong></div>
+            <div class="ach-hero-metrics">
+              <strong class="ach-hero-count">${earnedCount} / ${totalCount}</strong>
+              <span class="ach-hero-pct">%${pct}</span>
             </div>
           </div>
-
-          <div class="finance-loan-section">
-            <div class="finance-loan-head">
-              <strong>${iconSvg('card', 14)} Opsiyonel Yatırım Kredisi</strong>
-              <span class="section-hint">${hasActiveLoan ? 'Gelirden otomatik kesilir' : 'İsteğe bağlı sermaye'}</span>
-            </div>
-            ${loanBlockHtml}
-          </div>
-        </article>
-      </div>
-
-      ${this.buildVehicleCatalogSection()}
-
-      <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('star', 15)} Canlı Müşteri Yorumları</h2>
-          <span class="section-hint">${reviews.length} güncel değerlendirme</span>
-        </div>
-        <div class="review-list" data-card-id="stats-reviews">${reviewsHtml}</div>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('building', 15)} Dükkan Performansı</h2>
-          <span class="section-hint">Toplam: ${formatTL(totalShopRevenue)}</span>
-        </div>
-        <div class="shop-perf-list">${shopPerfHtml}</div>
-      </div>
-
-      <div class="panel-section">
-        <div class="export-stats-card">
-          <div class="export-stats-head">
-            <h2 class="section-title">${iconSvg('download', 17)} İstatistik Dışa Aktar</h2>
-            <p class="card-desc">İstasyon performans verilerini JSON, CSV dosyası olarak indir veya metin özetini kopyala.</p>
-          </div>
-          <div class="export-actions-grid">
-            <button type="button" class="btn btn-secondary export-btn" data-action="export-stats-json">
-              ${iconSvg('download', 16)}
-              <span>JSON İndir</span>
-            </button>
-            <button type="button" class="btn btn-secondary export-btn" data-action="export-stats-csv">
-              ${iconSvg('download', 16)}
-              <span>CSV İndir</span>
-            </button>
-            <button type="button" class="btn btn-gold export-btn" data-action="copy-stats-summary">
-              ${iconSvg('copy', 16)}
-              <span>Özeti Kopyala</span>
-            </button>
+          <div class="ach-hero-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Başarım ilerlemesi %${pct}">
+            <div class="ach-hero-progress-fill" style="width:${pct}%"></div>
           </div>
         </div>
       </div>
 
       <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('trophy', 17)} Başarımlar</h2>
-          <span class="section-hint">${this.state.claimedAchievements.length}/${ACHIEVEMENTS.length} tamamlandı</span>
+        <div class="ach-filter-bar" role="group" aria-label="Başarım filtresi">
+          <button
+            type="button"
+            class="ach-filter-btn ${this.achFilter === 'all' ? 'is-active' : ''}"
+            data-action="set-ach-filter"
+            data-filter="all"
+            aria-pressed="${this.achFilter === 'all' ? 'true' : 'false'}"
+          >Tümü (${totalCount})</button>
+          <button
+            type="button"
+            class="ach-filter-btn ${this.achFilter === 'earned' ? 'is-active' : ''}"
+            data-action="set-ach-filter"
+            data-filter="earned"
+            aria-pressed="${this.achFilter === 'earned' ? 'true' : 'false'}"
+          >Kazanılan (${earnedCount})</button>
+          <button
+            type="button"
+            class="ach-filter-btn ${this.achFilter === 'locked' ? 'is-active' : ''}"
+            data-action="set-ach-filter"
+            data-filter="locked"
+            aria-pressed="${this.achFilter === 'locked' ? 'true' : 'false'}"
+          >Kilitli (${lockedCount})</button>
         </div>
-        <div class="ach-list">${achHtml}</div>
+        <div class="ach-list" data-card-id="achievements-list">${cardsHtml}</div>
       </div>
     `;
   }
@@ -5971,7 +6687,7 @@ export class UIManager {
         <div class="setting-row">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('eye', 17)}<span>Renk Körü Güvenli Mod</span></h3>
-            <p>Yakıt barları, borsa ve yorgunluk göstergelerine şekil ve etiket ekler</p>
+            <p>Yakıt barları ve borsa göstergelerine şekil ve etiket ekler</p>
           </div>
           <button type="button" class="toggle-btn ${st.colorBlindSafe ? 'is-on' : ''}" data-action="toggle-cb-safe" aria-pressed="${st.colorBlindSafe ? 'true' : 'false'}">
             ${st.colorBlindSafe ? 'Açık' : 'Kapalı'}

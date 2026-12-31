@@ -251,8 +251,7 @@ export class Bay {
     }
     if (this.phase === "fill") {
       this.journey = undefined;
-      const assisted =
-        this.assisted && !this.heavy && s.staffOps.restingSec <= 0;
+      const assisted = this.assisted && !this.heavy;
       const speed =
         getBaseFillRatePerSec(s, assisted) * (this.heavy ? 1.45 : 1);
       this.progress = Math.min(1, this.progress + dt * speed);
@@ -272,12 +271,13 @@ export class Bay {
       this.lastSoldFuel = fuel;
       this.lastSoldAmount = amount;
       s.fuels[fuel] -= sold;
-      addCash(s, amount);
+      addCash(s, amount, "fuel");
       s.stats.carsServed++;
       s.stats.litersSold += sold;
       recordDailyMetric(s, {
         carsServed: 1,
         litersSold: sold,
+        fuelType: fuel,
         facilityName: this.heavy ? "Ağır Vasıta TIR" : "Akaryakıt Pompası",
         facilityRevenue: amount,
       });

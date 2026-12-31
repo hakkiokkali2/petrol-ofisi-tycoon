@@ -29,7 +29,7 @@ import {
   loadGameSafe,
   saveGameAtomic,
 } from './core/saveSystem';
-import type { FuelType, SupplyId } from './core/types';
+import type { FuelType, GameRuntimeMode, SupplyId } from './core/types';
 type StationFactory = typeof import('./game/createGame').createStationGame | typeof import('./game/three/station').createStationGame;
 import { UIManager } from './ui/uiManager';
 
@@ -37,9 +37,10 @@ import {computeNightFactor} from './core/daylight';
 
 function bootstrap(createStationGame: StationFactory): void {
   const beta = new URLSearchParams(location.search).get('view') === '3d';
-  selectSaveMode(beta ? '3d' : 'classic');
+  const runtimeMode: GameRuntimeMode = beta ? '3d' : 'classic';
+  selectSaveMode(runtimeMode);
   const loaded = loadGameSafe();
-  const state = createRuntimeState(loaded.data, loaded.found);
+  const state = createRuntimeState(loaded.data, loaded.found, runtimeMode);
   function initializeSite() {
     if (!beta) return;
     state.westLayout = 'parallel';
@@ -203,7 +204,7 @@ function bootstrap(createStationGame: StationFactory): void {
     },
     onImportSave: (data, migratedFromV1) => {
       saveGameAtomic(data);
-      Object.assign(state, createRuntimeState(data, true));
+      Object.assign(state, createRuntimeState(data, true, runtimeMode));
       state.started = true;
       syncOrientation(true);
       soundEngine.configure(
@@ -232,7 +233,7 @@ function bootstrap(createStationGame: StationFactory): void {
         ftueStep: 0,
         ftueCompleted: false,
       };
-      Object.assign(state, createRuntimeState(fresh, false));
+      Object.assign(state, createRuntimeState(fresh, false, runtimeMode));
       initializeSite();
       performSave();
       syncOrientation(true);
@@ -380,13 +381,6 @@ function bootstrap(createStationGame: StationFactory): void {
       bus.emit('toast', {
         text: 'Aktif reklam/indirim kampanyası tamamlandı.',
         tone: 'info',
-      });
-    }
-
-    if (events.staffBreakEnded) {
-      bus.emit('toast', {
-        text: 'Personel molası bitti, ekip dinç şekilde iş başında!',
-        tone: 'success',
       });
     }
 

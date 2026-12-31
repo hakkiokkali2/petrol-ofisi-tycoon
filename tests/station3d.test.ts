@@ -501,9 +501,10 @@ test("one attendant serves only one face, yields on break and keeps identity", (
   );
   for (const b of bays) b.tick(s, 0.2);
   assert.ok(bays[0].progress > bays[1].progress);
+  // 3D Beta v1.2: Fatigue/break system removed — legacy restingSec does not stop staff
   s.staffOps.restingSec = 2;
-  assert.equal(rosterJobs(s, bays).length, 0);
-  assert.ok(bays.every((b) => !b.assisted));
+  assert.equal(rosterJobs(s, bays).length, 1);
+  assert.equal(bays.filter((b) => b.assisted).length, 1);
 });
 test("hose clears body on both faces and stays in reach", () => {
   for (let i = 0; i < 12; i++) {
@@ -3132,13 +3133,13 @@ test("Paket 6A: single attendant per face, heavy bay excluded, and resting/unhir
   assert.equal(bays.filter((b) => b.assisted).length, 1);
   assert.equal(bays[12].assisted, false, "heavy TIR bay must not be assisted");
 
-  // Resting staff produce zero active jobs and clear active worker tasks
+  // 3D Beta v1.2: Legacy restingSec has zero effect — hired attendant continues working
   s.staffOps.restingSec = 10;
-  const restJobs = rosterJobs(s, bays);
-  assert.equal(restJobs.length, 0);
-  assert.ok(bays.every((b) => !b.assisted));
-  op.staffTasks.step(0.05, restJobs, op, visits);
-  assert.equal(op.staffTasks.workers.size, 0);
+  const activeJobs = rosterJobs(s, bays);
+  assert.equal(activeJobs.length, 1);
+  assert.equal(bays.filter((b) => b.assisted).length, 1);
+  op.staffTasks.step(0.05, activeJobs, op, visits);
+  assert.equal(op.staffTasks.workers.size, 1);
 });
 
 test("Paket 6A: walking stride persists in distant camera and battery mode while reduceMotion disables it", () => {
@@ -8552,25 +8553,27 @@ test("9D shift change waits for work, avoids fake first shift and yields on brea
 });
 
 import { crew } from "../src/game/three/people.js";
-test("9D shared bench, office and live employee card leave save and roster untouched", () => {
+test("9D live employee card shows shift without energy and leaves save and roster untouched", () => {
   const state = createRuntimeState(createInitialSaveData("crew"),false);
   state.staff.attendant = 2;
   state.staff.ledSign = 1;
   syncStaffRosterWithCounts(state);
-  state.staffOps.restingSec = 4;
+  state.staffOps.restingSec = 4; // legacy field ignored in v1.2
   const before = JSON.stringify(state);
   const draw = crew(), noop = () => {};
   const occupied = new Set(["taken"]);
   const records: Array<{id:string;activity:string;x:number}> = [];
   const net = {revision:1,pedestrianPath:()=>({length:0})};
-  draw({at:noop,box:noop,tube:noop,ball:noop},[],{state,time:1,staffTasks:{get:noop}},
+  const fakeWorker = { role:"attendant", x:-12, z:2, yaw:0, worldSpace:true, phase:"working", moving:false, task:"fuel_service", lane:0, stepDist:0, workIntensity:0.8, level:1, phaseOffset:0, crouch:0, lean:0, tool:"hose" };
+  draw({at:noop,box:noop,tube:noop,ball:noop},[],{state,time:1,staffTasks:{get:(id:string)=>id===state.staffRoster[0].id?fakeWorker:undefined}},
     [],0.1,false,true,null,net,[
       {slotId:"taken",x:-18,z:3,r:0},{slotId:"free",x:-20,z:3,r:1}
     ],occupied,new Map(),records);
   assert.equal(records.length,1);
-  assert.equal(records[0].x,-20);
-  assert.match(records[0].activity,/Bankta dinleniyor.*Enerji/);
-  assert.ok(occupied.has("free"));
+  assert.equal(records[0].x,-12);
+  assert.match(records[0].activity,/Yakıt dolumu.*Gündüz/);
+  assert.doesNotMatch(records[0].activity,/Enerji/);
+  assert.equal(occupied.has("free"),false);
   assert.equal(JSON.stringify(state),before);
 });
 

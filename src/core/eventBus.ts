@@ -85,7 +85,6 @@ export interface GameEvents {
   'event:started': DynamicEventId;
   'event:ended': DynamicEventId;
   'competitor:priceWar': { active: boolean; remainingSec: number };
-  'staff:breakStarted': { instantPaid: boolean; durationSec: number };
   'theme:changed': ThemeMode;
   'ftue:advance': { step: number; completed: boolean };
   'toast': { text: string; tone?: 'info' | 'success' | 'warn' | 'gold' };

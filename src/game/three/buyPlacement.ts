@@ -687,7 +687,15 @@ export function commitBuyPlacementTransaction(params: {
     // fuel, helipad rating and daily expenses). Preserve object references.
     const cash = state.cash;
     const rating = state.starRating;
-    const expenses = state.dailyTracker?.expenseTotal;
+    const dailyTrackerPrev = state.dailyTracker
+      ? {
+          ...state.dailyTracker,
+          facilityRevenue: { ...state.dailyTracker.facilityRevenue },
+          fuelLitersByType: state.dailyTracker.fuelLitersByType
+            ? { ...state.dailyTracker.fuelLitersByType }
+            : { benzin: 0, dizel: 0, lpg: 0 },
+        }
+      : null;
     const balances = [state.facilities, state.upgrades, state.investments,
       state.rearFacilities, state.hospitality, state.fuels].map(record => ({
         record, previous: { ...record },
@@ -695,7 +703,9 @@ export function commitBuyPlacementTransaction(params: {
     const rollback = () => {
       state.cash = cash;
       state.starRating = rating;
-      if (state.dailyTracker && expenses !== undefined) state.dailyTracker.expenseTotal = expenses;
+      if (state.dailyTracker && dailyTrackerPrev) {
+        Object.assign(state.dailyTracker, dailyTrackerPrev);
+      }
       for (const {record, previous} of balances) Object.assign(record, previous);
     };
     const authorize = () => {

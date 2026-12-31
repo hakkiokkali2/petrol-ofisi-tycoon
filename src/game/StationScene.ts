@@ -7975,7 +7975,6 @@ export class StationScene extends Phaser.Scene {
         const stalled = this.state.started && (!hasFuel || Boolean(pump?.broken));
         const hasAttendant =
           !car.isTirBay &&
-          this.state.staffOps.restingSec <= 0 &&
           this.attendants.some((a) => a.assignedBay === car.bayIndex);
         if (!stalled) {
           // Overdrive 2.0x & staff efficiency multipliers are applied inside getBaseFillRatePerSec;
@@ -8067,12 +8066,13 @@ export class StationScene extends Phaser.Scene {
           if (this.state.started) {
             if (car.isTirBay) {
               const revenue = getHeavyTruckRevenue(this.state, car.fuelNeeded);
-              addCash(this.state, revenue);
+              addCash(this.state, revenue, 'fuel');
               this.state.stats.carsServed += 1;
               this.state.stats.litersSold += car.fuelNeeded;
               recordDailyMetric(this.state, {
                 carsServed: 1,
                 litersSold: car.fuelNeeded,
+                fuelType: 'dizel',
                 facilityName: 'Ağır Vasıta TIR',
                 facilityRevenue: revenue,
               });
@@ -8101,12 +8101,13 @@ export class StationScene extends Phaser.Scene {
               this.bus.emit('state:changed');
             } else {
               const revenue = getFuelRevenueForVehicle(this.state, car.kind, car.fuelType, car.fuelNeeded);
-              addCash(this.state, revenue);
+              addCash(this.state, revenue, 'fuel');
               this.state.stats.carsServed += 1;
               this.state.stats.litersSold += car.fuelNeeded;
               recordDailyMetric(this.state, {
                 carsServed: 1,
                 litersSold: car.fuelNeeded,
+                fuelType: car.fuelType,
                 facilityName: 'Akaryakıt Pompası',
                 facilityRevenue: revenue,
               });
@@ -9284,46 +9285,11 @@ export class StationScene extends Phaser.Scene {
 
   private updateAttendants(simDt: number): void {
     const L = this.layout;
-    const resting = this.state.staffOps.restingSec > 0;
-    const fatigue = this.state.staffOps.fatigue;
     const eff = getStaffEfficiencyMultiplier(this.state);
     const reduceMotion = this.isReduceMotion();
-    const rosterAttendants = (this.state.staffRoster ?? []).filter((m) => m.role === 'attendant');
 
     if (this.staffRestBanner) {
-      this.staffRestBanner.setVisible(resting && this.attendants.length > 0);
-    }
-
-    const getLoungeSeat = (idx: number): { x: number; y: number } => ({
-      x: L.staffLoungePos.x + ((idx % 4) - 1.5) * 14,
-      y: L.staffLoungePos.y + 6 + Math.floor(idx / 4) * 10,
-    });
-
-    if (resting) {
-      for (const att of this.attendants) {
-        att.assignedBay = null;
-        const seat = getLoungeSeat(att.index);
-        const dx = seat.x - att.x;
-        const dy = seat.y - att.y;
-        const dist = Math.hypot(dx, dy);
-        let bounce = 0;
-        if (dist > 2) {
-          const step = Math.min(dist, 68 * simDt);
-          att.x += (dx / dist) * step;
-          att.y += (dy / dist) * step;
-          if (Math.abs(dx) > 0.5) att.sprite.setFlipX(dx < 0);
-          if (!reduceMotion) {
-            att.bobPhase += simDt * 11;
-            bounce = Math.abs(Math.sin(att.bobPhase)) * 2.0;
-          }
-        }
-        att.sprite
-          .setPosition(att.x, att.y - bounce)
-          .setRotation(0)
-          .setScale(0.74)
-          .setDepth(this.getYSortDepth(att.y));
-      }
-      return;
+      this.staffRestBanner.setVisible(false);
     }
 
     const busyFuelingBays = new Set<number>(
@@ -9332,14 +9298,8 @@ export class StationScene extends Phaser.Scene {
         .map((v) => v.bayIndex)
     );
 
-    const isMemberResting = (idx: number): boolean => rosterAttendants[idx]?.status === 'resting';
-
     const claimedBays = new Set<number>();
     for (const att of this.attendants) {
-      if (isMemberResting(att.index)) {
-        att.assignedBay = null;
-        continue;
-      }
       if (att.assignedBay !== null && !busyFuelingBays.has(att.assignedBay)) {
         att.assignedBay = null;
       }
@@ -9349,7 +9309,7 @@ export class StationScene extends Phaser.Scene {
     }
 
     for (const att of this.attendants) {
-      if (att.assignedBay !== null || isMemberResting(att.index)) continue;
+      if (att.assignedBay !== null) continue;
       for (const bayIdx of busyFuelingBays) {
         if (!claimedBays.has(bayIdx)) {
           att.assignedBay = bayIdx;
@@ -9359,17 +9319,12 @@ export class StationScene extends Phaser.Scene {
       }
     }
 
-    const fatigueSpeedFactor = fatigue > 75 ? 0.78 : 1.0;
-    const moveSpeed = Math.max(46, Math.min(145, 92 * eff * fatigueSpeedFactor));
+    const moveSpeed = Math.max(46, Math.min(145, 92 * eff));
 
     for (const att of this.attendants) {
       let tx = att.homeX;
       let ty = att.homeY;
-      if (isMemberResting(att.index)) {
-        const seat = getLoungeSeat(att.index);
-        tx = seat.x;
-        ty = seat.y;
-      } else if (att.assignedBay !== null && L.pumpBays[att.assignedBay]) {
+      if (att.assignedBay !== null && L.pumpBays[att.assignedBay]) {
         const bay = L.pumpBays[att.assignedBay];
         tx = bay.pumpX - 42;
         ty = bay.pumpY;
@@ -9688,10 +9643,9 @@ export class StationScene extends Phaser.Scene {
   private updateShopSpecialists(simDt: number): void {
     if (this.shopSpecialists.length === 0) return;
     const reduceMotion = this.isReduceMotion();
-    const resting = this.state.staffOps.restingSec > 0;
 
     for (const sp of this.shopSpecialists) {
-      if (reduceMotion || resting) {
+      if (reduceMotion) {
         sp.sprite
           .setPosition(sp.baseX, sp.baseY)
           .setRotation(0)
@@ -11072,8 +11026,8 @@ export class StationScene extends Phaser.Scene {
       reflectionsVisible: Boolean(this.reflectionGfx?.visible),
       fpsMode: this.state.settings.fpsMode,
       colorBlindSafe: this.state.settings.colorBlindSafe,
-      staffResting: this.state.staffOps.restingSec > 0,
-      staffFatigue: Math.round(this.state.staffOps.fatigue),
+      staffResting: false,
+      staffFatigue: 0,
       investments: { ...this.state.investments },
       staffCounts: { ...this.state.staff },
       dualSideUnlocked: isDualSideFuelingUnlocked(this.state),

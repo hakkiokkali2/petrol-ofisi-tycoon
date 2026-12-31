@@ -32,6 +32,7 @@ import {
   consumeSupply,
   getAirWaterFee,
   getBreakdownIntervalMultiplier,
+  getRosterRoleSpeedMultiplier,
   getDinerOrderPayout,
   getHelipadVipPayout,
   getMotelCapacity,
@@ -602,10 +603,7 @@ export class Operations {
     this.time += dt;
     if (this.reveal && this.time >= this.reveal.until) this.reveal = undefined;
     const active = (role: string) =>
-      s.staffOps.restingSec > 0
-        ? 0
-        : s.staffRoster.filter((m) => m.role === role && m.status === "working")
-            .length;
+      s.staffRoster.filter((m) => m.role === role).length;
     if (this.thief >= 0) {
       this.chase += dt;
       if (this.chase >= 1.2 && active("security")) this.catch(true);
@@ -649,16 +647,18 @@ export class Operations {
       this.faultAge += dt;
       this.spillAge += dt;
       if (tech + mgr) {
+        const techMult = getRosterRoleSpeedMultiplier(s, "technician");
+        const mgrMult = getRosterRoleSpeedMultiplier(s, "manager");
         if (
           this.broken >= 0 &&
-          this.faultAge > Math.max(1.2, 3.5 - tech * 0.45)
+          this.faultAge > Math.max(1.2, 3.5 - tech * 0.45 * techMult)
         )
           this.repair(
             this.broken,
-            dt * (0.12 + mgr * 0.05 + tech * 0.08),
+            dt * (0.12 + mgr * 0.05 * mgrMult + tech * 0.08 * techMult),
             false,
           );
-        else if (this.spill && this.spillAge > Math.max(1.8, 6 - tech * 0.7))
+        else if (this.spill && this.spillAge > Math.max(1.8, 6 - tech * 0.7 * techMult))
           this.clean();
       }
     }
@@ -1090,7 +1090,11 @@ export class Operations {
     }
     if (model || look) creditModel(s, this.bus, model, look);
     if (amount > 0) {
-      addCash(s, amount);
+      addCash(
+        s,
+        amount,
+        id === "detailGarage" || id === "airWater" ? "vehicleService" : "other",
+      );
       recordDailyMetric(s, {
         facilityName: places[id][2],
         facilityRevenue: amount,

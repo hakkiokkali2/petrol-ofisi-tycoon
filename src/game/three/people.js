@@ -461,8 +461,8 @@ export function crew() {
       for (const member of roster) {
         if (member.role === "ledSign") continue;
         const w = engine.get(member.id);
-        const rest = member.status === "resting" || op.state.staffOps.restingSec > 0;
-        if (!w && !rest && !presence.tracks.has(member.id)) continue;
+        const rest = false;
+        if (!w && !presence.tracks.has(member.id)) continue;
         const [wx,wz,wyaw,wy] = !w ? [] : w.worldSpace
           ? [w.x,w.z,w.yaw,0] : poseAt(w.targetId,w.x,w.z,w.yaw);
         const prev = presence.tracks.get(member.id);

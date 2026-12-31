@@ -92,6 +92,10 @@ const SVG_PATHS: Record<string, string> = {
   marketTab: `<path d="M20.5 12.5A8.5 8.5 0 1 1 11.5 3.5v9h9Z" fill="currentColor" fill-opacity="0.18" /><path d="M14.5 3.5a7.5 7.5 0 0 1 6 6h-6v-6Z" fill="currentColor" fill-opacity="0.34" />`,
   dualSide: `<rect x="4.5" y="9.5" width="15" height="5" rx="2.2" fill="currentColor" fill-opacity="0.22" /><path d="M9.5 9.5v5M14.5 9.5v5" /><path d="M4 5h15.5M16.5 2.5L19.5 5l-3 2.5" /><path d="M4 19h15.5M16.5 16.5L19.5 19l-3 2.5" />`,
   tirBay: `<path d="M2 7h8.2v9H2" fill="currentColor" fill-opacity="0.18" /><path d="M10.2 9.5h3.5l2.1 2.8V16h-5.6V9.5Z" /><circle cx="5.2" cy="17.8" r="1.7" /><circle cx="13.2" cy="17.8" r="1.7" /><rect x="17.5" y="5.5" width="4.5" height="12.5" rx="1" fill="currentColor" fill-opacity="0.24" /><path d="M16.2 18h6.3M17.5 9.5h-1.2" />`,
+  lock: `<rect x="5" y="11" width="14" height="9.5" rx="2.2" fill="currentColor" fill-opacity="0.18" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /><circle cx="12" cy="15.5" r="1.2" fill="currentColor" />`,
+  valet: `<circle cx="8.5" cy="9" r="3.5" fill="currentColor" fill-opacity="0.2" /><path d="M11.8 10.5L20 18.5M16.5 15l2.2-2.2M18.2 16.8l2-2" /><path d="M4 19.5c.8-2.6 2.8-4 5.5-4" />`,
+  warehouse: `<path d="M3 9.5L12 4.5l9 5V19.5H3V9.5Z" fill="currentColor" fill-opacity="0.14" /><rect x="7" y="13" width="4.5" height="6.5" rx="0.8" fill="currentColor" fill-opacity="0.22" /><rect x="12.5" y="11" width="4.5" height="8.5" rx="0.8" fill="currentColor" fill-opacity="0.22" />`,
+  arrowUp: `<path d="M12 19V5M6.5 10.5L12 5l5.5 5.5" />`,
 };
 
 export function iconSvg(name: string, size = 20, className = ''): string {

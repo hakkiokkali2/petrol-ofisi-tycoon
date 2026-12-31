@@ -32,6 +32,7 @@ import {
   BRAND_COLOR_THEMES,
   CAMPAIGN_DEFS,
   CONTRACT_TEMPLATES,
+  DAILY_HISTORY_MAX_DAYS,
   DECISION_POOL,
   DECORATION_DEFS,
   DECORATION_IDS,
@@ -50,6 +51,7 @@ import {
   FUEL_MARKET_TIERS,
   FUEL_THEFT_BASE_REWARD,
   FUEL_TYPE_LIST,
+  GAME_DAY_DURATION_SEC,
   HAPPY_REACTION_TEXTS,
   HOSPITALITY_FACILITY_DEFS,
   HOSPITALITY_FACILITY_IDS,
@@ -66,8 +68,12 @@ import {
   REAR_LAND_REQUIRED_OFFICE,
   SEASON_DEFS,
   SEASON_ORDER,
+  SHIFT_MODES,
+  STAFF_DAILY_BASE_SALARY,
   STAFF_DEFS,
   STAFF_EXPANSION_CAPS,
+  STAFF_MAX_LEVEL,
+  STAFF_SALARY_LEVEL_STEP,
   STAFF_TRAINING_BASE_COST,
   STAFF_UPGRADES,
   STATION_EXPANSIONS,
@@ -117,7 +123,9 @@ import {
   canBuyRearLand,
   canExpandStation,
   canExpandToNextBranch,
+  claimAchievement,
   computeFuelTheftReward,
+  computeOfflineEarnings,
   consumeSupply,
   expandStation,
   expandToNextBranch,
@@ -149,7 +157,12 @@ import {
   getHeavyTruckRevenue,
   getHelipadVipPayout,
   getHospitalityUpgradeCost,
-  getInstantRotationCost,
+  getBulkStaffPromotePlan,
+  getMemberLevelBonusPct,
+  getMemberLevelMultiplier,
+  getStaffMemberDailySalary,
+  getStaffPayrollSummary,
+  promoteStaffBulk,
   getLoyaltyModifiers,
   getMarketShareModifiers,
   getMaxFacilityLevelAllowed,
@@ -226,7 +239,6 @@ import {
   syncStaffRosterWithCounts,
   takeLoan,
   trainStaffRole,
-  triggerStaffBreak,
   tryResolveCrossSellCombo,
   upgradeLoyaltyTier,
 } from '../src/core/economy.ts';
@@ -253,6 +265,7 @@ import {
   inferLegacyOfficeLevel,
   loadGameSafe,
   saveGameAtomic,
+  selectSaveMode,
   type StorageLike,
 } from '../src/core/saveSystem.ts';
 import type {
@@ -2205,11 +2218,12 @@ test('Loyalty card system: tier upgrades, member/point accrual, and modifiers', 
   assert.ok(getTapTipAmount(state, 'sedan', 2) > baseTip);
 });
 
-test('Staff management: shifts, fatigue buildup, training dampening, breaks, and efficiency integration', () => {
+test('Staff management (v1.2 fatigue-free): shifts, training, and efficiency integration', () => {
   const state = createRuntimeState(createInitialSaveData('Personel Test'), false);
   state.started = true;
   state.staff.attendant = 1;
   state.staff.cashier = 2;
+  syncStaffRosterWithCounts(state);
   state.facilities.market = 1;
   state.cash = 10000;
   state.marketTimerSec = 999;
@@ -2222,59 +2236,31 @@ test('Staff management: shifts, fatigue buildup, training dampening, breaks, and
   const baseProfit = getGlobalProfitMultiplier(state);
   const basePassive = getPassiveIncomePerSec(state);
 
-  // Extended shift increases efficiency and accumulates fatigue faster than double shift
+  // Extended shift increases efficiency and NEVER accumulates fatigue
   assert.equal(setShiftMode(state, 'extended').ok, true);
   assert.ok(getStaffEfficiencyMultiplier(state) > 1.15);
   for (let i = 0; i < 40; i++) {
     stepEconomy(state, 0.25, () => 0.9);
   }
-  const extendedFatigue = state.staffOps.fatigue;
-  assert.ok(extendedFatigue > 10);
+  assert.equal(state.staffOps.fatigue, 0);
+  assert.equal(state.staffOps.restingSec, 0);
 
-  // High fatigue reduces efficiency, fill rate, profit, and passive income
+  // Legacy fatigue value set manually has ZERO penalty on efficiency, fill rate, profit, or passive income
   setShiftMode(state, 'standard');
   state.staffOps.fatigue = 90;
-  assert.ok(getStaffEfficiencyMultiplier(state) < 0.8);
-  assert.ok(getBaseFillRatePerSec(state, true) < baseFill);
-  assert.ok(getGlobalProfitMultiplier(state) < baseProfit);
-  assert.ok(getPassiveIncomePerSec(state) < basePassive);
+  state.staffOps.restingSec = 10;
+  assert.equal(getStaffEfficiencyMultiplier(state), 1.0);
+  assert.equal(getBaseFillRatePerSec(state, true), baseFill);
+  assert.equal(getGlobalProfitMultiplier(state), baseProfit);
+  assert.equal(getPassiveIncomePerSec(state), basePassive);
 
-  // Free 12s break rapidly recovers fatigue and emits staffBreakEnded
-  const brk = triggerStaffBreak(state, false);
-  assert.equal(brk.ok, true);
-  assert.equal(state.staffOps.restingSec, 12);
-  assert.equal(triggerStaffBreak(state, false).ok, false); // already resting
-  let breakEnded = false;
-  for (let i = 0; i < 60; i++) {
-    const ev = stepEconomy(state, 0.25, () => 0.9);
-    if (ev.staffBreakEnded) {
-      breakEnded = true;
-      break;
-    }
-  }
-  assert.equal(breakEnded, true);
+  // Step clears legacy fatigue/restingSec and keeps workers working continuously
+  stepEconomy(state, 0.25, () => 0.9);
+  assert.equal(state.staffOps.fatigue, 0);
   assert.equal(state.staffOps.restingSec, 0);
-  assert.equal(state.staffOps.fatigue, 0);
+  assert.ok(state.staffRoster.every((m) => m.status === 'working'));
 
-  // Measure fatigue accumulation before vs after training
-  setShiftMode(state, 'standard');
-  for (let i = 0; i < 20; i++) {
-    stepEconomy(state, 0.25, () => 0.9);
-  }
-  const untrainedFatigueDelta = state.staffOps.fatigue;
-
-  // Paid instant shift rotation resets fatigue immediately and respects cash guard
-  state.staffOps.fatigue = 75;
-  const rotCost = getInstantRotationCost(state);
-  state.cash = rotCost - 1;
-  assert.equal(triggerStaffBreak(state, true).ok, false);
-  state.cash = rotCost + 500;
-  const instant = triggerStaffBreak(state, true);
-  assert.equal(instant.ok, true);
-  assert.equal(state.staffOps.fatigue, 0);
-  assert.equal(state.cash, 500);
-
-  // Staff training increases level up to 3, scales cost, improves efficiency, and dampens fatigue
+  // Staff training increases level up to 3, scales cost, and improves efficiency
   state.cash = 25000;
   const c0 = getStaffTrainingCost('attendant', 0);
   const c1 = getStaffTrainingCost('attendant', 1);
@@ -2284,12 +2270,6 @@ test('Staff management: shifts, fatigue buildup, training dampening, breaks, and
   assert.equal(trainStaffRole(state, 'attendant').level, 3);
   assert.equal(trainStaffRole(state, 'attendant').ok, false);
   assert.ok(getStaffEfficiencyMultiplier(state) > 1.08);
-
-  state.staffOps.fatigue = 0;
-  for (let i = 0; i < 20; i++) {
-    stepEconomy(state, 0.25, () => 0.9);
-  }
-  assert.ok(state.staffOps.fatigue < untrainedFatigueDelta);
 });
 
 test('4-tier station expansion economy: pricing, boosts, pump cap gating, multipliers, achievements, and exports', () => {
@@ -4323,7 +4303,6 @@ test('v18.0 God Mode: bypasses cash & locks, keeps cash finite, respects maxLeve
   assert.equal(launchCampaign(rt, 'local_radio').ok, true);
   assert.equal(upgradeLoyaltyTier(rt).ok, true);
   assert.equal(trainStaffRole(rt, 'attendant').ok, true);
-  assert.equal(triggerStaffBreak(rt, true).ok, true);
   assert.equal(rt.cash, 100);
   assert.equal(Number.isFinite(rt.cash), true);
 
@@ -4671,7 +4650,7 @@ test('v19.0 Live Supply Chain: consumeSupply, isSupplyEmpty, warehouseClerk disc
   assert.equal(STAFF_DEFS.warehouseClerk.baseCost, 950);
   assert.equal(STAFF_DEFS.warehouseClerk.costMultiplier, 1.72);
   assert.equal(STAFF_DEFS.warehouseClerk.maxLevel, 4);
-  assert.equal(STAFF_DEFS.warehouseClerk.wagePerMin, 52);
+  assert.equal(STAFF_DEFS.warehouseClerk.wagePerMin, 75);
 
   const rt = createRuntimeState(createInitialSaveData('Tedarik Test'), true);
   rt.started = true;
@@ -4777,17 +4756,14 @@ test('v19.0 Named Staff Roster: auto-sync, promotion Sv.1..Sv.5, speed multiplie
   assert.equal(rt.staffRoster.filter((m) => m.role === 'attendant').length, 3);
   assert.equal(rt.staffRoster.find((m) => m.id === attendants[0].id)?.level, 5);
 
-  // Energy drain -> resting -> recovery
+  // Long continuous work never puts staff into resting status and keeps gaining XP
   const liveAttendants = rt.staffRoster.filter((m) => m.role === 'attendant');
-  liveAttendants[1].energy = 19;
   liveAttendants[1].status = 'working';
   rt.dayTimeHours = 12.0;
   rt.lastShiftPeriod = 'day';
-  stepStaffRoster(rt, 3.0);
-  assert.equal(liveAttendants[1].status, 'resting');
-  const restedEnergyBefore = liveAttendants[1].energy;
-  stepStaffRoster(rt, 5.0);
-  assert.ok(liveAttendants[1].energy > restedEnergyBefore);
+  stepStaffRoster(rt, 30.0);
+  assert.equal(liveAttendants[1].status, 'working');
+  assert.ok(liveAttendants[1].xp > 0);
 
   // Shift swap at 19:00 and 07:00
   rt.dayTimeHours = 19.05;
@@ -5937,7 +5913,7 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
   assert.deepEqual(zeroLoaded.data.fuels, { benzin: 0, dizel: 0, lpg: 0 });
   assert.deepEqual(zeroLoaded.data.supplies, { marketStock: 0, cafeStock: 0, dinerStock: 0 });
   assert.equal(zeroLoaded.data.staff.cashier, 0);
-  assert.equal(zeroLoaded.data.staffRoster[0].energy, 0, '0 staff energy must stay 0');
+  assert.equal(zeroLoaded.data.staffRoster?.[0].energy, 0, '0 staff energy must stay 0 in classic saves');
   assert.equal(zeroLoaded.data.dayCount, 0);
 
   // 4, 5, 6, 7) NaN/Infinity runtime values, negative stock & invalid capacity, invalid staff energy/duplicate IDs, invalid building levels
@@ -6020,12 +5996,12 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
   assert.equal(badPrepaidSave.supplies.marketStock, 30);
   assert.equal(badPrepaidSave.stats.tankersCalled, tankersBefore);
 
-  // 10) Save & reload during staff break preserves restingSec, fatigue, and resting roster member
-  const breakRt = createRuntimeState(createInitialSaveData('Mola Kaydi'), true);
-  breakRt.staff.attendant = 1;
-  breakRt.staffOps.fatigue = 64.5;
-  breakRt.staffOps.restingSec = 8.5;
-  breakRt.staffRoster = [
+  // 10) Classic save with fatigue, restingSec, energy and resting member preserves classic fields
+  const legacyBreakSave = extractSaveData(createRuntimeState(createInitialSaveData('Mola Kaydi'), true, 'classic'));
+  legacyBreakSave.staff.attendant = 1;
+  legacyBreakSave.staffOps.fatigue = 64.5;
+  legacyBreakSave.staffOps.restingSec = 8.5;
+  legacyBreakSave.staffRoster = [
     {
       id: 'staff_attendant_1',
       role: 'attendant',
@@ -6038,12 +6014,15 @@ test('Paket 9E.7-A SaveSystem: 11-scenario sanitization, clampFinite null/NaN/In
     },
   ];
   const breakStorage = makeMemoryStorage();
-  assert.equal(saveGameAtomic(extractSaveData(breakRt), breakStorage), true);
+  assert.equal(saveGameAtomic(legacyBreakSave, breakStorage), true);
   const breakLoaded = loadGameSafe(breakStorage);
+  assert.equal(breakLoaded.found, true);
   assert.equal(breakLoaded.data.staffOps.restingSec, 8.5);
   assert.equal(breakLoaded.data.staffOps.fatigue, 64.5);
-  assert.equal(breakLoaded.data.staffRoster[0].status, 'resting');
-  assert.equal(breakLoaded.data.staffRoster[0].energy, 32);
+  assert.equal(breakLoaded.data.staffRoster?.[0].status, 'resting');
+  assert.equal(breakLoaded.data.staffRoster?.[0].energy, 32);
+  assert.equal(breakLoaded.data.staffRoster?.[0].level, 3);
+  assert.equal(breakLoaded.data.staffRoster?.[0].name, 'Deniz');
 
   // 11) Save & reload with moved/rotated facilities preserves layout3d moves cleanly
   const movedRt = createRuntimeState(createInitialSaveData('Tasinmis Tesis'), true);
@@ -6162,7 +6141,7 @@ test('Paket 9E.7-A Finance & Economy consistency: solar/staff passive parity, ze
   assert.equal(isHeavyTruckBayUnlocked(gm), true);
 });
 
-test('Paket 9E.7-B Staff instant rotation restores named roster energy and working status alongside fatigue reset', () => {
+test('Paket 9E.7-B (v1.2) Legacy resting/fatigue fields in runtime state normalize to working with zero efficiency penalty', () => {
   const s = createRuntimeState(createInitialSaveData('Rotasyon 9E7B'), true);
   s.started = true;
   s.cash = 10_000;
@@ -6173,23 +6152,16 @@ test('Paket 9E.7-B Staff instant rotation restores named roster energy and worki
   s.staffOps.fatigue = 82;
   s.staffOps.restingSec = 7;
   for (const m of s.staffRoster) {
-    m.energy = 14;
-    m.status = 'resting';
+    (m as unknown as Record<string, unknown>).status = 'resting';
   }
 
-  const res = triggerStaffBreak(s, true);
-  assert.equal(res.ok, true);
+  assert.equal(getStaffEfficiencyMultiplier(s), 1.0);
+  stepEconomy(s, 0.25, () => 0.9);
   assert.equal(s.staffOps.fatigue, 0);
   assert.equal(s.staffOps.restingSec, 0);
   for (const m of s.staffRoster) {
-    assert.equal(m.energy, 100, 'instant paid rotation must restore roster member energy to 100');
-    assert.equal(m.status, 'working', 'instant paid rotation must return resting staff to working');
+    assert.equal(m.status, 'working', 'staff must immediately stay working with zero fatigue rest');
   }
-
-  // Free break still triggers restingSec without clearing energy artificially
-  const free = triggerStaffBreak(s, false);
-  assert.equal(free.ok, true);
-  assert.equal(s.staffOps.restingSec, 12);
 });
 
 import { policies, normalizePolicy } from '../src/core/stationPolicy.ts';
@@ -6834,4 +6806,772 @@ test('Classic purchase remains accessible after importing a parallel 3D save', a
   assert.ok(buyRearLand(imported, 'classic').ok);
   assert.equal(imported.cash, 0);
   assert.equal(imported.rearLandUnlocked, true);
+});
+
+// =========================================================================
+// 3D BETA v1.2 — PERSONEL GELİŞTİRME, GÜNLÜK MAAŞ VE KAYIT TESTLERİ
+// =========================================================================
+
+test('v1.2 Staff progression: single & bulk promotion, level-5 cap, cost parity, atomic guards, and stale-signature protection', () => {
+  const state = createRuntimeState(createInitialSaveData('Terfi Test'), false);
+  state.cash = 1_000_000;
+  state.officeLevel = 5;
+  state.stationExpansion = 4;
+  state.staff.attendant = 3;
+  state.staff.cashier = 2;
+  syncStaffRosterWithCounts(state);
+
+  const attendants = state.staffRoster.filter((m) => m.role === 'attendant');
+  const cashiers = state.staffRoster.filter((m) => m.role === 'cashier');
+  assert.equal(attendants.length, 3);
+  assert.equal(cashiers.length, 2);
+
+  // Level bonus percentages: Lv.1=0%, Lv.2=+10%, Lv.3=+20%, Lv.4=+30%, Lv.5=+40%
+  assert.equal(getMemberLevelBonusPct(1), 0);
+  assert.equal(getMemberLevelBonusPct(2), 10);
+  assert.equal(getMemberLevelBonusPct(3), 20);
+  assert.equal(getMemberLevelBonusPct(4), 30);
+  assert.equal(getMemberLevelBonusPct(5), 40);
+  assert.equal(getMemberLevelMultiplier(1), 1.0);
+  assert.equal(getMemberLevelMultiplier(5), 1.4);
+
+  // Single promotion up to max level 5, then blocked
+  const first = attendants[0];
+  for (let next = 2; next <= STAFF_MAX_LEVEL; next++) {
+    const costBefore = getStaffPromoteCost(first);
+    const cashBefore = state.cash;
+    const res = promoteStaffMember(state, first.id);
+    assert.equal(res.ok, true);
+    assert.equal(res.member?.level, next);
+    assert.equal(res.cost, costBefore);
+    assert.equal(state.cash, cashBefore - costBefore);
+  }
+  assert.equal(first.level, 5);
+  assert.equal(getStaffPromoteCost(first), 0);
+  const blocked = promoteStaffMember(state, first.id);
+  assert.equal(blocked.ok, false);
+  assert.equal(first.level, 5);
+
+  // Insufficient cash blocks single promotion with zero mutation
+  const second = attendants[1];
+  const need = getStaffPromoteCost(second);
+  state.cash = need - 1;
+  const failSingle = promoteStaffMember(state, second.id);
+  assert.equal(failSingle.ok, false);
+  assert.equal(second.level, 1);
+  assert.equal(state.cash, need - 1);
+
+  // Average team level multiplier example: Sv.1 + Sv.5 = 1.20; Sv.2 + Sv.5 = 1.25
+  const avgState = createRuntimeState(createInitialSaveData('Ortalama'), false);
+  avgState.staff.attendant = 2;
+  syncStaffRosterWithCounts(avgState);
+  avgState.staffRoster[0].level = 1;
+  avgState.staffRoster[1].level = 5;
+  assert.ok(Math.abs(getRosterRoleSpeedMultiplier(avgState, 'attendant') - 1.2) < 1e-9);
+  avgState.staffRoster[0].level = 2;
+  assert.ok(Math.abs(getRosterRoleSpeedMultiplier(avgState, 'attendant') - 1.25) < 1e-9);
+
+  // Role-scoped bulk promotion plan & execution excludes Lv.5 members
+  state.cash = 500_000;
+  const rolePlan = getBulkStaffPromotePlan(state, 'attendant');
+  assert.equal(rolePlan.totalCount, 3);
+  assert.equal(rolePlan.eligibleCount, 2);
+  assert.equal(rolePlan.maxedCount, 1);
+  const expectedRoleCost = getStaffPromoteCost(attendants[1]) + getStaffPromoteCost(attendants[2]);
+  assert.equal(rolePlan.totalCost, expectedRoleCost);
+  assert.equal(rolePlan.canAfford, true);
+  assert.ok(rolePlan.dailySalaryDelta > 0);
+
+  // Insufficient cash on bulk promote causes ZERO partial mutation
+  state.cash = expectedRoleCost - 1;
+  const failBulk = promoteStaffBulk(state, 'attendant');
+  assert.equal(failBulk.ok, false);
+  assert.equal(attendants[1].level, 1);
+  assert.equal(attendants[2].level, 1);
+  assert.equal(state.cash, expectedRoleCost - 1);
+
+  // Successful role bulk promotion raises eligible attendants by exactly +1 and leaves cashiers untouched
+  state.cash = 500_000;
+  const roleBulkRes = promoteStaffBulk(state, 'attendant', rolePlan.snapshotSignature);
+  assert.equal(roleBulkRes.ok, true);
+  assert.equal(roleBulkRes.upgradedCount, 2);
+  assert.equal(roleBulkRes.cost, expectedRoleCost);
+  assert.equal(state.cash, 500_000 - expectedRoleCost);
+  assert.equal(attendants[0].level, 5);
+  assert.equal(attendants[1].level, 2);
+  assert.equal(attendants[2].level, 2);
+  assert.equal(cashiers[0].level, 1);
+  assert.equal(cashiers[1].level, 1);
+
+  // Re-submitting the SAME signature (double-click / stale preview) must be rejected with zero charge
+  const cashAfterRoleBulk = state.cash;
+  const duplicateRes = promoteStaffBulk(state, 'attendant', rolePlan.snapshotSignature);
+  assert.equal(duplicateRes.ok, false);
+  assert.equal(state.cash, cashAfterRoleBulk);
+  assert.equal(attendants[1].level, 2);
+
+  // All-staff bulk promotion raises all non-maxed members by +1 and matches sum of individual costs
+  const allPlan = getBulkStaffPromotePlan(state, 'all');
+  assert.equal(allPlan.totalCount, 5);
+  assert.equal(allPlan.eligibleCount, 4);
+  assert.equal(allPlan.maxedCount, 1);
+  const manualSum = state.staffRoster.reduce((acc, m) => acc + (m.level < 5 ? getStaffPromoteCost(m) : 0), 0);
+  assert.equal(allPlan.totalCost, manualSum);
+  const cashBeforeAll = state.cash;
+  const allRes = promoteStaffBulk(state, 'all', allPlan.snapshotSignature);
+  assert.equal(allRes.ok, true);
+  assert.equal(allRes.upgradedCount, 4);
+  assert.equal(allRes.cost, manualSum);
+  assert.equal(state.cash, cashBeforeAll - manualSum);
+  assert.equal(attendants[0].level, 5);
+  assert.equal(attendants[1].level, 3);
+  assert.equal(attendants[2].level, 3);
+  assert.equal(cashiers[0].level, 2);
+  assert.equal(cashiers[1].level, 2);
+
+  // God Mode bulk promotion costs 0 TL
+  state.settings.godMode = true;
+  const godCash = state.cash;
+  const godPlan = getBulkStaffPromotePlan(state, 'all');
+  assert.equal(godPlan.effectiveCost, 0);
+  const godRes = promoteStaffBulk(state, 'all', godPlan.snapshotSignature);
+  assert.equal(godRes.ok, true);
+  assert.equal(godRes.cost, 0);
+  assert.equal(state.cash, godCash);
+});
+
+test('v1.2 All 10 staff roles have real, measurable individual level-5 advantages without fatigue decay', () => {
+  const mkPair = (role: StaffId) => {
+    const lv1 = createRuntimeState(createInitialSaveData('Lv1'), false);
+    const lv5 = createRuntimeState(createInitialSaveData('Lv5'), false);
+    for (const st of [lv1, lv5]) {
+      st.started = true;
+      st.officeLevel = 5;
+      st.stationExpansion = 4;
+      st.facilities.market = 2;
+      st.facilities.highwayCafe = 2;
+      st.facilities.carWash = 2;
+      st.facilities.tireService = 2;
+      st.facilities.evCharger = 2;
+      st.upgrades.parkingLot = 2;
+      st.hospitality.diner = 1;
+      st.supplies = { marketStock: 20, cafeStock: 20, dinerStock: 20 };
+      st.staff[role] = 2;
+      syncStaffRosterWithCounts(st);
+    }
+    for (const m of lv5.staffRoster) {
+      if (m.role === role) m.level = 5;
+    }
+    return { lv1, lv5 };
+  };
+
+  // 1. attendant -> fill rate
+  {
+    const { lv1, lv5 } = mkPair('attendant');
+    assert.ok(getBaseFillRatePerSec(lv5, true) > getBaseFillRatePerSec(lv1, true));
+  }
+  // 2. cashier -> global profit & passive income
+  {
+    const { lv1, lv5 } = mkPair('cashier');
+    assert.ok(getGlobalProfitMultiplier(lv5) > getGlobalProfitMultiplier(lv1));
+    assert.ok(getPassiveIncomePerSec(lv5) > getPassiveIncomePerSec(lv1));
+  }
+  // 3. ledSign -> faster customer spawn interval
+  {
+    const { lv1, lv5 } = mkPair('ledSign');
+    assert.ok(getSpawnIntervalSec(lv5) < getSpawnIntervalSec(lv1));
+  }
+  // 4. manager -> global profit & offline earnings
+  {
+    const { lv1, lv5 } = mkPair('manager');
+    assert.ok(getGlobalProfitMultiplier(lv5) > getGlobalProfitMultiplier(lv1));
+    assert.ok(computeOfflineEarnings(lv5, 600) > computeOfflineEarnings(lv1, 600));
+  }
+  // 5. technician -> breakdown interval, repair bonus, spill bonus
+  {
+    const { lv1, lv5 } = mkPair('technician');
+    assert.ok(getBreakdownIntervalMultiplier(lv5) > getBreakdownIntervalMultiplier(lv1));
+    assert.ok(getRepairBonus(lv5) > getRepairBonus(lv1));
+    assert.ok(getSpillCleanBonus(lv5) > getSpillCleanBonus(lv1));
+  }
+  // 6. security -> night patience/VIP/star gain within safe upper caps
+  {
+    const { lv1, lv5 } = mkPair('security');
+    lv1.dayTimeHours = 23.0;
+    lv5.dayTimeHours = 23.0;
+    const s1 = getSecurityNightBonus(lv1);
+    const s5 = getSecurityNightBonus(lv5);
+    assert.ok(s5.patienceMult > s1.patienceMult && s5.patienceMult <= 1.85);
+    assert.ok(s5.vipWeightMult > s1.vipWeightMult && s5.vipWeightMult <= 2.1);
+    assert.ok(s5.starGainMult > s1.starGainMult && s5.starGainMult <= 1.65);
+  }
+  // 7. detailer -> service speed & wash/tire/EV payout
+  {
+    const { lv1, lv5 } = mkPair('detailer');
+    assert.ok(getFacilityServiceSpeedMultiplier(lv5) > getFacilityServiceSpeedMultiplier(lv1));
+    assert.ok(getCarWashPayout(lv5) > getCarWashPayout(lv1));
+    assert.ok(getTireServicePayout(lv5) > getTireServicePayout(lv1));
+    assert.ok(getEvChargePayout(lv5) > getEvChargePayout(lv1));
+  }
+  // 8. barista -> cafe/market/diner payout & passive income
+  {
+    const { lv1, lv5 } = mkPair('barista');
+    assert.ok(getPedestrianShopPayout(lv5, 'highwayCafe') > getPedestrianShopPayout(lv1, 'highwayCafe'));
+    assert.ok(getPedestrianShopPayout(lv5, 'market') > getPedestrianShopPayout(lv1, 'market'));
+    assert.ok(getDinerOrderPayout(lv5) > getDinerOrderPayout(lv1));
+    assert.ok(getPassiveIncomePerSec(lv5) > getPassiveIncomePerSec(lv1));
+  }
+  // 9. valet -> turnover & parking fee
+  {
+    const { lv1, lv5 } = mkPair('valet');
+    assert.ok(getValetTurnoverMultiplier(lv5) > getValetTurnoverMultiplier(lv1));
+    assert.ok(getParkingFee(lv5) > getParkingFee(lv1));
+  }
+  // 10. warehouseClerk -> supply discount (capped at 45%)
+  {
+    const { lv1, lv5 } = mkPair('warehouseClerk');
+    const q1 = getSupplyOrderQuote(lv1, 'marketStock');
+    const q5 = getSupplyOrderQuote(lv5, 'marketStock');
+    assert.ok(q5.discountPct > q1.discountPct);
+    assert.ok(q5.discountPct <= 45);
+    assert.ok(q5.cost < q1.cost);
+  }
+
+  // Fatigue never degrades staff efficiency even after 1000 sim seconds of continuous work
+  const longRun = createRuntimeState(createInitialSaveData('Yorgunluk Yok'), false);
+  longRun.started = true;
+  longRun.cash = 1_000_000;
+  longRun.staff.attendant = 3;
+  syncStaffRosterWithCounts(longRun);
+  const effStart = getStaffEfficiencyMultiplier(longRun);
+  for (let i = 0; i < 4000; i++) {
+    stepEconomy(longRun, 0.25, () => 0.5);
+  }
+  assert.equal(getStaffEfficiencyMultiplier(longRun), effStart);
+  assert.equal(longRun.staffOps.fatigue, 0);
+  assert.equal(longRun.staffOps.restingSec, 0);
+  assert.ok(longRun.staffRoster.every((m) => m.status === 'working' || m.status === 'swap'));
+});
+
+test('v1.2 Daily staff salary system: exact formulas, full/half day, mid-day hire/promote, pause, speed, shifts, low-cash, day wrap, save/reload, step parity', () => {
+  // Exact salary formula: baseSalary * (1 + (level - 1) * 0.05)
+  assert.equal(STAFF_DAILY_BASE_SALARY.attendant, 150);
+  assert.equal(STAFF_SALARY_LEVEL_STEP, 0.05);
+  assert.equal(getStaffMemberDailySalary('attendant', 1), 150);
+  assert.equal(getStaffMemberDailySalary('attendant', 2), 157.5);
+  assert.equal(getStaffMemberDailySalary('attendant', 3), 165);
+  assert.equal(getStaffMemberDailySalary('attendant', 4), 172.5);
+  assert.equal(getStaffMemberDailySalary('attendant', 5), 180);
+  assert.equal(getStaffMemberDailySalary('manager', 1), 500);
+  assert.equal(getStaffMemberDailySalary('manager', 5), 600);
+
+  // 1) Zero staff -> 0 salary deducted
+  const sZero = createRuntimeState(createInitialSaveData('Sifir Kadro'), true);
+  sZero.started = true;
+  sZero.cash = 10_000;
+  for (let i = 0; i < GAME_DAY_DURATION_SEC * 4; i++) {
+    stepEconomy(sZero, 0.25, () => 0.5);
+  }
+  assert.equal(sZero.cash, 10_000);
+  assert.equal(sZero.dailyTracker.staffSalaryExpense, 0);
+
+  // 2) Single attendant Lv.5 (180 TL/day) for full day (180s) vs half day (90s)
+  const makeSalaryState = (startCash: number) => {
+    const st = createRuntimeState(createInitialSaveData('Maas Test'), true);
+    st.started = true;
+    st.cash = startCash;
+    st.dayTimeHours = 6.0;
+    st.staff.attendant = 1;
+    syncStaffRosterWithCounts(st);
+    st.staffRoster[0].level = 5; // 180 TL/day -> 1 TL/simSec
+    return st;
+  };
+  const sHalf = makeSalaryState(10_000);
+  for (let i = 0; i < 360; i++) stepEconomy(sHalf, 0.25, () => 0.5); // 90s = half day
+  assert.ok(Math.abs(10_000 - sHalf.cash - 90) < 1e-6);
+  assert.ok(Math.abs(sHalf.dailyTracker.staffSalaryExpense - 90) < 1e-6);
+
+  const sFull = makeSalaryState(10_000);
+  for (let i = 0; i < 720; i++) stepEconomy(sFull, 0.25, () => 0.5); // 180s = full day (crosses midnight once)
+  assert.ok(Math.abs(10_000 - sFull.cash - 180) < 1e-6);
+  // Zero double-charge across day wrap: lastDailyReport (rounded) + new dailyTracker == 180 (±0.5 rounding)
+  const totalTracked = (sFull.lastDailyReport?.staffSalaryExpense ?? 0) + sFull.dailyTracker.staffSalaryExpense;
+  assert.ok(Math.abs(totalTracked - 180) <= 0.5);
+
+  // 3) Step size consistency: 0.05s vs 0.25s over 180s must pay identical 180 TL
+  const sFine = makeSalaryState(10_000);
+  for (let i = 0; i < 3600; i++) stepEconomy(sFine, 0.05, () => 0.5);
+  assert.ok(Math.abs(sFine.cash - sFull.cash) < 1e-4);
+
+  // 4) Mid-day hire & mid-day promotion scale proportionally
+  const sMid = createRuntimeState(createInitialSaveData('Gun Ortasi'), true);
+  sMid.started = true;
+  sMid.cash = 50_000;
+  sMid.dayTimeHours = 0.0;
+  sMid.staff.attendant = 1; // 150 TL/day -> 75 TL for first half day
+  syncStaffRosterWithCounts(sMid);
+  for (let i = 0; i < 360; i++) stepEconomy(sMid, 0.25, () => 0.5); // 90s
+  assert.ok(Math.abs(50_000 - sMid.cash - 75) < 1e-5);
+  // Mid-day promote to Lv.5 (180 TL/day) + hire security Lv.1 (225 TL/day) -> 405 TL/day -> 202.5 TL for second half
+  sMid.staffRoster[0].level = 5;
+  sMid.staff.security = 1;
+  syncStaffRosterWithCounts(sMid);
+  for (let i = 0; i < 360; i++) stepEconomy(sMid, 0.25, () => 0.5); // 90s
+  assert.ok(Math.abs(50_000 - sMid.cash - (75 + 202.5)) < 1e-4);
+
+  // 5) Paused game charges 0 TL; 1.5x speed charges 1.5x; visual timeLock does not break salary
+  const sPaused = makeSalaryState(10_000);
+  sPaused.started = false;
+  for (let i = 0; i < 40; i++) stepEconomy(sPaused, 0.25, () => 0.5);
+  assert.equal(sPaused.cash, 10_000);
+
+  const sFast = makeSalaryState(10_000);
+  sFast.settings.gameSpeed = 1.5;
+  sFast.settings.timeLock = 'night';
+  for (let i = 0; i < 240; i++) stepEconomy(sFast, 0.25, () => 0.5); // 60 real sec * 1.5 = 90 sim sec -> 90 TL
+  assert.ok(Math.abs(10_000 - sFast.cash - 90) < 1e-5);
+
+  // 6) Shift modes: standard (0%), double (+15% premium), extended (+25% premium), no double charge
+  const sShift = makeSalaryState(10_000);
+  sShift.dayTimeHours = 1.0;
+  setShiftMode(sShift, 'double');
+  assert.equal(SHIFT_MODES.double.salaryMult, 1.15);
+  const payrollDouble = getStaffPayrollSummary(sShift);
+  assert.equal(payrollDouble.baseDailySalary, 180);
+  assert.ok(Math.abs(payrollDouble.shiftPremiumDaily - 27) < 1e-9);
+  assert.ok(Math.abs(payrollDouble.totalDailySalary - 207) < 1e-9);
+  for (let i = 0; i < 360; i++) stepEconomy(sShift, 0.25, () => 0.5); // 90s -> 90 base + 13.5 premium = 103.5 TL
+  assert.ok(Math.abs(10_000 - sShift.cash - 103.5) < 1e-4);
+  assert.ok(Math.abs(sShift.dailyTracker.staffSalaryExpense - 90) < 1e-4);
+  assert.ok(Math.abs(sShift.dailyTracker.shiftPremiumExpense - 13.5) < 1e-4);
+
+  setShiftMode(sShift, 'extended');
+  assert.equal(SHIFT_MODES.extended.salaryMult, 1.25);
+  const payrollExt = getStaffPayrollSummary(sShift);
+  assert.ok(Math.abs(payrollExt.shiftPremiumDaily - 45) < 1e-9);
+
+  // 7) Low cash clamps cleanly at 0 (never negative)
+  const sLow = makeSalaryState(5);
+  for (let i = 0; i < 80; i++) stepEconomy(sLow, 0.25, () => 0.5);
+  assert.equal(sLow.cash, 0);
+  assert.ok(sLow.dailyTracker.staffSalaryExpense <= 5.001);
+
+  // 8) God Mode deducts 0 TL
+  const sGod = makeSalaryState(10_000);
+  sGod.settings.godMode = true;
+  for (let i = 0; i < 120; i++) stepEconomy(sGod, 0.25, () => 0.5);
+  assert.equal(sGod.cash, 10_000);
+
+  // 9) Save & reload does not re-charge already-paid salary; branch expansion resets salary tracking cleanly
+  const cashBeforeSave = sHalf.cash;
+  const code = exportSaveCode(extractSaveData(sHalf));
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  const reloaded = createRuntimeState(imported.data!, true);
+  assert.ok(Math.abs(reloaded.cash - cashBeforeSave) < 1e-4);
+  assert.equal(reloaded.staffRoster[0].level, 5);
+
+  reloaded.cash = 1_000_000;
+  reloaded.stats.totalEarned = 1_000_000;
+  reloaded.upgrades.pumps = 6;
+  reloaded.stationExpansion = 4;
+  expandToNextBranch(reloaded);
+  assert.equal(reloaded.staff.attendant, 0);
+  assert.equal(getStaffPayrollSummary(reloaded).totalDailySalary, 0);
+});
+
+test('v1.2 Daily history cap (max 7), categorized revenue/expense Z-report, legacy save compatibility, and achievement timestamps', () => {
+  const state = createRuntimeState(createInitialSaveData('Gecmis Test'), true);
+  state.started = true;
+  state.cash = 100_000;
+
+  // Simulate 10 completed days and verify dailyHistory is capped at 7 most recent days
+  for (let d = 1; d <= 10; d++) {
+    state.dayCount = d;
+    addCash(state, 1000 * d, 'fuel');
+    addCash(state, 200 * d, 'market');
+    addCash(state, 150 * d, 'cafe');
+    addCash(state, 100 * d, 'vehicleService');
+    spendCash(state, 150, 'staffSalary');
+    spendCash(state, 30, 'shiftPremium');
+    spendCash(state, 50, 'ad');
+    recordDailyMetric(state, { carsServed: 5 + d, litersSold: 100 * d, fuelType: d % 2 === 0 ? 'dizel' : 'benzin' });
+    const rep = finalizeDailyZReport(state);
+    assert.equal(rep.dayNumber, d);
+    assert.equal(rep.fuelRevenue, 1000 * d);
+    assert.equal(rep.marketRevenue, 200 * d);
+    assert.equal(rep.cafeRevenue, 150 * d);
+    assert.equal(rep.vehicleServiceRevenue, 100 * d);
+    assert.equal(rep.staffSalaryExpense, 150);
+    assert.equal(rep.shiftPremiumExpense, 30);
+    assert.equal(rep.adExpense, 50);
+    assert.equal(rep.expenseTotal, 230);
+    assert.equal(rep.revenueTotal, 1450 * d);
+    assert.equal(rep.netProfit, 1450 * d - 230);
+  }
+  assert.equal(state.dailyHistory.length, DAILY_HISTORY_MAX_DAYS);
+  assert.equal(state.dailyHistory[0].dayNumber, 4);
+  assert.equal(state.dailyHistory[6].dayNumber, 10);
+  assert.ok(state.stats.fuelLitersByType.benzin > 0);
+  assert.ok(state.stats.fuelLitersByType.dizel > 0);
+
+  // Claim an achievement and confirm day stamp is saved & prevents double claim
+  state.stats.carsServed = 50;
+  const achRes1 = claimAchievement(state, 'ach_first_car');
+  assert.equal(achRes1.ok, true);
+  assert.equal(typeof state.achievementUnlockedAt.ach_first_car, 'string');
+  assert.ok(state.achievementUnlockedAt.ach_first_car.startsWith('Gün '));
+  const cashAfterClaim = state.cash;
+  const achRes2 = claimAchievement(state, 'ach_first_car');
+  assert.equal(achRes2.ok, false);
+  assert.equal(state.cash, cashAfterClaim);
+
+  // POT6 round-trip preserves dailyHistory (<=7), fuelLitersByType, achievementUnlockedAt, staff roster
+  const code = exportSaveCode(extractSaveData(state));
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(imp.data!.dailyHistory.length, 7);
+  assert.equal(imp.data!.dailyHistory[6].dayNumber, 10);
+  assert.equal(imp.data!.dailyHistory[6].staffSalaryExpense, 150);
+  assert.equal(imp.data!.achievementUnlockedAt.ach_first_car, state.achievementUnlockedAt.ach_first_car);
+  assert.equal(imp.data!.stats.fuelLitersByType.benzin, state.stats.fuelLitersByType.benzin);
+
+  // Stats export includes daily payroll breakdown & history
+  const jsonExport = JSON.parse(buildStatsExportJson(state)) as Record<string, unknown>;
+  assert.equal(typeof jsonExport.staffDailySalary, 'number');
+  assert.equal(typeof jsonExport.staffShiftPremiumDaily, 'number');
+  assert.ok(Array.isArray(jsonExport.dailyHistory));
+  const csvExport = buildStatsExportCsv(state);
+  assert.ok(csvExport.includes('Günlük Personel Maaşı'));
+
+  // Legacy save with fatigue/restingSec/energy/status:'resting' loads cleanly into 3D v1.2 without fatigue effects
+  selectSaveMode('3d');
+  try {
+    const legacyRaw = extractSaveData(state) as unknown as Record<string, unknown>;
+    legacyRaw.staff = { ...(state.staff as unknown as Record<string, number>), attendant: 1 };
+    legacyRaw.staffOps = { shiftMode: 'double', fatigue: 92, restingSec: 18, training: { attendant: 2 } };
+    legacyRaw.staffRoster = [
+      { id: 'attendant_1', role: 'attendant', name: 'Ahmet Yılmaz', level: 4, xp: 30, energy: 12, status: 'resting', shift: 'day' },
+    ];
+    delete legacyRaw.dailyHistory;
+    delete legacyRaw.achievementUnlockedAt;
+    const legacyCode = exportSaveCode(legacyRaw as unknown as ReturnType<typeof extractSaveData>);
+    const legacyImp = importSaveCode(legacyCode);
+    assert.equal(legacyImp.ok, true);
+    assert.equal(legacyImp.data!.staffOps.fatigue, 0);
+    assert.equal(legacyImp.data!.staffOps.restingSec, 0);
+    assert.equal(legacyImp.data!.staffOps.training.attendant, 2);
+    assert.equal(legacyImp.data!.staffRoster?.[0].name, 'Ahmet Yılmaz');
+    assert.equal(legacyImp.data!.staffRoster?.[0].level, 4);
+    assert.equal(legacyImp.data!.staffRoster?.[0].status, 'working');
+    assert.equal(legacyImp.data!.dailyHistory?.length, 1);
+    assert.equal(legacyImp.data!.dailyHistory?.[0].dayNumber, 10);
+  } finally {
+    selectSaveMode('classic');
+  }
+});
+
+test('v1.2 Patch notes include 3D Beta v1.2 without altering Classic v23.0 history', () => {
+  const v12 = PATCH_NOTES.find((p) => p.version === '3D Beta v1.2');
+  const v23 = PATCH_NOTES.find((p) => p.version === 'v23.0');
+  assert.ok(v12, '3D Beta v1.2 release notes must exist');
+  assert.ok(v23, 'Classic v23.0 release notes must stay intact');
+  assert.equal(v12.title, 'Personel Yönetimi ve Arayüz Yenilemesi');
+  assert.ok(v12.items.length >= 9);
+});
+
+test('v1.2 regression 1: dailyTracker preserves intraday finance, breakdowns, fuel types, and fractions across save and POT6 round-trip', () => {
+  const mkScenario = () => {
+    const st = createRuntimeState(createInitialSaveData('Gun Ici Kayit'), true);
+    st.started = true;
+    st.dayCount = 2;
+    st.dayTimeHours = 6.0;
+    st.cash = 10_000;
+    st.staff.attendant = 1;
+    syncStaffRosterWithCounts(st);
+    st.staffRoster[0].level = 5; // 180 TL/day -> 1 TL/simSec
+    return st;
+  };
+
+  // Control game (never saved/reloaded) vs saved/reloaded game
+  const control = mkScenario();
+  const game = mkScenario();
+
+  for (let i = 0; i < 360; i++) {
+    stepEconomy(control, 0.25, () => 0.5);
+    stepEconomy(game, 0.25, () => 0.5);
+  }
+  assert.ok(Math.abs(game.dayTimeHours - 18.0) < 1e-6);
+  assert.ok(Math.abs(game.cash - 9910) < 1e-6);
+  assert.ok(Math.abs(game.dailyTracker.staffSalaryExpense - 90) < 1e-6);
+  assert.ok(Math.abs(game.dailyTracker.expenseTotal - 90) < 1e-6);
+
+  // Add non-zero categorized revenues, shift premium, customer counts, facility revenue, fuel types, and fractional amounts
+  for (const st of [control, game]) {
+    addCash(st, 420.5, 'fuel');
+    addCash(st, 115.25, 'market');
+    addCash(st, 88.75, 'cafe');
+    addCash(st, 210.5, 'vehicleService');
+    addCash(st, 45.25, 'other');
+    spendCash(st, 13.375, 'shiftPremium');
+    spendCash(st, 22.5, 'ad');
+    recordDailyMetric(st, {
+      carsServed: 7,
+      evCharged: 2,
+      litersSold: 185.5,
+      fuelType: 'benzin',
+      motelCheckouts: 1,
+      tip: 34,
+      newVehiclesUnlocked: 2,
+      facilityName: '7/24 Ekspres Market',
+      facilityRevenue: 115.25,
+    });
+    recordDailyMetric(st, { litersSold: 64.25, fuelType: 'dizel' });
+    recordDailyMetric(st, { litersSold: 30.75, fuelType: 'lpg' });
+  }
+
+  // Normal atomic save + reload
+  const storage = makeMemoryStorage();
+  assert.equal(saveGameAtomic(extractSaveData(game), storage), true);
+  const loaded1 = loadGameSafe(storage);
+  assert.equal(loaded1.found, true);
+  const resumed1 = createRuntimeState(loaded1.data, true);
+  resumed1.started = true;
+
+  // POT6 export + import + reload (repeated load must NOT charge again)
+  const pot6 = exportSaveCode(extractSaveData(resumed1));
+  const imp = importSaveCode(pot6);
+  assert.equal(imp.ok, true);
+  const resumed2 = createRuntimeState(imp.data!, true);
+  resumed2.started = true;
+
+  assert.ok(Math.abs(resumed2.cash - control.cash) < 1e-6, 'cash must stay identical across reload');
+  assert.ok(Math.abs(resumed2.dailyTracker.staffSalaryExpense - 90) < 1e-6, 'staffSalaryExpense must survive save/reload');
+  assert.ok(Math.abs(resumed2.dailyTracker.shiftPremiumExpense - 13.375) < 1e-6, 'fractional shiftPremium must survive');
+  assert.ok(Math.abs(resumed2.dailyTracker.expenseTotal - control.dailyTracker.expenseTotal) < 1e-6);
+  assert.ok(Math.abs(resumed2.dailyTracker.revenueTotal - control.dailyTracker.revenueTotal) < 1e-6);
+  assert.ok(Math.abs((resumed2.dailyTracker.fuelRevenue ?? 0) - 420.5) < 1e-6);
+  assert.ok(Math.abs((resumed2.dailyTracker.marketRevenue ?? 0) - 115.25) < 1e-6);
+  assert.ok(Math.abs((resumed2.dailyTracker.cafeRevenue ?? 0) - 88.75) < 1e-6);
+  assert.ok(Math.abs((resumed2.dailyTracker.vehicleServiceRevenue ?? 0) - 210.5) < 1e-6);
+  assert.ok(Math.abs((resumed2.dailyTracker.otherRevenue ?? 0) - 45.25) < 1e-6);
+  assert.equal(resumed2.dailyTracker.carsServed, 7);
+  assert.equal(resumed2.dailyTracker.evCharged, 2);
+  assert.equal(resumed2.dailyTracker.motelCheckouts, 1);
+  assert.equal(resumed2.dailyTracker.newVehiclesUnlocked, 2);
+  assert.equal(resumed2.dailyTracker.highestTip, 34);
+  assert.ok(Math.abs(resumed2.dailyTracker.litersSold - 280.5) < 1e-6);
+  assert.deepEqual(resumed2.dailyTracker.fuelLitersByType, { benzin: 185.5, dizel: 64.25, lpg: 30.75 });
+  assert.equal(resumed2.dailyTracker.facilityRevenue['7/24 Ekspres Market'], 115.25);
+
+  // Repeated reload must not re-charge cash or alter dailyTracker
+  const cashBeforeReimport = resumed2.cash;
+  const reimp = importSaveCode(pot6);
+  assert.equal(reimp.ok, true);
+  const resumed3 = createRuntimeState(reimp.data!, true);
+  assert.equal(resumed3.cash, cashBeforeReimport);
+  assert.deepEqual(resumed3.dailyTracker, resumed2.dailyTracker);
+
+  // Continue both games to midnight (18:00 -> 24:00 = 45s = 180 * 0.25s) and compare finalized Z-Reports
+  for (let i = 0; i < 180; i++) {
+    stepEconomy(control, 0.25, () => 0.5);
+    stepEconomy(resumed2, 0.25, () => 0.5);
+  }
+  assert.ok(control.lastDailyReport && resumed2.lastDailyReport);
+  assert.deepEqual(resumed2.lastDailyReport, control.lastDailyReport);
+  // Day close resets dailyTracker cleanly
+  assert.equal(resumed2.dailyTracker.revenueTotal, 0);
+  assert.equal(resumed2.dailyTracker.expenseTotal, 0);
+  assert.equal(resumed2.dailyTracker.carsServed, 0);
+
+  // Corrupt/negative dailyTracker fields sanitize safely; missing dailyTracker does NOT copy lastDailyReport
+  const corruptRaw = extractSaveData(control) as unknown as Record<string, unknown>;
+  corruptRaw.dailyTracker = {
+    revenueTotal: Number.NaN,
+    expenseTotal: -999,
+    carsServed: -5,
+    fuelLitersByType: { benzin: -10, dizel: 'bad', lpg: 12.5 },
+  };
+  const corruptImp = importSaveCode(exportSaveCode(corruptRaw as unknown as ReturnType<typeof extractSaveData>));
+  assert.equal(corruptImp.ok, true);
+  const corruptRt = createRuntimeState(corruptImp.data!, true);
+  assert.equal(corruptRt.dailyTracker.revenueTotal, 0);
+  assert.equal(corruptRt.dailyTracker.expenseTotal, 0);
+  assert.equal(corruptRt.dailyTracker.carsServed, 0);
+  assert.deepEqual(corruptRt.dailyTracker.fuelLitersByType, { benzin: 0, dizel: 0, lpg: 12.5 });
+
+  const legacyRaw = extractSaveData(control) as unknown as Record<string, unknown>;
+  delete legacyRaw.dailyTracker;
+  const legacyImp = importSaveCode(exportSaveCode(legacyRaw as unknown as ReturnType<typeof extractSaveData>));
+  assert.equal(legacyImp.ok, true);
+  const legacyRt = createRuntimeState(legacyImp.data!, true);
+  assert.equal(legacyRt.dailyTracker.revenueTotal, 0);
+  assert.equal(legacyRt.dailyTracker.expenseTotal, 0);
+  assert.equal(legacyRt.lastDailyReport?.revenueTotal, control.lastDailyReport.revenueTotal);
+
+  // Branch expansion resets dailyTracker cleanly
+  addCash(resumed2, 500, 'fuel');
+  resumed2.cash = 1_000_000;
+  resumed2.stats.totalEarned = 1_000_000;
+  resumed2.upgrades.pumps = 6;
+  resumed2.stationExpansion = 4;
+  expandToNextBranch(resumed2);
+  assert.equal(resumed2.dailyTracker.revenueTotal, 0);
+  assert.equal(resumed2.dailyTracker.expenseTotal, 0);
+});
+
+test('v1.2 regression 2: classic mode preserves b5e7023 staff economy independently from 3D v1.2', () => {
+  const mkPair = (mode: 'classic' | '3d', shift: 'standard' | 'extended' | 'double') => {
+    const createFn = createRuntimeState as (
+      save: ReturnType<typeof createInitialSaveData>,
+      hasSave: boolean,
+      mode?: 'classic' | '3d'
+    ) => ReturnType<typeof createRuntimeState>;
+    const st = createFn(createInitialSaveData('Mod Test'), true, mode);
+    st.started = true;
+    st.dayTimeHours = 8.0;
+    st.cash = 10_000;
+    st.staff.attendant = 1;
+    st.staff.cashier = 1;
+    st.staff.warehouseClerk = 1;
+    syncStaffRosterWithCounts(st);
+    for (const m of st.staffRoster) m.level = 5;
+    setShiftMode(st, shift);
+    return st;
+  };
+
+  // Standard shift: classic charges 0 TL/sec (b5e7023), 3D charges daily salaries
+  const cStd = mkPair('classic', 'standard');
+  const dStd = mkPair('3d', 'standard');
+  assert.equal(getFinanceSummary(cStd).staffWagePerMin, 0);
+  assert.ok(getFinanceSummary(dStd).staffWagePerMin > 0);
+  for (let i = 0; i < 360; i++) {
+    stepEconomy(cStd, 0.25, () => 0.5);
+    stepEconomy(dStd, 0.25, () => 0.5);
+  }
+  assert.equal(cStd.dailyTracker.expenseTotal, 0, 'classic standard shift must charge 0 staff wage');
+  assert.ok(cStd.staffOps.fatigue > 25, 'classic standard shift must build fatigue as in b5e7023');
+  assert.ok(getStaffEfficiencyMultiplier(cStd) < 1.0, 'classic fatigue > 25 must reduce efficiency');
+  assert.equal(dStd.staffOps.fatigue, 0, '3D v1.2 must remain fatigue-free');
+  assert.ok(dStd.dailyTracker.staffSalaryExpense > 200, '3D v1.2 must collect daily salary');
+
+  // Extended shift: classic charges 3.5 TL/sec (210 TL/min -> 315 TL in 90s), never combined with v1.2 salaries
+  const cExt = mkPair('classic', 'extended');
+  assert.equal(getFinanceSummary(cExt).staffWagePerMin, 210);
+  for (let i = 0; i < 360; i++) stepEconomy(cExt, 0.25, () => 0.5);
+  assert.ok(Math.abs(cExt.dailyTracker.expenseTotal - 315) < 1e-4, `classic extended 90s wage should be 315, got ${cExt.dailyTracker.expenseTotal}`);
+
+  // Double shift: classic charges 5.0 TL/sec (300 TL/min -> 450 TL in 90s)
+  const cDbl = mkPair('classic', 'double');
+  assert.equal(getFinanceSummary(cDbl).staffWagePerMin, 300);
+  for (let i = 0; i < 360; i++) stepEconomy(cDbl, 0.25, () => 0.5);
+  assert.ok(Math.abs(cDbl.dailyTracker.expenseTotal - 450) < 1e-4, `classic double 90s wage should be 450, got ${cDbl.dailyTracker.expenseTotal}`);
+
+  // Warehouse clerk discount: classic stays 6% per clerk (b5e7023), 3D scales with Lv.5 (8.4%)
+  cStd.supplies.marketStock = 0;
+  dStd.supplies.marketStock = 0;
+  assert.equal(getSupplyOrderQuote(cStd, 'marketStock').discountPct, 6);
+  assert.equal(getSupplyOrderQuote(dStd, 'marketStock').discountPct, 8.4);
+
+  // Forged runtimeMode inside save payload can NEVER override trusted runtime mode
+  const forged = extractSaveData(dStd) as unknown as Record<string, unknown>;
+  forged.runtimeMode = '3d';
+  const loadedAsClassic = createRuntimeState(forged as unknown as ReturnType<typeof extractSaveData>, true, 'classic');
+  assert.equal(loadedAsClassic.runtimeMode, 'classic');
+  assert.equal(getFinanceSummary(loadedAsClassic).staffWagePerMin, 0);
+  forged.runtimeMode = 'classic';
+  const loadedAs3d = createRuntimeState(forged as unknown as ReturnType<typeof extractSaveData>, true, '3d');
+  assert.equal(loadedAs3d.runtimeMode, '3d');
+  assert.ok(getFinanceSummary(loadedAs3d).staffWagePerMin > 0);
+});
+
+test('v1.2 regression 3: midnight salary & shift premium split accurately across old day report and new day tracker', () => {
+  const mkMidnight = (dayTimeHours: number, cash: number, shift: 'standard' | 'double' = 'standard') => {
+    const st = createRuntimeState(createInitialSaveData('Gece Yarisi'), true);
+    st.started = true;
+    st.dayCount = 1;
+    st.dayTimeHours = dayTimeHours;
+    st.cash = cash;
+    st.staff.attendant = 1;
+    syncStaffRosterWithCounts(st);
+    st.staffRoster[0].level = 5; // 180 TL/day -> 1 TL/simSec
+    setShiftMode(st, shift);
+    return st;
+  };
+
+  // 1) 23.99 + 0.25s => 0.075s old day, 0.175s new day; prior 10.45 + 0.075 = 10.525 -> rounds to 11 TL
+  const s1 = mkMidnight(23.99, 100);
+  s1.dailyTracker.staffSalaryExpense = 10.45;
+  s1.dailyTracker.expenseTotal = 10.45;
+  const ev1 = stepEconomy(s1, 0.25, () => 0.5);
+  assert.ok(ev1.dailyReportGenerated, 'midnight crossing must generate Z-report');
+  assert.ok(Math.abs(100 - s1.cash - 0.25) < 1e-9);
+  assert.equal(ev1.dailyReportGenerated.staffSalaryExpense, 11, '10.45 + 0.075 = 10.525 must round to 11');
+  assert.equal(ev1.dailyReportGenerated.expenseTotal, 11);
+  assert.ok(Math.abs(s1.dailyTracker.staffSalaryExpense - 0.175) < 1e-6, `new day salary should be 0.175, got ${s1.dailyTracker.staffSalaryExpense}`);
+  assert.ok(Math.abs(s1.dailyTracker.expenseTotal - 0.175) < 1e-6);
+
+  // 2) Shift premium (double = +15%) splits identically across midnight
+  const sPrem = mkMidnight(23.99, 100, 'double');
+  sPrem.dailyTracker.staffSalaryExpense = 10.45;
+  sPrem.dailyTracker.shiftPremiumExpense = 2.49;
+  sPrem.dailyTracker.expenseTotal = 12.94;
+  const evPrem = stepEconomy(sPrem, 0.25, () => 0.5);
+  assert.ok(evPrem.dailyReportGenerated);
+  assert.ok(Math.abs(100 - sPrem.cash - 0.2875) < 1e-9);
+  assert.equal(evPrem.dailyReportGenerated.staffSalaryExpense, 11); // 10.45 + 0.075
+  assert.equal(evPrem.dailyReportGenerated.shiftPremiumExpense, 3); // 2.49 + 0.01125 = 2.50125 -> 3
+  assert.ok(Math.abs(sPrem.dailyTracker.staffSalaryExpense - 0.175) < 1e-6);
+  assert.ok(Math.abs(sPrem.dailyTracker.shiftPremiumExpense - 0.02625) < 1e-6);
+
+  // 3) Exact boundary step (lands right on 24.00): 100% belongs to old day, 0 to new day
+  const exactStart = 24 - 0.25 * (24 / GAME_DAY_DURATION_SEC);
+  const sExact = mkMidnight(exactStart, 100);
+  sExact.dailyTracker.staffSalaryExpense = 10.3;
+  sExact.dailyTracker.expenseTotal = 10.3;
+  const evExact = stepEconomy(sExact, 0.25, () => 0.5);
+  assert.ok(evExact.dailyReportGenerated);
+  assert.equal(evExact.dailyReportGenerated.staffSalaryExpense, 11); // 10.3 + 0.25 = 10.55 -> 11
+  assert.equal(sExact.dailyTracker.staffSalaryExpense, 0);
+  assert.equal(sExact.dailyTracker.expenseTotal, 0);
+
+  // 4) Low cash across midnight: only actual cash paid is recorded (0.075 old day + 0.025 new day)
+  const sLow = mkMidnight(23.99, 0.10);
+  const evLow = stepEconomy(sLow, 0.25, () => 0.5);
+  assert.ok(evLow.dailyReportGenerated);
+  assert.equal(sLow.cash, 0);
+  assert.ok(Math.abs(sLow.dailyTracker.staffSalaryExpense - 0.025) < 1e-6);
+  assert.ok(Math.abs(sLow.dailyTracker.expenseTotal - 0.025) < 1e-6);
+
+  // 5) Step size parity across midnight (5 x 0.05s vs 1 x 0.25s) and 1.5x gameSpeed
+  const sFine = mkMidnight(23.99, 100);
+  for (let i = 0; i < 5; i++) stepEconomy(sFine, 0.05, () => 0.5);
+  assert.ok(Math.abs(sFine.cash - s1.cash) < 1e-6);
+  assert.ok(Math.abs(sFine.dailyTracker.staffSalaryExpense - 0.175) < 1e-6);
+
+  const sFast = mkMidnight(23.99, 100);
+  sFast.settings.gameSpeed = 1.5; // simDt = 0.375 -> 0.075 old, 0.300 new
+  const evFast = stepEconomy(sFast, 0.25, () => 0.5);
+  assert.ok(evFast.dailyReportGenerated);
+  assert.ok(Math.abs(100 - sFast.cash - 0.375) < 1e-9);
+  assert.ok(Math.abs(sFast.dailyTracker.staffSalaryExpense - 0.3) < 1e-6);
+
+  // 6) Paused, God Mode, and timeLock guards
+  const sPaused = mkMidnight(23.99, 100);
+  sPaused.started = false;
+  assert.equal(stepEconomy(sPaused, 0.25, () => 0.5).dailyReportGenerated, null);
+  assert.equal(sPaused.cash, 100);
+
+  const sGod = mkMidnight(23.99, 100);
+  sGod.settings.godMode = true;
+  const evGod = stepEconomy(sGod, 0.25, () => 0.5);
+  assert.ok(evGod.dailyReportGenerated);
+  assert.equal(sGod.cash, 100);
+  assert.equal(sGod.dailyTracker.staffSalaryExpense, 0);
+
+  const sLock = mkMidnight(23.99, 100);
+  sLock.settings.timeLock = 'night';
+  const evLock = stepEconomy(sLock, 0.25, () => 0.5);
+  assert.equal(evLock.dailyReportGenerated, null);
+  assert.ok(Math.abs(sLock.dailyTracker.staffSalaryExpense - 0.25) < 1e-6);
 });

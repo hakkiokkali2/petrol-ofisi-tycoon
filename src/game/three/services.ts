@@ -59,7 +59,9 @@ export function settle(s: RuntimeGameState, id: FacilityId, occupied?: number) {
     if (id === "evCharger") recordDailyMetric(s, { evCharged: 1 });
     recordContractProgress(s, "special", 1);
   }
-  addCash(s, amount);
+  const revenueCat =
+    id === "market" ? "market" : id === "highwayCafe" ? "cafe" : "vehicleService";
+  addCash(s, amount, revenueCat);
   recordFacilityTransaction(s, id, amount);
   if (id === "carWash" || id === "evCharger") tryResolveCrossSellCombo(s, id);
   return amount;

@@ -1,3 +1,4 @@
+import { iconSvg } from "../assets/svgIcons";
 import { galleryIds, VEHICLE_LABELS, normalizeGallery } from "../core/vehicleGallery";
 import type { RuntimeGameState } from "../core/types";
 import { ALL_BODIES, ADVENTURE_BODIES, COMMERCIAL_BODIES, HEAVY_BODIES, BIKE_BODIES } from "../game/three/bodyVariants.js";
@@ -54,37 +55,100 @@ export class VehicleGallery {
 
   render(state: RuntimeGameState) {
     const entries = state.vehicleGallery3d ?? normalizeGallery(undefined, state.vehicleCatalog);
-    const total = vehicles.length, found = Object.keys(entries).length;
-    const matches = vehicles.filter(({id,group}) =>
+    const total = vehicles.length;
+    const found = Object.keys(entries).length;
+    const pct = total > 0 ? Math.round((found / total) * 100) : 0;
+    const matches = vehicles.filter(({ id, group }) =>
       (this.group < 0 || this.group === group) &&
-      (this.filter === "all" || Boolean(entries[id]) === (this.filter === "found")));
-    const pages = Math.ceil(matches.length / 8);
-    this.page = Math.max(0, Math.min(this.page, pages - 1));
+      (this.filter === "all" || Boolean(entries[id]) === (this.filter === "found"))
+    );
+    const pages = Math.max(0, Math.ceil(matches.length / 8));
+    this.page = pages > 0 ? Math.max(0, Math.min(this.page, pages - 1)) : 0;
     const start = this.page * 8;
-    const tabs = [["all","Tümü",total],["found","Keşfedilen",found],["missing","Kalan",total-found]];
-    return `<section class="panel-section garage" data-card-id="stats-vehicle-catalog" aria-label="Araç koleksiyonu">
-      <header><div><h2>Araç koleksiyonu</h2><span>${found === total ? "Koleksiyon tamamlandı!" : "İstasyonda hizmet verdikçe keşfet"}</span></div>
-        <strong class="catalog-progress-badge">${found} / ${total}</strong></header>
-      <progress aria-label="Keşif ilerlemesi" value="${found}" max="${total}"></progress>
-      <div class="garage-tabs">${tabs.map(([id,name,count])=>`<button type="button" data-action="gallery" data-filter="${id}" aria-pressed="${this.filter===id}">${name} · ${count}</button>`).join("")}</div>
-      <select id="gallery-group" aria-label="Araç kategorisi"><option value="-1">Tüm kategoriler</option>
-        ${groups.map(([name],i)=>{
-          const list = vehicles.filter(v=>v.group===i);
-          return `<option value="${i}" ${this.group===i?"selected":""}>${name} · ${list.filter(v=>entries[v.id]).length}/${list.length}</option>`;
-        }).join("")}</select>
-      <div class="garage-grid">${matches.slice(start,start+8).map(({id,index,source,group})=>{
-        const entry=entries[id];
-        return `<article data-vehicle-id="${id}" class="garage-tile ${entry?"seen":"missing"}">
-          <div class="garage-photo"><i style="background-position:${index%8*100/7}% ${Math.floor(index/8)*100/7}%"></i>
-          <small>${groups[group][0]}</small>${entry?'<b aria-label="Keşfedildi">✓</b>':""}</div>
-          <h3>${VEHICLE_LABELS[id]}</h3>
-          <p>${entry ? `${entry.count} ziyaret${entry.firstSeenDay>0?` · İlk gün ${entry.firstSeenDay}`:""}` : source}</p>
-        </article>`;
-      }).join("")}</div>
-      ${!matches.length?`<p class="garage-empty">${this.filter==="missing"?"Bu kategoride keşfedilecek araç kalmadı.":"Bu kategoride henüz keşfin yok."}</p>`:""}
-      ${pages>1?`<nav aria-label="Koleksiyon sayfaları"><button type="button" data-action="gallery" data-page="-1" ${this.page===0?"disabled":""}>‹ Önceki</button>
-        <span aria-live="polite">${this.page+1} / ${pages}</span>
-        <button type="button" data-action="gallery" data-page="1" ${this.page+1===pages?"disabled":""}>Sonraki ›</button></nav>`:""}
+    const tabs = [
+      ["all", "Tümü", total],
+      ["found", "Keşfedilen", found],
+      ["missing", "Kalan", total - found],
+    ] as const;
+
+    return `<section class="panel-section garage" data-card-id="stats-vehicle-catalog" aria-label="Araç Koleksiyonum">
+      <header class="garage-header">
+        <div class="garage-title-block">
+          <h2>${iconSvg("car", 17)} <span>Araç Koleksiyonum</span></h2>
+          <span class="garage-subtitle">${found === total ? "Tüm araç modelleri keşfedildi!" : "İstasyonda hizmet verdikçe 61 araç modelini keşfet"}</span>
+        </div>
+        <div class="garage-progress-meta">
+          <strong class="catalog-progress-badge">${found} / ${total}</strong>
+          <span class="garage-pct-pill">%${pct}</span>
+        </div>
+      </header>
+      <progress aria-label="Keşif ilerlemesi %${pct}" value="${found}" max="${total}"></progress>
+      <div class="garage-controls">
+        <div class="garage-tabs" role="group" aria-label="Keşif filtresi">${tabs
+          .map(([id, name, count]) =>
+            `<button type="button" data-action="gallery" data-filter="${id}" aria-pressed="${this.filter === id}">${name} · ${count}</button>`
+          )
+          .join("")}</div>
+        <select id="gallery-group" aria-label="Araç kategorisi">
+          <option value="-1">Tüm kategoriler (${found}/${total})</option>
+          ${groups
+            .map(([name], i) => {
+              const list = vehicles.filter((v) => v.group === i);
+              const listFound = list.filter((v) => entries[v.id]).length;
+              return `<option value="${i}" ${this.group === i ? "selected" : ""}>${name} · ${listFound}/${list.length}</option>`;
+            })
+            .join("")}
+        </select>
+      </div>
+      <div class="garage-grid">${matches
+        .slice(start, start + 8)
+        .map(({ id, index, source, group }) => {
+          const entry = entries[id];
+          const num = String(index + 1).padStart(2, "0");
+          const bgPos = `${(index % 8) * (100 / 7)}% ${Math.floor(index / 8) * (100 / 7)}%`;
+          return `<article data-vehicle-id="${id}" class="garage-tile ${entry ? "seen" : "missing"}">
+            <div class="garage-tile-top">
+              <span class="garage-cat-tag">${groups[group][0]}</span>
+              ${
+                entry
+                  ? `<span class="garage-status-badge is-seen" aria-label="Keşfedildi">${iconSvg("check", 11)}<span>Keşfedildi</span></span>`
+                  : `<span class="garage-status-badge is-missing" aria-label="Keşfedilmedi">${iconSvg("lock", 11)}<span>#${num}</span></span>`
+              }
+            </div>
+            <div class="garage-photo">
+              <i style="background-position:${bgPos}" role="img" aria-label="${VEHICLE_LABELS[id]}"></i>
+            </div>
+            <div class="garage-tile-body">
+              <h3>${VEHICLE_LABELS[id]}</h3>
+              <p>${
+                entry
+                  ? `${entry.count} ziyaret${entry.firstSeenDay > 0 ? ` · İlk gün ${entry.firstSeenDay}` : ""}`
+                  : `Kaynak: ${source}`
+              }</p>
+            </div>
+          </article>`;
+        })
+        .join("")}</div>
+      ${
+        !matches.length
+          ? `<div class="garage-empty">${
+              this.filter === "missing"
+                ? "Seçili kategoride keşfedilmemiş araç kalmadı."
+                : this.filter === "found"
+                  ? "Seçili kategoride henüz keşfedilmiş araç yok."
+                  : "Bu filtreyle eşleşen araç bulunamadı."
+            }</div>`
+          : ""
+      }
+      ${
+        pages > 1
+          ? `<nav class="garage-pagination" aria-label="Koleksiyon sayfaları">
+              <button type="button" data-action="gallery" data-page="-1" ${this.page === 0 ? "disabled" : ""}>‹ Önceki</button>
+              <span aria-live="polite">Sayfa ${this.page + 1} / ${pages}</span>
+              <button type="button" data-action="gallery" data-page="1" ${this.page + 1 === pages ? "disabled" : ""}>Sonraki ›</button>
+            </nav>`
+          : ""
+      }
     </section>`;
   }
 }

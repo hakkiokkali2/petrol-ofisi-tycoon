@@ -7,7 +7,6 @@ import { CAMERA_DISTANCE, fitGround } from "./camera";
 import * as T from "three";
 import { getParkingCapacity } from "../../core/config";
 import { resolve, isStructureActive, items } from "./layout";
-import { triggerStaffBreak } from "../../core/economy";
 import {
   defaults,
   normalizePolicy,
@@ -86,9 +85,8 @@ export function director({
         <small>0 = oyunun standart eşiği</small>
         <label>Korunacak bakiye (TL)<input name="reserve" type="number" min="0" max="1000000000" required></label>
         <label>Toplu siparişe para yetmezse<select name="priority"><option value="auto">En düşük stok</option><option value="marketStock">Market</option><option value="cafeStock">Kafe</option><option value="dinerStock">Lokanta</option></select></label>
-        <label>Yorgunlukta ücretsiz mola<select name="rest"><option value="0">Elle</option><option>65</option><option>80</option><option>95</option></select></label>
         <label>Yoğunlukta doluma öncelik ver<input name="rush" type="checkbox"></label>
-        <small>Hatların en az %75’i meşgulse otomatik mola bekler ve boş pompacılar en az ilerleyen doluma yardıma gider.</small>
+        <small>Hatların en az %75’i meşgulse boş pompacılar en az ilerleyen doluma yardıma gider.</small>
         <div class="dir-grid"><button type="submit">Kaydet</button><button type="button" data-do="default">Sıfırla</button></div>
         <output></output>
       </form>
@@ -130,6 +128,7 @@ export function director({
       policies.set(state, p);
     else policies.delete(state);
     for (const [k, v] of Object.entries(p)) {
+      if (!form.elements[k]) continue;
       if (k === "rush") form.elements[k].checked = !!v;
       else form.elements[k].value = String(v);
     }
@@ -148,8 +147,9 @@ export function director({
   form.onsubmit = (e) => {
     e.preventDefault();
     const raw = Object.fromEntries(new FormData(form));
-    for (const k of ["fuel", "supply", "reserve", "rest"])
+    for (const k of ["fuel", "supply", "reserve"])
       raw[k] = Number(raw[k]);
+    raw.rest = 0;
     raw.rush = Number(form.elements.rush.checked);
     save(normalizePolicy(raw));
   };
@@ -565,19 +565,6 @@ export function director({
     });
     if (samples.length > 60) samples.shift();
     const percent = Math.round((100 * busy) / Math.max(1, lanes.length));
-    if (
-      pref.rest &&
-      state.staffRoster.length &&
-      !state.staffOps.restingSec &&
-      state.staffOps.fatigue >= pref.rest &&
-      (!pref.rush || percent < 75)
-    ) {
-      if (triggerStaffBreak(state).ok)
-        fleet.bus.emit("staff:breakStarted", {
-          instantPaid: false,
-          durationSec: 12,
-        });
-    }
     const load =
       samples.reduce((n, s) => n + s.busy, 0) /
       Math.max(
@@ -628,8 +615,6 @@ export function director({
           top[1].customers +
           ")"
         : "") +
-      "\nEkip yorgunluğu: %" +
-      Math.round(state.staffOps.fatigue) +
       "\n" +
       (percent >= 75
         ? "Yoğunluk yüksek. Pompa kuyruklarını kontrol et."

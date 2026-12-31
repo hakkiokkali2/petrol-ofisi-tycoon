@@ -2,9 +2,11 @@ import { normalizeArchitecture } from "./architecture";
 import { galleryIds, normalizeGallery } from "./vehicleGallery";
 import {normalizeLayout} from '../game/three/layout';
 import {
+  ACHIEVEMENTS,
   AD_BUDGET_TIERS,
   BRAND_COLOR_IDS,
   CAMPAIGN_DEFS,
+  DAILY_HISTORY_MAX_DAYS,
   DECORATION_IDS,
   DECOR_SLOT_IDS,
   FACILITY_ID_LIST,
@@ -39,6 +41,7 @@ import {
   createInitialSupplyState,
   createInitialVehicleCatalog,
   createSeededMarketHistory,
+  normalizeDailyTracker,
 } from './config';
 import type {
   ActiveCampaignState,
@@ -113,6 +116,10 @@ let activeMode: 'classic' | '3d' = 'classic';
 
 export function selectSaveMode(mode: typeof activeMode): void {
   activeMode = mode;
+}
+
+export function getActiveSaveMode(): typeof activeMode {
+  return activeMode;
 }
 
 function activeSaveStorage(): StorageLike {
@@ -315,13 +322,13 @@ function normalizeLoyalty(raw: unknown): LoyaltyState {
 }
 
 function normalizeStaffOps(raw: unknown): StaffOpsState {
-  const defaults = createInitialStaffOpsState();
   const r = asRecord(raw);
   const tr = asRecord(r.training);
+  const isClassic = activeMode === 'classic';
   return {
     shiftMode: normalizeShiftMode(r.shiftMode),
-    fatigue: Math.round(clampFinite(r.fatigue, defaults.fatigue, 0, 100) * 100) / 100,
-    restingSec: clampFinite(r.restingSec, defaults.restingSec, 0, 15),
+    fatigue: isClassic ? clampFinite(r.fatigue, 0, 0, 100) : 0,
+    restingSec: isClassic ? clampFinite(r.restingSec, 0, 0, 120) : 0,
     training: {
       attendant: clampInt(tr.attendant, 0, 0, STAFF_TRAINING_MAX_LEVEL),
       cashier: clampInt(tr.cashier, 0, 0, STAFF_TRAINING_MAX_LEVEL),
@@ -422,6 +429,7 @@ function normalizeStaffRoster(
 ): StaffMember[] {
   const parsed: StaffMember[] = [];
   const seenIds = new Set<string>();
+  const isClassic = activeMode === 'classic';
   if (Array.isArray(raw)) {
     for (const item of raw.slice(0, 80)) {
       if (!item || typeof item !== 'object') continue;
@@ -433,7 +441,7 @@ function normalizeStaffRoster(
       const id = m.id.trim().slice(0, 48);
       if (seenIds.has(id)) continue;
       seenIds.add(id);
-      parsed.push({
+      const member: StaffMember = {
         id,
         role,
         name:
@@ -442,13 +450,22 @@ function normalizeStaffRoster(
             : 'Personel',
         level: clampInt(m.level, 1, 1, 5),
         xp: Math.round(clampFinite(m.xp, 0, 0, 100) * 100) / 100,
-        energy: Math.round(clampFinite(m.energy, 100, 0, 100) * 100) / 100,
-        status: m.status === 'resting' || m.status === 'swap' ? m.status : 'working',
+        status: isClassic
+          ? m.status === 'resting' || m.status === 'swap'
+            ? m.status
+            : 'working'
+          : m.status === 'swap'
+            ? 'swap'
+            : 'working',
         shift: m.shift === 'night' ? 'night' : 'day',
-      });
+      };
+      if (isClassic) {
+        member.energy = Math.round(clampFinite(m.energy, 100, 0, 100) * 100) / 100;
+      }
+      parsed.push(member);
     }
   }
-  return buildSyncedStaffRoster(staffCounts, parsed, dayTimeHours);
+  return buildSyncedStaffRoster(staffCounts, parsed, dayTimeHours, isClassic ? 'classic' : '3d');
 }
 
 function normalizeVehicleCatalog(raw: unknown): Record<VehicleCatalogId, VehicleCatalogEntry> {
@@ -472,7 +489,9 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
   if (dayNumber <= 0) return null;
   const revenueTotal = Math.round(clampFinite(r.revenueTotal, 0, 0, 1e12));
   const expenseTotal = Math.round(clampFinite(r.expenseTotal, 0, 0, 1e12));
-  return {
+  const optNonNeg = (val: unknown): number | undefined =>
+    val === undefined || val === null ? undefined : Math.round(clampFinite(val, 0, 0, 1e12));
+  const report: DailyZReport = {
     dayNumber,
     carsServed: clampInt(r.carsServed, 0, 0, 1e9),
     evCharged: clampInt(r.evCharged, 0, 0, 1e9),
@@ -488,6 +507,61 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
     expenseTotal,
     netProfit: Math.round(clampFinite(r.netProfit, revenueTotal - expenseTotal, -1e12, 1e12)),
     newVehiclesUnlocked: clampInt(r.newVehiclesUnlocked, 0, 0, activeMode === '3d' ? galleryIds.length : VEHICLE_CATALOG_IDS.length),
+  };
+  const optionalKeys = [
+    'fuelRevenue',
+    'marketRevenue',
+    'cafeRevenue',
+    'vehicleServiceRevenue',
+    'otherRevenue',
+    'staffSalaryExpense',
+    'shiftPremiumExpense',
+    'staffHireExpense',
+    'staffUpgradeExpense',
+    'adExpense',
+    'loanExpense',
+    'otherOperatingExpense',
+  ] as const;
+  for (const key of optionalKeys) {
+    const val = optNonNeg(r[key]);
+    if (val !== undefined) {
+      report[key] = val;
+    }
+  }
+  return report;
+}
+
+function normalizeDailyHistory(raw: unknown, fallbackReport: DailyZReport | null): DailyZReport[] {
+  if (!Array.isArray(raw)) {
+    return fallbackReport ? [fallbackReport] : [];
+  }
+  const out: DailyZReport[] = [];
+  for (const item of raw) {
+    const rep = normalizeDailyZReport(item);
+    if (rep) out.push(rep);
+  }
+  return out.slice(-DAILY_HISTORY_MAX_DAYS);
+}
+
+const VALID_ACHIEVEMENT_ID_SET = new Set(ACHIEVEMENTS.map((a) => a.id));
+
+function normalizeAchievementUnlockedAt(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (VALID_ACHIEVEMENT_ID_SET.has(key) && typeof val === 'string' && val.trim().length > 0) {
+      out[key] = val.trim().slice(0, 32);
+    }
+  }
+  return out;
+}
+
+function normalizeFuelLitersByType(raw: unknown): Record<FuelType, number> {
+  const r = asRecord(raw);
+  return {
+    benzin: Math.round(clampFinite(r.benzin, 0, 0, 1e12) * 100) / 100,
+    dizel: Math.round(clampFinite(r.dizel, 0, 0, 1e12) * 100) / 100,
+    lpg: Math.round(clampFinite(r.lpg, 0, 0, 1e12) * 100) / 100,
   };
 }
 
@@ -960,6 +1034,9 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     vehicleCatalog: normalizeVehicleCatalog(state.vehicleCatalog),
     ...(state.vehicleGallery3d && { vehicleGallery3d: normalizeGallery(state.vehicleGallery3d, state.vehicleCatalog) }),
     lastDailyReport: normalizeDailyZReport(state.lastDailyReport),
+    dailyHistory: normalizeDailyHistory(state.dailyHistory, normalizeDailyZReport(state.lastDailyReport)),
+    dailyTracker: normalizeDailyTracker(state.dailyTracker),
+    achievementUnlockedAt: normalizeAchievementUnlockedAt(state.achievementUnlockedAt),
     decorations,
     ownedDecorations: normalizeOwnedDecorations(state.ownedDecorations, decorations),
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
@@ -989,6 +1066,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       influencersServed: clampInt(state.stats.influencersServed, 0, 0, 1e9),
       emergencyServed: clampInt(state.stats.emergencyServed, 0, 0, 1e9),
       theftCaught: clampInt(state.stats.theftCaught, 0, 0, 1e9),
+      fuelLitersByType: normalizeFuelLitersByType(state.stats.fuelLitersByType),
     },
     settings: {
       soundEnabled: Boolean(state.settings.soundEnabled),
@@ -1197,6 +1275,9 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     ...(record.vehicleGallery3d && typeof record.vehicleGallery3d === 'object' && !Array.isArray(record.vehicleGallery3d)
       ? { vehicleGallery3d: normalizeGallery(record.vehicleGallery3d, undefined) } : {}),
     lastDailyReport: normalizeDailyZReport(record.lastDailyReport),
+    dailyHistory: normalizeDailyHistory(record.dailyHistory, normalizeDailyZReport(record.lastDailyReport)),
+    dailyTracker: normalizeDailyTracker(record.dailyTracker),
+    achievementUnlockedAt: normalizeAchievementUnlockedAt(record.achievementUnlockedAt),
     decorations: normalizeDecorations(record.decorations),
     ownedDecorations: normalizeOwnedDecorations(
       record.ownedDecorations,
@@ -1230,6 +1311,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       influencersServed: clampInt(stats.influencersServed, 0, 0, 1e9),
       emergencyServed: clampInt(stats.emergencyServed, 0, 0, 1e9),
       theftCaught: clampInt(stats.theftCaught, 0, 0, 1e9),
+      fuelLitersByType: normalizeFuelLitersByType(stats.fuelLitersByType),
     },
     settings: {
       soundEnabled: settings.soundEnabled !== false,

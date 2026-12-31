@@ -23,6 +23,6 @@ export function staffRecord(m:StaffMember,p:{x:number;z:number},y:number,status:
     x:p.x,z:p.z,y,height:1.8,
     profileLabel:STAFF_DEFS[m.role].name+" · Sv. "+m.level+" · "+Math.floor(m.xp)+" XP",
     activity:(status || (worker?.moving ? "Yolda · " : "")+task+pump)+
-      " · Enerji %"+Math.round(m.energy)+" · "+(m.shift==="day"?"Gündüz":"Gece")
+      " · "+(m.shift==="day"?"Gündüz":"Gece")
   };
 }

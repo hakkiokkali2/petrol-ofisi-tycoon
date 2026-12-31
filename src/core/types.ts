@@ -15,7 +15,7 @@ export type ShiftMode = 'standard' | 'extended' | 'double';
 export type BrandColorId = 'crimson' | 'navy' | 'emerald' | 'amber';
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 export type FlagStyle = 'classic' | 'star' | 'wave' | 'diamond';
-export type TabId = 'station' | 'staff' | 'facilities' | 'stats' | 'settings';
+export type TabId = 'station' | 'staff' | 'facilities' | 'stats' | 'achievements' | 'settings';
 
 export type DecorationId =
   | 'stone_fountain'
@@ -197,15 +197,66 @@ export interface SupplyState {
   dinerStock: number;
 }
 
+export type GameRuntimeMode = '3d' | 'classic';
+
 export interface StaffMember {
   id: string;
   role: StaffId;
   name: string;
   level: number;
   xp: number;
-  energy: number;
+  /** Classic mode energy (0..100); ignored in 3D Beta v1.2. */
+  energy?: number;
   status: 'working' | 'resting' | 'swap';
   shift: 'day' | 'night';
+}
+
+export type DailyRevenueCategory =
+  | 'fuel'
+  | 'market'
+  | 'cafe'
+  | 'vehicleService'
+  | 'other';
+
+export type DailyExpenseCategory =
+  | 'staffSalary'
+  | 'shiftPremium'
+  | 'staffHire'
+  | 'staffUpgrade'
+  | 'ad'
+  | 'loan'
+  | 'other';
+
+export interface BulkStaffPromotePlan {
+  role: StaffId | 'all';
+  totalCount: number;
+  eligibleCount: number;
+  maxedCount: number;
+  memberIds: string[];
+  totalCost: number;
+  effectiveCost: number;
+  currentDailySalary: number;
+  nextDailySalary: number;
+  dailySalaryDelta: number;
+  canAfford: boolean;
+  balanceAfter: number;
+  snapshotSignature: string;
+}
+
+export interface StaffPayrollSummary {
+  totalStaff: number;
+  averageLevel: number;
+  averageBonusPct: number;
+  maxedCount: number;
+  baseDailySalary: number;
+  shiftPremiumDaily: number;
+  totalDailySalary: number;
+  baseSalaryPerSec: number;
+  shiftPremiumPerSec: number;
+  totalSalaryPerSec: number;
+  baseSalaryPerMin: number;
+  shiftPremiumPerMin: number;
+  totalSalaryPerMin: number;
 }
 
 export interface VehicleCatalogDef {
@@ -235,6 +286,18 @@ export interface DailyZReport {
   expenseTotal: number;
   netProfit: number;
   newVehiclesUnlocked: number;
+  fuelRevenue?: number;
+  marketRevenue?: number;
+  cafeRevenue?: number;
+  vehicleServiceRevenue?: number;
+  otherRevenue?: number;
+  staffSalaryExpense?: number;
+  shiftPremiumExpense?: number;
+  staffHireExpense?: number;
+  staffUpgradeExpense?: number;
+  adExpense?: number;
+  loanExpense?: number;
+  otherOperatingExpense?: number;
 }
 
 export interface DailyTrackerState {
@@ -247,6 +310,19 @@ export interface DailyTrackerState {
   expenseTotal: number;
   newVehiclesUnlocked: number;
   facilityRevenue: Record<string, number>;
+  fuelRevenue: number;
+  marketRevenue: number;
+  cafeRevenue: number;
+  vehicleServiceRevenue: number;
+  otherRevenue: number;
+  fuelLitersByType: Record<FuelType, number>;
+  staffSalaryExpense: number;
+  shiftPremiumExpense: number;
+  staffHireExpense: number;
+  staffUpgradeExpense: number;
+  adExpense: number;
+  loanExpense: number;
+  otherOperatingExpense: number;
 }
 
 export interface OfficeLevelDef {
@@ -282,11 +358,16 @@ export interface LoanState {
 
 export interface FinanceSummary {
   fuelIncomePerMin: number;
+  marketIncomePerMin: number;
+  cafeIncomePerMin: number;
+  vehicleServiceIncomePerMin: number;
   shopIncomePerMin: number;
   parkingIncomePerMin: number;
   rearIncomePerMin: number;
   hospitalityIncomePerMin: number;
   grossIncomePerMin: number;
+  staffBaseSalaryPerMin: number;
+  shiftPremiumPerMin: number;
   staffWagePerMin: number;
   adSpendPerMin: number;
   loanPaymentPerMin: number;
@@ -428,8 +509,8 @@ export interface ShiftModeDef {
   desc: string;
   speedMult: number;
   profitMult: number;
-  fatiguePerSec: number;
-  wagePerSec: number;
+  salaryMult: number;
+  shiftPremiumPct: number;
 }
 
 export interface StaffOpsStateV3 {
@@ -448,8 +529,10 @@ export interface StaffOpsStateV5 {
 
 export interface StaffOpsState {
   shiftMode: ShiftMode;
-  fatigue: number; // 0..100
-  restingSec: number; // 0..15
+  /** @deprecated Legacy save-compatibility field; always 0 and ignored by simulation. */
+  fatigue?: number;
+  /** @deprecated Legacy save-compatibility field; always 0 and ignored by simulation. */
+  restingSec?: number;
   training: Record<StaffId, number>; // 0..3
 }
 
@@ -556,6 +639,7 @@ export interface GameStats extends GameStatsV2 {
   influencersServed: number;
   emergencyServed: number;
   theftCaught?: number;
+  fuelLitersByType?: Record<FuelType, number>;
 }
 
 export interface SaveDataV1 {
@@ -676,6 +760,9 @@ export interface SaveDataV6
   vehicleCatalog?: Record<VehicleCatalogId, VehicleCatalogEntry>;
   vehicleGallery3d?: Record<string, VehicleCatalogEntry>;
   lastDailyReport?: DailyZReport | null;
+  dailyHistory?: DailyZReport[];
+  dailyTracker?: DailyTrackerState;
+  achievementUnlockedAt?: Record<string, string>;
   decorations?: Partial<Record<DecorSlotId, DecorationId>>;
   ownedDecorations?: DecorationId[];
 }
@@ -683,6 +770,8 @@ export interface SaveDataV6
 export type SaveData = SaveDataV6;
 
 export interface RuntimeGameState extends SaveDataV6 {
+  /** Trusted application runtime mode ('3d' | 'classic'); never deserialized from save data. */
+  runtimeMode?: GameRuntimeMode;
   dayCount: number;
   eastWingUnlocked: boolean;
   hospitality: Record<HospitalityFacilityId, number>;
@@ -690,6 +779,8 @@ export interface RuntimeGameState extends SaveDataV6 {
   staffRoster: StaffMember[];
   vehicleCatalog: Record<VehicleCatalogId, VehicleCatalogEntry>;
   lastDailyReport: DailyZReport | null;
+  dailyHistory: DailyZReport[];
+  achievementUnlockedAt: Record<string, string>;
   decorations: Partial<Record<DecorSlotId, DecorationId>>;
   ownedDecorations: DecorationId[];
   dailyTracker: DailyTrackerState;
@@ -754,6 +845,7 @@ export interface AchievementDef {
   icon: string;
   reward: number;
   check: (state: RuntimeGameState) => boolean;
+  progress?: (state: RuntimeGameState) => { current: number; target: number; unit?: string } | null;
 }
 
 export interface DynamicEventDef {

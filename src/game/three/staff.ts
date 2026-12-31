@@ -63,13 +63,12 @@ export function rosterJobs(s: RuntimeGameState, bays: Bay[]): Duty[] {
   const jobs: Duty[] = [];
   const slots = new Map<StaffId, number>();
   for (const b of bays) b.assisted = false;
-  if (s.staffOps.restingSec > 0) return jobs;
 
   const attendants: Duty[] = [];
   const claimedLanes = new Set<number>();
 
   for (const m of s.staffRoster) {
-    if (m.role === "ledSign" || m.status !== "working") continue;
+    if (m.role === "ledSign") continue;
     const slot = slots.get(m.role) ?? 0;
     if (slot >= s.staff[m.role]) continue;
     slots.set(m.role, slot + 1);

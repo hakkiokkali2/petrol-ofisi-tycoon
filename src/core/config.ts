@@ -25,6 +25,7 @@ import type {
   FlagStyle,
   FuelMarketTier,
   FuelType,
+  GameRuntimeMode,
   HospitalityFacilityDef,
   HospitalityFacilityId,
   InvestmentId,
@@ -959,6 +960,23 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta v1.2',
+    date: '31 Aralık 2026',
+    title: 'Personel Yönetimi ve Arayüz Yenilemesi',
+    items: [
+      'Personel yorgunluk sistemi kaldırıldı; çalışanlar artık yorgunluk nedeniyle yavaşlamaz veya molaya ayrılmaz.',
+      'Günlük personel maaşları eklendi; maaşlar simülasyon süresine orantılı tahsil edilir ve vardiya primleri şeffaf biçimde ayrılır.',
+      'Toplu personel geliştirme sistemi eklendi: tekli, mesleğe göre ve tüm kadroyu onay penceresiyle bir seviye yükseltebilirsin.',
+      'Personel seviyelerinin avantajları geliştirildi; 10 mesleğin tamamında Sv.1–Sv.5 bireysel seviye verimi gerçek ekonomiye yansır.',
+      'İşçiler ekranı özet kartı, kompakt vardiya çubuğu ve İşe Al / Ekibim / Eğitim alt sekmeleriyle yenilendi.',
+      'İstatistik ve finans ekranları Genel / Finans / İşletme sekmeleri ve gerçekleşmiş gider ayrımıyla yenilendi.',
+      'Son 7 oyun gününü karşılaştıran günlük performans grafikleri eklendi.',
+      'Başarımlar ana menüde bağımsız bir sekmeye taşındı; filtreler ve ölçülebilir ilerleme çubukları eklendi.',
+      'Araç koleksiyonunun görsel tasarımı tok çerçeveli kartlar, ortalanmış fotoğraflar ve yenilenen başlık/filtrelerle iyileştirildi.',
+      'Mobil arayüz ve dar ekran yerleşimleri iyileştirildi.',
+    ],
+  },
+  {
     version: '3D Beta v1.1.1',
     date: '31 Aralık 2026',
     title: 'Geleneksel Anadolu köyü ve 6 ürünlü tarlalar',
@@ -1813,7 +1831,126 @@ export const LOYALTY_TIERS: LoyaltyTierDef[] = [
   },
 ];
 
+export const GAME_DAY_DURATION_SEC = 180;
+export const DAILY_HISTORY_MAX_DAYS = 7;
+export const STAFF_MAX_LEVEL = 5;
+export const STAFF_LEVEL_BONUS_STEP_PCT = 10;
+export const STAFF_SALARY_LEVEL_STEP = 0.05;
+
+export const STAFF_DAILY_BASE_SALARY: Record<StaffId, number> = {
+  attendant: 150,
+  cashier: 175,
+  barista: 175,
+  ledSign: 200,
+  security: 225,
+  warehouseClerk: 225,
+  valet: 250,
+  technician: 300,
+  detailer: 300,
+  manager: 500,
+};
+
+export interface StaffRoleMeta {
+  title: string;
+  bonusLabel: string;
+  trainingEffect: string;
+}
+
+export const STAFF_ROLE_META: Record<StaffId, StaffRoleMeta> = {
+  attendant: {
+    title: 'Pompacı',
+    bonusLabel: 'Dolum performansı',
+    trainingEffect: 'Ekip verimini +%3/seviye artırır ve yakıt ikmalini hızlandırır.',
+  },
+  cashier: {
+    title: 'Kasiyer',
+    bonusLabel: 'Kasa gelir katkısı',
+    trainingEffect: 'Kasiyer pasif gelirini +%12/seviye ve genel verimi +%3/seviye artırır.',
+  },
+  ledSign: {
+    title: 'Tabela Uzmanı',
+    bonusLabel: 'Müşteri çekme etkisi',
+    trainingEffect: 'Genel istasyon verimini +%3/seviye artırır.',
+  },
+  manager: {
+    title: 'İstasyon Müdürü',
+    bonusLabel: 'Yönetim verimliliği',
+    trainingEffect: 'Genel istasyon verimini +%3/seviye artırır ve saha koordinasyonunu güçlendirir.',
+  },
+  technician: {
+    title: 'Teknisyen',
+    bonusLabel: 'Teknik bakım performansı',
+    trainingEffect: 'Genel istasyon verimini +%3/seviye artırır ve teknik operasyonu hızlandırır.',
+  },
+  security: {
+    title: 'Güvenlik',
+    bonusLabel: 'Güvenlik koruma etkisi',
+    trainingEffect: 'Genel istasyon verimini +%3/seviye artırır ve vardiya disiplinini güçlendirir.',
+  },
+  detailer: {
+    title: 'Detay Uzmanı',
+    bonusLabel: 'Araç detaylandırma',
+    trainingEffect: 'Genel istasyon verimini +%3/seviye artırır ve servis kalitesini destekler.',
+  },
+  barista: {
+    title: 'Barista',
+    bonusLabel: 'Kafe gelir katkısı',
+    trainingEffect: 'Barista pasif gelirini +%12/seviye ve genel verimi +%3/seviye artırır.',
+  },
+  valet: {
+    title: 'Vale',
+    bonusLabel: 'Vale hizmet performansı',
+    trainingEffect: 'Otopark devir hızını +%10, park bahşişini +%12 ve genel verimi +%3/seviye artırır.',
+  },
+  warehouseClerk: {
+    title: 'Depo Görevlisi',
+    bonusLabel: 'Depo ve tedarik indirimi',
+    trainingEffect: 'Genel istasyon verimini +%3/seviye artırır ve stok takibini hızlandırır.',
+  },
+};
+
 export const SHIFT_MODES: Record<ShiftMode, ShiftModeDef> = {
+  standard: {
+    id: 'standard',
+    label: 'Standart Vardiya',
+    desc: 'Dengeli çalışma temposu. Temel günlük personel maaşları geçerlidir, ek vardiya primi yoktur.',
+    speedMult: 1.0,
+    profitMult: 1.0,
+    salaryMult: 1.0,
+    shiftPremiumPct: 0,
+  },
+  double: {
+    id: 'double',
+    label: 'Çift Vardiya',
+    desc: 'Dengeli hız artışı (+%12); günlük personel maaşlarına +%15 vardiya primi eklenir.',
+    speedMult: 1.12,
+    profitMult: 1.08,
+    salaryMult: 1.15,
+    shiftPremiumPct: 15,
+  },
+  extended: {
+    id: 'extended',
+    label: 'Yoğun Mesai',
+    desc: 'Yüksek dolum ve hizmet hızı (+%22); günlük personel maaşlarına +%25 mesai primi eklenir.',
+    speedMult: 1.22,
+    profitMult: 1.12,
+    salaryMult: 1.25,
+    shiftPremiumPct: 25,
+  },
+};
+
+export interface ClassicShiftDef {
+  id: ShiftMode;
+  label: string;
+  desc: string;
+  speedMult: number;
+  profitMult: number;
+  fatiguePerSec: number;
+  wagePerSec: number;
+}
+
+/** b5e7023 Classic-mode shift rules kept independent from 3D Beta v1.2 daily salaries. */
+export const CLASSIC_SHIFT_MODES: Record<ShiftMode, ClassicShiftDef> = {
   standard: {
     id: 'standard',
     label: 'Standart Vardiya',
@@ -2086,17 +2223,20 @@ export const STAFF_UPGRADES: UpgradeDef<StaffId>[] = [
   },
 ];
 
-export const STAFF_DEFS: Record<StaffId, UpgradeDef<StaffId> & { wagePerMin: number }> = {
-  attendant: { ...STAFF_UPGRADES[0], wagePerMin: 30 },
-  cashier: { ...STAFF_UPGRADES[1], wagePerMin: 34 },
-  ledSign: { ...STAFF_UPGRADES[2], wagePerMin: 0 },
-  manager: { ...STAFF_UPGRADES[3], wagePerMin: 68 },
-  technician: { ...STAFF_UPGRADES[4], wagePerMin: 44 },
-  security: { ...STAFF_UPGRADES[5], wagePerMin: 46 },
-  detailer: { ...STAFF_UPGRADES[6], wagePerMin: 48 },
-  barista: { ...STAFF_UPGRADES[7], wagePerMin: 42 },
-  valet: { ...STAFF_UPGRADES[8], wagePerMin: 48 },
-  warehouseClerk: { ...STAFF_UPGRADES[9], wagePerMin: 52 },
+export const STAFF_DEFS: Record<
+  StaffId,
+  UpgradeDef<StaffId> & { baseDailySalary: number; wagePerMin: number }
+> = {
+  attendant: { ...STAFF_UPGRADES[0], baseDailySalary: STAFF_DAILY_BASE_SALARY.attendant, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.attendant / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  cashier: { ...STAFF_UPGRADES[1], baseDailySalary: STAFF_DAILY_BASE_SALARY.cashier, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.cashier / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  ledSign: { ...STAFF_UPGRADES[2], baseDailySalary: STAFF_DAILY_BASE_SALARY.ledSign, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.ledSign / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  manager: { ...STAFF_UPGRADES[3], baseDailySalary: STAFF_DAILY_BASE_SALARY.manager, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.manager / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  technician: { ...STAFF_UPGRADES[4], baseDailySalary: STAFF_DAILY_BASE_SALARY.technician, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.technician / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  security: { ...STAFF_UPGRADES[5], baseDailySalary: STAFF_DAILY_BASE_SALARY.security, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.security / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  detailer: { ...STAFF_UPGRADES[6], baseDailySalary: STAFF_DAILY_BASE_SALARY.detailer, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.detailer / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  barista: { ...STAFF_UPGRADES[7], baseDailySalary: STAFF_DAILY_BASE_SALARY.barista, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.barista / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  valet: { ...STAFF_UPGRADES[8], baseDailySalary: STAFF_DAILY_BASE_SALARY.valet, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.valet / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
+  warehouseClerk: { ...STAFF_UPGRADES[9], baseDailySalary: STAFF_DAILY_BASE_SALARY.warehouseClerk, wagePerMin: Math.round((STAFF_DAILY_BASE_SALARY.warehouseClerk / (GAME_DAY_DURATION_SEC / 60)) * 100) / 100 },
 };
 
 export const FACILITY_UPGRADES: UpgradeDef<FacilityId>[] = [
@@ -2905,6 +3045,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'pump',
     reward: 120,
     check: (s) => s.stats.carsServed >= 1,
+    progress: (s) => ({ current: s.stats.carsServed, target: 1, unit: 'araç' }),
   },
   {
     id: 'ach_25_cars',
@@ -2913,6 +3054,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'car',
     reward: 450,
     check: (s) => s.stats.carsServed >= 25,
+    progress: (s) => ({ current: s.stats.carsServed, target: 25, unit: 'araç' }),
   },
   {
     id: 'ach_vip_5',
@@ -2921,6 +3063,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'crown',
     reward: 800,
     check: (s) => s.stats.vipServed >= 5,
+    progress: (s) => ({ current: s.stats.vipServed, target: 5, unit: 'VIP' }),
   },
   {
     id: 'ach_combo_5',
@@ -2929,6 +3072,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'bolt',
     reward: 500,
     check: (s) => s.stats.maxCombo >= 5,
+    progress: (s) => ({ current: s.stats.maxCombo, target: 5, unit: 'x' }),
   },
   {
     id: 'ach_mechanic',
@@ -2937,6 +3081,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'wrench',
     reward: 900,
     check: (s) => s.stats.pumpsRepaired >= 3,
+    progress: (s) => ({ current: s.stats.pumpsRepaired, target: 3, unit: 'tamir' }),
   },
   {
     id: 'ach_wash_15',
@@ -2945,6 +3090,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'carwash',
     reward: 1100,
     check: (s) => s.stats.carsWashed >= 15,
+    progress: (s) => ({ current: s.stats.carsWashed, target: 15, unit: 'araç' }),
   },
   {
     id: 'ach_tires_10',
@@ -2953,6 +3099,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'wrench',
     reward: 1400,
     check: (s) => s.stats.tiresServiced >= 10,
+    progress: (s) => ({ current: s.stats.tiresServiced, target: 10, unit: 'araç' }),
   },
   {
     id: 'ach_ev_10',
@@ -2961,6 +3108,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'ev',
     reward: 1600,
     check: (s) => s.stats.evCharged >= 10,
+    progress: (s) => ({ current: s.stats.evCharged, target: 10, unit: 'EV' }),
   },
   {
     id: 'ach_spills_5',
@@ -2969,6 +3117,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'drop',
     reward: 700,
     check: (s) => s.stats.spillsCleaned >= 5,
+    progress: (s) => ({ current: s.stats.spillsCleaned, target: 5, unit: 'temizlik' }),
   },
   {
     id: 'ach_rating_45',
@@ -2977,6 +3126,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'star',
     reward: 2000,
     check: (s) => s.starRating >= 4.5,
+    progress: (s) => ({ current: Math.round(s.starRating * 10) / 10, target: 4.5, unit: 'yıldız' }),
   },
   {
     id: 'ach_contracts_3',
@@ -2985,6 +3135,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'contract',
     reward: 1800,
     check: (s) => s.stats.contractsCompleted >= 3,
+    progress: (s) => ({ current: s.stats.contractsCompleted, target: 3, unit: 'sözleşme' }),
   },
   {
     id: 'ach_decisions_5',
@@ -2993,6 +3144,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'manager',
     reward: 1200,
     check: (s) => s.stats.decisionsMade >= 5,
+    progress: (s) => ({ current: s.stats.decisionsMade, target: 5, unit: 'karar' }),
   },
   {
     id: 'ach_full_canopy',
@@ -3001,6 +3153,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'station',
     reward: 2200,
     check: (s) => s.upgrades.pumps >= 4,
+    progress: (s) => ({ current: s.upgrades.pumps, target: 4, unit: 'peron' }),
   },
   {
     id: 'ach_all_facilities',
@@ -3014,6 +3167,16 @@ export const ACHIEVEMENTS: AchievementDef[] = [
       s.facilities.tireService >= 1 &&
       s.facilities.evCharger >= 1 &&
       s.facilities.highwayCafe >= 1,
+    progress: (s) => ({
+      current:
+        (s.facilities.market >= 1 ? 1 : 0) +
+        (s.facilities.carWash >= 1 ? 1 : 0) +
+        (s.facilities.tireService >= 1 ? 1 : 0) +
+        (s.facilities.evCharger >= 1 ? 1 : 0) +
+        (s.facilities.highwayCafe >= 1 ? 1 : 0),
+      target: 5,
+      unit: 'tesis',
+    }),
   },
   {
     id: 'ach_fuel_2500',
@@ -3022,6 +3185,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'drop',
     reward: 1800,
     check: (s) => s.stats.litersSold >= 2500,
+    progress: (s) => ({ current: Math.floor(s.stats.litersSold), target: 2500, unit: 'L' }),
   },
   {
     id: 'ach_50k',
@@ -3030,6 +3194,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'coin',
     reward: 3500,
     check: (s) => s.stats.totalEarned >= 50000,
+    progress: (s) => ({ current: Math.floor(s.stats.totalEarned), target: 50000, unit: '₺' }),
   },
   {
     id: 'ach_market_leader',
@@ -3038,6 +3203,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'trophy',
     reward: 4500,
     check: (s) => s.competitor.marketShare >= 70,
+    progress: (s) => ({ current: Math.round(s.competitor.marketShare * 10) / 10, target: 70, unit: '%' }),
   },
   {
     id: 'ach_loyalty_club',
@@ -3054,6 +3220,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'shield',
     reward: 2600,
     check: (s) => s.stats.emergencyServed >= 5,
+    progress: (s) => ({ current: s.stats.emergencyServed, target: 5, unit: 'araç' }),
   },
   {
     id: 'ach_trained_crew',
@@ -3063,6 +3230,11 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     reward: 2800,
     check: (s) =>
       Object.values(s.staffOps.training).reduce((acc, v) => acc + v, 0) >= 6,
+    progress: (s) => ({
+      current: Object.values(s.staffOps.training).reduce((acc, v) => acc + v, 0),
+      target: 6,
+      unit: 'seviye',
+    }),
   },
   {
     id: 'ach_expand_2',
@@ -3071,6 +3243,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'station',
     reward: 3500,
     check: (s) => s.stationExpansion >= 2,
+    progress: (s) => ({ current: s.stationExpansion, target: 2, unit: 'seviye' }),
   },
   {
     id: 'ach_expand_4',
@@ -3079,6 +3252,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'trophy',
     reward: 25000,
     check: (s) => s.stationExpansion >= 4,
+    progress: (s) => ({ current: s.stationExpansion, target: 4, unit: 'seviye' }),
   },
 ];
 
@@ -3231,13 +3405,88 @@ export function createInitialDailyTracker(): DailyTrackerState {
     expenseTotal: 0,
     newVehiclesUnlocked: 0,
     facilityRevenue: {},
+    fuelRevenue: 0,
+    marketRevenue: 0,
+    cafeRevenue: 0,
+    vehicleServiceRevenue: 0,
+    otherRevenue: 0,
+    fuelLitersByType: { benzin: 0, dizel: 0, lpg: 0 },
+    staffSalaryExpense: 0,
+    shiftPremiumExpense: 0,
+    staffHireExpense: 0,
+    staffUpgradeExpense: 0,
+    adExpense: 0,
+    loanExpense: 0,
+    otherOperatingExpense: 0,
+  };
+}
+
+export function normalizeDailyTracker(raw: unknown): DailyTrackerState {
+  const base = createInitialDailyTracker();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return base;
+  }
+  const r = raw as Record<string, unknown>;
+  const nonNeg = (val: unknown): number => {
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return 0;
+    return Math.min(1e12, val);
+  };
+  const nonNegInt = (val: unknown): number => Math.floor(nonNeg(val));
+
+  const facilityRevenue: Record<string, number> = {};
+  if (r.facilityRevenue && typeof r.facilityRevenue === 'object' && !Array.isArray(r.facilityRevenue)) {
+    let entries = 0;
+    for (const [k, v] of Object.entries(r.facilityRevenue as Record<string, unknown>)) {
+      if (entries >= 32) break;
+      const key = k.trim().slice(0, 64);
+      const amount = nonNeg(v);
+      if (key && amount > 0) {
+        facilityRevenue[key] = amount;
+        entries += 1;
+      }
+    }
+  }
+
+  const rawFuelByType =
+    r.fuelLitersByType && typeof r.fuelLitersByType === 'object' && !Array.isArray(r.fuelLitersByType)
+      ? (r.fuelLitersByType as Record<string, unknown>)
+      : {};
+
+  return {
+    carsServed: nonNegInt(r.carsServed),
+    evCharged: nonNegInt(r.evCharged),
+    litersSold: nonNeg(r.litersSold),
+    motelCheckouts: nonNegInt(r.motelCheckouts),
+    highestTip: nonNeg(r.highestTip),
+    revenueTotal: nonNeg(r.revenueTotal),
+    expenseTotal: nonNeg(r.expenseTotal),
+    newVehiclesUnlocked: nonNegInt(r.newVehiclesUnlocked),
+    facilityRevenue,
+    fuelRevenue: nonNeg(r.fuelRevenue),
+    marketRevenue: nonNeg(r.marketRevenue),
+    cafeRevenue: nonNeg(r.cafeRevenue),
+    vehicleServiceRevenue: nonNeg(r.vehicleServiceRevenue),
+    otherRevenue: nonNeg(r.otherRevenue),
+    fuelLitersByType: {
+      benzin: nonNeg(rawFuelByType.benzin),
+      dizel: nonNeg(rawFuelByType.dizel),
+      lpg: nonNeg(rawFuelByType.lpg),
+    },
+    staffSalaryExpense: nonNeg(r.staffSalaryExpense),
+    shiftPremiumExpense: nonNeg(r.shiftPremiumExpense),
+    staffHireExpense: nonNeg(r.staffHireExpense),
+    staffUpgradeExpense: nonNeg(r.staffUpgradeExpense),
+    adExpense: nonNeg(r.adExpense),
+    loanExpense: nonNeg(r.loanExpense),
+    otherOperatingExpense: nonNeg(r.otherOperatingExpense),
   };
 }
 
 export function buildSyncedStaffRoster(
   staffCounts: Record<StaffId, number>,
   existingRoster: StaffMember[] = [],
-  dayTimeHours = 10.5
+  dayTimeHours = 10.5,
+  mode: GameRuntimeMode = '3d'
 ): StaffMember[] {
   const shift: 'day' | 'night' = dayTimeHours >= 7 && dayTimeHours < 19 ? 'day' : 'night';
   const result: StaffMember[] = [];
@@ -3272,13 +3521,39 @@ export function buildSyncedStaffRoster(
     const targetCount = Math.max(0, Math.floor(staffCounts[role] ?? 0));
     const roleMembers = existingRoster.filter((m) => m && m.role === role);
     // Preserve highest-level members if count shrank
+    const normalizeMember = (m: StaffMember): StaffMember => {
+      const baseMember: StaffMember = {
+        id: m.id,
+        role: m.role,
+        name: m.name,
+        level: Math.max(1, Math.min(STAFF_MAX_LEVEL, Math.floor(m.level))),
+        xp: Number.isFinite(m.xp) ? Math.max(0, Math.min(100, m.xp)) : 0,
+        status:
+          mode === 'classic'
+            ? m.status === 'resting' || m.status === 'swap'
+              ? m.status
+              : 'working'
+            : m.status === 'swap'
+              ? 'swap'
+              : 'working',
+        shift: m.shift === 'night' ? 'night' : 'day',
+      };
+      if (mode === 'classic') {
+        baseMember.energy =
+          typeof m.energy === 'number' && Number.isFinite(m.energy)
+            ? Math.max(0, Math.min(100, m.energy))
+            : 100;
+      }
+      return baseMember;
+    };
+
     const kept =
       roleMembers.length > targetCount
         ? [...roleMembers]
             .sort((a, b) => b.level - a.level)
             .slice(0, targetCount)
-            .map((m) => ({ ...m }))
-        : roleMembers.map((m) => ({ ...m }));
+            .map(normalizeMember)
+        : roleMembers.map(normalizeMember);
 
     let serial = kept.length + 1;
     while (kept.length < targetCount) {
@@ -3289,16 +3564,19 @@ export function buildSyncedStaffRoster(
       }
       usedIds.add(id);
       serial += 1;
-      kept.push({
+      const freshMember: StaffMember = {
         id,
         role,
         name: pickName(),
         level: 1,
         xp: 0,
-        energy: 100,
         status: 'working',
         shift,
-      });
+      };
+      if (mode === 'classic') {
+        freshMember.energy = 100;
+      }
+      kept.push(freshMember);
     }
     result.push(...kept);
   }
@@ -3382,6 +3660,9 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     staffRoster: [],
     vehicleCatalog: createInitialVehicleCatalog(),
     lastDailyReport: null,
+    dailyHistory: [],
+    dailyTracker: createInitialDailyTracker(),
+    achievementUnlockedAt: {},
     decorations: {},
     ownedDecorations: [],
     missionIndex: 0,
@@ -3407,6 +3688,7 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
       influencersServed: 0,
       emergencyServed: 0,
       theftCaught: 0,
+      fuelLitersByType: { benzin: 0, dizel: 0, lpg: 0 },
     },
     settings: {
       soundEnabled: true,
@@ -3438,8 +3720,10 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
 
 export function createRuntimeState(
   save: SaveDataV6 | SaveDataV5 | SaveDataV4 | SaveDataV3 | SaveDataV2,
-  hasExistingSave: boolean
+  hasExistingSave: boolean,
+  runtimeMode: GameRuntimeMode = '3d'
 ): RuntimeGameState {
+  const mode: GameRuntimeMode = runtimeMode === 'classic' ? 'classic' : '3d';
   const defaults = createInitialSaveData(save.stationName);
   const maybeV5 = save as Partial<SaveDataV6>;
   const rawTier = Number(maybeV5.stationExpansion ?? 1);
@@ -3458,10 +3742,14 @@ export function createRuntimeState(
   const loyalty: LoyaltyState = maybeV5.loyalty
     ? { ...defaults.loyalty, ...maybeV5.loyalty }
     : defaults.loyalty;
+  const rawFatigue = Number(maybeV5.staffOps?.fatigue ?? 0);
+  const rawResting = Number(maybeV5.staffOps?.restingSec ?? 0);
   const staffOps: StaffOpsState = maybeV5.staffOps
     ? {
         ...defaults.staffOps,
         ...maybeV5.staffOps,
+        fatigue: mode === 'classic' && Number.isFinite(rawFatigue) ? Math.max(0, Math.min(100, rawFatigue)) : 0,
+        restingSec: mode === 'classic' && Number.isFinite(rawResting) ? Math.max(0, Math.min(120, rawResting)) : 0,
         training: {
           ...defaults.staffOps.training,
           ...(maybeV5.staffOps.training ?? {}),
@@ -3593,18 +3881,32 @@ export function createRuntimeState(
   const rawRoster = Array.isArray(maybeV5.staffRoster)
     ? maybeV5.staffRoster
         .filter((m): m is StaffMember => Boolean(m && typeof m.id === 'string' && STAFF_ID_LIST.includes(m.role)))
-        .map((m) => ({
-          id: m.id,
-          role: m.role,
-          name: typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 32) : 'Personel',
-          level: Number.isFinite(m.level) ? Math.max(1, Math.min(5, Math.floor(m.level))) : 1,
-          xp: Number.isFinite(m.xp) ? Math.max(0, Math.min(100, m.xp)) : 0,
-          energy: Number.isFinite(m.energy) ? Math.max(0, Math.min(100, m.energy)) : 100,
-          status: (m.status === 'resting' || m.status === 'swap' ? m.status : 'working') as StaffMember['status'],
-          shift: (m.shift === 'night' ? 'night' : 'day') as StaffMember['shift'],
-        }))
+        .map((m) => {
+          const item: StaffMember = {
+            id: m.id,
+            role: m.role,
+            name: typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 32) : 'Personel',
+            level: Number.isFinite(m.level) ? Math.max(1, Math.min(5, Math.floor(m.level))) : 1,
+            xp: Number.isFinite(m.xp) ? Math.max(0, Math.min(100, m.xp)) : 0,
+            status: (mode === 'classic'
+              ? m.status === 'resting' || m.status === 'swap'
+                ? m.status
+                : 'working'
+              : m.status === 'swap'
+                ? 'swap'
+                : 'working') as StaffMember['status'],
+            shift: (m.shift === 'night' ? 'night' : 'day') as StaffMember['shift'],
+          };
+          if (mode === 'classic') {
+            item.energy =
+              typeof m.energy === 'number' && Number.isFinite(m.energy)
+                ? Math.max(0, Math.min(100, m.energy))
+                : 100;
+          }
+          return item;
+        })
     : [];
-  const staffRoster = buildSyncedStaffRoster(staff, rawRoster, save.dayTimeHours ?? 10.5);
+  const staffRoster = buildSyncedStaffRoster(staff, rawRoster, save.dayTimeHours ?? 10.5, mode);
 
   const vehicleCatalog: Record<VehicleCatalogId, VehicleCatalogEntry> = createInitialVehicleCatalog();
   if (maybeV5.vehicleCatalog) {
@@ -3620,49 +3922,74 @@ export function createRuntimeState(
     }
   }
 
-  const lastDailyReport: DailyZReport | null =
-    maybeV5.lastDailyReport && typeof maybeV5.lastDailyReport === 'object'
-      ? {
-          dayNumber: Number.isFinite(maybeV5.lastDailyReport.dayNumber)
-            ? Math.max(1, Math.floor(maybeV5.lastDailyReport.dayNumber))
-            : 1,
-          carsServed: Number.isFinite(maybeV5.lastDailyReport.carsServed)
-            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.carsServed))
-            : 0,
-          evCharged: Number.isFinite(maybeV5.lastDailyReport.evCharged)
-            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.evCharged))
-            : 0,
-          litersSold: Number.isFinite(maybeV5.lastDailyReport.litersSold)
-            ? Math.max(0, maybeV5.lastDailyReport.litersSold)
-            : 0,
-          motelCheckouts: Number.isFinite(maybeV5.lastDailyReport.motelCheckouts)
-            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.motelCheckouts))
-            : 0,
-          topFacilityName:
-            typeof maybeV5.lastDailyReport.topFacilityName === 'string' &&
-            maybeV5.lastDailyReport.topFacilityName.trim()
-              ? maybeV5.lastDailyReport.topFacilityName.trim().slice(0, 64)
-              : 'Akaryakıt Pompaları',
-          topFacilityRevenue: Number.isFinite(maybeV5.lastDailyReport.topFacilityRevenue)
-            ? Math.max(0, maybeV5.lastDailyReport.topFacilityRevenue)
-            : 0,
-          highestTip: Number.isFinite(maybeV5.lastDailyReport.highestTip)
-            ? Math.max(0, maybeV5.lastDailyReport.highestTip)
-            : 0,
-          revenueTotal: Number.isFinite(maybeV5.lastDailyReport.revenueTotal)
-            ? Math.max(0, maybeV5.lastDailyReport.revenueTotal)
-            : 0,
-          expenseTotal: Number.isFinite(maybeV5.lastDailyReport.expenseTotal)
-            ? Math.max(0, maybeV5.lastDailyReport.expenseTotal)
-            : 0,
-          netProfit: Number.isFinite(maybeV5.lastDailyReport.netProfit)
-            ? maybeV5.lastDailyReport.netProfit
-            : 0,
-          newVehiclesUnlocked: Number.isFinite(maybeV5.lastDailyReport.newVehiclesUnlocked)
-            ? Math.max(0, Math.floor(maybeV5.lastDailyReport.newVehiclesUnlocked))
-            : 0,
-        }
-      : null;
+  const sanitizeDailyReport = (rawRep: DailyZReport | null | undefined): DailyZReport | null => {
+    if (!rawRep || typeof rawRep !== 'object') return null;
+    const rev = Number.isFinite(rawRep.revenueTotal) ? Math.max(0, rawRep.revenueTotal) : 0;
+    const exp = Number.isFinite(rawRep.expenseTotal) ? Math.max(0, rawRep.expenseTotal) : 0;
+    const optNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined);
+    return {
+      dayNumber: Number.isFinite(rawRep.dayNumber) ? Math.max(1, Math.floor(rawRep.dayNumber)) : 1,
+      carsServed: Number.isFinite(rawRep.carsServed) ? Math.max(0, Math.floor(rawRep.carsServed)) : 0,
+      evCharged: Number.isFinite(rawRep.evCharged) ? Math.max(0, Math.floor(rawRep.evCharged)) : 0,
+      litersSold: Number.isFinite(rawRep.litersSold) ? Math.max(0, rawRep.litersSold) : 0,
+      motelCheckouts: Number.isFinite(rawRep.motelCheckouts)
+        ? Math.max(0, Math.floor(rawRep.motelCheckouts))
+        : 0,
+      topFacilityName:
+        typeof rawRep.topFacilityName === 'string' && rawRep.topFacilityName.trim()
+          ? rawRep.topFacilityName.trim().slice(0, 64)
+          : 'Akaryakıt Pompaları',
+      topFacilityRevenue: Number.isFinite(rawRep.topFacilityRevenue)
+        ? Math.max(0, rawRep.topFacilityRevenue)
+        : 0,
+      highestTip: Number.isFinite(rawRep.highestTip) ? Math.max(0, rawRep.highestTip) : 0,
+      revenueTotal: rev,
+      expenseTotal: exp,
+      netProfit: Number.isFinite(rawRep.netProfit) ? rawRep.netProfit : rev - exp,
+      newVehiclesUnlocked: Number.isFinite(rawRep.newVehiclesUnlocked)
+        ? Math.max(0, Math.floor(rawRep.newVehiclesUnlocked))
+        : 0,
+      ...(optNum(rawRep.fuelRevenue) !== undefined ? { fuelRevenue: optNum(rawRep.fuelRevenue) } : {}),
+      ...(optNum(rawRep.marketRevenue) !== undefined ? { marketRevenue: optNum(rawRep.marketRevenue) } : {}),
+      ...(optNum(rawRep.cafeRevenue) !== undefined ? { cafeRevenue: optNum(rawRep.cafeRevenue) } : {}),
+      ...(optNum(rawRep.vehicleServiceRevenue) !== undefined ? { vehicleServiceRevenue: optNum(rawRep.vehicleServiceRevenue) } : {}),
+      ...(optNum(rawRep.otherRevenue) !== undefined ? { otherRevenue: optNum(rawRep.otherRevenue) } : {}),
+      ...(optNum(rawRep.staffSalaryExpense) !== undefined ? { staffSalaryExpense: optNum(rawRep.staffSalaryExpense) } : {}),
+      ...(optNum(rawRep.shiftPremiumExpense) !== undefined ? { shiftPremiumExpense: optNum(rawRep.shiftPremiumExpense) } : {}),
+      ...(optNum(rawRep.staffHireExpense) !== undefined ? { staffHireExpense: optNum(rawRep.staffHireExpense) } : {}),
+      ...(optNum(rawRep.staffUpgradeExpense) !== undefined ? { staffUpgradeExpense: optNum(rawRep.staffUpgradeExpense) } : {}),
+      ...(optNum(rawRep.adExpense) !== undefined ? { adExpense: optNum(rawRep.adExpense) } : {}),
+      ...(optNum(rawRep.loanExpense) !== undefined ? { loanExpense: optNum(rawRep.loanExpense) } : {}),
+      ...(optNum(rawRep.otherOperatingExpense) !== undefined ? { otherOperatingExpense: optNum(rawRep.otherOperatingExpense) } : {}),
+    };
+  };
+
+  const lastDailyReport: DailyZReport | null = sanitizeDailyReport(maybeV5.lastDailyReport);
+  const dailyHistory: DailyZReport[] = Array.isArray(maybeV5.dailyHistory)
+    ? maybeV5.dailyHistory
+        .map((r) => sanitizeDailyReport(r))
+        .filter((r): r is DailyZReport => r !== null)
+        .slice(-DAILY_HISTORY_MAX_DAYS)
+    : lastDailyReport
+      ? [lastDailyReport]
+      : [];
+
+  const achievementUnlockedAt: Record<string, string> = {};
+  if (maybeV5.achievementUnlockedAt && typeof maybeV5.achievementUnlockedAt === 'object') {
+    const validAchIds = new Set(ACHIEVEMENTS.map((a) => a.id));
+    for (const [k, v] of Object.entries(maybeV5.achievementUnlockedAt)) {
+      if (validAchIds.has(k) && typeof v === 'string' && v.trim().length > 0) {
+        achievementUnlockedAt[k] = v.trim().slice(0, 32);
+      }
+    }
+  }
+
+  const rawFuelByType = (save.stats as { fuelLitersByType?: Partial<Record<FuelType, unknown>> } | undefined)?.fuelLitersByType;
+  const fuelLitersByType: Record<FuelType, number> = {
+    benzin: Number.isFinite(Number(rawFuelByType?.benzin)) ? Math.max(0, Number(rawFuelByType?.benzin)) : 0,
+    dizel: Number.isFinite(Number(rawFuelByType?.dizel)) ? Math.max(0, Number(rawFuelByType?.dizel)) : 0,
+    lpg: Number.isFinite(Number(rawFuelByType?.lpg)) ? Math.max(0, Number(rawFuelByType?.lpg)) : 0,
+  };
 
   const decorations: Partial<Record<DecorSlotId, DecorationId>> = {};
   if (maybeV5.decorations && typeof maybeV5.decorations === 'object') {
@@ -3714,9 +4041,12 @@ export function createRuntimeState(
     staffRoster,
     vehicleCatalog,
     lastDailyReport,
+    dailyHistory,
+    achievementUnlockedAt,
     decorations,
     ownedDecorations,
-    dailyTracker: createInitialDailyTracker(),
+    dailyTracker: normalizeDailyTracker(maybeV5.dailyTracker),
+    runtimeMode: mode,
     motelGuestsCheckedIn: Math.max(0, Math.min(12, Math.floor(Number(maybeV5.motelGuestsCheckedIn) || 0))),
     supplyTruckActive: false,
     lastDawnCheckoutDay: -1,
@@ -3725,6 +4055,7 @@ export function createRuntimeState(
       ...defaults.stats,
       ...save.stats,
       theftCaught,
+      fuelLitersByType,
     },
     settings: {
       ...defaults.settings,
