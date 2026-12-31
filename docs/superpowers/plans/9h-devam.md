@@ -183,3 +183,34 @@
 - Fiziksel mobil cihazda FPS ve dokunmatik ölçüm yapılmadı (`360×800` yalnızca tarayıcı emülasyonunda kontrol edildi).
 - Normal yakıt trafiğinde motosikletler mevcut tasarım gereği `biker_convoy` etkinliği sırasında istasyona girer; etkinlik dışında otoyol trafiği ve `evCharger` (`electric_bike`) üzerinden görünürler (ekonomi ve araç geliş oranları değiştirilmedi).
 - Genel aksesuar/donanım, kirlilik ve plaka sistemleri sonraki paketlere (`9H.3`+) bırakıldı.
+
+## 9H.2D Bağımsız Modelleme Denetimi Düzeltmesi
+
+### Giderilen Sorunlar ve Eklenen Bağlantılar
+- **3B Segment Euler Hizalaması (`src/game/three/motorcycleBodies.js`):** `kit.js` varsayılan `"XYZ"` Euler sırası (`Rx(rx) * Ry(ry) * (0,0,1)`) için `drawSegment()` dönüş açıları `ry = asin(ux)`, `rx = atan2(-uy, uz)` olarak düzeltildi; böylece tüm çapraz şasi, ayaklık, gidon dikmesi, egzoz başlığı ve sürücü kol/bacak bağlantıları sıfır sapmayla hedeflerine oturdu.
+- **Zemine Tam Oturan Ortak Ayaklık (`drawBikeKickstand`, `motorcycleBodies.js` + `vehicles.js`):** Orijinal motosiklet ve 6 yeni modelin tamamı `kickstandAnchor` üzerinden aynı yardımcı fonksiyonu kullanır; yatay zemin temas plakası (`y = 0.012, h = 0.024 -> dünya y0 = 0.060000 m`) ve şasiden plakaya inen eğimli destek çubuğu ile park halinde 7/7 modelde **zemin mesafesi `0.000000 m`** (`<= 0.002 m`), sürüşte gizli.
+- **Yarış Motosikleti (`sport_bike`) Arka Salıncak ve Kuyruk/Stop:** Lastiğe çarpmayan çift taraflı metalik arka salıncak (`x = ±0.15 m`, iç yüzey `0.128 m > 0.120 m` arka lastik yarı genişliği), çapraz bağlantı, arka aks pimi (`z = -0.72`), üçlü köprü gidon boğazı, egzoz başlığı ve yukarı eğimli kuyruğa (`rx = +0.24`) tam oturan arka stop lambası eklendi.
+- **Touring Motosiklet (`touring_bike`) Bagaj Taşıyıcı ve Çift Egzoz:** Tüm LOD seviyelerinde (LOD 0/1/2) çizilen metalik arka bagaj tablası, şasiye inen çift diyagonal destek, sol/sağ yan çanta yatay bağlantı çubukları, gidon boğazı, çift taraflı arka salıncak ve çift krom egzoz başlığı eklendi (`top-case` `0.1900 m -> 0.0000 m`, yan çantalar `0.0400 m -> 0.0000 m`).
+- **Diğer 4 Model Bağlantı Zinciri:** `scooter` (gidon boğazı + egzoz manifoldu), `chopper` (şasi alt borusu/gidon kovanı, üst üçlü köprü, direksiyonla dönen çift krom ape-hanger dikmesi, arka salıncak, V-twin egzoz başlıkları), `dirt_bike` (alt şasi sele bağlantısı, üçlü köprü gidon yükselticisi, arka salıncak, egzoz başlığı), `electric_bike` (gidon boğazı, maşa bağlantılı LED far yuvası, lastikten bağımsız çift taraflı arka salıncak; egzoz ve yakıt kapağı sıfır korundu).
+- **Gerçek 3B OBB Regresyon Testi (`tests/station3d.test.ts`):** `THREE.Scene`, `kit(scene, false)` ve `InstancedMesh` matrislerinden 3B SAT OBB bağlantı grafiği çıkaran ve 7 motosikleti park (`LOD 0/1/2`) + sürüş (`steer = 0, ±0.28`, `LOD 1/2`) durumlarında doğrulayan `9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlantı zinciri regresyonu (7 model)` testi eklendi.
+
+### Önce / Sonra Ölçüm Özeti (Gerçek Three.js Vertex & 3B SAT OBB)
+| Model | Ayaklık Zemin Farkı (Önce -> Sonra) | Park LOD 2 Bağlantı (Önce -> Sonra) | Güncel LOD 0 / 1 / 2 Parça (`box/soft/tube/ball`) |
+|---|---|---|---|
+| Orijinal Motosiklet | `+0.055520 m` -> **`0.000000 m`** | `2 bileşen (0.0755 m)` -> **`1 bileşen (0 m)`** | — |
+| `scooter` | `+0.055520 m` -> **`0.000000 m`** | `3 bileşen (gidon 0.0325, egzoz 0.0100)` -> **`1 bileşen (0 m)`** | `10/3/5/1` • `19/3/6/1` • `28/3/6/1` |
+| `sport_bike` | `+0.055520 m` -> **`0.000000 m`** | `6 bileşen (arka teker 0.0525, egzoz 0.0674, gidon 0.0214, stop 0.0185)` -> **`1 bileşen (0 m)`** | `17/2/5/1` • `28/2/6/1` • `37/2/6/1` |
+| `touring_bike` | `+0.055520 m` -> **`0.000000 m`** | `8 bileşen (üst çanta 0.1900, yan çantalar 0.0400, egzoz 0.0800, gidon 0.0297)` -> **`1 bileşen (0 m)`** | `21/3/5/1` • `32/3/7/1` • `43/3/7/1` |
+| `chopper` | `+0.055520 m` -> **`0.000000 m`** | `4 bileşen (ape gidon 0.2525, ön maşa 0.0300, egzoz 0.0175)` -> **`1 bileşen (0 m)`** | `16/1/8/1` • `28/1/10/1` • `37/1/10/1` |
+| `dirt_bike` | `+0.055520 m` -> **`0.000000 m`** | `4 bileşen (sele/çamurluk 0.0300, gidon 0.0232, ayaklık 0.0671)` -> **`1 bileşen (0 m)`** | `17/0/7/1` • `26/0/8/1` • `37/0/8/1` |
+| `electric_bike` | `+0.055520 m` -> **`0.000000 m`** | `3 bileşen (LED far 0.0782, gidon 0.0725)` -> **`1 bileşen (0 m)`** | `16/2/5/1` • `24/2/5/1` • `33/2/5/1` |
+
+### Doğrulama Sonuçları
+- `9H_2D ` testleri: **4/4 geçti** (TDD kırmızı fazda yeni OBB & ayaklık testi tüm 7 modeldeki eksikleri yakalayarak başarısız doğrulandı).
+- `npx tsc --noEmit`: **0 hata**.
+- `npm test`: **287/287 geçti** (`108` temel geometri + OBB bağlantı zinciri + tüm `9H.1`–`9H.2D` testleri).
+- Güncel yoğun sahne `kit` bütçesi (36 gövde + 12 ek konvoy motosikleti, LOD 2): **`[1524 box, 109 soft, 458 tube, 18 ball]`** << `live [3200, 320, 900, 420]` (sınırlar değiştirilmedi).
+- Geçici dizinde üretim derlemesi (`npm run build -- --outDir <TEMP>`): **Geçti** (`556ms`, `dist/` korundu).
+- `npm run test:3d`: **Geçti**.
+- Görsel doğrulama (Playwright Edge): 7 motosiklet sürücülü yan, sürücüsüz park (sol yan ayaklıklar), ayaklık/salıncak/bagaj yakın çekim, arka 3/4, ön 3/4, uzak LOD 0 ve sola/sağa (`±0.30 rad`) çevrilmiş gidon açılarında incelendi; tüm ayaklıkların zemine tam oturduğu, bagaj taşıyıcılarının ve arka salıncakların kesintisiz bağlandığı doğrulandı.
+- **Bilinen eksikler / ölçülmemiş noktalar:** Fiziksel mobil cihaz testi yapılmadı; `9H.3` paketine geçilmedi.

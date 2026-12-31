@@ -14340,3 +14340,188 @@ test("9H_2D Gerçek Three.js 108 temel geometri (36 gövde x 3 LOD) + sürücü/
   const [boxN, softN, tubeN, ballN] = liveKit.counts();
   assert.ok(boxN < 3200 && softN < 320 && tubeN < 900 && ballN < 420, `live kit overflow: ${[boxN, softN, tubeN, ballN]}`);
 });
+
+test("9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlantı zinciri regresyonu (7 model)", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const bv = (await loadBodyVariants9H2A()) as any;
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+
+  const scene = new T.Scene();
+  const liveKit = kit(scene, false);
+  const layers = scene.children.filter((c: any) => c.isInstancedMesh) as any[];
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const pos = new T.Vector3();
+  const quat = new T.Quaternion();
+  const scl = new T.Vector3();
+  const v = new T.Vector3();
+
+  interface PartObb {
+    layerIdx: number;
+    colorHex: number;
+    center: any;
+    axes: [any, any, any];
+    half: [number, number, number];
+    minY: number;
+    maxAbsX: number;
+    maxAbsZ: number;
+  }
+
+  const projR = (o: PartObb, ax: any) =>
+    o.half[0] * Math.abs(ax.dot(o.axes[0])) +
+    o.half[1] * Math.abs(ax.dot(o.axes[1])) +
+    o.half[2] * Math.abs(ax.dot(o.axes[2]));
+
+  const obbSeparation = (a: PartObb, b: PartObb): number => {
+    const diff = b.center.clone().sub(a.center);
+    const axes: any[] = [...a.axes, ...b.axes];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        const cr = a.axes[i].clone().cross(b.axes[j]);
+        if (cr.lengthSq() > 1e-8) axes.push(cr.normalize());
+      }
+    }
+    let maxSep = -Infinity;
+    for (const ax of axes) {
+      const sep = Math.abs(diff.dot(ax)) - (projR(a, ax) + projR(b, ax));
+      if (sep > maxSep) maxSep = sep;
+    }
+    return maxSep;
+  };
+
+  const collectParts = (bid: string | null, lod: number, riderVisible: boolean, steer = 0) => {
+    liveKit.begin();
+    vehicle(liveKit, "motorcycle", 0, 0, 0, 0, lod >= 1, 0.06, {
+      lod,
+      paint: 0xd63832,
+      bodyId: bid,
+      riderVisible,
+      steer,
+    });
+    liveKit.end();
+
+    const parts: PartObb[] = [];
+    for (let li = 0; li < layers.length; li++) {
+      const m = layers[li];
+      const pa = m.geometry.attributes.position;
+      for (let i = 0; i < m.count; i++) {
+        m.getMatrixAt(i, mat);
+        m.getColorAt(i, col);
+        const hex = col.getHex();
+        if (hex === 0x565956 && Math.abs(mat.elements[13] - 0.095) < 0.02) continue;
+        let minY = Infinity;
+        let maxAbsX = 0;
+        let maxAbsZ = 0;
+        for (let vi = 0; vi < pa.count; vi++) {
+          v.fromBufferAttribute(pa, vi).applyMatrix4(mat);
+          if (v.y < minY) minY = v.y;
+          if (Math.abs(v.x) > maxAbsX) maxAbsX = Math.abs(v.x);
+          if (Math.abs(v.z) > maxAbsZ) maxAbsZ = Math.abs(v.z);
+        }
+        mat.decompose(pos, quat, scl);
+        parts.push({
+          layerIdx: li,
+          colorHex: hex,
+          center: pos.clone(),
+          axes: [
+            new T.Vector3(1, 0, 0).applyQuaternion(quat).normalize(),
+            new T.Vector3(0, 1, 0).applyQuaternion(quat).normalize(),
+            new T.Vector3(0, 0, 1).applyQuaternion(quat).normalize(),
+          ],
+          half: [Math.abs(scl.x) * 0.5, Math.abs(scl.y) * 0.5, Math.abs(scl.z) * 0.5],
+          minY,
+          maxAbsX,
+          maxAbsZ,
+        });
+      }
+    }
+    return parts;
+  };
+
+  const connectedComponentCount = (parts: PartObb[], contactEps = 0.008) => {
+    const n = parts.length;
+    const vis = new Array(n).fill(false);
+    let comps = 0;
+    for (let i = 0; i < n; i++) {
+      if (vis[i]) continue;
+      comps++;
+      const stack = [i];
+      vis[i] = true;
+      while (stack.length) {
+        const cur = stack.pop()!;
+        for (let j = 0; j < n; j++) {
+          if (!vis[j] && obbSeparation(parts[cur], parts[j]) <= contactEps) {
+            vis[j] = true;
+            stack.push(j);
+          }
+        }
+      }
+    }
+    return comps;
+  };
+
+  const prof = getVehicleProfile("motorcycle");
+  const allBikeIds: (string | null)[] = [null, ...bv.BIKE_BODIES.map((b: any) => b.id)];
+  const failures: string[] = [];
+
+  for (const bid of allBikeIds) {
+    const name = bid ?? "motorcycle_orig";
+
+    // 1, 2, 3, 5, 6, 7, 8, 9, 10, 13. Parked (riderVisible=false): kickstand grounded <= 0.002m & single connected assembly
+    for (const lod of [1, 2]) {
+      const parts = collectParts(bid, lod, false, 0);
+      // Kickstand ground contact check (box parts on left side x < -0.10, touching ground near y=0.06)
+      const ksParts = parts.filter((p) => p.layerIdx === 0 && p.center.x < -0.1 && p.center.y < 0.36);
+      if (ksParts.length === 0) {
+        failures.push(`${name} parked L${lod}: missing kickstand`);
+      } else {
+        const minKsY = Math.min(...ksParts.map((p) => p.minY));
+        if (Math.abs(minKsY - 0.06) > 0.002) {
+          failures.push(`${name} parked L${lod}: kickstand minY=${minKsY.toFixed(6)} (gap ${(minKsY - 0.06).toFixed(6)} > 0.002)`);
+        }
+      }
+      // Every physical part must be mechanically connected in one chain to the chassis (comps === 1)
+      const comps = connectedComponentCount(parts);
+      if (comps !== 1) {
+        failures.push(`${name} parked L${lod}: ${comps} disconnected OBB components (expected 1)`);
+      }
+      // Physics bounds still strictly honored
+      for (const p of parts) {
+        if (p.maxAbsX > prof.halfWidth + 0.001 || p.maxAbsZ > prof.halfLength + 0.001) {
+          failures.push(`${name} parked L${lod}: out of bounds (${p.maxAbsX.toFixed(3)}x${p.maxAbsZ.toFixed(3)})`);
+          break;
+        }
+      }
+    }
+
+    // 4, 11. Riding (riderVisible=true): NO kickstand near ground, single connected bike+rider assembly (straight & steered!)
+    for (const lod of [1, 2]) {
+      for (const steer of [0, 0.28, -0.28]) {
+        const parts = collectParts(bid, lod, true, steer);
+        const lowKs = parts.filter(
+          (p) => p.layerIdx === 0 && p.center.x < -0.12 && p.minY < 0.14 && p.half[1] < 0.05,
+        );
+        if (lowKs.length > 0) {
+          failures.push(`${name} riding L${lod} steer=${steer}: kickstand must be hidden while riding`);
+        }
+        const comps = connectedComponentCount(parts);
+        if (comps !== 1) {
+          failures.push(`${name} riding L${lod} steer=${steer}: ${comps} disconnected OBB components (expected 1)`);
+        }
+      }
+    }
+
+    // Touring & all bikes LOD 0 connectivity (luggage & body must stay connected even at LOD 0)
+    if (bid !== null) {
+      const lod0Parts = collectParts(bid, 0, false, 0);
+      const comps0 = connectedComponentCount(lod0Parts);
+      if (comps0 !== 1) {
+        failures.push(`${name} parked L0: ${comps0} disconnected OBB components (expected 1)`);
+      }
+    }
+  }
+
+  assert.deepEqual(failures, [], "9H_2D kickstand & connectivity failures:\n" + failures.join("\n"));
+});

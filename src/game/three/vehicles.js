@@ -2,7 +2,7 @@ import { blendHex, getVehicleClassSpec } from "./vehicleDynamics.js";
 import { getBodyVariant } from "./bodyVariants.js";
 import { drawCustomBody } from "./vehicleBodies.js";
 import { drawHeavyBody } from "./heavyVehicleBodies.js";
-import { drawMotorcycleBody } from "./motorcycleBodies.js";
+import { drawBikeKickstand, drawMotorcycleBody } from "./motorcycleBodies.js";
 
 // paint, length, roof height, body family
 export const models = {
@@ -345,8 +345,8 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
           const s = PAIR_SIDES[si];
           b(s * 0.28, 1.28, 0.32, 0.15, 0.16, 0.93, ink, 0.45);
         }
-      } else if (lod >= 1) {
-        b(-0.14, 0.22, -0.14, 0.04, 0.34, 0.04, metal, 0.16, 0, 0.42);
+      } else {
+        drawBikeKickstand(b, lod, -0.14, 0.48, -0.14, metal);
       }
       if (braking) b(0, 0.86, -0.82, 0.24, 0.12, 0.07, tailBrake);
       if (signal !== 0 && lod >= 1)
