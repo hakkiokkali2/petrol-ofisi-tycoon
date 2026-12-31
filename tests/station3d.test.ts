@@ -13460,3 +13460,343 @@ test("9H_2C Gerçek Three.js 90 temel geometri + hareketli yük + kanopi yüksek
   const [boxN, softN, tubeN, ballN] = liveKit.counts();
   assert.ok(boxN < 3200 && softN < 320 && tubeN < 900 && ballN < 420, `live kit overflow: ${[boxN, softN, tubeN, ballN]}`);
 });
+
+test("9H_2C Beton mikseri eksen hizalaması ve şerit radyal uzaklık regresyonu (16 açı x LOD 1/2)", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const hl = (await loadHeavyLoads9H2C()) as any;
+
+  const scene = new T.Scene();
+  const liveKit = kit(scene, false);
+  const [boxMesh, , tubeMesh] = scene.children.filter((c: any) => c.isInstancedMesh) as any[];
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const pos = new T.Vector3();
+  const quat = new T.Quaternion();
+  const scl = new T.Vector3();
+
+  const drumBaseHex = 0xebe7dc;
+  const stripeHex = 0xe4772b;
+  const steelMidHex = 0x6c7782;
+  const mixerLoad = Object.freeze({
+    kind: "mixer",
+    amount: 1,
+    primaryColor: drumBaseHex,
+    secondaryColor: stripeHex,
+    pattern: 0,
+    seed: 0,
+  });
+
+  const drawAt = (lod: number, simTime: number, reduced = false) => {
+    liveKit.begin();
+    vehicle(liveKit, "tir", 0, 0, 0, 0, lod >= 1, 0.06, {
+      lod,
+      paint: 0x326a9c,
+      bodyId: "concrete_mixer",
+      load: mixerLoad,
+      simTime,
+      reduced,
+      steer: 0,
+      pitch: 0,
+      rollTilt: 0,
+      heave: 0,
+    });
+    liveKit.end();
+  };
+
+  const extractDrumAndStripes = () => {
+    let drumCenter: any = null;
+    let drumAxis: any = null;
+    const endCapCenters: any[] = [];
+    for (let i = 0; i < tubeMesh.count; i++) {
+      tubeMesh.getMatrixAt(i, mat);
+      tubeMesh.getColorAt(i, col);
+      mat.decompose(pos, quat, scl);
+      const hex = col.getHex();
+      if (hex === drumBaseHex && scl.y > 2.0) {
+        drumCenter = pos.clone();
+        drumAxis = new T.Vector3(0, 1, 0).applyQuaternion(quat).normalize();
+      } else if ((hex === drumBaseHex && scl.y < 1.0 && scl.x > 1.0) || (hex === steelMidHex && scl.x > 1.0)) {
+        endCapCenters.push(pos.clone());
+      }
+    }
+    const stripes: { center: any; xAxis: any; zAxis: any }[] = [];
+    for (let i = 0; i < boxMesh.count; i++) {
+      boxMesh.getMatrixAt(i, mat);
+      boxMesh.getColorAt(i, col);
+      if (col.getHex() !== stripeHex) continue;
+      mat.decompose(pos, quat, scl);
+      stripes.push({
+        center: pos.clone(),
+        xAxis: new T.Vector3(1, 0, 0).applyQuaternion(quat).normalize(),
+        zAxis: new T.Vector3(0, 0, 1).applyQuaternion(quat).normalize(),
+      });
+    }
+    return { drumCenter, drumAxis, endCapCenters, stripes };
+  };
+
+  for (const lod of [1, 2]) {
+    const expectedStripes = lod === 2 ? 3 : 2;
+    const radSeries: number[][] = Array.from({ length: expectedStripes }, () => []);
+    const axialSeries: number[][] = Array.from({ length: expectedStripes }, () => []);
+    const thetaSeries: number[][] = Array.from({ length: expectedStripes }, () => []);
+
+    for (let step = 0; step < 16; step++) {
+      const simTime = (step / 16) * hl.MIXER_PERIOD_SEC;
+      drawAt(lod, simTime, false);
+      const { drumCenter, drumAxis, endCapCenters, stripes } = extractDrumAndStripes();
+      assert.ok(drumCenter && drumAxis, `LOD ${lod}: main drum cylinder must exist`);
+      assert.equal(endCapCenters.length, 2, `LOD ${lod}: front & rear drum end caps must exist`);
+      assert.equal(stripes.length, expectedStripes, `LOD ${lod}: expected ${expectedStripes} colored stripes`);
+
+      // Drum axis must tilt rear-high (when pointing along -Z, +Y component > 0)
+      const rearDir = drumAxis.z < 0 ? drumAxis.clone() : drumAxis.clone().negate();
+      assert.ok(rearDir.y > 0.15 && rearDir.y < 0.35, `LOD ${lod}: drum tilt must be preserved, got y=${rearDir.y}`);
+
+      // Both end cap centers must lie strictly on the main drum axis
+      for (const cap of endCapCenters) {
+        const rel = cap.clone().sub(drumCenter);
+        const along = rel.dot(drumAxis);
+        const perp = rel.sub(drumAxis.clone().multiplyScalar(along)).length();
+        assert.ok(perp < 0.002, `LOD ${lod} step ${step}: drum end cap off-axis by ${perp.toFixed(5)}m`);
+      }
+
+      for (let si = 0; si < stripes.length; si++) {
+        const st = stripes[si];
+        const rel = st.center.clone().sub(drumCenter);
+        const along = rel.dot(drumAxis);
+        const radialVec = rel.clone().sub(drumAxis.clone().multiplyScalar(along));
+        const r = radialVec.length();
+        radSeries[si].push(r);
+        axialSeries[si].push(along);
+
+        // Stripe radius must sit cleanly on drum surface (~0.82m)
+        assert.ok(Math.abs(r - 0.82) < 0.025, `LOD ${lod} step ${step} stripe ${si}: radial dist ${r.toFixed(4)} off ~0.82`);
+        // Stripe length axis (+Z) must be parallel to drum axis
+        const zDot = Math.abs(st.zAxis.dot(drumAxis));
+        assert.ok(zDot > 0.999, `LOD ${lod} step ${step} stripe ${si}: zAxis misaligned with drumAxis (dot=${zDot.toFixed(5)})`);
+        // Stripe radial normal (+X) must align with outward radial vector
+        const rUnit = radialVec.clone().normalize();
+        const xDot = Math.abs(st.xAxis.dot(rUnit));
+        assert.ok(xDot > 0.999, `LOD ${lod} step ${step} stripe ${si}: xAxis not radial to drum (dot=${xDot.toFixed(5)})`);
+        thetaSeries[si].push(Math.atan2(rUnit.y, rUnit.x));
+      }
+    }
+
+    for (let si = 0; si < expectedStripes; si++) {
+      const rSpan = Math.max(...radSeries[si]) - Math.min(...radSeries[si]);
+      const sSpan = Math.max(...axialSeries[si]) - Math.min(...axialSeries[si]);
+      assert.ok(rSpan < 0.002, `LOD ${lod} stripe ${si}: radial distance drifted by ${rSpan.toFixed(5)}m across full turn`);
+      assert.ok(sSpan < 0.002, `LOD ${lod} stripe ${si}: axial offset drifted by ${sSpan.toFixed(5)}m across full turn`);
+      // Confirm stripes genuinely orbit across the full revolution
+      const distinctAngles = new Set(thetaSeries[si].map((a) => Math.round(a * 100))).size;
+      assert.ok(distinctAngles >= 12, `LOD ${lod} stripe ${si}: must visibly rotate across 16 steps`);
+    }
+
+    // Pause (same simTime) and reduced motion freeze stripes identically
+    drawAt(lod, 3.25, false);
+    const p1 = extractDrumAndStripes().stripes.map((s) => s.center.toArray());
+    drawAt(lod, 3.25, false);
+    const p2 = extractDrumAndStripes().stripes.map((s) => s.center.toArray());
+    assert.deepEqual(p1, p2);
+
+    drawAt(lod, 0, true);
+    const r1 = extractDrumAndStripes().stripes.map((s) => s.center.toArray());
+    drawAt(lod, 6.4, true);
+    const r2 = extractDrumAndStripes().stripes.map((s) => s.center.toArray());
+    assert.deepEqual(r1, r2);
+  }
+});
+
+test("9H_2C Araç taşıyıcı OBB kesişim regresyonu (amount 2/3 x pattern 0..3)", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const bv = (await loadBodyVariants9H2A()) as any;
+  const hl = (await loadHeavyLoads9H2C()) as any;
+
+  // True 3D SAT OBB intersection test from Three.js Matrix4 instance transforms
+  interface Obb {
+    tag: string;
+    group: string;
+    center: any;
+    axes: [any, any, any];
+    half: [number, number, number];
+  }
+  const makeObb = (tag: string, group: string, matrix: any): Obb => {
+    const c = new T.Vector3();
+    const q = new T.Quaternion();
+    const s = new T.Vector3();
+    matrix.decompose(c, q, s);
+    return {
+      tag,
+      group,
+      center: c,
+      axes: [
+        new T.Vector3(1, 0, 0).applyQuaternion(q).normalize(),
+        new T.Vector3(0, 1, 0).applyQuaternion(q).normalize(),
+        new T.Vector3(0, 0, 1).applyQuaternion(q).normalize(),
+      ],
+      half: [Math.abs(s.x) * 0.5, Math.abs(s.y) * 0.5, Math.abs(s.z) * 0.5],
+    };
+  };
+  const projectRadius = (obb: Obb, axis: any) =>
+    obb.half[0] * Math.abs(axis.dot(obb.axes[0])) +
+    obb.half[1] * Math.abs(axis.dot(obb.axes[1])) +
+    obb.half[2] * Math.abs(axis.dot(obb.axes[2]));
+  const obbsOverlap = (a: Obb, b: Obb, eps = 0.004): boolean => {
+    const diff = b.center.clone().sub(a.center);
+    const axes: any[] = [...a.axes, ...b.axes];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        const cr = a.axes[i].clone().cross(b.axes[j]);
+        if (cr.lengthSq() > 1e-8) axes.push(cr.normalize());
+      }
+    }
+    for (const ax of axes) {
+      const dist = Math.abs(diff.dot(ax));
+      const lim = projectRadius(a, ax) + projectRadius(b, ax) - eps;
+      if (dist >= lim) return false;
+    }
+    return true;
+  };
+
+  const scene = new T.Scene();
+  const liveKit = kit(scene, false);
+  const [boxMesh, softMesh, tubeMesh] = scene.children.filter((c: any) => c.isInstancedMesh) as any[];
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const pos = new T.Vector3();
+  const quat = new T.Quaternion();
+  const scl = new T.Vector3();
+
+  // Distinct sentinel colors for carried cars so every instance is classified unambiguously
+  const carColors = [0xd63832, 0x326a9c, 0xf1cd37];
+  const carColorSet = new Set(carColors);
+  const darkGlassHex = 0x223645;
+  const inkHex = 0x202b34;
+  const collisions: string[] = [];
+  let maxObservedHeight = 0;
+
+  for (const amount of [2, 3]) {
+    for (const pattern of [0, 1, 2, 3]) {
+      const load = Object.freeze({
+        kind: "cars",
+        amount,
+        primaryColor: carColors[0],
+        secondaryColor: carColors[1],
+        tertiaryColor: carColors[2],
+        pattern,
+        seed: 0.25,
+      });
+
+      liveKit.begin();
+      vehicle(liveKit, "tir", 0, 0, 0, 0, true, 0.06, {
+        lod: 2,
+        paint: 0x243e67,
+        bodyId: "car_carrier",
+        load,
+        simTime: 0,
+      });
+      liveKit.end();
+
+      const carBoxes: Obb[] = [];
+      const structBoxes: Obb[] = [];
+
+      // Collect soft cab parts as structure
+      for (let i = 0; i < softMesh.count; i++) {
+        softMesh.getMatrixAt(i, mat);
+        structBoxes.push(makeObb(`cab_soft_${i}`, "struct", mat));
+      }
+
+      // Collect box instances: classify mini-car parts vs carrier structure (decks, stanchions, ramp, cab)
+      for (let i = 0; i < boxMesh.count; i++) {
+        boxMesh.getMatrixAt(i, mat);
+        boxMesh.getColorAt(i, col);
+        mat.decompose(pos, quat, scl);
+        const hex = col.getHex();
+        // Track real height above y=0.06
+        const topY = pos.y + scl.y * 0.5 - 0.06;
+        if (topY > maxObservedHeight) maxObservedHeight = topY;
+
+        if (carColorSet.has(hex)) {
+          const carIdx = carColors.indexOf(hex);
+          carBoxes.push(makeObb(`car${carIdx}_body_${i}`, `car${carIdx}`, mat));
+        } else if (hex === darkGlassHex && pos.y > 1.2 && pos.z < 1.6) {
+          // Associate dark glass cabin with nearest car color slot by (y, z)
+          carBoxes.push(makeObb(`car_glass_${i}`, "car_glass", mat));
+        } else {
+          // Carrier structure (deck rails, stanchions, loading ramp, cab details)
+          // Exclude flat lower/upper wheel track decks ONLY for wheel contact; bodies must never touch decks!
+          const isRamp = pos.z < -3.0 && pos.y > 0.9;
+          const isDeckRail = Math.abs(scl.y - 0.08) < 0.015 && scl.z > 3.5;
+          const isUpperDeck = isDeckRail && pos.y > 1.9;
+          const isLowerDeck = isDeckRail && pos.y < 1.3;
+          const tag = isRamp
+            ? "ramp"
+            : isUpperDeck
+              ? "upper_deck"
+              : isLowerDeck
+                ? "lower_deck"
+                : `struct_${i}`;
+          structBoxes.push(makeObb(tag, "struct", mat));
+        }
+      }
+
+      // Check mini-car wheels (tubes with diameter ~0.34, y > 1.0) rest cleanly on lower (1.04) or upper (2.22) deck
+      let miniWheelCount = 0;
+      for (let i = 0; i < tubeMesh.count; i++) {
+        tubeMesh.getMatrixAt(i, mat);
+        tubeMesh.getColorAt(i, col);
+        mat.decompose(pos, quat, scl);
+        if (col.getHex() === inkHex && scl.x < 0.4 && pos.y > 0.9) {
+          miniWheelCount++;
+          const bottomY = pos.y - scl.x * 0.5;
+          const onLower = Math.abs(bottomY - (0.98 + 0.06)) < 0.015;
+          const onUpper = Math.abs(bottomY - (2.16 + 0.06)) < 0.015;
+          assert.ok(
+            onLower || onUpper,
+            `amt=${amount} pat=${pattern}: mini-car wheel bottom y=${bottomY.toFixed(4)} not seated on deck`,
+          );
+        }
+      }
+      assert.equal(miniWheelCount, amount * 4, `amt=${amount} pat=${pattern}: expected ${amount * 4} mini-car wheels`);
+
+      // Check OBB collisions: carried car parts vs carrier structure (ramp, stanchions, cab, upper/lower decks)
+      for (const cb of carBoxes) {
+        for (const sb of structBoxes) {
+          if (obbsOverlap(cb, sb)) {
+            collisions.push(`amt=${amount} pat=${pattern}: ${cb.tag} overlaps ${sb.tag}`);
+          }
+        }
+      }
+      // Check OBB collisions: carried car vs another carried car (different carIdx groups)
+      for (let i = 0; i < carBoxes.length; i++) {
+        for (let j = i + 1; j < carBoxes.length; j++) {
+          if (
+            carBoxes[i].group.startsWith("car") &&
+            carBoxes[j].group.startsWith("car") &&
+            carBoxes[i].group !== "car_glass" &&
+            carBoxes[j].group !== "car_glass" &&
+            carBoxes[i].group !== carBoxes[j].group &&
+            obbsOverlap(carBoxes[i], carBoxes[j])
+          ) {
+            collisions.push(`amt=${amount} pat=${pattern}: ${carBoxes[i].tag} overlaps ${carBoxes[j].tag}`);
+          }
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(collisions, [], "car_carrier OBB collisions:\n" + collisions.join("\n"));
+  assert.ok(
+    maxObservedHeight <= bv.HEAVY_CLEARANCE_HEIGHT + 0.001,
+    `car_carrier max height ${maxObservedHeight.toFixed(4)} exceeds canopy ${bv.HEAVY_CLEARANCE_HEIGHT}`,
+  );
+  // Also confirm makeHeavyLoad("test-0" / "test-4" / "test-7", "car_carrier") are covered
+  for (const tok of ["test-0", "test-4", "test-7"]) {
+    const ld = hl.makeHeavyLoad(tok, "car_carrier");
+    assert.ok(ld && (ld.amount === 2 || ld.amount === 3) && ld.pattern >= 0 && ld.pattern <= 3);
+  }
+});

@@ -123,13 +123,13 @@
 | `concrete_mixer` | Beton Mikseri | `2.390 × 7.162 × 3.066 m` *(8 açı maks.)* | 2 renkli asimetrik şeritli kazan | 10 sn/tur kazan dönüşü (LOD 1–2, pause & reduced motion durur) | Ağır pompa (bay 12), otoyol | `10/3/9/0` • `24/3/17/0` • `32/3/17/0` |
 | `container_truck` | Konteyner TIR | `2.410 × 7.242 × 2.980 m` | 8 konteyner rengi × 4 firma deseni | Yok | Ağır pompa (bay 12), otoyol | `12/3/7/0` • `23/3/13/0` • `41/3/13/0` |
 | `log_truck` | Tomruk Taşıma Kamyonu | `2.390 × 7.202 × 2.700 m` | Hafif (3), Orta (5), Tam (6) tomruk | Yok | Ağır pompa (bay 12), otoyol | `17/3/7/0` • `28/3/18/0` • `40/3/18/0` |
-| `car_carrier` | Araç Taşıma Kamyonu | `2.390 × 7.242 × 3.100 m` | 2 veya 3 farklı renkli mini otomobil (alt+üst kat) | Yok | Ağır pompa (bay 12), otoyol | `24/3/7/0` • `41/3/13/0` • `43/3/21/0` |
+| `car_carrier` | Araç Taşıma Kamyonu | `2.390 × 7.242 × 3.140 m` *(8 kombinasyon maks.)* | 2 veya 3 farklı renkli mini otomobil (alt+üst kat) | Yok | Ağır pompa (bay 12), otoyol | `24/3/7/0` • `41/3/13/0` • `43/3/21/0` |
 | `tractor_unit` | Boş Çekici | `2.370 × 5.082 × 2.982 m` | Dorsesiz çekici + görünür 5. teker bağlantı tablası | Yok | Ağır pompa (bay 12), otoyol | `11/3/10/0` • `25/3/18/0` • `31/3/18/0` |
 | `box_truck` | Kapalı Kasa Nakliye Kamyonu | `2.390 × 7.082 × 3.015 m` | 5 düz kasa rengi × 3 geometrik şerit deseni | Yok | Ağır pompa (bay 12), otoyol | `12/3/7/0` • `27/3/13/0` • `39/3/13/0` |
 
 ### Doğrulama Sonuçları
 - `node --import ./tests/ts-loader.mjs --test --test-name-pattern="9H_2C " tests/station3d.test.ts`: **3/3 geçti** (TDD kırmızı fazda 3/3 başarısız doğrulandı).
-- **90 Temel Geometri + Ek Dinamik Yük + Kanopi Kontrolü**: 90 temel kontrol + 16 mikser dönüş açısı + 9 damper + 9 tomruk + 6 araç taşıyıcı + 12 konteyner + 9 nakliye = **151 gerçek Three.js vertex ölçümü, 0 ihlal**, tüm tekerlekler `y0 = 0.060 m`, tüm yükseklikler `<= 3.10 m << 3.55 m`.
+- **90 Temel Geometri + Ek Dinamik Yük + Kanopi Kontrolü**: 90 temel kontrol + 16 mikser dönüş açısı + 9 damper + 9 tomruk + 6 araç taşıyıcı + 12 konteyner + 9 nakliye = **151 gerçek Three.js vertex ölçümü, 0 ihlal**, tüm tekerlekler `y0 = 0.060 m`, tüm yükseklikler `<= 3.140 m << 3.55 m`.
 - `npx tsc --noEmit`: **0 hata**.
 - `npm test`: **281/281 geçti** (`9H_1`, `9H_2A`, `9H_2B`, `9H_2C` dahil).
 - `npm run test:3d`: **Geçti** (`115–120` draw call, `43.8K–46.0K` üçgen).
@@ -142,3 +142,9 @@
 - Fiziksel mobil cihazda FPS ve dokunmatik ölçüm yapılmadı (`360×800` yalnızca tarayıcı emülasyonunda kontrol edildi).
 - Ağır vasıtalar (`tir`) gerçek istasyon içi yakıt ziyaretlerinde yalnızca `heavyTruckBay` yatırımı açıldığında (bay 12) istasyona girer; kapalıyken yalnız otoyol dekoratif trafiğinde görünürler (kilitli pompa satış üretmez).
 - Yeni motosiklet gövdeleri (`9H.2D`) ve genel aksesuar/plaka/müdavim sistemleri sonraki paketlere bırakıldı.
+
+## 9H.2C Bağımsız Denetim Düzeltmeleri
+- **Beton mikseri ortak dönüş ekseni (`src/game/three/heavyVehicleBodies.js`):** Ana kazan, ön/arka kazan uç parçaları ve LOD 0 statik şeridi ortak `DRUM_CYL_RX = DRUM_TILT - Math.PI * 0.5` eksenine (`uAxis = (0, +0.2182, -0.9759)`, arka yüksek / ön alçak) hizalandı; LOD 1/2 dönen şeritler `uAxis`'e dik düzlemde sabit `r = 0.820000 m` yarıçapında ve `(rx = DRUM_TILT, ry = 0, rz = th)` yüzey yöneliminde döner (`zDot = 1.000000`, `xDot = 1.000000`, eksen sapması `0.000000 m`, 10 sn tur süresi korundu).
+- **Araç taşıyıcı rampa kesişimi (`src/game/three/heavyVehicleBodies.js`):** Arka yükleme rampası katlı sürüş konumuna (`z = -3.39`, `rx = -1.18`, `z ∈ [-3.545, -3.235]`), alt kat araçları `z = -2.00` ve `z = +0.34`, üst kat aracı `z = -0.82` konumlarına hizalandı. Gerçek Three.js `Matrix4` 3B SAT OBB testiyle 8 kombinasyonun (`amount 2/3 × pattern 0..3`) tamamında **0 kesişim**, tüm mini tekerleklerin ray teması ve tüm yük kombinasyonlarında maksimum `3.140 m <= 3.55 m` yükseklik doğrulandı.
+- **Kare başına sıfır bellek tahsisi (`src/game/three/heavyVehicleBodies.js`):** Tüm sabit koordinat dizileri (`DUMP_RIB_Z`, `CONTAINER_RIB_Z`, `LOG_STANCHION_Z`, `LOG_STACK_COORDS`, `LOG_STRAP_Z`, `CARRIER_POST_Z`, `MIXER_RIBS_LOD2`, `MIXER_RIBS_LOD1`) modül düzeyinde donduruldu; `box_truck` köşe direği döngüsü sayısal döngüye, `drawHeavyCab` opsiyon nesneleri 3 ilkel boolean argümana çevrildi.
+- **Doğrulama:** Önce 2 yeni regresyon testi başarısız doğrulandı; düzeltme sonrası `9H_2C ` (**5/5**), `npx tsc --noEmit` (**0 hata**), `npm test` (**283/283**), `npm run test:3d` (**Geçti**) ve geçici dizinde üretim derlemesi (**Geçti**, `dist/` korundu).

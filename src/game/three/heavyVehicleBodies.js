@@ -20,10 +20,59 @@ const white = 0xfff6dc;
 const headlightGlow = 0xfffbe6;
 const tailIdle = 0xcf3024;
 const tailBrake = 0xff3b24;
-const PAIR_SIDES = Object.freeze([-1, 1]);
 
-// Shared heavy cab builder (keeps each truck distinct via roof height, visor, deflector & grille style).
-function drawHeavyCab(ctx, cabZ, cabLen, cabW, cabTopY, opts) {
+// Preallocated module-level coordinate & rib tables (zero per-frame allocations)
+const PAIR_SIDES = Object.freeze([-1, 1]);
+const DUMP_RIB_Z = Object.freeze([0.75, -0.35, -1.45, -2.55]);
+const CONTAINER_RIB_Z = Object.freeze([0.9, 0.0, -0.9, -1.8, -2.7]);
+const LOG_STANCHION_Z = Object.freeze([0.85, -0.95, -2.75]);
+const LOG_STRAP_Z = Object.freeze([0.1, -1.9]);
+const CARRIER_POST_Z = Object.freeze([1.44, -0.78, -2.92]);
+
+// Preallocated timber stack coordinates: amount 1 -> first 3, amount 2 -> first 5, amount 3 -> all 6
+const LOG_STACK_COORDS = Object.freeze([
+  Object.freeze([-0.56, 1.25]),
+  Object.freeze([0, 1.25]),
+  Object.freeze([0.56, 1.25]),
+  Object.freeze([-0.28, 1.72]),
+  Object.freeze([0.28, 1.72]),
+  Object.freeze([0, 2.19]),
+]);
+
+// Concrete mixer shared drum axis constants:
+// uAxis = (0, +DRUM_SIN, -DRUM_COS) points up toward rear (-Z) and down toward cab (+Z).
+// CylinderGeometry (+Y axis) rotated by rx = DRUM_CYL_RX = DRUM_TILT - PI/2 aligns +Y with uAxis.
+// Stripe boxes rotated by (rx = DRUM_TILT, ry = 0, rz = th) align +Z with -uAxis and +X with radial normal.
+const DRUM_TILT = 0.22;
+const DRUM_COS = Math.cos(DRUM_TILT);
+const DRUM_SIN = Math.sin(DRUM_TILT);
+const DRUM_CYL_RX = DRUM_TILT - Math.PI * 0.5;
+const DRUM_STRIPE_RAD = 0.82;
+
+// [axialOffset, phaseRad, segLen, useInkColor]
+const MIXER_RIBS_LOD2 = Object.freeze([
+  Object.freeze([-0.78, 0, 0.72, false]),
+  Object.freeze([0.02, 2.05, 0.82, false]),
+  Object.freeze([0.82, 4.1, 0.68, false]),
+  Object.freeze([-0.2, 3.15, 0.54, true]),
+]);
+
+const MIXER_RIBS_LOD1 = Object.freeze([
+  Object.freeze([-0.45, 0, 0.92, false]),
+  Object.freeze([0.45, 2.5, 0.92, false]),
+]);
+
+// Shared heavy cab builder (primitive boolean args — zero per-call options object allocation).
+function drawHeavyCab(
+  ctx,
+  cabZ,
+  cabLen,
+  cabW,
+  cabTopY,
+  chromeGrille,
+  windDeflector,
+  exhaustStacks,
+) {
   const { b, r, lod, lowerBodyColor, roofColor, night } = ctx;
   const cabFront = cabZ + cabLen * 0.5;
   const cabRear = cabZ - cabLen * 0.5;
@@ -40,7 +89,7 @@ function drawHeavyCab(ctx, cabZ, cabLen, cabW, cabTopY, opts) {
   // Heavy slatted front grille
   b(0, 1.02, cabFront + 0.01, cabW * 0.58, 0.52, 0.06, ink);
   if (lod >= 1) {
-    const slatCol = opts.chromeGrille ? metal : steelMid;
+    const slatCol = chromeGrille ? metal : steelMid;
     b(0, 1.14, cabFront + 0.035, cabW * 0.5, 0.06, 0.03, slatCol);
     b(0, 0.98, cabFront + 0.035, cabW * 0.5, 0.06, 0.03, slatCol);
     b(0, 0.84, cabFront + 0.035, cabW * 0.42, 0.05, 0.03, slatCol);
@@ -62,13 +111,13 @@ function drawHeavyCab(ctx, cabZ, cabLen, cabW, cabTopY, opts) {
     b(0, cabTopY - 0.04, cabFront - 0.02, cabW - 0.14, 0.1, 0.14, ink);
   }
 
-  // Optional aerodynamic roof wind deflector (slopes cleanly up toward rear trailer!)
-  if (opts.windDeflector) {
+  // Optional aerodynamic roof wind deflector (slopes cleanly up toward rear trailer)
+  if (windDeflector) {
     b(0, cabTopY + 0.24, cabZ - 0.14, cabW - 0.22, 0.26, cabLen * 0.56, roofColor, -0.32);
   }
 
   // Optional twin vertical exhaust stacks behind cab
-  if (opts.exhaustStacks && lod >= 1) {
+  if (exhaustStacks && lod >= 1) {
     for (let si = 0; si < 2; si++) {
       const s = PAIR_SIDES[si];
       ctx.t(s * (halfCabW - 0.16), 1.66, cabRear - 0.08, 0.11, 1.84, 0.11, metal);
@@ -125,7 +174,7 @@ function drawCarriedMiniCar(ctx, zCenter, deckY, color, styleIdx) {
 }
 
 export function drawHeavyBody(body, ctx, out) {
-  const { b, r, t, lod, lowerBodyColor, roofColor, dirt, grimeBody, w, a, halfW, simTime, reduced } = ctx;
+  const { b, t, lod, dirt, grimeBody, a, simTime, reduced } = ctx;
   const load = ctx.load || null;
   const bid = body.id;
 
@@ -150,7 +199,7 @@ export function drawHeavyBody(body, ctx, out) {
     const cabZ = a - cabLen * 0.5 - 0.04; // 2.52
     out.mirrorY = 1.86;
     out.mirrorZ = cabZ + 0.36;
-    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.34, { chromeGrille: false, windDeflector: false, exhaustStacks: false });
+    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.34, false, false, false);
     drawHeavyChassis(ctx, cabZ - cabLen * 0.4, -a + 0.04, 1.56, -a + 0.02);
 
     // High steel dump bed with cab guard canopy & visible side ribs + hydraulic piston
@@ -167,8 +216,8 @@ export function drawHeavyBody(body, ctx, out) {
       b(s * (bedW * 0.5 - 0.07), 1.76, bedZ, 0.14, 1.06, bedLen, bedCol);
       if (lod >= 1) {
         // Vertical metal reinforcing ribs along dump walls
-        for (const rz of [0.75, -0.35, -1.45, -2.55]) {
-          b(s * (bedW * 0.5 + 0.01), 1.74, rz, 0.05, 1.02, 0.12, bedTrim);
+        for (let ri = 0; ri < DUMP_RIB_Z.length; ri++) {
+          b(s * (bedW * 0.5 + 0.01), 1.74, DUMP_RIB_Z[ri], 0.05, 1.02, 0.12, bedTrim);
         }
       }
     }
@@ -207,7 +256,7 @@ export function drawHeavyBody(body, ctx, out) {
     const cabZ = a - cabLen * 0.5 - 0.04; // 2.62
     out.mirrorY = 1.86;
     out.mirrorZ = cabZ + 0.36;
-    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.34, { chromeGrille: true, windDeflector: false, exhaustStacks: false });
+    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.34, true, false, false);
     drawHeavyChassis(ctx, cabZ - cabLen * 0.4, -a + 0.06, 1.56, -a + 0.04);
 
     // Front drum pedestal & rear support cradle + water tank + rear discharge chute
@@ -220,57 +269,40 @@ export function drawHeavyBody(body, ctx, out) {
       b(0, 1.56, -3.14, 0.46, 0.18, 0.84, metal, -0.42);
     }
 
-    // Inclined rotating mixing drum (axis tilted up toward rear)
+    // Inclined rotating mixing drum sharing unified local axis uAxis = (0, +DRUM_SIN, -DRUM_COS)
     const drumBase = load?.primaryColor ?? 0xebe7dc;
     const drumStripe = load?.secondaryColor ?? 0xe4772b;
     const drumZ = -0.78;
     const drumY = 1.92;
-    const tilt = 0.22;
-    const cosT = Math.cos(tilt);
-    const sinT = Math.sin(tilt);
     const spin = mixerDrumAngle(simTime, load?.seed ?? 0, reduced, lod);
 
-    // Main drum barrel (attached strictly to vehicle-local frame)
-    t(0, drumY, drumZ, 1.66, 2.56, 1.66, drumBase, Math.PI * 0.5 - tilt, 0, 0);
+    // Main drum barrel (cylinder +Y aligned with uAxis: rear-high, front-low)
+    t(0, drumY, drumZ, 1.66, 2.56, 1.66, drumBase, DRUM_CYL_RX, 0, 0);
     if (lod >= 1) {
-      // Rear tapered cone drum end + front drive neck
-      t(0, drumY + 1.44 * sinT, drumZ - 1.44 * cosT, 1.24, 0.68, 1.24, drumBase, Math.PI * 0.5 - tilt, 0, 0);
-      t(0, drumY - 1.42 * sinT, drumZ + 1.42 * cosT, 1.28, 0.56, 1.28, steelMid, Math.PI * 0.5 - tilt, 0, 0);
+      // Rear tapered cone (+1.44 along uAxis) + front drive neck (-1.42 along uAxis)
+      t(0, drumY + 1.44 * DRUM_SIN, drumZ - 1.44 * DRUM_COS, 1.24, 0.68, 1.24, drumBase, DRUM_CYL_RX, 0, 0);
+      t(0, drumY - 1.42 * DRUM_SIN, drumZ + 1.42 * DRUM_COS, 1.28, 0.56, 1.28, steelMid, DRUM_CYL_RX, 0, 0);
     }
 
-    // Asymmetric orbiting colored stripes so rotation is unmistakable from every camera angle!
-    const rad = 0.82;
-    if (lod === 2) {
-      const ribs = [
-        [-0.78, 0, 0.72, drumStripe],
-        [0.02, 2.05, 0.82, drumStripe],
-        [0.82, 4.1, 0.68, drumStripe],
-        [-0.2, 3.15, 0.54, ink],
-      ];
+    // Asymmetric orbiting stripes strictly on plane perpendicular to uAxis (constant radius 0.82m)
+    if (lod >= 1) {
+      const ribs = lod === 2 ? MIXER_RIBS_LOD2 : MIXER_RIBS_LOD1;
       for (let i = 0; i < ribs.length; i++) {
-        const [sOff, phase, segLen, col] = ribs[i];
-        const th = spin + phase;
-        const px = rad * Math.cos(th);
-        const py = drumY + sOff * sinT + rad * Math.sin(th) * cosT;
-        const pz = drumZ - sOff * cosT + rad * Math.sin(th) * sinT;
-        b(px, py, pz, 0.18, 0.22, segLen, col, -tilt, 0, th);
-      }
-    } else if (lod === 1) {
-      const ribs = [
-        [-0.45, 0, 0.92, drumStripe],
-        [0.45, 2.5, 0.92, drumStripe],
-      ];
-      for (let i = 0; i < ribs.length; i++) {
-        const [sOff, phase, segLen, col] = ribs[i];
-        const th = spin + phase;
-        const px = rad * Math.cos(th);
-        const py = drumY + sOff * sinT + rad * Math.sin(th) * cosT;
-        const pz = drumZ - sOff * cosT + rad * Math.sin(th) * sinT;
-        b(px, py, pz, 0.18, 0.22, segLen, col, -tilt, 0, th);
+        const rib = ribs[i];
+        const sOff = rib[0];
+        const th = spin + rib[1];
+        const segLen = rib[2];
+        const col = rib[3] ? ink : drumStripe;
+        const cosTh = Math.cos(th);
+        const sinTh = Math.sin(th);
+        const px = DRUM_STRIPE_RAD * cosTh;
+        const py = drumY + sOff * DRUM_SIN + DRUM_STRIPE_RAD * sinTh * DRUM_COS;
+        const pz = drumZ - sOff * DRUM_COS + DRUM_STRIPE_RAD * sinTh * DRUM_SIN;
+        b(px, py, pz, 0.14, 0.22, segLen, col, DRUM_TILT, 0, th);
       }
     } else {
-      // LOD 0: static high-contrast band on drum silhouette
-      t(0, drumY, drumZ, 1.7, 0.52, 1.7, drumStripe, Math.PI * 0.5 - tilt, 0, 0);
+      // LOD 0: static high-contrast band aligned on exact same drum axis
+      t(0, drumY, drumZ, 1.7, 0.52, 1.7, drumStripe, DRUM_CYL_RX, 0, 0);
     }
     return out;
   }
@@ -283,7 +315,7 @@ export function drawHeavyBody(body, ctx, out) {
     const cabZ = a - cabLen * 0.5 - 0.04; // 2.69
     out.mirrorY = 1.9;
     out.mirrorZ = cabZ + 0.34;
-    drawHeavyCab(ctx, cabZ, cabLen, 2.16, 2.42, { chromeGrille: true, windDeflector: true, exhaustStacks: false });
+    drawHeavyCab(ctx, cabZ, cabLen, 2.16, 2.42, true, true, false);
     drawHeavyChassis(ctx, cabZ - cabLen * 0.4, -a + 0.04, 1.66, -a + 0.02);
 
     // Distinct coupling gap (z = 1.54..1.82) between cab and shipping container
@@ -331,7 +363,8 @@ export function drawHeavyBody(body, ctx, out) {
     // Top/bottom container corner rails + limited LOD 2 side corrugation ribs + rear twin doors & lock bars
     if (lod === 2) {
       const ribCol = blendHex(cColor, ink, 0.22);
-      for (const rz of [0.9, 0.0, -0.9, -1.8, -2.7]) {
+      for (let ri = 0; ri < CONTAINER_RIB_Z.length; ri++) {
+        const rz = CONTAINER_RIB_Z[ri];
         for (let si = 0; si < 2; si++) {
           b(PAIR_SIDES[si] * (contW * 0.5 + 0.014), contY, rz, 0.024, contH - 0.2, 0.07, ribCol);
         }
@@ -355,7 +388,7 @@ export function drawHeavyBody(body, ctx, out) {
     const cabZ = a - cabLen * 0.5 - 0.04; // 2.64
     out.mirrorY = 1.88;
     out.mirrorZ = cabZ + 0.36;
-    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.38, { chromeGrille: false, windDeflector: false, exhaustStacks: true });
+    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.38, false, false, true);
     drawHeavyChassis(ctx, cabZ - cabLen * 0.4, -a + 0.04, 1.62, -a + 0.02);
 
     // Open timber flatbed platform + protective steel headboard behind cab
@@ -365,7 +398,8 @@ export function drawHeavyBody(body, ctx, out) {
     b(0, 1.82, 1.54, 2.12, 1.76, 0.12, chassisDark);
 
     // Vertical metal log stanchions along both sides
-    for (const sz of [0.85, -0.95, -2.75]) {
+    for (let li = 0; li < LOG_STANCHION_Z.length; li++) {
+      const sz = LOG_STANCHION_Z[li];
       for (let si = 0; si < 2; si++) {
         b(PAIR_SIDES[si] * 1.0, 1.76, sz, 0.1, 1.68, 0.1, chassisDark);
       }
@@ -379,20 +413,11 @@ export function drawHeavyBody(body, ctx, out) {
     const logD = 0.54;
 
     if (lod >= 1) {
-      // Bottom row (3 logs resting firmly on deck y = 0.98 -> center y = 1.25)
-      const coords = [
-        [-0.56, 1.25],
-        [0, 1.25],
-        [0.56, 1.25],
-      ];
-      if (amount >= 2) {
-        coords.push([-0.28, 1.72], [0.28, 1.72]);
-      }
-      if (amount >= 3) {
-        coords.push([0, 2.19]);
-      }
-      for (let i = 0; i < coords.length; i++) {
-        const [lx, ly] = coords[i];
+      const logCount = amount <= 1 ? 3 : amount === 2 ? 5 : 6;
+      for (let i = 0; i < logCount; i++) {
+        const coord = LOG_STACK_COORDS[i];
+        const lx = coord[0];
+        const ly = coord[1];
         t(lx, ly, deckZ, logD, logLen, logD, bark, Math.PI * 0.5, 0, 0);
         if (lod === 2) {
           // Pale cut timber ends on front & rear faces
@@ -401,10 +426,10 @@ export function drawHeavyBody(body, ctx, out) {
         }
       }
       // Dark load tie-down straps wrapping around the stack
-      const strapTop = amount === 1 ? 1.54 : amount === 2 ? 2.01 : 2.48;
-      const strapW = amount === 1 ? 1.72 : amount === 2 ? 1.48 : 1.12;
-      for (const tz of [0.1, -1.9]) {
-        b(0, strapTop, tz, strapW, 0.06, 0.09, ink);
+      const strapTop = amount <= 1 ? 1.54 : amount === 2 ? 2.01 : 2.48;
+      const strapW = amount <= 1 ? 1.72 : amount === 2 ? 1.48 : 1.12;
+      for (let ti = 0; ti < LOG_STRAP_Z.length; ti++) {
+        b(0, strapTop, LOG_STRAP_Z[ti], strapW, 0.06, 0.09, ink);
       }
     } else {
       // LOD 0: ultra-light stacked timber silhouette matching exact load level height
@@ -424,7 +449,7 @@ export function drawHeavyBody(body, ctx, out) {
     out.mirrorY = 1.82;
     out.mirrorZ = cabZ + 0.34;
     // Sleek low-roof carrier tractor cab
-    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.26, { chromeGrille: true, windDeflector: false, exhaustStacks: false });
+    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.26, true, false, false);
     drawHeavyChassis(ctx, cabZ - cabLen * 0.4, -a + 0.04, 1.66, -a + 0.02);
 
     // Open bi-level steel auto-carrier structure (lower deck y=0.98, upper deck y=2.16)
@@ -432,15 +457,15 @@ export function drawHeavyBody(body, ctx, out) {
     const deckLen = 5.0; // z ∈ [-3.46, +1.54]
     const deckCol = steelMid;
     const railCol = steelLight;
-    // Lower car track rails (2 side tracks + cross supports)
+    // Lower car track rails & upper deck track rails
     for (let si = 0; si < 2; si++) {
       const sx = PAIR_SIDES[si] * 0.62;
       b(sx, 0.94, deckZ, 0.48, 0.08, deckLen, deckCol);
-      // Upper deck track rails
       b(sx, 2.12, deckZ + 0.14, 0.46, 0.08, 3.9, railCol);
     }
     // Vertical steel support stanchions + side safety rails
-    for (const pz of [1.44, -0.78, -2.92]) {
+    for (let pi = 0; pi < CARRIER_POST_Z.length; pi++) {
+      const pz = CARRIER_POST_Z[pi];
       for (let si = 0; si < 2; si++) {
         b(PAIR_SIDES[si] * 0.98, 1.56, pz, 0.1, 1.24, 0.1, deckCol);
       }
@@ -449,8 +474,8 @@ export function drawHeavyBody(body, ctx, out) {
       for (let si = 0; si < 2; si++) {
         b(PAIR_SIDES[si] * 0.98, 2.16, deckZ + 0.14, 0.08, 0.1, 3.94, deckCol);
       }
-      // Rear angled loading ramp
-      b(0, 1.26, -3.34, 1.88, 0.09, 0.56, railCol, 0.48);
+      // Stowed rear loading ramp hinged cleanly behind rear car (z ∈ [-3.545, -3.235], zero OBB overlap)
+      b(0, 1.26, -3.39, 1.84, 0.08, 0.62, railCol, -1.18);
     }
 
     // Carried mini passenger cars (2 or 3 cars, varied vibrant colors & styles, zero extra actors/economy!)
@@ -461,13 +486,15 @@ export function drawHeavyBody(body, ctx, out) {
     const pat = load?.pattern ?? 0;
 
     if (amount === 2) {
-      drawCarriedMiniCar(ctx, -2.02, 0.98, c0, pat % 3);
+      // Lower rear (z ∈ [-3.03, -0.97]) + upper front (z ∈ [-1.21, +0.85])
+      drawCarriedMiniCar(ctx, -2.0, 0.98, c0, pat % 3);
       drawCarriedMiniCar(ctx, -0.18, 2.16, c1, (pat + 1) % 3);
     } else {
-      // 2 on lower deck + 1 on raised upper deck (all within z ∈ [-3.3, +1.3] and height <= 3.12m)
-      drawCarriedMiniCar(ctx, -2.14, 0.98, c0, pat % 3);
-      drawCarriedMiniCar(ctx, 0.22, 0.98, c1, (pat + 1) % 3);
-      drawCarriedMiniCar(ctx, -0.92, 2.16, c2, (pat + 2) % 3);
+      // Lower rear (z ∈ [-3.03, -0.97]), lower front (z ∈ [-0.69, +1.37]), upper mid (z ∈ [-1.85, +0.21])
+      // Guarantees >= 0.20m clearance to stowed rear ramp, 0.28m car-to-car gap, and height <= 3.14m!
+      drawCarriedMiniCar(ctx, -2.0, 0.98, c0, pat % 3);
+      drawCarriedMiniCar(ctx, 0.34, 0.98, c1, (pat + 1) % 3);
+      drawCarriedMiniCar(ctx, -0.82, 2.16, c2, (pat + 2) % 3);
     }
     return out;
   }
@@ -481,7 +508,7 @@ export function drawHeavyBody(body, ctx, out) {
     const cabZ = a - cabLen * 0.5 - 0.06; // 1.29 (z ∈ [0.16, 2.42])
     out.mirrorY = 1.9;
     out.mirrorZ = cabZ + 0.56;
-    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.42, { chromeGrille: true, windDeflector: true, exhaustStacks: true });
+    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.42, true, true, true);
 
     // Twin exposed rear chassis frame rails (z ∈ [-2.40, +0.20])
     for (let si = 0; si < 2; si++) {
@@ -522,7 +549,7 @@ export function drawHeavyBody(body, ctx, out) {
     const cabZ = a - cabLen * 0.5 - 0.04; // 2.58
     out.mirrorY = 1.88;
     out.mirrorZ = cabZ + 0.36;
-    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.38, { chromeGrille: false, windDeflector: false, exhaustStacks: false });
+    drawHeavyCab(ctx, cabZ, cabLen, 2.14, 2.38, false, false, false);
     drawHeavyChassis(ctx, cabZ - cabLen * 0.4, -a + 0.04, 1.62, -a + 0.02);
 
     // Distinct smooth flat-wall cargo box (visually separated from corrugated container_truck & smaller refrigerated_van)
@@ -554,7 +581,8 @@ export function drawHeavyBody(body, ctx, out) {
 
     // Rear double cargo doors + hinges & locking rods + vertical metallic corner posts
     if (lod >= 1) {
-      for (const ez of [boxZ + boxLen * 0.5 - 0.04, boxZ - boxLen * 0.5 + 0.04]) {
+      for (let ei = 0; ei < 2; ei++) {
+        const ez = ei === 0 ? boxZ + boxLen * 0.5 - 0.04 : boxZ - boxLen * 0.5 + 0.04;
         for (let si = 0; si < 2; si++) {
           b(PAIR_SIDES[si] * (boxW * 0.5 - 0.02), boxY, ez, 0.08, boxH, 0.08, metal);
         }
