@@ -387,6 +387,7 @@ export function createStationGame(
                 b.order.liters = 80;
                 op.buses--;
                 b.journey = undefined;
+                b.syncLook();
               }
               next = (sent + 1) % bays.length;
             }

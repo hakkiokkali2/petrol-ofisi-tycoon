@@ -8,6 +8,7 @@ import type { RuntimeGameState, VehicleCatalogId } from "../../core/types";
 import type { EventBus } from "../../core/eventBus";
 import type { Bay } from "./bay";
 import { creditModel } from "./catalog";
+import { makeLook, nextVisitToken, type VisitLook } from "./visitLook.js";
 import {
   createJourney,
   nextJourneyId,
@@ -75,6 +76,7 @@ export interface ExtraFacilityVisit {
   id: string;
   siteId: Site;
   model: string;
+  look?: VisitLook;
   phase: VisitPhase;
   elapsed: number;
   serviceElapsed: number;
@@ -112,6 +114,7 @@ export type ParkingStage =
 export interface ParkedVehicle {
   id: string;
   vehicleToken?: string;
+  look?: VisitLook;
   slot: number;
   lane: number;
   model: string;
@@ -486,13 +489,16 @@ export class Operations {
           (hasShop ? walkDuration * 2 + shopDuration : 0) +
           dwellDuration;
         const doorStart = pedPath.sample(0, false);
+        const visitLook =
+          b.look ?? makeLook(b.txId || nextVisitToken("park"), b.vehicleModel);
 
         this.parked.push({
           id,
-          vehicleToken: b.txId || id,
+          vehicleToken: visitLook.token,
+          look: visitLook,
           lane: b.index,
           slot,
-          model: b.model,
+          model: b.vehicleModel,
           stage: "transfer",
           stageTime: 0,
           time: 0,
@@ -573,10 +579,12 @@ export class Operations {
           fallbackDuration: 3,
         })
       : undefined;
+    const look = model === "walk" ? undefined : makeLook(visitId, model);
     this.extraVisits.push({
       id: visitId,
       siteId: id,
       model,
+      look,
       phase: "arrival",
       elapsed: 0,
       serviceElapsed: 0,

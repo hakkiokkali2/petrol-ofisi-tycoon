@@ -4,6 +4,7 @@ import { transform, laneId, slots } from "./layout";
 import * as T from "three";
 import { crew, customerPerson } from "./people.js";
 import { models, vehicle } from "./vehicles.js";
+import { makeLook, nextVisitToken } from "./visitLook.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
 import { moveAlong } from "./routes.js";
@@ -28,6 +29,22 @@ import {
 } from "./customers.js";
 const clamp = (x) => Math.min(1, Math.max(0, x));
 const lotX = (p) => 23.4 + p.slot * 2.64;
+
+function resolveVisitLook(entity, txToken, base, prefix) {
+  const safeTx =
+    typeof txToken === "string" && txToken.length > 0 ? txToken : "";
+  if (
+    entity.look &&
+    entity.look.base === base &&
+    (!safeTx || entity.look.token === safeTx)
+  ) {
+    return entity.look;
+  }
+  const token = safeTx || entity.look?.token || nextVisitToken(prefix);
+  const next = makeLook(token, base);
+  entity.look = next;
+  return next;
+}
 
 function makeMover() {
   return {
@@ -60,6 +77,7 @@ const _fx = {
   doorOpen: 0,
   doorSide: -1,
   doorMaxAngle: 0.58,
+  paint: -1,
 };
 
 // Preallocated neighbor buffer for parked door clearance (max 6 parking slots, zero per-frame alloc).
@@ -309,6 +327,7 @@ export function animate() {
       fuelLiters = 0,
       fuelType = "",
       fuelSpentAmount = 0,
+      vehicleColorHex = -1,
     ) {
       if (custCount >= MAX_CUSTOMER_CANDIDATES) return;
       activeCustomerIds.add(id);
@@ -326,9 +345,14 @@ export function animate() {
       slot.sourceKind = sourceKind;
       slot.linkedVehicleKey = linkedVehicleKey;
       slot.vehicleModel = vehicleModel || "";
-      slot.vehicleColorHex = vehicleModel
-        ? (models[vehicleModel] ?? models.sedan)[0]
-        : 0;
+      slot.vehicleColorHex =
+        Number.isInteger(vehicleColorHex) &&
+        vehicleColorHex >= 0 &&
+        vehicleColorHex <= 0xffffff
+          ? vehicleColorHex
+          : vehicleModel
+            ? (models[vehicleModel] ?? models.sedan)[0]
+            : 0;
       slot.destination = destination;
       slot.activity = activity;
       slot.spentAmount = spentAmount;
@@ -362,10 +386,14 @@ export function animate() {
       modelId = "sedan",
       context = "default",
       handoffFromKey = undefined,
+      look = undefined,
     ) {
       activeKeys.add(key);
+      const resolvedToken = look?.token ?? token;
       const safeToken =
-        token !== undefined ? normalizeVisualToken(token, key) : undefined;
+        resolvedToken !== undefined
+          ? normalizeVisualToken(resolvedToken, key)
+          : undefined;
       let car = poses.get(key);
       if (!car || (safeToken !== undefined && car.token !== safeToken)) {
         // Seamless pump -> parking visual handoff: move the live pump pose so dirt,
@@ -375,13 +403,28 @@ export function animate() {
           if (prevCar && prevCar.token === safeToken) {
             poses.delete(handoffFromKey);
             activeKeys.delete(handoffFromKey);
+            if (look) {
+              prevCar.look = look;
+              prevCar.paint = look.paint;
+            }
+            prevCar.modelId = modelId;
             poses.set(key, prevCar);
             return prevCar;
           }
         }
         car = createVehicleAnimState(key, safeToken ?? key, modelId, context);
+        const initialLook = look ?? makeLook(car.token, modelId);
+        car.look = initialLook;
+        car.paint = initialLook.paint;
+        car.modelId = modelId;
         car.mover = makeMover();
         poses.set(key, car);
+      } else {
+        if (look && car.look !== look) {
+          car.look = look;
+          car.paint = look.paint;
+        }
+        car.modelId = modelId;
       }
       return car;
     }
@@ -409,8 +452,9 @@ export function animate() {
       washComplete = false,
       handoffFromKey = undefined,
       doorMaxAngle = 0.58,
+      look = undefined,
     ) {
-      const car = getCar(key, token, id, context, handoffFromKey);
+      const car = getCar(key, token, id, context, handoffFromKey, look);
       const specModel = models[id] ?? models.sedan;
 
       // Monotonic car wash dirt cleaning & post-wash persistence
@@ -472,6 +516,7 @@ export function animate() {
       _fx.doorOpen = car.doorOpen;
       _fx.doorSide = doorSide;
       _fx.doorMaxAngle = doorMaxAngle;
+      _fx.paint = car.paint;
 
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y, _fx);
 
@@ -516,9 +561,9 @@ export function animate() {
         continue;
       }
       if (op.parkingExit(b)) continue;
-      const modelId = b.heavy ? "tir" : b.model;
-      const token =
-        b.txId || ("bay:" + b.index + ":" + (b.order?.kind || modelId));
+      const modelId = b.vehicleModel;
+      const bayLook = resolveVisitLook(b, b.txId, modelId, "bay");
+      const token = bayLook.token;
       const evCar = isEvModel(modelId);
       if (b.phase === "fill") {
         const [fx, fz, fyaw, fy] = pose(
@@ -527,7 +572,7 @@ export function animate() {
           l.z,
           l.direction < 0 ? pi : 0,
         );
-        const car = getCar(b.index, token, modelId);
+        const car = getCar(b.index, token, modelId, "default", undefined, bayLook);
         car.mover.position.set(fx, 0, fz);
         car.mover.rotation.y = fyaw;
         car.mover.userData._yaw = fyaw;
@@ -551,6 +596,13 @@ export function animate() {
           capTarget,
           capSide,
           evCar,
+          0,
+          -1,
+          -1,
+          false,
+          undefined,
+          0.58,
+          bayLook,
         );
 
         // Low-cost dispenser fill progress indicator bar (1 box per actively filling bay)
@@ -560,7 +612,7 @@ export function animate() {
         k.at(px, pz, pyaw, py);
         k.box(-0.43 + fillW * 0.5, 2.22, 0, fillW, 0.1, 0.14, fillCol);
       } else {
-        const car = getCar(b.index, token, modelId);
+        const car = getCar(b.index, token, modelId, "default", undefined, bayLook);
         moveAlong(
           car.mover,
           routes[b.index][b.phase],
@@ -582,6 +634,17 @@ export function animate() {
           0,
           true,
           "driving",
+          "default",
+          0,
+          1,
+          false,
+          0,
+          -1,
+          -1,
+          false,
+          undefined,
+          0.58,
+          bayLook,
         );
         if (op.thief === b.index) {
           k.at(x, z);
@@ -606,9 +669,15 @@ export function animate() {
         route = net.parking(p);
         paths.set(p, route);
       }
-      const key = "park:" + (p.id || p.slot);
-      const parkToken = p.vehicleToken || p.id || ("slot:" + p.slot);
-      const car = getCar(key, parkToken, p.model, "default", p.lane);
+      const parkLook = resolveVisitLook(
+        p,
+        p.vehicleToken || p.id,
+        p.model,
+        "park",
+      );
+      const key = "park:" + (p.id || parkLook.token);
+      const parkToken = parkLook.token;
+      const car = getCar(key, parkToken, p.model, "default", p.lane, parkLook);
       let py = 0.125;
       let pLift = 0;
       const isMoving = p.stage === "transfer" || p.stage === "exit";
@@ -755,6 +824,7 @@ export function animate() {
         false,
         p.lane,
         car.doorMaxAngle,
+        parkLook,
       );
       if (p.pedestrianVisible && s.facilities[p.destination]) {
         const group = resolveCustomerGroup(parkToken, p.model, {
@@ -807,6 +877,7 @@ export function animate() {
           p.fuelLiters || 0,
           p.fuelType || "",
           p.fuelSpentAmount || 0,
+          parkLook.paint,
         );
 
         // Secondary family / companion group members (priority 3) follow leader's SAME cached path
@@ -867,6 +938,7 @@ export function animate() {
               p.fuelLiters || 0,
               p.fuelType || "",
               p.fuelSpentAmount || 0,
+              parkLook.paint,
             );
           }
         }
@@ -968,13 +1040,16 @@ export function animate() {
         const editLift = v.phase === "service" ? y || 0 : 0;
         const moving = v.phase === "arrival" || v.phase === "exit";
         const shopModel =
-          v.id === "evCharger" ? v.model : v.id === "carWash" ? "suv" : "sedan";
+          v.look?.base ||
+          v.vehicleModel ||
+          (v.id === "evCharger" ? v.model : v.id === "carWash" ? "suv" : "sedan");
         const isCarWash = v.id === "carWash";
         const isEvCharge = v.id === "evCharger" && v.phase === "service";
         const washProg = isCarWash && v.phase === "service" ? v.progress : -1;
         const washDone = isCarWash && v.phase === "exit";
         // Notice: shadow stays at 0.095 + editLift (NEVER lifts with hydraulic tire lift!)
-        const visitToken = v.txId || ("visit:" + v.id);
+        const visitLook = resolveVisitLook(v, v.txId, shopModel, "svc");
+        const visitToken = visitLook.token;
         drive(
           v.id,
           shopModel,
@@ -996,6 +1071,9 @@ export function animate() {
           -1,
           washProg,
           washDone,
+          undefined,
+          0.58,
+          visitLook,
         );
         if (lift > 0.005) {
           k.at(x, z, g.rotation.y, editLift);
@@ -1015,6 +1093,8 @@ export function animate() {
         const [x, z, , hy] = pose(id, ...places[id].slice(0, 2));
         const t = v.specialTime;
         const travel = clamp((3 - t) / 3) + clamp((t - 5) / 3);
+        const heliLook = resolveVisitLook(v, v.id, "helicopter", "extra");
+        _fx.paint = heliLook.paint;
         vehicle(
           k,
           "helicopter",
@@ -1024,6 +1104,7 @@ export function animate() {
           reduced ? 0 : time * 18,
           detail,
           0.31 + hy + travel * 13,
+          _fx,
         );
         if (v.phase === "service" || v.phase === "queued") {
           const heliGroup = resolveCustomerGroup(v.id, "vip", {
@@ -1061,6 +1142,10 @@ export function animate() {
             false,
             null,
             v.model,
+            0,
+            "",
+            0,
+            heliLook.paint,
           );
         }
       } else if (id === "greenPark") {
@@ -1163,8 +1248,16 @@ export function animate() {
         }
         const pair = net.extra[id];
         if (!pair) continue;
+        const extraLook = resolveVisitLook(v, v.id, v.model, "extra");
         const key = "extra:" + v.id;
-        const car = getCar(key, v.id, v.model);
+        const car = getCar(
+          key,
+          extraLook.token,
+          v.model,
+          "default",
+          undefined,
+          extraLook,
+        );
         let vy = 0.13;
         let sLift = 0;
         const moving = v.phase === "arrival" || v.phase === "exit";
@@ -1201,12 +1294,23 @@ export function animate() {
           car.mover.position.z,
           car.mover.rotation.y,
           vy,
-          v.id,
+          extraLook.token,
           moving ? v.journey : null,
           moving || id === "airWater",
           sLift,
           moving,
           moving ? "driving" : id === "motel" || id === "driverRest" ? "parked" : "service",
+          "default",
+          0,
+          1,
+          false,
+          0,
+          -1,
+          -1,
+          false,
+          undefined,
+          0.58,
+          extraLook,
         );
         // Real Air & Water customer exiting car, checking unit & tire, and returning to car.
         if (id === "airWater" && v.phase === "service" && v.customer?.visible) {
@@ -1257,6 +1361,10 @@ export function animate() {
             false,
             null,
             v.model,
+            0,
+            "",
+            0,
+            extraLook.paint,
           );
         }
       }
@@ -1272,7 +1380,7 @@ export function animate() {
           mz,
           myaw,
           0.12 + my,
-          undefined,
+          "inn:" + i,
           null,
           false,
           my,

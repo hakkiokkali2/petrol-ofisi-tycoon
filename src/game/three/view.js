@@ -27,6 +27,7 @@ import * as T from "three";
 import { getCurrentSeason } from "../../core/economy";
 import { buildWorld } from "./world.js";
 import { hitTestCustomers } from "./customerHitTest.js";
+import { clearCustomerGroupCache } from "./customers.js";
 import { hitTestDeliveryTrucks } from "./deliveryCard";
 export function createView(
   canvas,
@@ -1276,6 +1277,9 @@ export function createView(
       archSync.invalidate();
       envTonesKey = "";
       draw.setSelectedCustomerId?.(null);
+      draw.poses?.clear();
+      draw.customerStates?.clear();
+      clearCustomerGroupCache();
       trucks.fuel.visible = false;
       trucks.supply.visible = false;
       depotBuilding.updateFuelOperation?.(

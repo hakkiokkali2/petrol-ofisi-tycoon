@@ -74,7 +74,14 @@ for (const [mid, entry] of Object.entries(models)) {
 }
 
 export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = null) {
-  const [c, l, h, type] = models[id] ?? models.sedan;
+  const [defaultPaint, l, h, type] = models[id] ?? models.sedan;
+  const c =
+    fx &&
+    Number.isInteger(fx.paint) &&
+    fx.paint >= 0 &&
+    fx.paint <= 0xffffff
+      ? fx.paint
+      : defaultPaint;
   const { box: b, soft: r, tube: t, ball } = k;
   if (type === "air") {
     k.at(x, z, yaw, y);

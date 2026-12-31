@@ -11312,3 +11312,498 @@ test("3D traffic: an unpaid diner customer clears a stalled supply delivery", as
   assert.equal(visit.settled,false);
   assert.ok(["exit","complete"].includes(visit.phase));
 });
+
+// ============================================================================
+// PAKET 9H.1 — Araç Kimliği ve Renk Varyasyon Sistemi
+// ============================================================================
+
+async function loadVisitLook9H1() {
+  return await import("../src/game/three/visitLook.js");
+}
+
+function makeRecordingKit9H1() {
+  const parts: Array<{ layer: string; color: number; x: number; y: number; z: number }> = [];
+  const rec = (layer: string) => (
+    x: number,
+    y: number,
+    z: number,
+    _w: number,
+    _h: number,
+    _d: number,
+    color: number,
+  ) => {
+    parts.push({ layer, color, x, y, z });
+  };
+  return {
+    parts,
+    at() {},
+    tint() {},
+    box: rec("box"),
+    soft: rec("soft"),
+    tube: rec("tube"),
+    ball: rec("ball"),
+    begin() {
+      parts.length = 0;
+    },
+    end() {},
+    counts: () => [0, 0, 0, 0],
+  };
+}
+
+function createCardMockHost9H1() {
+  const makeEl = () => {
+    const el: any = {
+      hidden: false,
+      className: "",
+      textContent: "",
+      dataset: {},
+      style: { backgroundColor: "" },
+      attrs: {} as Record<string, string>,
+      listeners: {} as Record<string, Function[]>,
+      setAttribute(k: string, v: string) {
+        this.attrs[k] = v;
+      },
+      addEventListener(ev: string, fn: Function) {
+        (this.listeners[ev] ??= []).push(fn);
+      },
+      removeEventListener() {},
+      remove() {},
+      after() {},
+      querySelector(sel: string) {
+        return children[sel] ?? makeEl();
+      },
+    };
+    return el;
+  };
+  const children: Record<string, any> = {
+    ".customer-card-name": makeEl(),
+    ".customer-card-profile": makeEl(),
+    ".customer-card-close": makeEl(),
+    '[data-val="activity"]': makeEl(),
+    '[data-row="vehicle"]': makeEl(),
+    ".customer-card-swatch": makeEl(),
+    '[data-val="vehicle"]': makeEl(),
+    '[data-row="group"]': makeEl(),
+    '[data-val="group"]': makeEl(),
+    '[data-row="services"]': makeEl(),
+    '[data-val="services"]': makeEl(),
+    '[data-row="fuel"]': makeEl(),
+    '[data-val="fuel"]': makeEl(),
+    '[data-row="spent"]': makeEl(),
+    '[data-val="spentLabel"]': makeEl(),
+    '[data-val="spent"]': makeEl(),
+  };
+  const card = makeEl();
+  card.innerHTML = "";
+  const host = makeEl();
+  return { host, card, children };
+}
+
+test("9H_1 Ziyaret kimliği ve renk: 32 benzersiz boya, deterministik seçim ve sedan çeşitliliği", async () => {
+  const { PAINT_PALETTE, makeLook } = await loadVisitLook9H1();
+  const { models, vehicle } = await import("../src/game/three/vehicles.js");
+
+  // 1. Renk paleti tam 32 benzersiz renk içeriyor.
+  assert.equal(PAINT_PALETTE.length, 32);
+  assert.equal(new Set(PAINT_PALETTE).size, 32);
+  for (const hex of PAINT_PALETTE) {
+    assert.ok(Number.isInteger(hex) && hex > 0 && hex <= 0xffffff);
+  }
+
+  // 2. Aynı token ve aynı model aynı rengi üretiyor.
+  const lookA = makeLook("visit-det-1", "sedan");
+  const lookB = makeLook("visit-det-1", "sedan");
+  assert.deepEqual(lookA, lookB);
+  assert.equal(lookA.token, "visit-det-1");
+  assert.equal(lookA.base, "sedan");
+  assert.ok(PAINT_PALETTE.includes(lookA.paint));
+
+  // 3. Farklı sedan ziyaretlerinde yeterli renk çeşitliliği oluşuyor.
+  const seenSedan = new Set<number>();
+  const neutralSet = new Set([0xf2f3f1, 0xe8e5db, 0xc3c7ca, 0x969ea5, 0x555c64, 0x343a40, 0x202327]);
+  let neutralCount = 0;
+  for (let i = 0; i < 240; i++) {
+    const lk = makeLook("sedan-mix-" + i, "sedan");
+    seenSedan.add(lk.paint);
+    if (neutralSet.has(lk.paint)) neutralCount++;
+  }
+  assert.ok(seenSedan.size >= 12, "sedan variety too narrow: " + seenSedan.size);
+  assert.ok(neutralCount > 100, "sedan should favor neutral white/gray/black tones: " + neutralCount);
+
+  // 4. Önceden belirlenmiş beş sedan örneği beş farklı renk gösterebiliyor.
+  const fiveTokens: string[] = [];
+  const fivePaints = new Set<number>();
+  for (let i = 1; i <= 500 && fiveTokens.length < 5; i++) {
+    const tok = "demo-sedan-" + i;
+    const lk = makeLook(tok, "sedan");
+    if (!fivePaints.has(lk.paint)) {
+      fivePaints.add(lk.paint);
+      fiveTokens.push(tok);
+    }
+  }
+  assert.equal(fiveTokens.length, 5);
+  assert.equal(fivePaints.size, 5);
+  const renderedFive = new Set<number>();
+  for (const tok of fiveTokens) {
+    const lk = makeLook(tok, "sedan");
+    const recKit = makeRecordingKit9H1();
+    vehicle(recKit, "sedan", 0, 0, 0, 0, true, 0.06, { lod: 2, paint: lk.paint });
+    // Chassis soft box at y=0.73 must use the look paint (dirt=0, shine=0)
+    const chassis = recKit.parts.find((p) => p.layer === "soft" && Math.abs(p.y - 0.73) < 0.02);
+    assert.ok(chassis);
+    assert.equal(chassis.color, lk.paint);
+    renderedFive.add(chassis.color);
+  }
+  assert.equal(renderedFive.size, 5);
+
+  // 5. Bir aracın rengi aynı modeldeki başka bir aracı değiştirmiyor & 16. Global models bozulmuyor.
+  const modelSnapshot = Object.fromEntries(
+    Object.entries(models).map(([k, v]) => [k, [...(v as any)]]),
+  );
+  const recBoth = makeRecordingKit9H1();
+  const [tok1, tok2] = fiveTokens;
+  const paint1 = makeLook(tok1, "sedan").paint;
+  const paint2 = makeLook(tok2, "sedan").paint;
+  assert.notEqual(paint1, paint2);
+  vehicle(recBoth, "sedan", 0, 0, 0, 0, true, 0.06, { lod: 2, paint: paint1 });
+  vehicle(recBoth, "sedan", 5, 0, 0, 0, true, 0.06, { lod: 2, paint: paint2 });
+  const chassisParts = recBoth.parts.filter((p) => p.layer === "soft" && Math.abs(p.y - 0.73) < 0.02);
+  assert.equal(chassisParts.length, 2);
+  assert.equal(chassisParts[0].color, paint1);
+  assert.equal(chassisParts[1].color, paint2);
+  // Glass, tires, grille, headlights must NOT be painted with body paint
+  assert.ok(recBoth.parts.some((p) => p.layer === "soft" && p.color === 0x314e61), "glass preserved");
+  assert.ok(recBoth.parts.some((p) => p.layer === "tube" && p.color === 0x202b34), "tires preserved");
+  for (const [k, v] of Object.entries(models)) {
+    assert.deepEqual(v, modelSnapshot[k], `global models.${k} must not be mutated`);
+  }
+});
+
+test("9H_1 Özel araçlar, elektrikli araçlar, tanımsız model ve ekonomik rastgelelik korunumu", async () => {
+  const { makeLook } = await loadVisitLook9H1();
+  const { models, vehicle } = await import("../src/game/three/vehicles.js");
+
+  // 11. Polis, ambulans ve taksi (ve tedarik/helikopter) renkleri korunuyor.
+  for (const special of ["police", "ambulance", "taxi", "supply_truck", "helicopter"] as const) {
+    for (let i = 0; i < 40; i++) {
+      const lk = makeLook("sp-" + special + "-" + i, special);
+      assert.equal(
+        lk.paint,
+        (models as any)[special][0],
+        `${special} paint must remain corporate default`,
+      );
+    }
+  }
+  const policeKit = makeRecordingKit9H1();
+  vehicle(policeKit, "police", 0, 0, 0, 0, true, 0.06, { lod: 2, paint: makeLook("p1", "police").paint });
+  assert.ok(policeKit.parts.some((p) => p.color === 0x275583), "police stripe preserved");
+  assert.ok(policeKit.parts.some((p) => p.color === 0xd73e38), "police red light preserved");
+  assert.ok(policeKit.parts.some((p) => p.color === 0x3876ca), "police blue light preserved");
+
+  // 12. Elektrikli araçların özel görünümü korunuyor.
+  const evLook = makeLook("ev-check-1", "ev_sedan");
+  const evKit = makeRecordingKit9H1();
+  vehicle(evKit, "ev_sedan", 0, 0, 0, 0, true, 0.06, {
+    lod: 2,
+    paint: evLook.paint,
+    evCharging: true,
+    fuelCapOpen: 1,
+  });
+  assert.ok(evKit.parts.some((p) => p.color === 0x34d399), "EV charging glow preserved");
+  assert.equal(getVehicleClassSpec("ev_sedan").hasFuelCap, false, "EV must not open fuel cap");
+
+  // 14. Tanımsız model güvenli varsayılana dönüyor.
+  const unknownLook = makeLook("unk-1", "unknown_future_model_xyz");
+  assert.equal(unknownLook.paint, models.sedan[0]);
+  const unkKit = makeRecordingKit9H1();
+  vehicle(unkKit, "unknown_future_model_xyz", 0, 0, 0, 0, true, 0.06, {
+    lod: 2,
+    paint: unknownLook.paint,
+  });
+  assert.ok(unkKit.parts.length > 0);
+
+  // 15. Görsel renk seçimi ekonomik rastgelelik akışını (Math.random) değiştirmiyor.
+  const origRandom = Math.random;
+  let randomCalls = 0;
+  Math.random = () => {
+    randomCalls++;
+    return 0.42;
+  };
+  try {
+    for (let i = 0; i < 50; i++) {
+      makeLook("no-rng-" + i, "sedan");
+      makeLook("no-rng-suv-" + i, "suv");
+    }
+    assert.equal(randomCalls, 0, "makeLook must never call Math.random()");
+    // Verify Bay.start calls Math.random only for economy order & variant, zero for paint
+    const sRng = createRuntimeState(createInitialSaveData("9H1-RNG"), false);
+    const bRng = new Bay(0);
+    randomCalls = 0;
+    bRng.start(sRng);
+    const rngCountFirst = randomCalls;
+    assert.ok(bRng.look, "bay.start produces look");
+    // Creating additional looks directly adds zero Math.random calls
+    for (let i = 0; i < 20; i++) makeLook("extra-tok-" + i, bRng.vehicleModel);
+    assert.equal(randomCalls, rngCountFirst);
+  } finally {
+    Math.random = origRandom;
+  }
+});
+
+test("9H_1 Pompa -> park -> çıkış -> yeni araç, kamera LOD, müşteri kartı ve bellek temizliği", async () => {
+  const { makeLook } = await loadVisitLook9H1();
+  const { animate } = await import("../src/game/three/animate.js");
+  const { models } = await import("../src/game/three/vehicles.js");
+  const { clearCustomerGroupCache } = await import("../src/game/three/customers.js");
+
+  clearCustomerGroupCache();
+  const s = createRuntimeState(createInitialSaveData("9H1-Lifecycle"), false);
+  s.started = true;
+  s.upgrades.pumps = 2;
+  s.upgrades.parkingLot = 1; // 2 parking slots (0, 1)
+  s.facilities.market = 1;
+  s.supplies.marketStock = 100;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  const draw = animate();
+
+  // Start a real Bay visit -> look created once
+  const bay = bays[0];
+  bay.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+  assert.ok(bay.look, "bay.look must be created at visit start");
+  const initialLook = bay.look!;
+  assert.equal(initialLook.token, bay.txId);
+  assert.equal(initialLook.base, bay.vehicleModel);
+
+  // Force a paint distinct from default sedan if needed by picking a known non-default token?
+  // No — verify with the REAL look produced by bay.start!
+  const kPump = makeRecordingKit9H1();
+  draw(kPump, op, [], [], {}, net, 0.05, false, "high", 20);
+  const poseAtArrival = draw.poses.get(0);
+  assert.ok(poseAtArrival);
+  assert.deepEqual(poseAtArrival.look, initialLook);
+  assert.equal(poseAtArrival.paint, initialLook.paint);
+
+  // 9. Kamera yakınlaştırma ve uzaklaştırma sırasında araç rengi korunuyor (close, mid, distant, battery).
+  for (const [qual, width] of [
+    ["high", 18],
+    ["high", 34],
+    ["high", 55],
+    ["battery", 20],
+  ] as const) {
+    const kLod = makeRecordingKit9H1();
+    draw(kLod, op, [], [], {}, net, 0.016, false, qual, width);
+    assert.deepEqual(bay.look, initialLook);
+    assert.equal(draw.poses.get(0)?.paint, initialLook.paint);
+    assert.ok(
+      kLod.parts.some(
+        (p) => (p.layer === "soft" || p.layer === "ball") && p.color === initialLook.paint,
+      ),
+      `exact body paint must be rendered at ${qual}/${width}`,
+    );
+  }
+
+  // Advance bay through arrival -> fill -> exit -> Operations.departing (transfer to parking)
+  for (let i = 0; i < 800 && bay.phase === "arrival"; i++) {
+    bay.tick(s, 0.05, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+  }
+  assert.equal(bay.phase, "fill");
+  assert.deepEqual(bay.look, initialLook);
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.equal(draw.poses.get(0)?.paint, initialLook.paint);
+
+  for (let i = 0; i < 800 && bay.phase === "fill"; i++) {
+    bay.tick(s, 0.05, { route: net.lanes[0].arrival, layoutRevision: 1, net });
+  }
+  assert.equal(bay.phase, "exit");
+  op.departing(bay);
+  assert.equal(op.parked.length, 1, "vehicle must transfer from pump to parking");
+  const park = op.parked[0];
+
+  // 6. Pompa ve park arasında araç kimliği korunuyor.
+  assert.deepEqual(park.look, initialLook);
+  assert.equal(park.look, initialLook);
+
+  // Advance parked car through transfer -> walkOut (customer visible!)
+  for (let i = 0; i < 600 && park.stage === "transfer"; i++) {
+    op.tick(0.05, net, true);
+    draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  }
+  assert.equal(park.stage, "walkOut");
+  assert.deepEqual(park.look, initialLook);
+
+  // 10. Müşteri kartındaki renk gerçek araç rengiyle eşleşiyor.
+  op.tick(0.2, net, true);
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  const custRec = draw.customers.find((c: any) => c.token === initialLook.token);
+  assert.ok(custRec, "customer record must be visible during walkOut");
+  assert.equal(custRec.vehicleColorHex, park.look!.paint);
+
+  // Verify DOM card swatch matches exact paint hex!
+  const oldDoc = globalThis.document;
+  const oldWin = globalThis.window;
+  const { host, card, children } = createCardMockHost9H1();
+  (globalThis as any).document = { createElement: () => card };
+  (globalThis as any).window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    const ctrl = createCustomerInspectionCard(
+      host,
+      {
+        getCustomers: () => draw.customers,
+        setSelectedCustomerId: (id) => draw.setSelectedCustomerId(id),
+      },
+      op,
+      [],
+      s,
+    );
+    ctrl.open(custRec as any);
+    const expectedCss = "#" + (park.look!.paint >>> 0).toString(16).padStart(6, "0");
+    assert.equal(children[".customer-card-swatch"].style.backgroundColor, expectedCss);
+
+    // Advance into shopping -> card must stay synced with same paint
+    for (let i = 0; i < 600 && park.stage === "walkOut"; i++) {
+      op.tick(0.05, net, true);
+    }
+    assert.equal(park.stage, "shopping");
+    draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+    ctrl.sync();
+    assert.equal(ctrl.isOpen(), true);
+    assert.equal(ctrl.getSelected()?.vehicleColorHex, park.look!.paint);
+    ctrl.destroy();
+  } finally {
+    globalThis.document = oldDoc;
+    globalThis.window = oldWin;
+  }
+
+  // 7. Parktan çıkarken araç rengi değişmiyor.
+  for (let i = 0; i < 800 && park.stage !== "exit"; i++) {
+    op.tick(0.05, net, true);
+    draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  }
+  assert.equal(park.stage, "exit");
+  assert.deepEqual(park.look, initialLook);
+  const kExit = makeRecordingKit9H1();
+  draw(kExit, op, [], [], {}, net, 0.05, false, "high", 22);
+  const parkPoseExit = draw.poses.get("park:" + park.id);
+  assert.ok(parkPoseExit);
+  assert.equal(parkPoseExit.paint, initialLook.paint);
+
+  // Finish exit -> parked car leaves completely
+  const slotUsed = park.slot;
+  for (let i = 0; i < 1200 && op.parked.length > 0; i++) {
+    op.tick(0.05, net, true);
+  }
+  assert.equal(op.parked.length, 0);
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.equal(draw.poses.has("park:" + park.id), false);
+
+  // 8. Aynı park yuvasına yeni araç geldiğinde eski aracın kimliği kullanılmıyor.
+  bay.reset();
+  let secondLook = initialLook;
+  for (let tries = 0; tries < 20; tries++) {
+    bay.reset();
+    bay.start(s, { route: net.lanes[0].arrival, layoutRevision: 1 });
+    if (bay.look && bay.look.token !== initialLook.token && bay.look.paint !== initialLook.paint) {
+      secondLook = bay.look;
+      break;
+    }
+  }
+  assert.notEqual(secondLook.token, initialLook.token);
+  assert.notEqual(secondLook.paint, initialLook.paint);
+  bay.phase = "exit";
+  op.departing(bay);
+  if (op.thief >= 0) {
+    op.catch();
+    op.departing(bay);
+  }
+  assert.equal(op.parked.length, 1);
+  const park2 = op.parked[0];
+  assert.equal(park2.slot, slotUsed, "new car reuses same parking slot");
+  assert.deepEqual(park2.look, secondLook);
+  assert.notEqual(park2.look?.token, initialLook.token);
+  assert.notEqual(park2.look?.paint, initialLook.paint);
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.equal(draw.poses.get("park:" + park2.id)?.paint, secondLook.paint);
+
+  // 17. Ziyaretler sonlandığında geçici kimlikler sınırsız biçimde birikmiyor.
+  bay.reset();
+  op.parked = [];
+  op.extraVisits = [];
+  s.started = false;
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.equal(draw.poses.size, 0, "departed vehicle poses must be pruned");
+  assert.equal(bay.look, undefined, "reset bay must release look reference");
+  // Ensure global models still untouched
+  assert.equal(models.sedan[0], 0x357ac5);
+});
+
+test("9H_1 Oto yıkama sırasında renk değişmiyor ve ortak model kaynağı kullanılıyor", async () => {
+  const { animate } = await import("../src/game/three/animate.js");
+  const { updateGuest } = await import("../src/game/three/routes.js");
+  const T = await import("three");
+
+  const s = createRuntimeState(createInitialSaveData("9H1-CarWash"), false);
+  s.started = true;
+  s.facilities.carWash = 1;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  const draw = animate();
+
+  const wash = new ServiceVisit("carWash");
+  const guest = new T.Group();
+  guest.visible = false;
+  const guests: any = { carWash: guest };
+
+  // Trigger visit start (idle -> arrival)
+  wash.tick(s, 60, { route: net.shops.carWash.arrival, layoutRevision: 1, net });
+  assert.equal(wash.phase, "arrival");
+  assert.equal(wash.vehicleModel, "suv");
+  assert.ok(wash.look, "carWash visit must create look at visit start");
+  const washLook = wash.look!;
+  assert.equal(washLook.base, "suv");
+
+  // Arrival -> service -> exit: paint stays identical while dirt cleans monotonically!
+  updateGuest(guest, wash, net.shops.carWash, false, 0.05);
+  draw(makeRecordingKit9H1(), op, [], [wash], guests, net, 0.05, false, "high", 20);
+  const arrivalPose = draw.poses.get("carWash");
+  assert.ok(arrivalPose);
+  assert.equal(arrivalPose.paint, washLook.paint);
+  const initialDirt = arrivalPose.dirt;
+  assert.ok(initialDirt >= 0.45, "carWash vehicle should arrive dirty");
+
+  // Move to service
+  for (let i = 0; i < 400 && wash.phase === "arrival"; i++) {
+    wash.tick(s, 0.05, { route: net.shops.carWash.arrival, layoutRevision: 1, net });
+  }
+  assert.equal(wash.phase, "service");
+  let prevDirt = initialDirt;
+  for (let i = 0; i < 400 && wash.phase === "service"; i++) {
+    wash.tick(s, 0.05, { layoutRevision: 1, net });
+    updateGuest(guest, wash, net.shops.carWash, false, 0.05);
+    draw(makeRecordingKit9H1(), op, [], [wash], guests, net, 0.05, false, "high", 20);
+    const p = draw.poses.get("carWash");
+    assert.equal(p.paint, washLook.paint, "paint must never change during wash");
+    assert.deepEqual(wash.look, washLook);
+    assert.ok(p.dirt <= prevDirt + 1e-6, "dirt must clean monotonically");
+    prevDirt = p.dirt;
+  }
+  assert.equal(wash.phase, "exit");
+  updateGuest(guest, wash, net.shops.carWash, false, 0.05);
+  draw(makeRecordingKit9H1(), op, [], [wash], guests, net, 0.05, false, "high", 20);
+  const exitPose = draw.poses.get("carWash");
+  assert.equal(exitPose.paint, washLook.paint, "paint must remain identical on wash exit");
+  assert.equal(exitPose.dirt, 0, "car must be clean on wash exit");
+
+  // Complete exit -> look released
+  for (let i = 0; i < 400 && wash.phase === "exit"; i++) {
+    wash.tick(s, 0.05, { route: net.shops.carWash.exit, layoutRevision: 1, net });
+  }
+  assert.equal(wash.phase, "idle");
+  assert.equal(wash.look, undefined, "completed service visit must release look");
+});

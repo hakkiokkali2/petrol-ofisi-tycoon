@@ -29,6 +29,7 @@ import {
   type VehicleJourney,
 } from "./motion.js";
 import type { StationNetwork } from "./traffic";
+import { makeLook, nextVisitToken, type VisitLook } from "./visitLook.js";
 
 export interface BayTickOptions {
   route?: CurveLike | null;
@@ -68,6 +69,7 @@ export class Bay {
   journey?: VehicleJourney;
   layoutRevision = 0;
   txId = "";
+  look?: VisitLook;
   lastSoldLiters = 0;
   lastSoldFuel = "";
   lastSoldAmount = 0;
@@ -94,6 +96,7 @@ export class Bay {
     this.boosted = false;
     this.journey = undefined;
     this.txId = "";
+    this.look = undefined;
     this.lastSoldLiters = 0;
     this.lastSoldFuel = "";
     this.lastSoldAmount = 0;
@@ -141,6 +144,15 @@ export class Bay {
     this.order = undefined;
     this.boosted = false;
     this.journey = undefined;
+    this.look = undefined;
+  }
+  syncLook() {
+    if (this.phase === "idle" && !this.order) {
+      this.look = undefined;
+      return;
+    }
+    const token = this.txId || (this.txId = nextVisitToken("bay" + this.index));
+    this.look = makeLook(token, this.vehicleModel);
   }
   get heavy() {
     return this.index === 12;
@@ -186,6 +198,7 @@ export class Bay {
       this.progress = 0;
       this.boosted = false;
       this.txId = nextJourneyId("bay" + this.index);
+      this.look = makeLook(this.txId, this.vehicleModel);
       this.lastSoldLiters = 0;
       this.lastSoldFuel = "";
       this.lastSoldAmount = 0;
@@ -329,6 +342,7 @@ export class Bay {
     this.phase = "idle";
     this.order = undefined;
     this.parking = false;
+    this.look = undefined;
   }
 }
 

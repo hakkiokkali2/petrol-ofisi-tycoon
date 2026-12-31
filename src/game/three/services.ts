@@ -25,6 +25,7 @@ import {
   type VehicleJourney,
 } from "./motion.js";
 import type { StationNetwork } from "./traffic";
+import { makeLook, type VisitLook } from "./visitLook.js";
 
 const supply = { market: "marketStock", highwayCafe: "cafeStock" } as const;
 const vehicleService = {
@@ -64,6 +65,17 @@ export function settle(s: RuntimeGameState, id: FacilityId, occupied?: number) {
   return amount;
 }
 
+// Single source of truth for commercial service vehicle models (shared by ServiceVisit, traffic, routes, animate).
+export function serviceVehicleModel(
+  id: FacilityId,
+  evModel: "ev_sedan" | "ev_suv" = "ev_sedan",
+): string {
+  if (id === "market" || id === "highwayCafe") return "walk";
+  if (id === "evCharger") return evModel;
+  if (id === "carWash") return "suv";
+  return "sedan";
+}
+
 export class ServiceVisit {
   readonly id: FacilityId;
   phase: "idle" | "arrival" | "service" | "exit" = "idle";
@@ -72,6 +84,7 @@ export class ServiceVisit {
   journey?: VehicleJourney;
   layoutRevision = 0;
   txId = "";
+  look?: VisitLook;
   purchaseSuccess = false;
   settledAmount = 0;
   private settledTxId = "";
@@ -85,6 +98,7 @@ export class ServiceVisit {
     this.progress = 0;
     this.journey = undefined;
     this.txId = "";
+    this.look = undefined;
     this.purchaseSuccess = false;
     this.settledAmount = 0;
     this.settledTxId = "";
@@ -131,11 +145,7 @@ export class ServiceVisit {
   }
   get vehicleModel() {
     if (this.walking) return "walk";
-    return this.id === "evCharger"
-      ? this.model
-      : this.id === "carWash"
-        ? "suv"
-        : "sedan";
+    return this.look?.base ?? serviceVehicleModel(this.id, this.model);
   }
   get actualSpeed() {
     return this.journey?.actualSpeed ?? 0;
@@ -185,6 +195,9 @@ export class ServiceVisit {
       this.phase = "arrival";
       this.progress = 0;
       this.txId = nextJourneyId("svc-" + id);
+      this.look = this.walking
+        ? undefined
+        : makeLook(this.txId, serviceVehicleModel(id, this.model));
       this.purchaseSuccess = false;
       this.settledAmount = 0;
       this.settledTxId = "";
@@ -261,6 +274,7 @@ export class ServiceVisit {
     this.progress = 0;
     this.journey = undefined;
     this.phase = this.phase === "arrival" ? "service" : "idle";
+    if (this.phase === "idle") this.look = undefined;
     return 0;
   }
 }

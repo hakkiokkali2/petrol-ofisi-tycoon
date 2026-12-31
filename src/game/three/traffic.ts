@@ -1,6 +1,6 @@
 import { laneId, resolve, type Moves } from "./layout";
 import type { Bay } from "./bay";
-import type { ServiceVisit } from "./services";
+import { serviceVehicleModel, type ServiceVisit } from "./services";
 import type { DeliveryFleet } from "./delivery";
 import type { ExtraFacilityVisit, ParkedVehicle } from "./operations";
 import { LANES } from "./sites";
@@ -109,13 +109,9 @@ function legacyCorridor(c: LegacyCustomer, m?: Moves) {
 function modelForCustomer(c: LegacyCustomer): string {
   if ("id" in c) {
     if (c.walking) return "walk";
-    return c.id === "evCharger"
-      ? c.model
-      : c.id === "carWash"
-        ? "suv"
-        : "sedan";
+    return c.look?.base || c.vehicleModel || serviceVehicleModel(c.id, c.model);
   }
-  return c.heavy ? "tir" : c.model;
+  return c.look?.base || c.vehicleModel || (c.heavy ? "tir" : c.model);
 }
 
 export class Traffic {

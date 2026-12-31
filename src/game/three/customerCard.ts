@@ -327,7 +327,7 @@ export function createCustomerInspectionCard(
     // 2. If customer stepped briefly inside Market/Cafe (`stage === "shopping"`), keep card alive with live status
     if (selected.sourceKind === "parking") {
       const pk = op.parked.find(
-        (p) => (p.vehicleToken || p.id) === selected!.token,
+        (p) => (p.look?.token || p.vehicleToken || p.id) === selected!.token,
       );
       if (pk && pk.stage === "shopping") {
         const insideActivity =
@@ -337,6 +337,7 @@ export function createCustomerInspectionCard(
         selected = {
           ...selected,
           activity: insideActivity,
+          vehicleColorHex: pk.look?.paint ?? selected.vehicleColorHex,
           spentAmount: pk.shopSpentAmount || selected.spentAmount,
           purchaseSuccess: Boolean(pk.shopPurchaseSuccess),
         };

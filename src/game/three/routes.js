@@ -222,11 +222,13 @@ export function updateGuest(guest, visit, routes, reduced, dt = 0, options) {
   }
   const model = routes.walk
     ? "walk"
-    : visit.id === "evCharger"
-      ? visit.model
-      : visit.id === "carWash"
-        ? "suv"
-        : "sedan";
+    : visit.look?.base ||
+      visit.vehicleModel ||
+      (visit.id === "evCharger"
+        ? visit.model
+        : visit.id === "carWash"
+          ? "suv"
+          : "sedan");
   if (visit.phase === "service") {
     const rev = visit.layoutRevision ?? 0;
     const visualPose = options?.visualPose;
