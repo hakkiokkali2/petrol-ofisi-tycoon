@@ -1,6 +1,7 @@
 import { customerHashUnit } from "./customers.js";
 import { models } from "./vehicles.js";
 import { getBodyVariant, variantsFor, washBodies } from "./bodyVariants.js";
+import { makeHeavyLoad } from "./heavyLoads.js";
 
 // ============================================================================
 // Paket 9H.1 — Persistent Visit Identity & 32-Color Vehicle Paint Variations
@@ -349,11 +350,13 @@ export function makeLook(token, base, bodyOverride = undefined) {
   } else {
     bodyId = pickBodyForModel(safeToken, safeBase);
   }
+  const load = bodyId ? makeHeavyLoad(safeToken, bodyId) : null;
   return Object.freeze({
     token: safeToken,
     base: safeBase,
     paint,
     bodyId,
+    load,
   });
 }
 

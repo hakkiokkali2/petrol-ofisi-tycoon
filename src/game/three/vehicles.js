@@ -1,6 +1,7 @@
 import { blendHex, getVehicleClassSpec } from "./vehicleDynamics.js";
 import { getBodyVariant } from "./bodyVariants.js";
 import { drawCustomBody } from "./vehicleBodies.js";
+import { drawHeavyBody } from "./heavyVehicleBodies.js";
 
 // paint, length, roof height, body family
 export const models = {
@@ -82,6 +83,9 @@ const _bodyCtx = {
   a: 2.12,
   halfW: 0.945,
   axles: null,
+  load: null,
+  simTime: 0,
+  reduced: false,
 };
 const _bodyLayout = {
   lightY: 0.84,
@@ -316,7 +320,12 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     _bodyCtx.a = a;
     _bodyCtx.halfW = halfW;
     _bodyCtx.axles = axles;
-    const bl = drawCustomBody(body, _bodyCtx, _bodyLayout);
+    _bodyCtx.load = fx?.load ?? null;
+    _bodyCtx.simTime = Number.isFinite(fx?.simTime) ? fx.simTime : 0;
+    _bodyCtx.reduced = reduced;
+    const bl = body.heavy
+      ? drawHeavyBody(body, _bodyCtx, _bodyLayout)
+      : drawCustomBody(body, _bodyCtx, _bodyLayout);
     const {
       lightY,
       lightW,

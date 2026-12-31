@@ -1,3 +1,5 @@
+import type { HeavyLoad } from "./heavyLoads.js";
+
 export interface PaintSwatch {
   readonly id: string;
   readonly name: string;
@@ -9,6 +11,7 @@ export interface VisitLook {
   readonly base: string;
   readonly paint: number;
   readonly bodyId: string | null;
+  readonly load: HeavyLoad | null;
 }
 
 export type Look = VisitLook;

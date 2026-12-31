@@ -80,6 +80,8 @@ const _fx = {
   doorMaxAngle: 0.58,
   paint: -1,
   bodyId: null,
+  load: null,
+  simTime: 0,
 };
 
 // Preallocated neighbor buffer for parked door clearance (max 6 parking slots, zero per-frame alloc).
@@ -425,6 +427,7 @@ export function animate() {
         car.look = initialLook;
         car.paint = initialLook.paint;
         car.bodyId = initialLook.bodyId ?? null;
+        car.load = initialLook.load ?? null;
         car.modelId = modelId;
         car.mover = makeMover();
         poses.set(key, car);
@@ -433,6 +436,7 @@ export function animate() {
           car.look = look;
           car.paint = look.paint;
           car.bodyId = look.bodyId ?? null;
+          car.load = look.load ?? null;
         }
         car.modelId = modelId;
       }
@@ -532,6 +536,8 @@ export function animate() {
       _fx.doorMaxAngle = doorMaxAngle;
       _fx.paint = car.paint;
       _fx.bodyId = car.bodyId ?? null;
+      _fx.load = car.load ?? null;
+      _fx.simTime = time;
 
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y, _fx);
 

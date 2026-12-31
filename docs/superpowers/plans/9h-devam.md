@@ -33,7 +33,7 @@
 - **Doğrulama:** Önce 2 yeni regresyon testi başarısız olarak doğrulandı, düzeltme sonrası `9H_1 ` (**6/6**), `npx tsc --noEmit` (**0 hata**), `npm test` (**271/271**) ve `npm run test:3d` (**Geçti**) tamamı yeşil.
 
 ### Sıradaki Paket
-- **9H.2C — Ağır vasıta gövdeleri** (`bodyVariants.js`, `vehicleBodies.js`, `vehicles.js`, `visitLook.js`, `customerCard.ts`).
+- **9H.2D — Motosiklet gövde çeşitleri** (`bodyVariants.js`, `vehicles.js`, `visitLook.js`, `customerCard.ts`).
 
 ## Tamamlanan Paket: 9H.2A — 10 Yeni Binek Otomobil Gövdesi
 
@@ -105,3 +105,40 @@
 - `flatbed` ve `refrigerated_van` (`van` tabanı, yıkamaya uygun olmayan gövdeler) arka arsa (`driverRest`) kilitliyken yalnızca otoyol dekoratif trafiğinde görülür; arka arsa açıldığında `driverRest` ziyaretlerine katılır.
 - Fiziksel mobil cihazda FPS ve dokunmatik ölçüm yapılmadı (`360×800` yalnızca tarayıcı emülasyonunda kontrol edildi).
 - Ağır vasıtalar (`9H.2C`) ve motosikletler (`9H.2D`) sonraki paketlere bırakıldı.
+
+## Tamamlanan Paket: 9H.2C — 7 Yeni Ağır Vasıta ve Dinamik Yük Sistemi
+
+### Değiştirilen ve Eklenen Dosyalar
+- `src/game/three/heavyLoads.js` & `src/game/three/heavyLoads.d.ts` *(yeni)*: Bağımsız `customerHashUnit()` kanallarıyla (`:9h:load`, `:9h:loadColor`, `:9h:loadColor2`, `:9h:loadAmount`, `:9h:loadPattern`) sıfır `Math.random()` çağrılı deterministik `makeHeavyLoad(token, bodyId)` ve FPS bağımsız `mixerDrumAngle(simTime, seed, reduced, lod)` (`MIXER_PERIOD_SEC = 10.0 sn`). 8 konteyner rengi (`CONTAINER_COLORS`), 4 konteyner deseni, 5 nakliye kasa rengi (`BOX_TRUCK_COLORS`), damper (%35 boş / %40 kum / %25 çakıl), tomruk (3 yük seviyesi), araç taşıyıcı (2 veya 3 farklı renkli mini otomobil).
+- `src/game/three/heavyVehicleBodies.js` *(yeni)*: 7 ağır vasıta gövdesinin (`dump_truck`, `concrete_mixer`, `container_truck`, `log_truck`, `car_carrier`, `tractor_unit`, `box_truck`) sıfır-ayırmalı low-poly çizim modülü; tüm modeller `halfWidth <= 1.22 m`, `halfLength <= 3.65 m`, `maxHeight <= 3.55 m` sınırlarında ve LOD 0/1/2 siluet ayrımlıdır.
+- `src/game/three/bodyVariants.js` & `src/game/three/bodyVariants.d.ts`: 7 elemanlı `HEAVY_BODIES`, `HEAVY_CLEARANCE_HEIGHT = 3.55`, prototip güvenli `heavyBodies(base)` (`heavyBodies("tir").length === 7`, `heavyBodies("supply_truck").length === 0`) eklendi; `ALL_BODIES` toplam 30 benzersiz gövdeye ulaştı ve tüm ağır gövdeler `fitsWash()` / `washBodies()` dışında tutuldu.
+- `src/game/three/visitLook.js` & `src/game/three/visitLook.d.ts`: Donmuş `Look` yapısına opsiyonel `load: HeavyLoad | null` eklendi (yalnız ağır gövdeler için ziyaret başında tek seferde seçilir; `supply_truck`, `tanker` ve özel görev araçları korunur).
+- `src/game/three/vehicles.js`, `src/game/three/animate.js` & `src/game/three/customerCard.ts`: `drawHeavyBody` bağlantısı, `car.load` ve `simTime = op.time` aktarımı, 7 yeni ağır vasıta için Türkçe müşteri kartı etiketleri eklendi.
+- `tests/station3d.test.ts`: 32 kabul senaryosunu, 90 temel geometri + 8 mikser dönüş açısı + tüm yük varyasyonları + kanopi yüksekliği + yoğun sahne kit bütçesi kontrollerini kapsayan 3 adet `9H_2C ` testi eklendi.
+
+### 7 Yeni Ağır Vasıta Özeti (Gerçek LOD 2 Ölçüleri: G × U × Y, y0 = 0.060 m, 3 Dingil)
+| Gövde ID | Türkçe Ad | Gerçek Ölçü (LOD 2) | Yük Çeşitleri | Animasyon | Trafik Akışları | LOD 0 / 1 / 2 Parça (`box/soft/tube/ball`) |
+|---|---|---|---|---|---|---|
+| `dump_truck` | Damperli Kamyon | `2.390 × 6.962 × 2.480–2.78 m` | Boş (%35), Kum (%40), Çakıl (%25) | Yok | Ağır pompa (bay 12), otoyol | `14/3/7/0` • `32/3/15/0` • `38/3/15/0` |
+| `concrete_mixer` | Beton Mikseri | `2.390 × 7.162 × 3.066 m` *(8 açı maks.)* | 2 renkli asimetrik şeritli kazan | 10 sn/tur kazan dönüşü (LOD 1–2, pause & reduced motion durur) | Ağır pompa (bay 12), otoyol | `10/3/9/0` • `24/3/17/0` • `32/3/17/0` |
+| `container_truck` | Konteyner TIR | `2.410 × 7.242 × 2.980 m` | 8 konteyner rengi × 4 firma deseni | Yok | Ağır pompa (bay 12), otoyol | `12/3/7/0` • `23/3/13/0` • `41/3/13/0` |
+| `log_truck` | Tomruk Taşıma Kamyonu | `2.390 × 7.202 × 2.700 m` | Hafif (3), Orta (5), Tam (6) tomruk | Yok | Ağır pompa (bay 12), otoyol | `17/3/7/0` • `28/3/18/0` • `40/3/18/0` |
+| `car_carrier` | Araç Taşıma Kamyonu | `2.390 × 7.242 × 3.100 m` | 2 veya 3 farklı renkli mini otomobil (alt+üst kat) | Yok | Ağır pompa (bay 12), otoyol | `24/3/7/0` • `41/3/13/0` • `43/3/21/0` |
+| `tractor_unit` | Boş Çekici | `2.370 × 5.082 × 2.982 m` | Dorsesiz çekici + görünür 5. teker bağlantı tablası | Yok | Ağır pompa (bay 12), otoyol | `11/3/10/0` • `25/3/18/0` • `31/3/18/0` |
+| `box_truck` | Kapalı Kasa Nakliye Kamyonu | `2.390 × 7.082 × 3.015 m` | 5 düz kasa rengi × 3 geometrik şerit deseni | Yok | Ağır pompa (bay 12), otoyol | `12/3/7/0` • `27/3/13/0` • `39/3/13/0` |
+
+### Doğrulama Sonuçları
+- `node --import ./tests/ts-loader.mjs --test --test-name-pattern="9H_2C " tests/station3d.test.ts`: **3/3 geçti** (TDD kırmızı fazda 3/3 başarısız doğrulandı).
+- **90 Temel Geometri + Ek Dinamik Yük + Kanopi Kontrolü**: 90 temel kontrol + 16 mikser dönüş açısı + 9 damper + 9 tomruk + 6 araç taşıyıcı + 12 konteyner + 9 nakliye = **151 gerçek Three.js vertex ölçümü, 0 ihlal**, tüm tekerlekler `y0 = 0.060 m`, tüm yükseklikler `<= 3.10 m << 3.55 m`.
+- `npx tsc --noEmit`: **0 hata**.
+- `npm test`: **281/281 geçti** (`9H_1`, `9H_2A`, `9H_2B`, `9H_2C` dahil).
+- `npm run test:3d`: **Geçti** (`115–120` draw call, `43.8K–46.0K` üçgen).
+- `node tests/beta-start.mjs` & `node tests/layout.mjs`: **PASS**.
+- Geçici çıktı dizininde üretim derlemesi (`npm run build -- --outDir <TEMP>`): **Geçti** (`dist/` korundu).
+- Yoğun sahne tampon bütçesi: 30 özel gövde + `supply_truck` + temel `tir` aynı karede LOD 2'de **`[922 box, 84 soft, 354 tube, 0 ball]`** << `live [3200, 320, 900, 420]`.
+- Görsel doğrulama (Playwright Edge): Orijinal TIR + 7 ağır vasıta (ön/arka/yan/LOD 0/gece) ve 16'lı yük varyasyon ızgarası 4 draw call ile doğrulandı; canlı `1366×768` masaüstü ve `360×800` mobil tarayıcı emülasyonunda 0 sayfa hatası.
+
+### Açık Riskler ve Ölçülmemiş Noktalar
+- Fiziksel mobil cihazda FPS ve dokunmatik ölçüm yapılmadı (`360×800` yalnızca tarayıcı emülasyonunda kontrol edildi).
+- Ağır vasıtalar (`tir`) gerçek istasyon içi yakıt ziyaretlerinde yalnızca `heavyTruckBay` yatırımı açıldığında (bay 12) istasyona girer; kapalıyken yalnız otoyol dekoratif trafiğinde görünürler (kilitli pompa satış üretmez).
+- Yeni motosiklet gövdeleri (`9H.2D`) ve genel aksesuar/plaka/müdavim sistemleri sonraki paketlere bırakıldı.

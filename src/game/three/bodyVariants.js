@@ -1,6 +1,6 @@
 // ============================================================================
-// Paket 9H.2A + 9H.2B — Low-Poly Vehicle Body Variants
-// - 10 Passenger (9H.2A) + 6 Adventure (9H.2B) + 7 Commercial (9H.2B) = 23 bodies.
+// Paket 9H.2A + 9H.2B + 9H.2C — Low-Poly Vehicle Body Variants
+// - 10 Passenger (9H.2A) + 6 Adventure (9H.2B) + 7 Commercial (9H.2B) + 7 Heavy (9H.2C) = 30 bodies.
 // - Pure frozen descriptors (zero runtime allocs, zero Math.random).
 // - Every body sits strictly inside its base physics profile bounds and seat cap.
 // - Car wash compatibility derived from real models/carWash.js tunnel envelope.
@@ -321,17 +321,121 @@ export const COMMERCIAL_BODIES = Object.freeze([
   }),
 ]);
 
+export const HEAVY_BODIES = Object.freeze([
+  Object.freeze({
+    id: "dump_truck",
+    label: "Damperli Kamyon",
+    base: "tir",
+    seats: 2,
+    length: 6.84,
+    width: 2.24,
+    height: 2.98,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.9,
+    axles: Object.freeze([2.25, -1.12, -2.28]),
+    heavy: true,
+  }),
+  Object.freeze({
+    id: "concrete_mixer",
+    label: "Beton Mikseri",
+    base: "tir",
+    seats: 2,
+    length: 7.04,
+    width: 2.24,
+    height: 3.18,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.9,
+    axles: Object.freeze([2.36, -1.18, -2.36]),
+    heavy: true,
+  }),
+  Object.freeze({
+    id: "container_truck",
+    label: "Konteyner TIR",
+    base: "tir",
+    seats: 2,
+    length: 7.12,
+    width: 2.26,
+    height: 3.12,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.9,
+    axles: Object.freeze([2.42, -1.08, -2.34]),
+    heavy: true,
+  }),
+  Object.freeze({
+    id: "log_truck",
+    label: "Tomruk Taşıma Kamyonu",
+    base: "tir",
+    seats: 2,
+    length: 7.08,
+    width: 2.24,
+    height: 3.06,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.9,
+    axles: Object.freeze([2.38, -1.12, -2.34]),
+    heavy: true,
+  }),
+  Object.freeze({
+    id: "car_carrier",
+    label: "Araç Taşıma Kamyonu",
+    base: "tir",
+    seats: 2,
+    length: 7.12,
+    width: 2.24,
+    height: 3.18,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.9,
+    axles: Object.freeze([2.42, -1.16, -2.4]),
+    heavy: true,
+  }),
+  Object.freeze({
+    id: "tractor_unit",
+    label: "Boş Çekici",
+    base: "tir",
+    seats: 2,
+    length: 4.96,
+    width: 2.22,
+    height: 2.86,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.9,
+    axles: Object.freeze([1.56, -0.82, -1.9]),
+    heavy: true,
+  }),
+  Object.freeze({
+    id: "box_truck",
+    label: "Kapalı Kasa Nakliye Kamyonu",
+    base: "tir",
+    seats: 2,
+    length: 6.96,
+    width: 2.24,
+    height: 3.1,
+    wheelRadius: 0.45,
+    wheelWidth: 0.32,
+    wheelInset: 0.9,
+    axles: Object.freeze([2.32, -1.14, -2.32]),
+    heavy: true,
+  }),
+]);
+
+export const HEAVY_CLEARANCE_HEIGHT = 3.55;
+
 export const ALL_BODIES = Object.freeze([
   ...PASSENGER_BODIES,
   ...ADVENTURE_BODIES,
   ...COMMERCIAL_BODIES,
+  ...HEAVY_BODIES,
 ]);
 
 // Physical envelope of Level 1 Car Wash tunnel (models/carWash.js):
 // - Tunnel bayD = 5.20m -> maxLength 4.68m keeps >= 0.26m front/rear margin
 // - Wheel curbs at ±1.41m, rigid gantry legs at ±1.76m -> maxWidth 1.94m (with mirrors <= 1.045m)
 // - Overhead roller brush bottom at 2.12m, crossbeam at 2.87m -> maxHeight 2.04m
-// - Open cabins (cabrio, safari), open beds (pickups, flatbed), and tall box cargo excluded
+// - Open cabins (cabrio, safari), open beds (pickups, flatbed), tall box cargo, and heavy TIR bodies excluded
 export const CAR_WASH_LIMITS = Object.freeze({
   maxLength: 4.68,
   maxWidth: 1.94,
@@ -341,7 +445,7 @@ export const CAR_WASH_LIMITS = Object.freeze({
 export function fitsWash(body) {
   if (!body || typeof body !== "object") return false;
   if (typeof body.id !== "string" || !Object.hasOwn(BY_ID, body.id)) return false;
-  if (body.openCabin || body.openBed || body.boxCargo) return false;
+  if (body.heavy || body.openCabin || body.openBed || body.boxCargo) return false;
   return (
     body.length <= CAR_WASH_LIMITS.maxLength &&
     body.width <= CAR_WASH_LIMITS.maxWidth &&
@@ -396,4 +500,9 @@ export function capacity(id) {
 
 export function washBodies() {
   return WASH_COMPATIBLE;
+}
+
+export function heavyBodies(base) {
+  if (base !== "tir") return EMPTY_BODIES;
+  return HEAVY_BODIES;
 }

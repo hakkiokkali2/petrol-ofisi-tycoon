@@ -12117,7 +12117,6 @@ test("9H_2A 10 binek gövdesi: katalog, fizik sınırları, kapasite ve bağıms
     "ev",
     "ev_sedan",
     "ev_suv",
-    "tir",
     "truck",
   ]) {
     assert.equal(variantsFor(special).length, 0, `${special} must not get passenger body variants`);
@@ -12468,8 +12467,10 @@ test("9H_2B 6 arazi ve 7 ticari gövde: katalog, kapasite, seçim, oto yıkama u
   assert.equal(ADVENTURE_BODIES.length, 6);
   assert.equal(COMMERCIAL_BODIES.length, 7);
   assert.equal(PASSENGER_BODIES.length, 10);
-  assert.equal(ALL_BODIES.length, 23);
-  assert.equal(new Set(ALL_BODIES.map((b: any) => b.id)).size, 23);
+  const nonHeavyBodies = [...PASSENGER_BODIES, ...ADVENTURE_BODIES, ...COMMERCIAL_BODIES];
+  assert.equal(nonHeavyBodies.length, 23);
+  assert.equal(new Set(nonHeavyBodies.map((b: any) => b.id)).size, 23);
+  assert.ok(ALL_BODIES.length >= 23);
   assert.equal(Object.keys(models).length, 25);
 
   const expectedAdventure = [
@@ -12813,10 +12814,11 @@ test("9H_2B Gerçek Three.js 69 geometri sınır kontrolü (23 gövde x 3 LOD) v
   const T = await import("three");
   const { kit } = await import("../src/game/three/kit.js");
   const { vehicle } = await import("../src/game/three/vehicles.js");
-  const { ALL_BODIES, CAR_WASH_LIMITS, fitsWash } = (await loadBodyVariants9H2A()) as any;
+  const { PASSENGER_BODIES, ADVENTURE_BODIES, COMMERCIAL_BODIES, CAR_WASH_LIMITS, fitsWash } = (await loadBodyVariants9H2A()) as any;
   const { getVehicleProfile } = await import("../src/game/three/motion.js");
 
-  assert.equal(ALL_BODIES.length, 23);
+  const bodies9H2B = [...PASSENGER_BODIES, ...ADVENTURE_BODIES, ...COMMERCIAL_BODIES];
+  assert.equal(bodies9H2B.length, 23);
   const scene = new T.Scene();
   const liveKit = kit(scene, false);
   const instancedMeshes = scene.children.filter((c: any) => c.isInstancedMesh);
@@ -12826,7 +12828,7 @@ test("9H_2B Gerçek Three.js 69 geometri sınır kontrolü (23 gövde x 3 LOD) v
   const violations: string[] = [];
   let checked = 0;
 
-  for (const body of ALL_BODIES) {
+  for (const body of bodies9H2B) {
     const prof = getVehicleProfile(body.base);
     const washEligible = fitsWash(body);
     for (const lod of [0, 1, 2]) {
@@ -12893,8 +12895,8 @@ test("9H_2B Gerçek Three.js 69 geometri sınır kontrolü (23 gövde x 3 LOD) v
 
   // 25. Dense scene stress: drawing all 23 bodies simultaneously at LOD 2 stays well within live kit limits
   liveKit.begin();
-  for (let i = 0; i < ALL_BODIES.length; i++) {
-    const b = ALL_BODIES[i];
+  for (let i = 0; i < bodies9H2B.length; i++) {
+    const b = bodies9H2B[i];
     vehicle(liveKit, b.base, (i % 6) * 5, Math.floor(i / 6) * 6, 0, 0, true, 0.06, {
       lod: 2,
       paint: 0x326a9c,
@@ -12904,4 +12906,557 @@ test("9H_2B Gerçek Three.js 69 geometri sınır kontrolü (23 gövde x 3 LOD) v
   liveKit.end();
   const [boxN, softN, tubeN, ballN] = liveKit.counts();
   assert.ok(boxN < 3200 && softN < 320 && tubeN < 900 && ballN < 420);
+});
+
+async function loadHeavyLoads9H2C() {
+  const path = "../src/game/three/heavyLoads.js";
+  return await import(path);
+}
+
+test("9H_2C 7 ağır vasıta gövdesi: katalog, seçim, dinamik yükler, güvenlik ve tedarik koruması", async () => {
+  const bv = (await loadBodyVariants9H2A()) as any;
+  const vl = (await loadVisitLook9H1()) as any;
+  const hl = (await loadHeavyLoads9H2C()) as any;
+  const { models } = await import("../src/game/three/vehicles.js");
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+
+  // 1 & 2. Tam 7 ağır vasıta gövdesi ve toplam 30 benzersiz gövde
+  assert.equal(bv.HEAVY_BODIES.length, 7);
+  assert.equal(bv.heavyBodies("tir").length, 7);
+  assert.equal(bv.heavyBodies("supply_truck").length, 0);
+  assert.equal(bv.heavyBodies("tanker").length, 0);
+  assert.equal(bv.heavyBodies("sedan").length, 0);
+  assert.equal(bv.ALL_BODIES.length, 30);
+  const allIds = new Set(bv.ALL_BODIES.map((b: any) => b.id));
+  assert.equal(allIds.size, 30, "all 30 body IDs must be unique");
+
+  // 3. Mevcut 25 temel model korunuyor
+  assert.equal(Object.keys(models).length, 25);
+
+  const expectedHeavyIds = [
+    "dump_truck",
+    "concrete_mixer",
+    "container_truck",
+    "log_truck",
+    "car_carrier",
+    "tractor_unit",
+    "box_truck",
+  ];
+  assert.deepEqual(
+    bv.HEAVY_BODIES.map((b: any) => b.id),
+    expectedHeavyIds,
+  );
+
+  // 4 & 29. Ağır gövdeler yalnız tir tabanına bağlı ve oto yıkamaya seçilmiyor
+  const washIds = new Set(bv.washBodies().map((b: any) => b.id));
+  for (const b of bv.HEAVY_BODIES) {
+    assert.equal(b.base, "tir");
+    assert.ok(b.seats <= 2, `${b.id} seat cap <= 2`);
+    assert.equal(bv.fitsWash(b), false, `${b.id} must not fit car wash`);
+    assert.equal(washIds.has(b.id), false, `${b.id} must not appear in washBodies()`);
+    const prof = getVehicleProfile(b.base);
+    assert.equal(prof.halfWidth, 1.22);
+    assert.equal(prof.halfLength, 3.65);
+  }
+
+  // 5 & 6. Tedarik kamyonu, tanker ve özel görev araçları yeni ağır gövde almıyor
+  for (const special of ["supply_truck", "tanker", "police", "ambulance", "taxi", "helicopter", "influencer"]) {
+    assert.equal(bv.variantsFor(special).length, 0);
+    for (let i = 0; i < 20; i++) {
+      const lk = vl.makeLook("9h2c-sp-" + special + "-" + i, special);
+      assert.equal(lk.bodyId, null);
+      assert.equal(lk.load, null);
+    }
+  }
+
+  // Prototip anahtarları güvenli
+  for (const bad of ["constructor", "toString", "__proto__", "valueOf", "hasOwnProperty", "unknown_heavy"]) {
+    assert.equal(bv.heavyBodies(bad).length, 0);
+    assert.equal(hl.makeHeavyLoad("tok-bad", bad), null);
+  }
+
+  // 7 & 8. Aynı token aynı gövde ve aynı yükü üretiyor; sıfır Math.random
+  const origRandom = Math.random;
+  let rngCalls = 0;
+  Math.random = () => {
+    rngCalls++;
+    return origRandom();
+  };
+  try {
+    const l1 = vl.makeLook("9h2c-det-77", "tir");
+    const l2 = vl.makeLook("9h2c-det-77", "tir");
+    assert.deepEqual(l1, l2);
+
+    // 9, 10, 11, 13, 18, 19. Çeşitlilik, orijinal TIR, bağımsız kabin/yük renkleri, yük çeşitleri
+    const seenBodies = new Set<string>();
+    let origTir = 0;
+    const dumpKinds = new Set<string>();
+    const containerColors = new Set<number>();
+    const containerPatterns = new Set<number>();
+    const logLevels = new Set<number>();
+    const carrierAmounts = new Set<number>();
+    const boxColors = new Set<number>();
+    let cabDiffFromLoad = 0;
+
+    for (let i = 0; i < 800; i++) {
+      const tok = "9h2c-mix-" + i;
+      const lk = vl.makeLook(tok, "tir");
+      if (lk.bodyId === null) {
+        origTir++;
+        assert.equal(lk.load, null);
+        continue;
+      }
+      seenBodies.add(lk.bodyId);
+      assert.ok(lk.load, `${lk.bodyId} must carry a deterministic HeavyLoad`);
+      if (lk.load.primaryColor !== lk.paint) cabDiffFromLoad++;
+      if (lk.bodyId === "dump_truck") dumpKinds.add(lk.load.kind);
+      if (lk.bodyId === "container_truck") {
+        containerColors.add(lk.load.primaryColor);
+        containerPatterns.add(lk.load.pattern);
+      }
+      if (lk.bodyId === "log_truck") logLevels.add(lk.load.amount);
+      if (lk.bodyId === "car_carrier") carrierAmounts.add(lk.load.amount);
+      if (lk.bodyId === "box_truck") boxColors.add(lk.load.primaryColor);
+    }
+
+    assert.equal(seenBodies.size, 7, "all 7 heavy bodies must be selectable: " + [...seenBodies].join(","));
+    assert.ok(origTir > 200 && origTir < 440, "original TIR must remain selectable (~40%): " + origTir);
+    assert.deepEqual([...dumpKinds].sort(), ["empty", "gravel", "sand"]);
+    assert.ok(containerColors.size >= 8, `container colors >= 8, got ${containerColors.size}`);
+    assert.equal(containerPatterns.size, 4, `container patterns === 4, got ${containerPatterns.size}`);
+    assert.deepEqual([...logLevels].sort(), [1, 2, 3]);
+    assert.ok(carrierAmounts.has(2) && carrierAmounts.has(3), "car_carrier supports 2 and 3 car layouts");
+    assert.ok(boxColors.size >= 5, `box_truck colors >= 5, got ${boxColors.size}`);
+    assert.ok(cabDiffFromLoad > 300, "cab paint and cargo color must be selected independently");
+    assert.equal(rngCalls, 0, "makeLook / makeHeavyLoad must never call Math.random()");
+  } finally {
+    Math.random = origRandom;
+  }
+});
+
+test("9H_2C Beton mikseri animasyonu, ağır pompa rotası, ekonomi korunumu, taşıyıcı izolasyonu ve kart etiketleri", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const { animate } = await import("../src/game/three/animate.js");
+  const { Operations } = await import("../src/game/three/operations.ts");
+  const { network } = await import("../src/game/three/network.js");
+  const { createCustomerInspectionCard } = await import("../src/game/three/customerCard.ts");
+  const { getLockedLandRects } = await import("../src/game/three/landParcels.js");
+  const vl = (await loadVisitLook9H1()) as any;
+  const hl = (await loadHeavyLoads9H2C()) as any;
+  const createInitialState = () => createRuntimeState(createInitialSaveData("Test9H2C"), false);
+
+  // Türkçe müşteri kartı etiketleri (gerçek createCustomerInspectionCard üzerinden)
+  {
+    const cs = createInitialState();
+    cs.started = true;
+    const cBus = new EventBus();
+    const cBays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+    const cOp = new Operations(cs, cBus, cBays);
+    const oldDoc = globalThis.document;
+    const oldWin = globalThis.window;
+    const { host, card, children } = createCardMockHost9H1();
+    (globalThis as any).document = { createElement: () => card };
+    (globalThis as any).window = { addEventListener() {}, removeEventListener() {} };
+    try {
+      const ctrl = createCustomerInspectionCard(
+        host,
+        { getCustomers: () => [], setSelectedCustomerId() {} },
+        cOp,
+        [],
+        cs,
+      );
+      const expectedHeavyLabels: Record<string, string> = {
+        dump_truck: "Damperli Kamyon",
+        concrete_mixer: "Beton Mikseri",
+        container_truck: "Konteyner TIR",
+        log_truck: "Tomruk Taşıma Kamyonu",
+        car_carrier: "Araç Taşıma Kamyonu",
+        tractor_unit: "Boş Çekici",
+        box_truck: "Kapalı Kasa Nakliye Kamyonu",
+      };
+      const baseSnap: any = {
+        id: "c-heavy",
+        token: "t-heavy",
+        name: "Mehmet Demir",
+        profileId: "trucker",
+        profileLabel: "TIR Şoförü",
+        ageGroup: "adult",
+        isLeader: true,
+        groupId: "g-heavy",
+        groupSize: 1,
+        memberIndex: 0,
+        sourceKind: "bay",
+        linkedVehicleKey: "12",
+        vehicleModel: "",
+        vehicleColorHex: 0x326a9c,
+        destination: null,
+        activity: "Yakıt alıyor",
+        spentAmount: 0,
+        purchaseSuccess: false,
+        fuelLiters: 200,
+        fuelType: "dizel",
+        fuelSpentAmount: 0,
+        carrying: "none",
+      };
+      for (const [bid, label] of Object.entries(expectedHeavyLabels)) {
+        ctrl.open({ ...baseSnap, vehicleModel: bid });
+        assert.equal(children['[data-val="vehicle"]'].textContent, label);
+      }
+      ctrl.destroy();
+    } finally {
+      (globalThis as any).document = oldDoc;
+      (globalThis as any).window = oldWin;
+    }
+  }
+
+  // 14, 15, 16, 17. Beton mikseri kazan dönüşü: gerçek vertex değişimi, FPS bağımsızlığı, pause ve reduced motion
+  const mixerLoad = hl.makeHeavyLoad("mixer-anim-1", "concrete_mixer");
+  const scene = new T.Scene();
+  const k = kit(scene, false);
+  const meshes = scene.children.filter((c: any) => c.isInstancedMesh);
+  const mat = new T.Matrix4();
+  const snapshotSignature = (simTime: number, reduced: boolean, lod: number) => {
+    k.begin();
+    vehicle(k, "tir", 0, 0, 0, 0, lod >= 1, 0.06, {
+      lod,
+      paint: 0x326a9c,
+      bodyId: "concrete_mixer",
+      load: mixerLoad,
+      simTime,
+      reduced,
+    });
+    k.end();
+    const coords: number[] = [];
+    for (const m of meshes as any[]) {
+      for (let i = 0; i < m.count; i++) {
+        m.getMatrixAt(i, mat);
+        coords.push(
+          Math.round(mat.elements[12] * 1000),
+          Math.round(mat.elements[13] * 1000),
+          Math.round(mat.elements[14] * 1000),
+        );
+      }
+    }
+    return coords.join(",");
+  };
+
+  const sigT0 = snapshotSignature(0, false, 2);
+  const sigT25 = snapshotSignature(2.5, false, 2);
+  assert.notEqual(sigT0, sigT25, "mixer drum must visibly rotate between simTime 0 and 2.5");
+  // FPS-independent & pause: same simTime always produces identical geometry
+  assert.equal(snapshotSignature(2.5, false, 2), sigT25, "same simTime must produce identical drum pose");
+  // Reduced motion freezes rotation across simTime
+  assert.equal(
+    snapshotSignature(0, true, 2),
+    snapshotSignature(4.7, true, 2),
+    "reduced motion must freeze concrete mixer drum rotation",
+  );
+  // LOD 0 stays static
+  assert.equal(
+    snapshotSignature(0, false, 0),
+    snapshotSignature(4.7, false, 0),
+    "LOD 0 must keep mixer drum static",
+  );
+
+  // 22. Boş çekici geometrik olarak orijinal TIR ve diğer 6 ağır gövdeden ayrılıyor
+  const drawSummary = (bodyId: string | null) => {
+    const rec = makeDetailedRecordingKit9H2A();
+    const load = bodyId ? hl.makeHeavyLoad("geo-diff-1", bodyId) : null;
+    vehicle(rec, "tir", 0, 0, 0, 0, true, 0.06, {
+      lod: 2,
+      paint: 0x326a9c,
+      bodyId,
+      load,
+      simTime: 1.0,
+    });
+    return rec.parts
+      .map((p) => `${p.k}:${p.w.toFixed(2)}x${p.h.toFixed(2)}x${p.d.toFixed(2)}@${p.y.toFixed(2)},${p.z.toFixed(2)}`)
+      .join("|");
+  };
+  const sigs = new Set<string>([drawSummary(null)]);
+  for (const id of [
+    "dump_truck",
+    "concrete_mixer",
+    "container_truck",
+    "log_truck",
+    "car_carrier",
+    "tractor_unit",
+    "box_truck",
+  ]) {
+    sigs.add(drawSummary(id));
+  }
+  assert.equal(sigs.size, 8, "original TIR + all 7 heavy bodies must have distinct geometries");
+
+  // 26. Kilitli ağır pompa satış üretmiyor
+  const lockedState = createInitialState();
+  lockedState.started = true;
+  lockedState.fuels.dizel = 900;
+  lockedState.investments.heavyTruckBay = 0;
+  const lockedBays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const heavyLocked = lockedBays[12];
+  assert.equal(heavyLocked.enabled(lockedState), false);
+  heavyLocked.start(lockedState);
+  assert.equal(heavyLocked.phase, "idle");
+
+  // 12, 20, 21, 25, 27, 28. Açık ağır pompa: rota, kilitli arsa koruması, 180-260L dizel, tek ödeme,
+  // car_carrier ek müşteri/trafik aktörü/ödeme üretmiyor, kamera LOD değişiminde yük korunuyor.
+  const runHeavyCycle = (forcedBody: string | null) => {
+    const s = createInitialState();
+    s.started = true;
+    s.stationExpansion = 3;
+    s.westSouthUnlocked = true;
+    s.investments.heavyTruckBay = 1;
+    s.fuels.dizel = 900;
+    const bus = new EventBus();
+    const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+    const op = new Operations(s, bus, bays);
+    const net = network({}, 1, s);
+    op.setNetwork(net);
+    const heavyBay = bays[12];
+    const cashStart = s.cash;
+    const servedStart = s.stats.carsServed;
+    const discoveredStart = Object.keys(s.vehicleCatalog ?? {}).length;
+
+    // Deterministic Math.random for identical economy comparison
+    const origRand = Math.random;
+    let step = 0;
+    Math.random = () => [0.42, 0.25, 0.77, 0.13][step++ % 4];
+    try {
+      heavyBay.start(s, { route: net.lanes[12].arrival, layoutRevision: 1 });
+      if (forcedBody) {
+        heavyBay.look = vl.makeLook(heavyBay.txId, "tir", forcedBody);
+      } else {
+        heavyBay.look = vl.makeLook(heavyBay.txId, "tir", null);
+      }
+      assert.equal(heavyBay.phase, "arrival");
+      assert.equal(heavyBay.vehicleModel, "tir");
+      assert.ok(heavyBay.order && heavyBay.order.fuel === "dizel");
+      assert.ok(heavyBay.order.liters >= 180 && heavyBay.order.liters <= 260);
+      const initialLook = heavyBay.look;
+
+      const draw = animate();
+      const lockedRects = getLockedLandRects(s);
+      // Arrival -> fill -> exit while sweeping camera widths (LOD 2 -> 1 -> 0 -> 2)
+      const widths = [18, 32, 46, 20];
+      let sawFill = false;
+      for (let i = 0; i < 600 && heavyBay.phase !== "idle"; i++) {
+        op.time += 0.1;
+        const route = heavyBay.phase === "arrival" ? net.lanes[12].arrival : net.lanes[12].exit;
+        heavyBay.tick(s, 0.1, { route, layoutRevision: 1, net });
+        if (heavyBay.phase === "fill") sawFill = true;
+        draw(makeDetailedRecordingKit9H2A(), op, [], [], [], net, 0.1, false, "high", widths[i % widths.length]);
+        if (heavyBay.phase !== "idle") {
+          assert.equal(heavyBay.look, initialLook, "heavy body & load must not change during visit or camera zoom");
+          const pose = draw.poses.get(12);
+          if (pose) {
+            assert.equal(pose.bodyId, initialLook?.bodyId ?? null);
+            assert.equal(pose.load, initialLook?.load ?? null);
+            // 27. Kilitli arsalardan kaçak geçiş yok
+            for (const r of lockedRects) {
+              const inside =
+                Math.abs(pose.x - r.x) < r.w - 0.1 && Math.abs(pose.z - r.z) < r.h - 0.1;
+              assert.equal(inside, false, `heavy bay crossed locked parcel ${r.id} at (${pose.x},${pose.z})`);
+            }
+          }
+          // 20. Taşınan otomobiller ek trafik aktörü veya müşteri oluşturmuyor
+          assert.equal(op.parked.length, 0);
+          assert.equal(draw.customers.length, 0);
+        }
+      }
+      assert.equal(sawFill, true);
+      assert.equal(heavyBay.phase, "idle");
+      return {
+        cashGain: s.cash - cashStart,
+        servedDelta: s.stats.carsServed - servedStart,
+        litersSold: 900 - s.fuels.dizel,
+        discoveredDelta: Object.keys(s.vehicleCatalog ?? {}).length - discoveredStart,
+      };
+    } finally {
+      Math.random = origRand;
+    }
+  };
+
+  const baseOutcome = runHeavyCycle(null);
+  const carrierOutcome = runHeavyCycle("car_carrier");
+  const dumpOutcome = runHeavyCycle("dump_truck");
+  assert.equal(carrierOutcome.servedDelta, 1);
+  assert.deepEqual(carrierOutcome, baseOutcome, "car_carrier must produce identical economy to base TIR");
+  assert.deepEqual(dumpOutcome, baseOutcome, "dump_truck must produce identical economy to base TIR");
+});
+
+test("9H_2C Gerçek Three.js 90 temel geometri + hareketli yük + kanopi yükseklik + yoğun sahne kit bütçesi", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const bv = (await loadBodyVariants9H2A()) as any;
+  const hl = (await loadHeavyLoads9H2C()) as any;
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+
+  assert.equal(bv.ALL_BODIES.length, 30);
+  const scene = new T.Scene();
+  const liveKit = kit(scene, false);
+  const instancedMeshes = scene.children.filter((c: any) => c.isInstancedMesh);
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const v = new T.Vector3();
+  const violations: string[] = [];
+
+  const measureAndCheck = (
+    label: string,
+    body: any,
+    lod: number,
+    load: any,
+    simTime = 0,
+  ) => {
+    const prof = getVehicleProfile(body.base);
+    liveKit.begin();
+    vehicle(liveKit, body.base, 0, 0, 0, 0, lod >= 1, 0.06, {
+      lod,
+      paint: 0x326a9c,
+      bodyId: body.id,
+      load,
+      simTime,
+      steer: 0,
+      pitch: 0,
+      rollTilt: 0,
+      heave: 0,
+      doorOpen: 0,
+      fuelCapOpen: 0,
+    });
+    liveKit.end();
+
+    let maxAbsX = 0;
+    let maxAbsZ = 0;
+    let maxRelY = 0;
+    let minWheelY = Infinity;
+    for (const mesh of instancedMeshes as any[]) {
+      const posAttr = mesh.geometry.attributes.position;
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, mat);
+        mesh.getColorAt(i, col);
+        const isGroundShadow =
+          col.getHex() === 0x565956 && Math.abs(mat.elements[13] - 0.095) < 0.02;
+        if (isGroundShadow) continue;
+        const isTire = mesh === instancedMeshes[2] && col.getHex() === 0x202b34;
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          v.fromBufferAttribute(posAttr, vi).applyMatrix4(mat);
+          const ax = Math.abs(v.x);
+          const az = Math.abs(v.z);
+          const ry = v.y - 0.06;
+          if (ax > maxAbsX) maxAbsX = ax;
+          if (az > maxAbsZ) maxAbsZ = az;
+          if (ry > maxRelY) maxRelY = ry;
+          if (isTire && v.y < minWheelY) minWheelY = v.y;
+        }
+      }
+    }
+    if (maxAbsX > prof.halfWidth + 0.001) {
+      violations.push(`${label}: maxAbsX=${maxAbsX.toFixed(4)} > ${prof.halfWidth.toFixed(3)}`);
+    }
+    if (maxAbsZ > prof.halfLength + 0.001) {
+      violations.push(`${label}: maxAbsZ=${maxAbsZ.toFixed(4)} > ${prof.halfLength.toFixed(3)}`);
+    }
+    if (body.heavy && maxRelY > bv.HEAVY_CLEARANCE_HEIGHT + 0.001) {
+      violations.push(`${label}: maxRelY=${maxRelY.toFixed(4)} > canopy ${bv.HEAVY_CLEARANCE_HEIGHT}`);
+    }
+    if (Math.abs(minWheelY - 0.06) > 0.012) {
+      violations.push(`${label}: wheel bottom y=${minWheelY.toFixed(4)} !== 0.06`);
+    }
+  };
+
+  // 23. 90 temel geometri kontrolü (30 gövde x 3 LOD)
+  let baseChecks = 0;
+  for (const body of bv.ALL_BODIES) {
+    const defLoad = body.heavy ? hl.makeHeavyLoad("base-chk-" + body.id, body.id) : null;
+    for (const lod of [0, 1, 2]) {
+      baseChecks++;
+      measureAndCheck(`${body.id} LOD${lod}`, body, lod, defLoad, 0);
+    }
+  }
+  assert.equal(baseChecks, 90, "must verify all 30 bodies x 3 LODs = 90 base geometries");
+
+  // 24 & 32. Ek hareketli yük ve tüm varyasyon kontrolleri
+  const byId = (id: string) => bv.getBodyVariant(id);
+
+  // Beton mikseri: 8 açı (0°, 45°, 90°, 135°, 180°, 225°, 270°, 315°) x LOD 1 & 2
+  const mixerBody = byId("concrete_mixer");
+  const mixerLoad0 = { ...hl.makeHeavyLoad("mix-rot", "concrete_mixer"), seed: 0 };
+  for (let step = 0; step < 8; step++) {
+    const simTime = (step / 8) * hl.MIXER_PERIOD_SEC;
+    for (const lod of [1, 2]) {
+      measureAndCheck(`concrete_mixer ${step * 45}deg LOD${lod}`, mixerBody, lod, mixerLoad0, simTime);
+    }
+  }
+
+  // Damper: boş, kum, çakıl
+  const dumpBody = byId("dump_truck");
+  for (const [kind, amount] of [
+    ["empty", 0],
+    ["sand", 1],
+    ["gravel", 2],
+  ] as const) {
+    const ld = { ...hl.makeHeavyLoad("dump-v", "dump_truck"), kind, amount };
+    for (const lod of [0, 1, 2]) {
+      measureAndCheck(`dump_truck ${kind} LOD${lod}`, dumpBody, lod, ld, 0);
+    }
+  }
+
+  // Tomruk: hafif (1), orta (2), tam (3)
+  const logBody = byId("log_truck");
+  for (const amount of [1, 2, 3]) {
+    const ld = { ...hl.makeHeavyLoad("log-v", "log_truck"), amount };
+    for (const lod of [0, 1, 2]) {
+      measureAndCheck(`log_truck amt=${amount} LOD${lod}`, logBody, lod, ld, 0);
+    }
+  }
+
+  // Araç taşıyıcı: 2 ve 3 otomobil düzenleri
+  const carrierBody = byId("car_carrier");
+  for (const amount of [2, 3]) {
+    const ld = { ...hl.makeHeavyLoad("car-v", "car_carrier"), amount };
+    for (const lod of [0, 1, 2]) {
+      measureAndCheck(`car_carrier amt=${amount} LOD${lod}`, carrierBody, lod, ld, 0);
+    }
+  }
+
+  // Konteyner: 4 firma deseni
+  const contBody = byId("container_truck");
+  for (const pattern of [0, 1, 2, 3]) {
+    const ld = { ...hl.makeHeavyLoad("cont-v", "container_truck"), pattern };
+    for (const lod of [0, 1, 2]) {
+      measureAndCheck(`container_truck pat=${pattern} LOD${lod}`, contBody, lod, ld, 0);
+    }
+  }
+
+  // Nakliye kamyonu: 3 geometrik şerit deseni
+  const boxBody = byId("box_truck");
+  for (const pattern of [0, 1, 2]) {
+    const ld = { ...hl.makeHeavyLoad("box-v", "box_truck"), pattern };
+    for (const lod of [0, 1, 2]) {
+      measureAndCheck(`box_truck pat=${pattern} LOD${lod}`, boxBody, lod, ld, 0);
+    }
+  }
+
+  assert.deepEqual(violations, [], "9H_2C geometry violations:\n" + violations.join("\n"));
+
+  // 31. Yoğun sahne kit bütçesi: 30 gövde + tedarik kamyonu + tanker + 2 otoyol aracı aynı karede
+  liveKit.begin();
+  for (let i = 0; i < bv.ALL_BODIES.length; i++) {
+    const b = bv.ALL_BODIES[i];
+    const ld = b.heavy ? hl.makeHeavyLoad("dense-" + i, b.id) : null;
+    vehicle(liveKit, b.base, (i % 6) * 6, Math.floor(i / 6) * 9, 0, 0, true, 0.06, {
+      lod: 2,
+      paint: 0x326a9c,
+      bodyId: b.id,
+      load: ld,
+      simTime: 3.2,
+    });
+  }
+  vehicle(liveKit, "supply_truck", -20, 0, 0, 0, true, 0.06, { lod: 2 });
+  vehicle(liveKit, "tir", -20, 10, 0, 0, true, 0.06, { lod: 2 });
+  liveKit.end();
+  const [boxN, softN, tubeN, ballN] = liveKit.counts();
+  assert.ok(boxN < 3200 && softN < 320 && tubeN < 900 && ballN < 420, `live kit overflow: ${[boxN, softN, tubeN, ballN]}`);
 });

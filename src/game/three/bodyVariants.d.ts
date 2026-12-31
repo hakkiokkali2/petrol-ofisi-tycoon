@@ -13,11 +13,14 @@ export interface Body {
   readonly openCabin?: boolean;
   readonly openBed?: boolean;
   readonly boxCargo?: boolean;
+  readonly heavy?: boolean;
 }
 
 export const PASSENGER_BODIES: readonly Body[];
 export const ADVENTURE_BODIES: readonly Body[];
 export const COMMERCIAL_BODIES: readonly Body[];
+export const HEAVY_BODIES: readonly Body[];
+export const HEAVY_CLEARANCE_HEIGHT: number;
 export const ALL_BODIES: readonly Body[];
 export const CAR_WASH_LIMITS: Readonly<{
   maxLength: number;
@@ -27,6 +30,7 @@ export const CAR_WASH_LIMITS: Readonly<{
 export const BODY_LABELS: Readonly<Record<string, string>>;
 
 export function variantsFor(base: string): readonly Body[];
+export function heavyBodies(base: string): readonly Body[];
 export function getBodyVariant(id: string | null | undefined): Body | null;
 export function capacity(id: string | null | undefined): number;
 export function fitsWash(body: Body | null | undefined): boolean;

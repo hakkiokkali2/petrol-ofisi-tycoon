@@ -61,6 +61,13 @@ const VEHICLE_LABELS: Record<string, string> = {
   service_van: "Teknik Servis Aracı",
   dolmus: "Dolmuş",
   staff_shuttle: "Personel Servisi",
+  dump_truck: "Damperli Kamyon",
+  concrete_mixer: "Beton Mikseri",
+  container_truck: "Konteyner TIR",
+  log_truck: "Tomruk Taşıma Kamyonu",
+  car_carrier: "Araç Taşıma Kamyonu",
+  tractor_unit: "Boş Çekici",
+  box_truck: "Kapalı Kasa Nakliye Kamyonu",
 };
 
 const FUEL_LABELS: Record<string, string> = {
