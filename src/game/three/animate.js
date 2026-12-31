@@ -230,6 +230,8 @@ export function animate() {
     selectedCustomerId = null;
   const bayPrevPhase = new Array(LANES.length).fill("idle");
   const bayCompleteFlash = new Float32Array(LANES.length);
+  const motelLooks = [null, null, null];
+  let lastMotelCheckoutDay = undefined;
 
   const render = (
     k,
@@ -1370,24 +1372,50 @@ export function animate() {
       }
     }
 
-    if (s.motelGuestsCheckedIn && !net?.pendingPlacement?.has("motel")) {
-      for (let i = 0; i < Math.min(3, s.motelGuestsCheckedIn); i++) {
-        const [mx, mz, myaw, my] = pose("motel", 39.6, -21 + i * 3, pi * 0.5);
-        drive(
-          "inn" + i,
-          "sedan",
-          mx,
-          mz,
-          myaw,
-          0.12 + my,
-          "inn:" + i,
-          null,
-          false,
-          my,
-          false,
-          "parked",
-        );
+    const checkoutDay = s.lastDawnCheckoutDay ?? -1;
+    if (lastMotelCheckoutDay !== undefined && checkoutDay !== lastMotelCheckoutDay) {
+      motelLooks.fill(null);
+    }
+    lastMotelCheckoutDay = checkoutDay;
+    const motelSlotsActive =
+      s.motelGuestsCheckedIn && !net?.pendingPlacement?.has("motel")
+        ? Math.min(3, Math.max(0, Math.floor(s.motelGuestsCheckedIn)))
+        : 0;
+    for (let i = motelSlotsActive; i < motelLooks.length; i++) {
+      motelLooks[i] = null;
+    }
+    for (let i = 0; i < motelSlotsActive; i++) {
+      let innLook = motelLooks[i];
+      if (!innLook) {
+        innLook = makeLook(nextVisitToken("inn"), "sedan");
+        motelLooks[i] = innLook;
       }
+      const [mx, mz, myaw, my] = pose("motel", 39.6, -21 + i * 3, pi * 0.5);
+      drive(
+        "inn" + i,
+        "sedan",
+        mx,
+        mz,
+        myaw,
+        0.12 + my,
+        innLook.token,
+        null,
+        false,
+        my,
+        false,
+        "parked",
+        "default",
+        0,
+        1,
+        false,
+        0,
+        -1,
+        -1,
+        false,
+        undefined,
+        0.58,
+        innLook,
+      );
     }
     if (op.reveal) {
       const { x, y, z } = op.reveal;
@@ -1723,6 +1751,12 @@ export function animate() {
   render.customerStates = customerAnim;
   render.setSelectedCustomerId = (id) => {
     selectedCustomerId = id ?? null;
+  };
+  render.clearTransient = () => {
+    poses.clear();
+    customerAnim.clear();
+    motelLooks.fill(null);
+    lastMotelCheckoutDay = undefined;
   };
   return render;
 }

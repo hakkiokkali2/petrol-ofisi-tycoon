@@ -27,5 +27,10 @@
 - Uzun süreli soak / ekonomi karşılaştırma koşusu (`tests/visit-mix.mjs` ve `tests/three-soak.mjs`) plan gereği 9H.11 paketinde tamamlanacaktır.
 - `Look` nesnesi şimdilik `{ token, base, paint }` yapısındadır; gövde çeşidi, donanım, plaka ve müdavim alanları sonraki paketlerde geriye uyumlu olarak genişletilecektir.
 
+## 9H.1 Bağımsız Denetim Düzeltmeleri
+- **Motel araç kimlikleri (`src/game/three/animate.js`, `src/game/three/view.js`):** Sabit `"inn:" + i` yuva kimliği kaldırıldı. `animate()` içinde sabit 3 yuvalı `motelLooks` ve şafak çıkış günü (`lastDawnCheckoutDay`) takibi eklendi; her yeni konaklamada `nextVisitToken("inn")` ile benzersiz `Look` üretilir, aynı konaklama boyunca ve kamera hareketlerinde sabit kalır, doluluk azaldığında/sıfırlandığında veya `clearTransientVisuals()` çağrıldığında temizlenir. Kayıt formatı ve ekonomi değişmedi.
+- **Tanımsız ve prototip model güvenliği (`src/game/three/visitLook.js`, `src/game/three/vehicles.js`):** `MODEL_POOL_MAP` prototipsiz (`Object.create(null)`) hale getirildi; `pickPaintForModel`, `defaultPaintForModel` ve `vehicle()` yalnız `Object.hasOwn(...)` ile nesnenin kendi anahtarlarını kabul eder. Bilinmeyen model adları ve `constructor`, `toString`, `__proto__`, `valueOf`, `hasOwnProperty` güvenle `models.sedan[0]` varsayılan rengine döner.
+- **Doğrulama:** Önce 2 yeni regresyon testi başarısız olarak doğrulandı, düzeltme sonrası `9H_1 ` (**6/6**), `npx tsc --noEmit` (**0 hata**), `npm test` (**271/271**) ve `npm run test:3d` (**Geçti**) tamamı yeşil.
+
 ### Sıradaki Paket
 - **9H.2A — 10 binek gövdesi** (`bodyVariants.js`, `vehicles.js`, `visitLook.js`, `customers.js`, `customerCard.ts`).

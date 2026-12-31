@@ -253,27 +253,29 @@ const CATEGORY_POOLS = Object.freeze({
   ]),
 });
 
-const MODEL_POOL_MAP = Object.freeze({
-  sedan: CATEGORY_POOLS.sedan,
-  suv: CATEGORY_POOLS.suv,
-  supercar: CATEGORY_POOLS.sport,
-  rally: CATEGORY_POOLS.sport,
-  vip: CATEGORY_POOLS.vip,
-  limousine: CATEGORY_POOLS.vip,
-  beetle: CATEGORY_POOLS.classic,
-  classic_club: CATEGORY_POOLS.classic,
-  ev: CATEGORY_POOLS.ev,
-  ev_sedan: CATEGORY_POOLS.ev,
-  ev_suv: CATEGORY_POOLS.ev,
-  van: CATEGORY_POOLS.commercial,
-  courier: CATEGORY_POOLS.commercial,
-  minibus: CATEGORY_POOLS.commercial,
-  bus: CATEGORY_POOLS.commercial,
-  tir: CATEGORY_POOLS.heavy,
-  truck: CATEGORY_POOLS.heavy,
-  motorcycle: CATEGORY_POOLS.motorcycle,
-  camper: CATEGORY_POOLS.camper,
-});
+const MODEL_POOL_MAP = Object.freeze(
+  Object.assign(Object.create(null), {
+    sedan: CATEGORY_POOLS.sedan,
+    suv: CATEGORY_POOLS.suv,
+    supercar: CATEGORY_POOLS.sport,
+    rally: CATEGORY_POOLS.sport,
+    vip: CATEGORY_POOLS.vip,
+    limousine: CATEGORY_POOLS.vip,
+    beetle: CATEGORY_POOLS.classic,
+    classic_club: CATEGORY_POOLS.classic,
+    ev: CATEGORY_POOLS.ev,
+    ev_sedan: CATEGORY_POOLS.ev,
+    ev_suv: CATEGORY_POOLS.ev,
+    van: CATEGORY_POOLS.commercial,
+    courier: CATEGORY_POOLS.commercial,
+    minibus: CATEGORY_POOLS.commercial,
+    bus: CATEGORY_POOLS.commercial,
+    tir: CATEGORY_POOLS.heavy,
+    truck: CATEGORY_POOLS.heavy,
+    motorcycle: CATEGORY_POOLS.motorcycle,
+    camper: CATEGORY_POOLS.camper,
+  }),
+);
 
 let visitTokenSeq = 1;
 
@@ -284,8 +286,13 @@ export function nextVisitToken(prefix = "visit") {
 }
 
 function defaultPaintForModel(base) {
-  const entry = models[base];
-  return entry ? entry[0] : models.sedan[0];
+  if (typeof base === "string" && Object.hasOwn(models, base)) {
+    const entry = models[base];
+    if (Array.isArray(entry) && Number.isInteger(entry[0])) {
+      return entry[0];
+    }
+  }
+  return models.sedan[0];
 }
 
 export function pickPaintForModel(token, base) {
@@ -295,10 +302,10 @@ export function pickPaintForModel(token, base) {
   if (PRESERVED_MODELS.has(base)) {
     return defaultPaintForModel(base);
   }
-  const pool = MODEL_POOL_MAP[base];
-  if (!pool) {
+  if (!Object.hasOwn(MODEL_POOL_MAP, base)) {
     return defaultPaintForModel(base);
   }
+  const pool = MODEL_POOL_MAP[base];
   const u = customerHashUnit(String(token) + ":9h:paint");
   const thresholds = pool.thresholds;
   for (let i = 0; i < thresholds.length; i++) {

@@ -74,7 +74,10 @@ for (const [mid, entry] of Object.entries(models)) {
 }
 
 export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = null) {
-  const [defaultPaint, l, h, type] = models[id] ?? models.sedan;
+  const [defaultPaint, l, h, type] =
+    typeof id === "string" && Object.hasOwn(models, id)
+      ? models[id]
+      : models.sedan;
   const c =
     fx &&
     Number.isInteger(fx.paint) &&

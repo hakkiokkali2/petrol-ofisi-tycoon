@@ -11807,3 +11807,102 @@ test("9H_1 Oto yıkama sırasında renk değişmiyor ve ortak model kaynağı ku
   assert.equal(wash.phase, "idle");
   assert.equal(wash.look, undefined, "completed service visit must release look");
 });
+
+test("9H_1 Motel konaklama araç kimlikleri konaklama boyunca sabit, yeni konaklamada benzersiz", async () => {
+  const { animate } = await import("../src/game/three/animate.js");
+
+  const s = createRuntimeState(createInitialSaveData("9H1-Motel"), false);
+  s.started = true;
+  s.eastWingUnlocked = true;
+  s.hospitality.motel = 1;
+  s.motelGuestsCheckedIn = 2;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const net = network({}, 1, s);
+  op.setNetwork(net);
+  const draw = animate();
+
+  // First stay: stable token and paint across frames and camera zoom/LOD changes
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 20);
+  const stay1Slot0 = draw.poses.get("inn0");
+  const stay1Slot1 = draw.poses.get("inn1");
+  assert.ok(stay1Slot0 && stay1Slot1);
+  const tok0 = stay1Slot0.token;
+  const tok1 = stay1Slot1.token;
+  const paint0 = stay1Slot0.paint;
+  const paint1 = stay1Slot1.paint;
+  assert.notEqual(tok0, tok1, "distinct motel slots must have distinct tokens");
+
+  for (const width of [18, 34, 55, 22]) {
+    draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", width);
+    assert.equal(draw.poses.get("inn0")?.token, tok0, "same stay must not generate per-frame token");
+    assert.equal(draw.poses.get("inn0")?.paint, paint0, "camera zoom must not change motel car paint");
+    assert.equal(draw.poses.get("inn1")?.token, tok1);
+    assert.equal(draw.poses.get("inn1")?.paint, paint1);
+  }
+
+  // Occupancy resets to 0 -> old motel poses & identities cleaned
+  s.motelGuestsCheckedIn = 0;
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.equal(draw.poses.has("inn0"), false, "vacated motel slot 0 must be pruned");
+  assert.equal(draw.poses.has("inn1"), false, "vacated motel slot 1 must be pruned");
+
+  // Second stay -> brand new unique tokens (not fixed "inn:0"/"inn:1")
+  s.motelGuestsCheckedIn = 2;
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  const stay2Slot0 = draw.poses.get("inn0");
+  const stay2Slot1 = draw.poses.get("inn1");
+  assert.ok(stay2Slot0 && stay2Slot1);
+  assert.notEqual(stay2Slot0.token, tok0, "new motel stay must receive a new unique token for slot 0");
+  assert.notEqual(stay2Slot1.token, tok1, "new motel stay must receive a new unique token for slot 1");
+
+  // Across multiple stays, slot 0 should produce varied paint colors
+  const seenStayPaints = new Set<number>([paint0, stay2Slot0.paint]);
+  for (let stay = 0; stay < 12; stay++) {
+    s.motelGuestsCheckedIn = 0;
+    draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+    s.motelGuestsCheckedIn = 1;
+    draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+    const p = draw.poses.get("inn0");
+    assert.ok(p);
+    seenStayPaints.add(p.paint);
+  }
+  assert.ok(seenStayPaints.size >= 3, "new motel stays must vary paint colors: " + seenStayPaints.size);
+
+  // Dawn checkout rollover without an intervening 0-guest frame also refreshes identity
+  const beforeDawnTok = draw.poses.get("inn0")?.token;
+  s.lastDawnCheckoutDay = (s.lastDawnCheckoutDay ?? -1) + 1;
+  draw(makeRecordingKit9H1(), op, [], [], {}, net, 0.05, false, "high", 22);
+  assert.notEqual(draw.poses.get("inn0")?.token, beforeDawnTok, "dawn checkout day rollover must refresh motel token");
+});
+
+test("9H_1 Tanımsız ve prototip model adları güvenli varsayılan sedan rengine döner", async () => {
+  const { makeLook, pickPaintForModel } = await loadVisitLook9H1();
+  const { models, vehicle } = await import("../src/game/three/vehicles.js");
+
+  const unsafeNames = [
+    "unknown_future_model_xyz",
+    "constructor",
+    "toString",
+    "__proto__",
+    "valueOf",
+    "hasOwnProperty",
+  ];
+  for (const name of unsafeNames) {
+    assert.equal(
+      pickPaintForModel("proto-tok-" + name, name),
+      models.sedan[0],
+      `pickPaintForModel must return default sedan paint for "${name}"`,
+    );
+    const lk = makeLook("proto-tok-" + name, name);
+    assert.equal(
+      lk.paint,
+      models.sedan[0],
+      `makeLook must return default sedan paint for "${name}"`,
+    );
+    const recKit = makeRecordingKit9H1();
+    vehicle(recKit, name, 0, 0, 0, 0, true, 0.06, { lod: 2, paint: lk.paint });
+    assert.ok(recKit.parts.length > 0, `vehicle() must safely render fallback for "${name}"`);
+  }
+});

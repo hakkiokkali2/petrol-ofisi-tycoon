@@ -1277,8 +1277,12 @@ export function createView(
       archSync.invalidate();
       envTonesKey = "";
       draw.setSelectedCustomerId?.(null);
-      draw.poses?.clear();
-      draw.customerStates?.clear();
+      if (draw.clearTransient) {
+        draw.clearTransient();
+      } else {
+        draw.poses?.clear();
+        draw.customerStates?.clear();
+      }
       clearCustomerGroupCache();
       trucks.fuel.visible = false;
       trucks.supply.visible = false;
