@@ -959,6 +959,17 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta v1.1.1',
+    date: '31 Aralık 2026',
+    title: 'Geleneksel Anadolu köyü ve 6 ürünlü tarlalar',
+    items: [
+      'İstasyon çevresindeki köy evleri cumbalı Anadolu konağı, avlulu köy evleri, köy kahvesi, taş çeşme ve ulu çınarlı köy meydanıyla baştan çizildi.',
+      'Doğu çiftlik bölgesine tahıl silolu büyük ambar, tarım serası, kırsal su deposu kulesi ve park etmiş saman römorklu traktör eklendi.',
+      'Tarlalar 6 farklı tarım ürünüyle (buğday, sürülmüş toprak, sebze, ayçiçeği, üzüm bağı ve zeytinlik) kuru taş duvarlar ve ahşap çitlerle zenginleştirildi.',
+      'Gece sıcak yanan köy sokak lambaları, pencere ve fener ışıkları ile 4 mevsim renk geçişleri mevcut performans bütçesi korunarak eklendi.',
+    ],
+  },
+  {
     version: '3D Beta v1.1',
     date: '31 Aralık 2026',
     title: 'Karşı Yaka ve yenilenen kır manzarası',

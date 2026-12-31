@@ -14578,6 +14578,40 @@ test("9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlant�
   assert.equal(checkedCombos, 84, "Expected all 84 motorcycle LOD/park/ride/steer combinations to be checked");
   assert.deepEqual(failures, [], "9H_2D kickstand & connectivity failures:\n" + failures.join("\n"));
 });
+
+test("Anadolu kırsalı yeniden tasarım: 6 ürünlü tarlalar, 9 geleneksel yapı, ağaç temizliği ve 4 mevsim paleti", () => {
+  const plan = planCountryside(27);
+  assert.equal(plan.houses.length, 9, "Dengeli Anadolu yerleşimi 9 yapı içermeli");
+  const styles = new Set(plan.houses.map((h: any) => h[3]));
+  for (const required of ["konak", "cottage", "barn", "greenhouse", "coop", "water_tower"]) {
+    assert.ok(styles.has(required), `Eksik geleneksel yapı tipi: ${required}`);
+  }
+  const crops = new Set(plan.fields.map((f: any) => f[5]));
+  for (const required of ["grain", "soil", "leaf", "sunflower", "vineyard", "orchard"]) {
+    assert.ok(crops.has(required), `Eksik tarla ürünü: ${required}`);
+  }
+  // No planned tree may spawn inside a house or farm building footprint
+  for (const tree of plan.trees as any[]) {
+    for (const [hx, hz, hs] of plan.houses as any[]) {
+      assert.ok(
+        Math.hypot(tree.x - hx, tree.z - hz) >= 8.4 * hs,
+        `Ağaç (${tree.x.toFixed(1)}, ${tree.z.toFixed(1)}) yapıya (${hx}, ${hz}) çok yakın`,
+      );
+    }
+  }
+  // Verify all 4 seasons update baked vertex colors cleanly without recreating geometries
+  const scene = new Scene();
+  const env = createCountryside(scene, plan);
+  const terrain = env.group.getObjectByName("fields-and-ridges") as any;
+  const colAttr = terrain.geometry.attributes.color;
+  const samples = new Set<string>();
+  for (const season of ["spring", "summer", "autumn", "winter"]) {
+    env.update(10, season, 0, false, "high", false);
+    samples.add(`${colAttr.getX(0).toFixed(3)},${colAttr.getY(0).toFixed(3)},${colAttr.getZ(0).toFixed(3)}`);
+  }
+  assert.equal(samples.size, 4, "4 mevsimin her biri tarla renklerini belirgin şekilde güncellemeli");
+  env.dispose();
+});
 test("parallel west strips share a longitudinal boundary and retain old saves", async () => {
   const {s,m} = await trafficBeta();
   const { validatePlan, normalizeLayout } = await import("../src/game/three/layout.ts");
