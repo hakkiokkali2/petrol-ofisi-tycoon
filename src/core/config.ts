@@ -957,6 +957,17 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
     ],
   },
   {
+    version: '3D Beta v1.0.2',
+    date: '31 Aralık 2026',
+    title: '36 yeni araç görünümü ve 32 renk',
+    items: [
+      'Trafiğe 10 binek otomobil, 6 arazi ve özel kullanım aracı, 7 ticari araç, 7 ağır vasıta ve 6 motosiklet görünümü eklendi.',
+      'Araçlar istasyona girişten çıkışa kadar aynı rengi ve gövdeyi korur. Müşteri kartında aracın modelini ve rengini görebilirsin.',
+      'Ağır vasıta pompasında dönen beton mikserlerine, otomobil taşıyıcılarına ve farklı miktarlarda yük taşıyan kamyonlara rastlayabilirsin.',
+      'Oto yıkamaya artık farklı araçlar geliyor. Elektrikli motosikletler şarj istasyonuna uğruyor. Parkta sürücüsü inen motosikletler ayaklık üzerinde duruyor.',
+    ],
+  },
+  {
     version: '3D Beta v1.0.1',
     date: '31 Aralık 2026',
     title: 'İstasyon trafiği ve yaya yolları',
