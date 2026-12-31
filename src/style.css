@@ -270,7 +270,7 @@ textarea:focus-visible {
 }
 
 /* ==========================================================================
-   FULL-SCREEN STAGE APP SHELL (SLIM TOP HUD + 100% REMAINING PHASER STAGE)
+   FULL-SCREEN STAGE APP SHELL (SLIM TOP HUD + 100% REMAINING 3D STAGE)
    ========================================================================== */
 .app-shell {
   display: grid;
@@ -664,7 +664,7 @@ textarea:focus-visible {
   border-color: var(--border-strong);
 }
 
-/* ZONE 2: LIVE PHASER STAGE (~50%) */
+/* ZONE 2: LIVE 3D STAGE (~50%) */
 .stage-zone {
   position: relative;
   width: 100%;
