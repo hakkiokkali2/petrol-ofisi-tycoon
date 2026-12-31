@@ -1,6 +1,6 @@
 // ============================================================================
-// Paket 9H.2A + 9H.2B + 9H.2C — Low-Poly Vehicle Body Variants
-// - 10 Passenger (9H.2A) + 6 Adventure (9H.2B) + 7 Commercial (9H.2B) + 7 Heavy (9H.2C) = 30 bodies.
+// Paket 9H.2A + 9H.2B + 9H.2C + 9H.2D — Low-Poly Vehicle Body Variants
+// - 10 Passenger (9H.2A) + 6 Adventure (9H.2B) + 7 Commercial (9H.2B) + 7 Heavy (9H.2C) + 6 Motorcycles (9H.2D) = 36 bodies.
 // - Pure frozen descriptors (zero runtime allocs, zero Math.random).
 // - Every body sits strictly inside its base physics profile bounds and seat cap.
 // - Car wash compatibility derived from real models/carWash.js tunnel envelope.
@@ -422,6 +422,118 @@ export const HEAVY_BODIES = Object.freeze([
   }),
 ]);
 
+export const BIKE_BODIES = Object.freeze([
+  Object.freeze({
+    id: "scooter",
+    label: "Scooter",
+    base: "motorcycle",
+    seats: 1,
+    length: 1.92,
+    width: 0.74,
+    height: 1.28,
+    wheelRadius: 0.23,
+    frontWheelRadius: 0.23,
+    rearWheelRadius: 0.23,
+    wheelWidth: 0.16,
+    frontWheelWidth: 0.15,
+    rearWheelWidth: 0.16,
+    wheelInset: 0,
+    axles: Object.freeze([0.66, -0.64]),
+    bike: true,
+  }),
+  Object.freeze({
+    id: "sport_bike",
+    label: "Yarış Motosikleti",
+    base: "motorcycle",
+    seats: 1,
+    length: 2.18,
+    width: 0.78,
+    height: 1.24,
+    wheelRadius: 0.31,
+    frontWheelRadius: 0.3,
+    rearWheelRadius: 0.31,
+    wheelWidth: 0.24,
+    frontWheelWidth: 0.17,
+    rearWheelWidth: 0.24,
+    wheelInset: 0,
+    axles: Object.freeze([0.74, -0.72]),
+    bike: true,
+  }),
+  Object.freeze({
+    id: "touring_bike",
+    label: "Touring Motosiklet",
+    base: "motorcycle",
+    seats: 1,
+    length: 2.38,
+    width: 1.08,
+    height: 1.46,
+    wheelRadius: 0.31,
+    frontWheelRadius: 0.31,
+    rearWheelRadius: 0.31,
+    wheelWidth: 0.22,
+    frontWheelWidth: 0.18,
+    rearWheelWidth: 0.22,
+    wheelInset: 0,
+    axles: Object.freeze([0.78, -0.78]),
+    bike: true,
+  }),
+  Object.freeze({
+    id: "chopper",
+    label: "Chopper",
+    base: "motorcycle",
+    seats: 1,
+    length: 2.42,
+    width: 0.92,
+    height: 1.38,
+    wheelRadius: 0.3,
+    frontWheelRadius: 0.36,
+    rearWheelRadius: 0.3,
+    wheelWidth: 0.26,
+    frontWheelWidth: 0.14,
+    rearWheelWidth: 0.26,
+    wheelInset: 0,
+    axles: Object.freeze([0.84, -0.82]),
+    bike: true,
+  }),
+  Object.freeze({
+    id: "dirt_bike",
+    label: "Cross Motosiklet",
+    base: "motorcycle",
+    seats: 1,
+    length: 2.24,
+    width: 0.86,
+    height: 1.36,
+    wheelRadius: 0.34,
+    frontWheelRadius: 0.37,
+    rearWheelRadius: 0.34,
+    wheelWidth: 0.17,
+    frontWheelWidth: 0.14,
+    rearWheelWidth: 0.17,
+    wheelInset: 0,
+    axles: Object.freeze([0.78, -0.76]),
+    bike: true,
+  }),
+  Object.freeze({
+    id: "electric_bike",
+    label: "Elektrikli Motosiklet",
+    base: "motorcycle",
+    seats: 1,
+    length: 2.12,
+    width: 0.78,
+    height: 1.24,
+    wheelRadius: 0.3,
+    frontWheelRadius: 0.3,
+    rearWheelRadius: 0.3,
+    wheelWidth: 0.2,
+    frontWheelWidth: 0.17,
+    rearWheelWidth: 0.2,
+    wheelInset: 0,
+    axles: Object.freeze([0.72, -0.7]),
+    bike: true,
+    electric: true,
+  }),
+]);
+
 export const HEAVY_CLEARANCE_HEIGHT = 3.55;
 
 export const ALL_BODIES = Object.freeze([
@@ -429,6 +541,7 @@ export const ALL_BODIES = Object.freeze([
   ...ADVENTURE_BODIES,
   ...COMMERCIAL_BODIES,
   ...HEAVY_BODIES,
+  ...BIKE_BODIES,
 ]);
 
 // Physical envelope of Level 1 Car Wash tunnel (models/carWash.js):
@@ -445,7 +558,7 @@ export const CAR_WASH_LIMITS = Object.freeze({
 export function fitsWash(body) {
   if (!body || typeof body !== "object") return false;
   if (typeof body.id !== "string" || !Object.hasOwn(BY_ID, body.id)) return false;
-  if (body.heavy || body.openCabin || body.openBed || body.boxCargo) return false;
+  if (body.heavy || body.bike || body.openCabin || body.openBed || body.boxCargo) return false;
   return (
     body.length <= CAR_WASH_LIMITS.maxLength &&
     body.width <= CAR_WASH_LIMITS.maxWidth &&
@@ -502,7 +615,17 @@ export function washBodies() {
   return WASH_COMPATIBLE;
 }
 
+const FUEL_BIKES = Object.freeze(BIKE_BODIES.filter((b) => !b.electric));
+
 export function heavyBodies(base) {
   if (base !== "tir") return EMPTY_BODIES;
   return HEAVY_BODIES;
+}
+
+export function bikeBodies() {
+  return BIKE_BODIES;
+}
+
+export function fuelBikeBodies() {
+  return FUEL_BIKES;
 }

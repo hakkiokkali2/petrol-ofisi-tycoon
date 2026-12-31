@@ -12926,9 +12926,15 @@ test("9H_2C 7 ağır vasıta gövdesi: katalog, seçim, dinamik yükler, güvenl
   assert.equal(bv.heavyBodies("supply_truck").length, 0);
   assert.equal(bv.heavyBodies("tanker").length, 0);
   assert.equal(bv.heavyBodies("sedan").length, 0);
-  assert.equal(bv.ALL_BODIES.length, 30);
-  const allIds = new Set(bv.ALL_BODIES.map((b: any) => b.id));
-  assert.equal(allIds.size, 30, "all 30 body IDs must be unique");
+  const bodies9H2C = [
+    ...bv.PASSENGER_BODIES,
+    ...bv.ADVENTURE_BODIES,
+    ...bv.COMMERCIAL_BODIES,
+    ...bv.HEAVY_BODIES,
+  ];
+  assert.equal(bodies9H2C.length, 30);
+  const allIds = new Set(bodies9H2C.map((b: any) => b.id));
+  assert.equal(allIds.size, 30, "all 30 non-bike body IDs must be unique");
 
   // 3. Mevcut 25 temel model korunuyor
   assert.equal(Object.keys(models).length, 25);
@@ -13294,7 +13300,13 @@ test("9H_2C Gerçek Three.js 90 temel geometri + hareketli yük + kanopi yüksek
   const hl = (await loadHeavyLoads9H2C()) as any;
   const { getVehicleProfile } = await import("../src/game/three/motion.js");
 
-  assert.equal(bv.ALL_BODIES.length, 30);
+  const bodies9H2C = [
+    ...bv.PASSENGER_BODIES,
+    ...bv.ADVENTURE_BODIES,
+    ...bv.COMMERCIAL_BODIES,
+    ...bv.HEAVY_BODIES,
+  ];
+  assert.equal(bodies9H2C.length, 30);
   const scene = new T.Scene();
   const liveKit = kit(scene, false);
   const instancedMeshes = scene.children.filter((c: any) => c.isInstancedMesh);
@@ -13368,7 +13380,7 @@ test("9H_2C Gerçek Three.js 90 temel geometri + hareketli yük + kanopi yüksek
 
   // 23. 90 temel geometri kontrolü (30 gövde x 3 LOD)
   let baseChecks = 0;
-  for (const body of bv.ALL_BODIES) {
+  for (const body of bodies9H2C) {
     const defLoad = body.heavy ? hl.makeHeavyLoad("base-chk-" + body.id, body.id) : null;
     for (const lod of [0, 1, 2]) {
       baseChecks++;
@@ -13799,4 +13811,532 @@ test("9H_2C Araç taşıyıcı OBB kesişim regresyonu (amount 2/3 x pattern 0..
     const ld = hl.makeHeavyLoad(tok, "car_carrier");
     assert.ok(ld && (ld.amount === 2 || ld.amount === 3) && ld.pattern >= 0 && ld.pattern <= 3);
   }
+});
+
+async function loadMotorcycleBodies9H2D() {
+  const path = "../src/game/three/motorcycleBodies.js";
+  return await import(path);
+}
+
+test("9H_2D 6 motosiklet gövdesi: katalog, kapasite, elektrikli yakıt koruması, seçim, kart ve konvoy", async () => {
+  const bv = (await loadBodyVariants9H2A()) as any;
+  const vl = (await loadVisitLook9H1()) as any;
+  const mb = (await loadMotorcycleBodies9H2D()) as any;
+  const { models } = await import("../src/game/three/vehicles.js");
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+  const { Operations } = await import("../src/game/three/operations.ts");
+  const { createCustomerInspectionCard } = await import("../src/game/three/customerCard.ts");
+  const { getVehicleMaxOccupants, resolveCustomerGroup } = await import("../src/game/three/customers.js");
+  const { network } = await import("../src/game/three/network.js");
+
+  // 1, 2, 3, 4. Tam 6 motosiklet, toplam 36 benzersiz gövde, 25 temel model, kapasite === 1
+  assert.equal(bv.BIKE_BODIES.length, 6);
+  assert.equal(bv.bikeBodies().length, 6);
+  assert.ok(bv.bikeBodies().every((b: any) => b.seats === 1));
+  assert.equal(bv.ALL_BODIES.length, 36);
+  assert.equal(new Set(bv.ALL_BODIES.map((b: any) => b.id)).size, 36);
+  assert.equal(Object.keys(models).length, 25);
+
+  const expectedBikeIds = [
+    "scooter",
+    "sport_bike",
+    "touring_bike",
+    "chopper",
+    "dirt_bike",
+    "electric_bike",
+  ];
+  assert.deepEqual(
+    bv.BIKE_BODIES.map((b: any) => b.id),
+    expectedBikeIds,
+  );
+
+  // 10 & 11. Oto yıkama ve ağır vasıta pompası dışlaması + fizik profili doğrulaması
+  const washIds = new Set(bv.washBodies().map((b: any) => b.id));
+  assert.equal(bv.heavyBodies("motorcycle").length, 0);
+  for (const b of bv.BIKE_BODIES) {
+    assert.equal(b.base, "motorcycle");
+    assert.equal(b.seats, 1);
+    assert.equal(getVehicleMaxOccupants("motorcycle", b.id), 1);
+    assert.equal(bv.fitsWash(b), false, `${b.id} must not fit car wash`);
+    assert.equal(washIds.has(b.id), false);
+    const prof = getVehicleProfile(b.base);
+    assert.equal(prof.halfWidth, 0.62);
+    assert.equal(prof.halfLength, 1.25);
+    const rig = mb.getBikeRig(b.id);
+    assert.ok(rig && rig.seatAnchor && rig.handlebarAnchor && rig.footrestAnchor && rig.helmetAnchor);
+  }
+  assert.equal(mb.getBikeRig("electric_bike").hasExhaust, false);
+  assert.equal(mb.getBikeRig("electric_bike").hasFuelCap, false);
+
+  // 5, 6, 7, 8, 12, 27. Yakıt seçiminde electric_bike asla seçilmez; otoyol 6 modeli de görür; EV şarjda electric_bike seçilebilir; sıfır Math.random
+  const origRandom = Math.random;
+  let rngCalls = 0;
+  Math.random = () => {
+    rngCalls++;
+    return origRandom();
+  };
+  try {
+    const det1 = vl.makeLook("9h2d-det-11", "motorcycle");
+    const det2 = vl.makeLook("9h2d-det-11", "motorcycle");
+    assert.deepEqual(det1, det2);
+    assert.equal(det1.load, null);
+
+    const fuelSeen = new Set<string>();
+    let origBike = 0;
+    for (let i = 0; i < 600; i++) {
+      const lk = vl.makeLook("9h2d-fuel-" + i, "motorcycle");
+      assert.equal(lk.load, null);
+      assert.notEqual(lk.bodyId, "electric_bike", "fuel motorcycle visit must NEVER select electric_bike");
+      if (lk.bodyId === null) origBike++;
+      else fuelSeen.add(lk.bodyId);
+    }
+    assert.deepEqual([...fuelSeen].sort(), ["chopper", "dirt_bike", "scooter", "sport_bike", "touring_bike"]);
+    assert.ok(origBike > 150 && origBike < 340, `original motorcycle must remain ~40%: ${origBike}/600`);
+
+    // Dekoratif otoyol trafiği 6 modeli de (electric_bike dahil) üretebilir
+    const ambSeen = new Set<string>();
+    for (let i = 0; i < 600; i++) {
+      const lk = vl.makeAmbientLook("9h2d-amb-" + i, "motorcycle");
+      if (lk.bodyId) ambSeen.add(lk.bodyId);
+    }
+    assert.equal(ambSeen.size, 6, "ambient highway traffic must reach all 6 motorcycle bodies");
+
+    // EV şarj havuzu electric_bike seçebilir
+    let evBikes = 0;
+    let evCars = 0;
+    for (let i = 0; i < 300; i++) {
+      const lk = vl.makeEvLook("9h2d-ev-" + i, i % 2 === 0 ? "ev_sedan" : "ev_suv");
+      if (lk.bodyId === "electric_bike") {
+        assert.equal(lk.base, "motorcycle");
+        evBikes++;
+      } else {
+        assert.ok(lk.base === "ev_sedan" || lk.base === "ev_suv");
+        evCars++;
+      }
+    }
+    assert.ok(evBikes >= 20 && evCars >= 180, `EV charger mix should include electric_bike & EV cars (${evBikes}/${evCars})`);
+    assert.equal(rngCalls, 0, "makeLook/makeAmbientLook/makeEvLook must never call Math.random()");
+  } finally {
+    Math.random = origRandom;
+  }
+
+  // 14. Müşteri kartı Türkçe etiketleri
+  const s = createRuntimeState(createInitialSaveData("Test9H2D"), false);
+  s.started = true;
+  const bus = new EventBus();
+  const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+  const op = new Operations(s, bus, bays);
+  const oldDoc = globalThis.document;
+  const oldWin = globalThis.window;
+  const { host, card, children } = createCardMockHost9H1();
+  (globalThis as any).document = { createElement: () => card };
+  (globalThis as any).window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    const ctrl = createCustomerInspectionCard(
+      host,
+      { getCustomers: () => [], setSelectedCustomerId() {} },
+      op,
+      [],
+      s,
+    );
+    const expectedBikeLabels: Record<string, string> = {
+      scooter: "Scooter",
+      sport_bike: "Yarış Motosikleti",
+      touring_bike: "Touring Motosiklet",
+      chopper: "Chopper",
+      dirt_bike: "Cross Motosiklet",
+      electric_bike: "Elektrikli Motosiklet",
+    };
+    const snapBase: any = {
+      id: "cb1",
+      token: "tb1",
+      name: "Emre Kaya",
+      profileId: "biker",
+      profileLabel: "Motosikletli Müşteri",
+      ageGroup: "adult",
+      isLeader: true,
+      groupId: "gb1",
+      groupSize: 1,
+      memberIndex: 0,
+      sourceKind: "parking",
+      linkedVehicleKey: "park:0",
+      vehicleModel: "",
+      vehicleColorHex: 0xd63832,
+      destination: "market",
+      activity: "Markete yürüyor",
+      spentAmount: 0,
+      purchaseSuccess: false,
+      fuelLiters: 12,
+      fuelType: "benzin",
+      fuelSpentAmount: 420,
+      carrying: "none",
+    };
+    for (const [bid, label] of Object.entries(expectedBikeLabels)) {
+      ctrl.open({ ...snapBase, vehicleModel: bid });
+      assert.equal(children['[data-val="vehicle"]'].textContent, label);
+    }
+    ctrl.destroy();
+  } finally {
+    (globalThis as any).document = oldDoc;
+    (globalThis as any).window = oldWin;
+  }
+
+  // 23 & 7 & 8. biker_convoy etkinliği yakıt motosikletlerini üretir, asla electric_bike üretmez, biker profili korunur
+  const convoyState = createRuntimeState(createInitialSaveData("Convoy9H2D"), false);
+  convoyState.started = true;
+  convoyState.upgrades.pumps = 4;
+  convoyState.fuels.benzin = 900;
+  convoyState.fuels.dizel = 900;
+  convoyState.fuels.lpg = 900;
+  convoyState.activeEvent = { id: "biker_convoy", name: "Motosiklet Konvoyu", remainingSec: 45, trafficMult: 1.4 };
+  const convoyNet = network({}, 1, convoyState);
+  const convoySeen = new Set<string>();
+  const savedRand = Math.random;
+  let lcg = 1234567;
+  Math.random = () => {
+    lcg = (Math.imul(lcg, 1664525) + 1013904223) >>> 0;
+    return lcg / 4294967296;
+  };
+  try {
+    for (let i = 0; i < 120; i++) {
+      const bay = new Bay(i % 4);
+      bay.start(convoyState, { route: convoyNet.lanes[i % 4].arrival, layoutRevision: 1 });
+      if (bay.vehicleModel === "motorcycle") {
+        assert.notEqual(bay.look?.bodyId, "electric_bike", "fuel convoy must never spawn electric_bike");
+        assert.ok(bay.order && (bay.order.fuel === "benzin" || bay.order.fuel === "dizel" || bay.order.fuel === "lpg"));
+        convoySeen.add(bay.look?.bodyId ?? "original");
+        const grp = resolveCustomerGroup(bay.look!.token, "motorcycle", {
+          sourceKind: "parking",
+          bodyId: bay.look!.bodyId,
+        });
+        assert.equal(grp.size, 1);
+        assert.equal(grp.members[0].profileId, "biker");
+      }
+    }
+  } finally {
+    Math.random = savedRand;
+  }
+  assert.ok(convoySeen.size >= 4, "biker_convoy must produce multiple fuel bike bodies: " + [...convoySeen].join(","));
+
+  // 30. POT6 kayıt formatı round-trip değişmiyor
+  const code = exportSaveCode(extractSaveData(convoyState));
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+});
+
+test("9H_2D Sürücü park görünürlüğü, 2 tekerlek zemin/yön/dönüş fiziği ve EV şarj döngüsü", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const { animate } = await import("../src/game/three/animate.js");
+  const { Operations } = await import("../src/game/three/operations.ts");
+  const { network } = await import("../src/game/three/network.js");
+  const { stepVehicleDynamics, createVehicleAnimState } = await import("../src/game/three/vehicleDynamics.js");
+  const bv = (await loadBodyVariants9H2A()) as any;
+  const vl = (await loadVisitLook9H1()) as any;
+
+  // 15, 16, 17, 18, 19. Tekerlek sayısı (2), merkez hattı (x=0), zemin teması, gidon/ön tekerlek hizası, arka tekerlek sabit, ileri/geri dönüş
+  const scene = new T.Scene();
+  const k = kit(scene, false);
+  const [boxMesh, , tubeMesh] = scene.children.filter((c: any) => c.isInstancedMesh) as any[];
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const pos = new T.Vector3();
+  const quat = new T.Quaternion();
+  const scl = new T.Vector3();
+
+  for (const b of bv.BIKE_BODIES) {
+    const steerVal = 0.34;
+    k.begin();
+    vehicle(k, "motorcycle", 0, 0, 0, 1.5, true, 0.06, {
+      lod: 2,
+      paint: 0xd63832,
+      bodyId: b.id,
+      steer: steerVal,
+      riderVisible: true,
+    });
+    k.end();
+
+    const tires: { x: number; y: number; z: number; d: number; yaw: number }[] = [];
+    for (let i = 0; i < tubeMesh.count; i++) {
+      tubeMesh.getMatrixAt(i, mat);
+      tubeMesh.getColorAt(i, col);
+      mat.decompose(pos, quat, scl);
+      // Bike tires are dark rubber (0x202b34), rotated on Z by ~PI/2, sitting near ground y <= 0.45
+      if (col.getHex() === 0x202b34 && pos.y < 0.48 && scl.x >= 0.4) {
+        const fwd = new T.Vector3(0, 0, 1).applyQuaternion(quat);
+        const wheelYaw = Math.atan2(fwd.x, fwd.z);
+        tires.push({ x: pos.x, y: pos.y, z: pos.z, d: scl.x, yaw: wheelYaw });
+      }
+    }
+    assert.equal(tires.length, 2, `${b.id}: must have strictly 2 tires, got ${tires.length}`);
+    const frontTire = tires[0].z > tires[1].z ? tires[0] : tires[1];
+    const rearTire = tires[0].z > tires[1].z ? tires[1] : tires[0];
+    assert.ok(Math.abs(frontTire.x) < 0.002 && Math.abs(rearTire.x) < 0.002, `${b.id}: both wheels on centerline x=0`);
+    assert.ok(Math.abs(frontTire.y - frontTire.d * 0.5 - 0.06) < 0.01, `${b.id}: front tire grounded`);
+    assert.ok(Math.abs(rearTire.y - rearTire.d * 0.5 - 0.06) < 0.01, `${b.id}: rear tire grounded`);
+    // Front wheel steers by +steerVal, rear wheel MUST NOT steer
+    assert.ok(Math.abs(frontTire.yaw - steerVal) < 0.02, `${b.id}: front wheel yaw ${frontTire.yaw} !== ${steerVal}`);
+    assert.ok(Math.abs(rearTire.yaw) < 0.01, `${b.id}: rear wheel must not steer (yaw=${rearTire.yaw})`);
+
+    // Handlebar bar rotates in the SAME direction as front wheel steer
+    let foundSteeredBar = false;
+    for (let i = 0; i < boxMesh.count; i++) {
+      boxMesh.getMatrixAt(i, mat);
+      mat.decompose(pos, quat, scl);
+      if (scl.x >= 0.52 && scl.y <= 0.09 && pos.y >= 0.9 && pos.z > 0.2) {
+        const rightAxis = new T.Vector3(1, 0, 0).applyQuaternion(quat);
+        const barYaw = Math.atan2(-rightAxis.z, rightAxis.x);
+        if (Math.abs(barYaw - steerVal) < 0.04) foundSteeredBar = true;
+      }
+    }
+    assert.equal(foundSteeredBar, true, `${b.id}: handlebar must turn with front wheel steer`);
+  }
+
+  // 19. Forward & reverse wheel roll matches signed travel distance / wheelRadius
+  const dynCar = createVehicleAnimState("bike-roll", "tok-r", "motorcycle", "default");
+  const outLights = { braking: false, signal: 0, blinkOn: false, reversing: false };
+  stepVehicleDynamics(dynCar, { modelId: "motorcycle", x: 0, z: 0, yaw: 0, dt: 0.1, time: 0.1, reduced: false, movingPhase: true, wheelRadius: 0.3 }, outLights);
+  stepVehicleDynamics(dynCar, { modelId: "motorcycle", x: 0, z: 1.5, yaw: 0, dt: 0.1, time: 0.2, reduced: false, movingPhase: true, wheelRadius: 0.3 }, outLights);
+  assert.ok(Math.abs(dynCar.roll - 1.5 / 0.3) < 0.01, `forward roll expected 5.0, got ${dynCar.roll}`);
+  stepVehicleDynamics(dynCar, { modelId: "motorcycle", x: 0, z: 0.9, yaw: 0, dt: 0.1, time: 0.3, reduced: false, movingPhase: true, wheelRadius: 0.3 }, outLights);
+  assert.ok(Math.abs(dynCar.roll - 0.9 / 0.3) < 0.01, `reverse roll expected 3.0, got ${dynCar.roll}`);
+
+  // 20, 21, 22. Park halinde sürücü davranışı: transfer (binili) -> walkOut/shopping/walkBack (boş) -> parked/exit (binili)
+  // Hem orijinal motosiklet hem yeni gövde (chopper) için doğrula!
+  for (const forcedBody of [null, "chopper"]) {
+    const s = createRuntimeState(createInitialSaveData("BikePark9H2D"), false);
+    s.started = true;
+    s.upgrades.pumps = 2;
+    s.upgrades.parkingLot = 2;
+    s.facilities.market = 1;
+    s.supplies.marketStock = 100;
+    s.fuels.benzin = 900;
+    const bus = new EventBus();
+    const bays = Array.from({ length: 13 }, (_, i) => new Bay(i));
+    const op = new Operations(s, bus, bays);
+    const net = network({}, 1, s);
+    op.setNetwork(net);
+
+    const look = vl.makeLook("bike-park-" + (forcedBody ?? "orig"), "motorcycle", forcedBody);
+    const p: any = {
+      id: "pk-bike-1",
+      slot: 0,
+      lane: 0,
+      model: "motorcycle",
+      token: look.token,
+      look,
+      destination: "market",
+      stage: "transfer",
+      stageTime: 0,
+      shopped: false,
+      shopPurchaseSuccess: false,
+      shopSpentAmount: 0,
+      fuelLiters: 12,
+      fuelType: "benzin",
+      fuelSpentAmount: 420,
+      walkProgress: 0,
+      pedestrianVisible: false,
+      pedX: 23,
+      pedZ: 16,
+      pedYaw: 0,
+      pedStepDist: 0,
+      pedPathLength: 10,
+      journey: null,
+    };
+    op.parked.push(p);
+    const draw = animate();
+    const key = "park:" + p.id;
+
+    // 1) transfer -> rider on bike
+    p.stage = "transfer";
+    p.pedestrianVisible = false;
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], [], net, 0.05, false, "high", 20);
+    assert.equal(draw.poses.get(key)?.riderVisible, true, `${forcedBody ?? "orig"}: rider visible during transfer`);
+
+    // 2) walkOut -> pedestrian out, bike empty (no duplicate person!)
+    p.stage = "walkOut";
+    p.pedestrianVisible = true;
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], [], net, 0.05, false, "high", 20);
+    assert.equal(draw.poses.get(key)?.riderVisible, false, `${forcedBody ?? "orig"}: bike empty during walkOut`);
+    assert.equal(draw.customers.length, 1, "exactly 1 walking biker customer");
+
+    // 3) shopping -> customer inside market, bike still empty
+    p.stage = "shopping";
+    p.pedestrianVisible = false;
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], [], net, 0.05, false, "high", 20);
+    assert.equal(draw.poses.get(key)?.riderVisible, false, `${forcedBody ?? "orig"}: bike empty during shopping`);
+
+    // 4) walkBack -> returning to bike, bike still empty
+    p.stage = "walkBack";
+    p.pedestrianVisible = true;
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], [], net, 0.05, false, "high", 20);
+    assert.equal(draw.poses.get(key)?.riderVisible, false, `${forcedBody ?? "orig"}: bike empty during walkBack`);
+
+    // 5) parked after returning (boarded) & exit -> rider back on bike!
+    p.stage = "parked";
+    p.shopped = true;
+    p.pedestrianVisible = false;
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], [], net, 0.05, false, "high", 20);
+    assert.equal(draw.poses.get(key)?.riderVisible, true, `${forcedBody ?? "orig"}: rider back on bike after boarding`);
+
+    p.stage = "exit";
+    draw(makeDetailedRecordingKit9H2A(), op, [], [], [], net, 0.05, false, "high", 20);
+    assert.equal(draw.poses.get(key)?.riderVisible, true, `${forcedBody ?? "orig"}: rider visible during exit`);
+  }
+
+  // EV charger supports electric_bike safely with unchanged payout & single settlement
+  const evState = createRuntimeState(createInitialSaveData("EvBike9H2D"), false);
+  evState.started = true;
+  evState.facilities.evCharger = 1;
+  const evNet = network({}, 1, evState);
+  const evSvc = new ServiceVisit("evCharger");
+  const evCash0 = evState.cash;
+  let evPayouts = 0;
+  for (let i = 0; i < 400 && evSvc.phase === "idle"; i++) {
+    evSvc.tick(evState, 0.1, { route: evNet.shops.evCharger.arrival, layoutRevision: 1, net: evNet });
+  }
+  evSvc.look = vl.makeLook(evSvc.txId, "motorcycle", "electric_bike");
+  assert.equal(evSvc.vehicleModel, "motorcycle");
+  for (let i = 0; i < 800 && evSvc.phase !== "idle"; i++) {
+    const route = evSvc.phase === "arrival" ? evNet.shops.evCharger.arrival : evNet.shops.evCharger.exit;
+    const paid = evSvc.tick(evState, 0.1, { route, layoutRevision: 1, net: evNet });
+    if (paid > 0) evPayouts++;
+  }
+  assert.equal(evPayouts, 1);
+  assert.equal(evState.stats.evCharged, 1);
+  assert.ok(evState.cash > evCash0);
+});
+
+test("9H_2D Gerçek Three.js 108 temel geometri (36 gövde x 3 LOD) + sürücü/park/gidon + yoğun konvoy bütçesi", async () => {
+  const T = await import("three");
+  const { kit } = await import("../src/game/three/kit.js");
+  const { vehicle } = await import("../src/game/three/vehicles.js");
+  const bv = (await loadBodyVariants9H2A()) as any;
+  const hl = (await loadHeavyLoads9H2C()) as any;
+  const mb = (await loadMotorcycleBodies9H2D()) as any;
+  const { getVehicleProfile } = await import("../src/game/three/motion.js");
+
+  assert.equal(bv.ALL_BODIES.length, 36);
+  const scene = new T.Scene();
+  const liveKit = kit(scene, false);
+  const instancedMeshes = scene.children.filter((c: any) => c.isInstancedMesh) as any[];
+  const mat = new T.Matrix4();
+  const col = new T.Color();
+  const v = new T.Vector3();
+  const violations: string[] = [];
+
+  const checkBounds = (label: string, body: any, lod: number, extraFx: any = {}) => {
+    const prof = getVehicleProfile(body.base);
+    liveKit.begin();
+    vehicle(liveKit, body.base, 0, 0, 0, 0, lod >= 1, 0.06, {
+      lod,
+      paint: 0x326a9c,
+      bodyId: body.id,
+      load: body.heavy ? hl.makeHeavyLoad("b108-" + body.id, body.id) : null,
+      simTime: 0,
+      steer: 0,
+      pitch: 0,
+      rollTilt: 0,
+      heave: 0,
+      doorOpen: 0,
+      fuelCapOpen: 0,
+      ...extraFx,
+    });
+    liveKit.end();
+
+    let maxAbsX = 0;
+    let maxAbsZ = 0;
+    let minWheelY = Infinity;
+    for (const mesh of instancedMeshes) {
+      const posAttr = mesh.geometry.attributes.position;
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, mat);
+        mesh.getColorAt(i, col);
+        const isGroundShadow =
+          col.getHex() === 0x565956 && Math.abs(mat.elements[13] - 0.095) < 0.02;
+        if (isGroundShadow) continue;
+        const isTire = mesh === instancedMeshes[2] && col.getHex() === 0x202b34;
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          v.fromBufferAttribute(posAttr, vi).applyMatrix4(mat);
+          const ax = Math.abs(v.x);
+          const az = Math.abs(v.z);
+          if (ax > maxAbsX) maxAbsX = ax;
+          if (az > maxAbsZ) maxAbsZ = az;
+          if (isTire && v.y < minWheelY) minWheelY = v.y;
+        }
+      }
+    }
+    if (maxAbsX > prof.halfWidth + 0.001) {
+      violations.push(`${label}: maxAbsX=${maxAbsX.toFixed(4)} > ${prof.halfWidth.toFixed(3)}`);
+    }
+    if (maxAbsZ > prof.halfLength + 0.001) {
+      violations.push(`${label}: maxAbsZ=${maxAbsZ.toFixed(4)} > ${prof.halfLength.toFixed(3)}`);
+    }
+    if (Math.abs(minWheelY - 0.06) > 0.012) {
+      violations.push(`${label}: wheel bottom y=${minWheelY.toFixed(4)} !== 0.06`);
+    }
+    return liveKit.counts();
+  };
+
+  // 24. 108 temel geometri kontrolü (36 gövde x 3 LOD)
+  let checked = 0;
+  for (const body of bv.ALL_BODIES) {
+    for (const lod of [0, 1, 2]) {
+      checked++;
+      checkBounds(`${body.id} LOD${lod}`, body, lod);
+    }
+  }
+  assert.equal(checked, 108, "must verify all 36 bodies x 3 LODs = 108 base geometries");
+
+  // Sürücülü vs sürücüsüz park görünümü, kask/sele uyumu ve 7 motosikletin geometrik ayrımı
+  const bikeSigs = new Set<string>();
+  const bikeSig = (bid: string | null) => {
+    const rec = makeDetailedRecordingKit9H2A();
+    vehicle(rec, "motorcycle", 0, 0, 0, 0, true, 0.06, { lod: 2, paint: 0x326a9c, bodyId: bid, riderVisible: true });
+    return rec.parts.map((p) => `${p.k}:${p.w.toFixed(2)}x${p.h.toFixed(2)}x${p.d.toFixed(2)}@${p.y.toFixed(2)},${p.z.toFixed(2)}`).join("|");
+  };
+  bikeSigs.add(bikeSig(null));
+
+  for (const bike of bv.BIKE_BODIES) {
+    bikeSigs.add(bikeSig(bike.id));
+    const cWith = checkBounds(`${bike.id} riderOn`, bike, 2, { riderVisible: true });
+    const cWithout = checkBounds(`${bike.id} riderOff`, bike, 2, { riderVisible: false });
+    const sumWith = cWith[0] + cWith[1] + cWith[2] + cWith[3];
+    const sumWithout = cWithout[0] + cWithout[1] + cWithout[2] + cWithout[3];
+    assert.ok(sumWith > sumWithout, `${bike.id}: riderVisible=true must draw rider parts (${sumWith} vs ${sumWithout})`);
+
+    // Helmet sits cleanly near helmetAnchor and above seatAnchor
+    const rig = mb.getBikeRig(bike.id);
+    assert.ok(rig.helmetAnchor[1] > rig.seatAnchor[1] + 0.45 && rig.helmetAnchor[1] < rig.seatAnchor[1] + 0.95);
+    assert.ok(Math.abs(rig.seatAnchor[0]) < 1e-6);
+  }
+  assert.equal(bikeSigs.size, 7, "original motorcycle + all 6 new bikes must have distinct geometries");
+  assert.deepEqual(violations, [], "108-geometry vertex violations:\n" + violations.join("\n"));
+
+  // 29. Yoğun motosiklet konvoyu + tüm 36 gövde aynı karede live kit bütçesinde
+  liveKit.begin();
+  for (let i = 0; i < bv.ALL_BODIES.length; i++) {
+    const b = bv.ALL_BODIES[i];
+    vehicle(liveKit, b.base, (i % 6) * 6, Math.floor(i / 6) * 8, 0, 0, true, 0.06, {
+      lod: 2,
+      paint: 0x326a9c,
+      bodyId: b.id,
+      load: b.heavy ? hl.makeHeavyLoad("c36-" + i, b.id) : null,
+      simTime: 2.0,
+    });
+  }
+  // +12 extra convoy motorcycles
+  for (let i = 0; i < 12; i++) {
+    const b = bv.BIKE_BODIES[i % bv.BIKE_BODIES.length];
+    vehicle(liveKit, "motorcycle", -20 + (i % 4) * 3, Math.floor(i / 4) * 4, 0, 0, true, 0.06, {
+      lod: 2,
+      paint: 0xd63832,
+      bodyId: b.id,
+      riderVisible: true,
+    });
+  }
+  liveKit.end();
+  const [boxN, softN, tubeN, ballN] = liveKit.counts();
+  assert.ok(boxN < 3200 && softN < 320 && tubeN < 900 && ballN < 420, `live kit overflow: ${[boxN, softN, tubeN, ballN]}`);
 });

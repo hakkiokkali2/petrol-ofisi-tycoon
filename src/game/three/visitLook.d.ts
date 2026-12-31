@@ -22,10 +22,23 @@ export const PRESERVED_MODELS: ReadonlySet<string>;
 
 export function nextVisitToken(prefix?: string): string;
 export function pickPaintForModel(token: string | number, base: string): number;
-export function pickBodyForModel(token: string | number, base: string): string | null;
+export function pickBodyForModel(
+  token: string | number,
+  base: string,
+  allowElectric?: boolean,
+): string | null;
 export function makeLook(
   token: string | number | undefined,
   base: string,
   bodyOverride?: string | null,
+  allowElectric?: boolean,
+): VisitLook;
+export function makeAmbientLook(
+  token: string | number | undefined,
+  base: string,
+): VisitLook;
+export function makeEvLook(
+  token: string | number | undefined,
+  evModel?: "ev_sedan" | "ev_suv",
 ): VisitLook;
 export function makeWashLook(token: string | number | undefined): VisitLook;

@@ -4,7 +4,7 @@ import { transform, laneId, slots } from "./layout";
 import * as T from "three";
 import { crew, customerPerson } from "./people.js";
 import { models, vehicle } from "./vehicles.js";
-import { makeLook, nextVisitToken } from "./visitLook.js";
+import { makeAmbientLook, makeLook, nextVisitToken } from "./visitLook.js";
 import { getBodyVariant } from "./bodyVariants.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
@@ -82,6 +82,7 @@ const _fx = {
   bodyId: null,
   load: null,
   simTime: 0,
+  riderVisible: true,
 };
 
 // Preallocated neighbor buffer for parked door clearance (max 6 parking slots, zero per-frame alloc).
@@ -467,8 +468,10 @@ export function animate() {
       handoffFromKey = undefined,
       doorMaxAngle = 0.58,
       look = undefined,
+      riderVisible = true,
     ) {
       const car = getCar(key, token, id, context, handoffFromKey, look);
+      car.riderVisible = riderVisible;
       const specModel = Object.hasOwn(models, id) ? models[id] : models.sedan;
       const body = getBodyVariant(car.bodyId);
 
@@ -538,6 +541,7 @@ export function animate() {
       _fx.bodyId = car.bodyId ?? null;
       _fx.load = car.load ?? null;
       _fx.simTime = time;
+      _fx.riderVisible = riderVisible;
 
       vehicle(k, id, x, z, yaw, reduced ? 0 : car.roll, detail, y, _fx);
 
@@ -831,6 +835,13 @@ export function animate() {
         rawDoorTarget > 0 && car.doorMaxAngle >= 0.18 ? 1 : 0;
       const lockedSide = car.doorSideLocked !== 0 ? car.doorSideLocked : -1;
 
+      const riderOnBike = !(
+        p.pedestrianVisible ||
+        p.stage === "walkOut" ||
+        p.stage === "shopping" ||
+        p.stage === "walkBack"
+      );
+
       drive(
         key,
         p.model,
@@ -855,6 +866,7 @@ export function animate() {
         p.lane,
         car.doorMaxAngle,
         parkLook,
+        riderOnBike,
       );
       if (p.pedestrianVisible && s.facilities[p.destination]) {
         const displayModel = parkLook.bodyId || p.model;
@@ -1319,6 +1331,8 @@ export function animate() {
             smooth: false,
           });
         }
+        const extraRiderVisible =
+          moving || (id !== "diner" && id !== "motel" && id !== "driverRest");
         drive(
           key,
           v.model,
@@ -1343,6 +1357,7 @@ export function animate() {
           undefined,
           0.58,
           extraLook,
+          extraRiderVisible,
         );
         // Real Air & Water customer exiting car, checking unit & tire, and returning to car.
         if (id === "airWater" && v.phase === "service" && v.customer?.visible) {
@@ -1481,8 +1496,16 @@ export function animate() {
       sampleRoadTraffic(time, roadCars);
       for (const car of roadCars) {
         const d = car.direction;
+        const roadKey = "road" + d;
+        const prevPose = poses.get(roadKey);
+        const ambLook =
+          prevPose?.look &&
+          prevPose.token === normalizeVisualToken(car.token) &&
+          prevPose.modelId === car.model
+            ? prevPose.look
+            : makeAmbientLook(car.token, car.model);
         drive(
-          "road" + d,
+          roadKey,
           car.model,
           d * 1.26,
           car.z,
@@ -1494,6 +1517,18 @@ export function animate() {
           0,
           true,
           "driving",
+          "default",
+          0,
+          1,
+          false,
+          0,
+          -1,
+          -1,
+          false,
+          undefined,
+          0.58,
+          ambLook,
+          true,
         );
       }
     }

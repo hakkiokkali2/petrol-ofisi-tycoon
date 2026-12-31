@@ -25,7 +25,7 @@ import {
   type VehicleJourney,
 } from "./motion.js";
 import type { StationNetwork } from "./traffic";
-import { makeLook, makeWashLook, type VisitLook } from "./visitLook.js";
+import { makeEvLook, makeLook, makeWashLook, type VisitLook } from "./visitLook.js";
 
 const supply = { market: "marketStock", highwayCafe: "cafeStock" } as const;
 const vehicleService = {
@@ -199,7 +199,9 @@ export class ServiceVisit {
         ? undefined
         : id === "carWash"
           ? makeWashLook(this.txId)
-          : makeLook(this.txId, serviceVehicleModel(id, this.model));
+          : id === "evCharger"
+            ? makeEvLook(this.txId, this.model)
+            : makeLook(this.txId, serviceVehicleModel(id, this.model));
       this.purchaseSuccess = false;
       this.settledAmount = 0;
       this.settledTxId = "";

@@ -2,6 +2,7 @@ import { blendHex, getVehicleClassSpec } from "./vehicleDynamics.js";
 import { getBodyVariant } from "./bodyVariants.js";
 import { drawCustomBody } from "./vehicleBodies.js";
 import { drawHeavyBody } from "./heavyVehicleBodies.js";
+import { drawMotorcycleBody } from "./motorcycleBodies.js";
 
 // paint, length, roof height, body family
 export const models = {
@@ -86,6 +87,10 @@ const _bodyCtx = {
   load: null,
   simTime: 0,
   reduced: false,
+  steer: 0,
+  signal: 0,
+  riderVisible: true,
+  evCharging: false,
 };
 const _bodyLayout = {
   lightY: 0.84,
@@ -117,8 +122,11 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     typeof id === "string" && Object.hasOwn(models, id)
       ? models[id]
       : models.sedan;
+  const rawBody = type !== "air" ? getBodyVariant(fx?.bodyId) : null;
   const body =
-    type !== "air" && type !== "bike" ? getBodyVariant(fx?.bodyId) : null;
+    rawBody && (type === "bike" ? Boolean(rawBody.bike) : !rawBody.bike)
+      ? rawBody
+      : null;
   const l = body ? body.length : baseL;
   const w = body ? body.width : 1.89;
   const h = body ? body.height : baseH;
@@ -203,10 +211,13 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
   );
 
   // 2. Wheels: planted firmly on ground contact height y + wheelRadius (zero sinking/floating),
-  //    class-scaled radii, multi-axle support for TIR, and steered front axle on close/mid LOD.
+  //    class-scaled radii, per-axle motorcycle radii/widths, multi-axle TIR, and steered front axle.
   const wheelR = body ? body.wheelRadius : spec.wheelRadius;
-  const wheelD = wheelR * 2;
+  const frontR = body?.frontWheelRadius ?? wheelR;
+  const rearR = body?.rearWheelRadius ?? wheelR;
   const wheelW = body ? body.wheelWidth : spec.wheelWidth;
+  const frontW = body?.frontWheelWidth ?? wheelW;
+  const rearW = body?.rearWheelWidth ?? wheelW;
   const wheelInset = body ? body.wheelInset : spec.wheelInset;
   const wheelSides = bike ? BIKE_WHEEL_SIDES : PAIR_SIDES;
   const axles = body ? body.axles : MODEL_AXLES[id] ?? DEFAULT_AXLES;
@@ -220,32 +231,36 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     const zPos = axles[ai];
     const isSteeredFront = ai === 0 && Math.abs(steer) >= 0.005;
     if (isSteeredFront) continue;
+    const aR = ai === 0 ? frontR : rearR;
+    const aD = aR * 2;
+    const aW = ai === 0 ? frontW : rearW;
+    const aRoll = aR === wheelR ? roll : roll * (wheelR / aR);
     for (const s of wheelSides) {
       const wx = s * wheelInset;
-      t(wx, wheelR, zPos, wheelD, wheelW, wheelD, tireColor, 0, 0, Math.PI / 2);
+      t(wx, aR, zPos, aD, aW, aD, tireColor, 0, 0, Math.PI / 2);
       if (showSpoke) {
         const outSign = bike ? 1 : s;
         t(
-          wx + outSign * (wheelW * 0.52),
-          wheelR,
+          wx + outSign * (aW * 0.52),
+          aR,
           zPos,
-          wheelD * 0.58,
+          aD * 0.58,
           0.032,
-          wheelD * 0.58,
+          aD * 0.58,
           hubColor,
           0,
           0,
           Math.PI / 2,
         );
         b(
-          wx + outSign * (wheelW * 0.57),
-          wheelR,
+          wx + outSign * (aW * 0.57),
+          aR,
           zPos,
           0.022,
-          wheelD * 0.48,
+          aD * 0.48,
           0.082,
           ink,
-          roll,
+          aRoll,
         );
       }
     }
@@ -253,35 +268,37 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
   // Steered front axle: each front wheel pivots cleanly around its own hub center
   if (Math.abs(steer) >= 0.005) {
     const zPos = axles[0];
+    const fD = frontR * 2;
+    const fRoll = frontR === wheelR ? roll : roll * (wheelR / frontR);
     for (const s of wheelSides) {
       const lx = s * wheelInset;
       const wx = x + lx * cosY + zPos * sinY;
       const wz = z - lx * sinY + zPos * cosY;
       k.at(wx, wz, yaw + steer, y);
-      t(0, wheelR, 0, wheelD, wheelW, wheelD, tireColor, 0, 0, Math.PI / 2);
+      t(0, frontR, 0, fD, frontW, fD, tireColor, 0, 0, Math.PI / 2);
       if (showSpoke) {
         const outSign = bike ? 1 : s;
         t(
-          outSign * (wheelW * 0.52),
-          wheelR,
+          outSign * (frontW * 0.52),
+          frontR,
           0,
-          wheelD * 0.58,
+          fD * 0.58,
           0.032,
-          wheelD * 0.58,
+          fD * 0.58,
           hubColor,
           0,
           0,
           Math.PI / 2,
         );
         b(
-          outSign * (wheelW * 0.57),
-          wheelR,
+          outSign * (frontW * 0.57),
+          frontR,
           0,
           0.022,
-          wheelD * 0.48,
+          fD * 0.48,
           0.082,
           ink,
-          roll,
+          fRoll,
         );
       }
     }
@@ -290,18 +307,51 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
   // 3. Vehicle body with realistic weight-transfer pitch/roll/heave & smart lighting/details.
   k.at(x, z, yaw, y + heave, pitch, rollTilt);
   if (bike) {
-    r(0, 0.74, 0, 0.56, 0.56, 1.55, lowerBodyColor);
-    b(0, 1, 0.75, 0.88, 0.09, 0.1, metal, 0, steer * 0.65, 0);
-    b(0, 1.3, -0.16, 0.55, 0.76, 0.37, ink, 0.25);
-    ball(0, 1.85, 0.02, 0.56, 0.55, 0.56, roofColor);
-    b(0, 1.84, 0.25, 0.46, 0.21, 0.16, glass);
-    for (let si = 0; si < 2; si++) {
-      const s = PAIR_SIDES[si];
-      b(s * 0.28, 1.28, 0.32, 0.15, 0.16, 0.93, ink, 0.45);
+    const riderVisible = fx?.riderVisible !== false;
+    if (body && body.bike) {
+      _bodyCtx.b = b;
+      _bodyCtx.r = r;
+      _bodyCtx.t = t;
+      _bodyCtx.ball = ball;
+      _bodyCtx.lod = lod;
+      _bodyCtx.lowerBodyColor = lowerBodyColor;
+      _bodyCtx.roofColor = roofColor;
+      _bodyCtx.grimeBody = grimeBody;
+      _bodyCtx.dirt = dirt;
+      _bodyCtx.night = night;
+      _bodyCtx.braking = braking;
+      _bodyCtx.w = w;
+      _bodyCtx.l = l;
+      _bodyCtx.h = h;
+      _bodyCtx.a = a;
+      _bodyCtx.halfW = halfW;
+      _bodyCtx.axles = axles;
+      _bodyCtx.load = null;
+      _bodyCtx.simTime = Number.isFinite(fx?.simTime) ? fx.simTime : 0;
+      _bodyCtx.reduced = reduced;
+      _bodyCtx.steer = steer;
+      _bodyCtx.signal = signal;
+      _bodyCtx.riderVisible = riderVisible;
+      _bodyCtx.evCharging = Boolean(fx?.evCharging);
+      drawMotorcycleBody(body, _bodyCtx);
+    } else {
+      r(0, 0.74, 0, 0.56, 0.56, 1.55, lowerBodyColor);
+      b(0, 1, 0.75, 0.88, 0.09, 0.1, metal, 0, steer, 0);
+      if (riderVisible) {
+        b(0, 1.3, -0.16, 0.55, 0.76, 0.37, ink, 0.25);
+        ball(0, 1.85, 0.02, 0.56, 0.55, 0.56, roofColor);
+        b(0, 1.84, 0.25, 0.46, 0.21, 0.16, glass);
+        for (let si = 0; si < 2; si++) {
+          const s = PAIR_SIDES[si];
+          b(s * 0.28, 1.28, 0.32, 0.15, 0.16, 0.93, ink, 0.45);
+        }
+      } else if (lod >= 1) {
+        b(-0.14, 0.22, -0.14, 0.04, 0.34, 0.04, metal, 0.16, 0, 0.42);
+      }
+      if (braking) b(0, 0.86, -0.82, 0.24, 0.12, 0.07, tailBrake);
+      if (signal !== 0 && lod >= 1)
+        b(signal * 0.32, 0.9, 0.65, 0.12, 0.1, 0.1, signalAmber);
     }
-    if (braking) b(0, 0.86, -0.82, 0.24, 0.12, 0.07, tailBrake);
-    if (signal !== 0 && lod >= 1)
-      b(signal * 0.32, 0.9, 0.65, 0.12, 0.1, 0.1, signalAmber);
   } else if (body) {
     _bodyCtx.b = b;
     _bodyCtx.r = r;

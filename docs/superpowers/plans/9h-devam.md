@@ -33,7 +33,7 @@
 - **Doğrulama:** Önce 2 yeni regresyon testi başarısız olarak doğrulandı, düzeltme sonrası `9H_1 ` (**6/6**), `npx tsc --noEmit` (**0 hata**), `npm test` (**271/271**) ve `npm run test:3d` (**Geçti**) tamamı yeşil.
 
 ### Sıradaki Paket
-- **9H.2D — Motosiklet gövde çeşitleri** (`bodyVariants.js`, `vehicles.js`, `visitLook.js`, `customerCard.ts`).
+- **9H.3 — Donanım ve kir** (`trimSystem.js`, `visitLook.js`, `vehicles.js`, `animate.js`).
 
 ## Tamamlanan Paket: 9H.2A — 10 Yeni Binek Otomobil Gövdesi
 
@@ -148,3 +148,38 @@
 - **Araç taşıyıcı rampa kesişimi (`src/game/three/heavyVehicleBodies.js`):** Arka yükleme rampası katlı sürüş konumuna (`z = -3.39`, `rx = -1.18`, `z ∈ [-3.545, -3.235]`), alt kat araçları `z = -2.00` ve `z = +0.34`, üst kat aracı `z = -0.82` konumlarına hizalandı. Gerçek Three.js `Matrix4` 3B SAT OBB testiyle 8 kombinasyonun (`amount 2/3 × pattern 0..3`) tamamında **0 kesişim**, tüm mini tekerleklerin ray teması ve tüm yük kombinasyonlarında maksimum `3.140 m <= 3.55 m` yükseklik doğrulandı.
 - **Kare başına sıfır bellek tahsisi (`src/game/three/heavyVehicleBodies.js`):** Tüm sabit koordinat dizileri (`DUMP_RIB_Z`, `CONTAINER_RIB_Z`, `LOG_STANCHION_Z`, `LOG_STACK_COORDS`, `LOG_STRAP_Z`, `CARRIER_POST_Z`, `MIXER_RIBS_LOD2`, `MIXER_RIBS_LOD1`) modül düzeyinde donduruldu; `box_truck` köşe direği döngüsü sayısal döngüye, `drawHeavyCab` opsiyon nesneleri 3 ilkel boolean argümana çevrildi.
 - **Doğrulama:** Önce 2 yeni regresyon testi başarısız doğrulandı; düzeltme sonrası `9H_2C ` (**5/5**), `npx tsc --noEmit` (**0 hata**), `npm test` (**283/283**), `npm run test:3d` (**Geçti**) ve geçici dizinde üretim derlemesi (**Geçti**, `dist/` korundu).
+
+## Tamamlanan Paket: 9H.2D — 6 Yeni Motosiklet ve Sürücü Uyumu
+
+### Değiştirilen ve Eklenen Dosyalar
+- `src/game/three/motorcycleBodies.js` & `src/game/three/motorcycleBodies.d.ts` *(yeni)*: 6 yeni motosiklet gövdesi (`scooter`, `sport_bike`, `touring_bike`, `chopper`, `dirt_bike`, `electric_bike`), modül düzeyinde dondurulmuş `BIKE_RIGS` referans noktaları (`seatAnchor`, `handlebarAnchor`, `footrestAnchor`, `helmetAnchor`, `frontAxle`, `rearAxle`), ön tekerlekle aynı yönde dönen gidonlar, gidona kilitlenen sürücü kol/bacak/kask anatomisi ve parkta sürücü gizlenince açılan ayaklık. Sıfır kare-başı bellek tahsisi.
+- `src/game/three/bodyVariants.js` & `src/game/three/bodyVariants.d.ts`: 6 elemanlı `BIKE_BODIES` (tümü `seats: 1`, `bike: true`, ayrı `frontWheelRadius`/`rearWheelRadius` ve genişlikler), `bikeBodies()`, `fuelBikeBodies()` (elektrikli hariç 5 yakıt motosikleti), toplam 36 benzersiz gövdeli `ALL_BODIES` ve oto yıkama dışlaması (`fitsWash === false`).
+- `src/game/three/visitLook.js` & `src/game/three/visitLook.d.ts`: Yakıt ziyaretlerinde (`makeLook(tok, "motorcycle")`) `electric_bike` kesin olarak dışlanır (%40 orijinal + %60 5 yakıt motosikleti); `makeAmbientLook()` otoyolda 6 modelin tamamını seçebilir; `makeEvLook()` mevcut `evCharger` hizmetinde `Math.random()` sırasını bozmadan ~%18 `electric_bike` + ~%82 EV otomobil seçer.
+- `src/game/three/vehicles.js`: `type !== "air"` ile motosiklet gövde desteği açıldı; farklı ön/arka tekerlek yarıçapı ve genişliği ile yarıçap-orantılı ileri/geri yuvarlanma (`roll * (wheelR / axleR)`) eklendi; hem 6 yeni modelde hem orijinal motosiklette `fx.riderVisible === false` durumunda sürücü gizlenir ve ayaklık çizilir.
+- `src/game/three/services.ts`, `src/game/three/animate.js` & `src/game/three/customerCard.ts`: `evCharger` -> `makeEvLook`, otoyol trafiği -> `makeAmbientLook`, park (`walkOut`/`shopping`/`walkBack`/`pedestrianVisible`) ve lokanta/motel servisinde `riderVisible = false` aktarımı ve 6 Türkçe motosiklet kart etiketi (`Scooter`, `Yarış Motosikleti`, `Touring Motosiklet`, `Chopper`, `Cross Motosiklet`, `Elektrikli Motosiklet`).
+- `tests/station3d.test.ts`: 30 kabul senaryosunu ve 108 gerçek Three.js vertex ölçümünü (36 gövde × 3 LOD + sürücülü/park/gidon/tekerlek) kapsayan 3 adet `9H_2D ` testi eklendi.
+
+### 6 Yeni Motosiklet Özeti (Gerçek LOD 2 Ölçüleri: G × U × Y, y0 = 0.060 m, 2 Tekerlek, Kapasite 1)
+| Gövde ID | Türkçe Adı | Gerçek Ölçü (Sürücülü / Park LOD 2) | Ön / Arka Tekerlek Yarıçapı | Sürücü Duruşu | Trafik Akışları | LOD 0 / 1 / 2 Parça (`box/soft/tube/ball`) |
+|---|---|---|---|---|---|---|
+| `scooter` | Scooter | `0.690 × 1.780 × 1.613 m` / `1.078 m` | `0.23 / 0.23 m` | Dik şehir oturuşu, ayaklar geniş platformda | Yakıt pompası, `biker_convoy`, otopark, lokanta, otoyol | `9/3/5/1` • `17/3/6/1` • `26/3/6/1` |
+| `sport_bike` | Yarış Motosikleti | `0.709 × 2.080 × 1.618 m` / `1.161 m` | `0.30 / 0.31 m` | Öne yatık yarış duruşu (`0.66 rad`), kask depo üstünde | Yakıt pompası, `biker_convoy`, otopark, lokanta, otoyol | `11/2/5/1` • `22/2/6/1` • `31/2/6/1` |
+| `touring_bike` | Touring Motosiklet | `1.065 × 2.360 × 1.671 m` / `1.452 m` | `0.31 / 0.31 m` | Rahat dik uzun yol oturuşu, geniş gidon | Yakıt pompası, `biker_convoy`, otopark, lokanta, otoyol | `11/3/5/1` • `20/3/7/1` • `31/3/7/1` |
+| `chopper` | Chopper | `0.893 × 2.400 × 1.507 m` / `1.237 m` | `0.36 / 0.30 m` | Geriye yaslı (`-0.18 rad`), kollar yüksek gidonda, ayaklar önde | Yakıt pompası, `biker_convoy`, otopark, lokanta, otoyol | `9/1/8/1` • `19/1/10/1` • `28/1/10/1` |
+| `dirt_bike` | Cross Motosiklet | `0.856 × 2.300 × 1.781 m` / `1.218 m` | `0.37 / 0.34 m` | Yüksek sele saldırı eğimi (`0.24 rad`), siperli cross kaskı | Yakıt pompası, `biker_convoy`, otopark, lokanta, otoyol | `12/0/7/1` • `20/0/8/1` • `31/0/8/1` |
+| `electric_bike` | Elektrikli Motosiklet | `0.746 × 2.040 × 1.645 m` / `1.078 m` | `0.30 / 0.30 m` | Dengeli modern oturuş, kapalı kask (egzoz & yakıt kapağı yok) | EV şarj (`evCharger`, ~%18), otoyol *(yakıt pompasına asla girmez)* | `11/2/5/1` • `20/2/5/1` • `29/2/5/1` |
+
+### Doğrulama Sonuçları
+- `node --import ./tests/ts-loader.mjs --test --test-name-pattern="9H_2D " tests/station3d.test.ts`: **3/3 geçti** (TDD kırmızı fazda 3/3 başarısız doğrulandı).
+- **108 Temel Geometri Kontrolü (36 gövde × 3 LOD)**: **108/108 geçti (0 ihlal)**; tüm motosikletler `halfWidth = 0.62 m` (`<= 1.24 m`) ve `halfLength = 1.25 m` (`<= 2.50 m`) sınırlarında, ön/arka tüm tekerlekler `y0 = 0.060 m`.
+- `npx tsc --noEmit`: **0 hata**.
+- `npm test`: **286/286 geçti** (`9H_1`, `9H_2A`, `9H_2B`, `9H_2C`, `9H_2D` dâhil).
+- `npm run test:3d`, `node tests/beta-start.mjs`, `node tests/layout.mjs`: **Geçti**.
+- Geçici dizinde üretim derlemesi (`npm run build -- --outDir <TEMP>`): **Geçti** (`532ms`, `dist/` korundu).
+- Yoğun sahne tampon bütçesi: 36 özel gövde + 12 ek konvoy motosikleti aynı karede LOD 2'de **`[1407 box, 109 soft, 458 tube, 18 ball]`** << `live [3200, 320, 900, 420]`.
+- Görsel doğrulama (Playwright Edge): Orijinal + 6 yeni motosiklet yan (sürücülü/park), ön 3/4, arka 3/4, uzak LOD 0 ve gece açılarında **5 draw call** ile incelendi; canlı `biker_convoy` sahnesi `1366×768` masaüstü ve `360×800` mobil tarayıcı emülasyonunda 0 sayfa hatasıyla doğrulandı.
+
+### Açık Riskler ve Ölçülmemiş Noktalar
+- Fiziksel mobil cihazda FPS ve dokunmatik ölçüm yapılmadı (`360×800` yalnızca tarayıcı emülasyonunda kontrol edildi).
+- Normal yakıt trafiğinde motosikletler mevcut tasarım gereği `biker_convoy` etkinliği sırasında istasyona girer; etkinlik dışında otoyol trafiği ve `evCharger` (`electric_bike`) üzerinden görünürler (ekonomi ve araç geliş oranları değiştirilmedi).
+- Genel aksesuar/donanım, kirlilik ve plaka sistemleri sonraki paketlere (`9H.3`+) bırakıldı.

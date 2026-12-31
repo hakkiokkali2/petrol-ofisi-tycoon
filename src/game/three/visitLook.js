@@ -1,6 +1,12 @@
 import { customerHashUnit } from "./customers.js";
 import { models } from "./vehicles.js";
-import { getBodyVariant, variantsFor, washBodies } from "./bodyVariants.js";
+import {
+  bikeBodies,
+  fuelBikeBodies,
+  getBodyVariant,
+  variantsFor,
+  washBodies,
+} from "./bodyVariants.js";
 import { makeHeavyLoad } from "./heavyLoads.js";
 
 // ============================================================================
@@ -318,10 +324,15 @@ export function pickPaintForModel(token, base) {
   return pool.colors[pool.colors.length - 1];
 }
 
-export function pickBodyForModel(token, base) {
+export function pickBodyForModel(token, base, allowElectric = false) {
   if (typeof base !== "string" || base.length === 0) return null;
   if (PRESERVED_MODELS.has(base)) return null;
-  const pool = variantsFor(base);
+  const pool =
+    base === "motorcycle"
+      ? allowElectric
+        ? bikeBodies()
+        : fuelBikeBodies()
+      : variantsFor(base);
   if (!pool.length) return null;
   const u = customerHashUnit(String(token) + ":9h:body");
   // 40% original base model, 60% compatible new body variants
@@ -333,7 +344,12 @@ export function pickBodyForModel(token, base) {
   return pool[idx].id;
 }
 
-export function makeLook(token, base, bodyOverride = undefined) {
+export function makeLook(
+  token,
+  base,
+  bodyOverride = undefined,
+  allowElectric = false,
+) {
   const safeBase =
     typeof base === "string" && base.length > 0 ? base : "sedan";
   const safeToken =
@@ -342,14 +358,15 @@ export function makeLook(token, base, bodyOverride = undefined) {
       : typeof token === "number" && Number.isFinite(token)
         ? String(token)
         : nextVisitToken("visit");
-  const paint = pickPaintForModel(safeToken, safeBase);
   let bodyId = null;
   if (bodyOverride !== undefined) {
     const overrideBody = getBodyVariant(bodyOverride);
     bodyId = overrideBody && overrideBody.base === safeBase ? overrideBody.id : null;
   } else {
-    bodyId = pickBodyForModel(safeToken, safeBase);
+    bodyId = pickBodyForModel(safeToken, safeBase, allowElectric);
   }
+  const paintBase = bodyId === "electric_bike" ? "ev" : safeBase;
+  const paint = pickPaintForModel(safeToken, paintBase);
   const load = bodyId ? makeHeavyLoad(safeToken, bodyId) : null;
   return Object.freeze({
     token: safeToken,
@@ -358,6 +375,26 @@ export function makeLook(token, base, bodyOverride = undefined) {
     bodyId,
     load,
   });
+}
+
+// Decorative highway traffic look: allows all 6 motorcycle variants (including electric_bike).
+export function makeAmbientLook(token, base) {
+  return makeLook(token, base, undefined, true);
+}
+
+// EV charger look selection: ~82% EV car (ev_sedan/ev_suv) + ~18% electric_bike (zero Math.random()).
+export function makeEvLook(token, evModel = "ev_sedan") {
+  const safeToken =
+    typeof token === "string" && token.length > 0
+      ? token
+      : typeof token === "number" && Number.isFinite(token)
+        ? String(token)
+        : nextVisitToken("ev");
+  const u = customerHashUnit(safeToken + ":9h:ev");
+  if (u < 0.18) {
+    return makeLook(safeToken, "motorcycle", "electric_bike");
+  }
+  return makeLook(safeToken, evModel, null);
 }
 
 // Car wash look selection: picks ONLY physically tunnel-compatible bodies

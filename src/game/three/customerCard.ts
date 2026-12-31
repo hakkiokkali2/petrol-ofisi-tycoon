@@ -68,6 +68,12 @@ const VEHICLE_LABELS: Record<string, string> = {
   car_carrier: "Araç Taşıma Kamyonu",
   tractor_unit: "Boş Çekici",
   box_truck: "Kapalı Kasa Nakliye Kamyonu",
+  scooter: "Scooter",
+  sport_bike: "Yarış Motosikleti",
+  touring_bike: "Touring Motosiklet",
+  chopper: "Chopper",
+  dirt_bike: "Cross Motosiklet",
+  electric_bike: "Elektrikli Motosiklet",
 };
 
 const FUEL_LABELS: Record<string, string> = {
