@@ -7,6 +7,7 @@ import * as T from "three";
 import { createMarket } from "./market.js";
 import { disposeObject } from "./models/shared.js";
 import { createOffice } from "./models/office.js";
+import { createPriceBoard } from "./models/priceBoard.js";
 import { createPump } from "./models/pump.js";
 import { createDepot } from "./models/depot.js";
 import { createCafe } from "./models/cafe.js";
@@ -28,7 +29,7 @@ const factories = {
   fuelSilo: createFuelSilo, driverRest: createDriverRest,
   detailGarage: createDetailGarage, greenPark: createGreenPark,
   parkingLot: createParkingLot, airWater: createAirWater,
-  office: createOffice, pump: createPump, freight: createPump, depot: createDepot,
+  board: createPriceBoard, office: createOffice, pump: createPump, freight: createPump, depot: createDepot,
   decor: (x,z,opts) => createDecorationSlot("preview",x,z,opts),
 };
 
@@ -201,65 +202,41 @@ function thumbnail(spec) {
   return url;
 }
 
-export function presetPreviewSpec(preset, state, brandHex = "#c83c35") {
-  const level = Math.max(1, Math.min(8, state?.facilities?.market || 3));
-  const resolved = resolveBuildingArchitecture(preset, "market", level);
-  const emblem = preset?.emblem || "";
-  const curbTone = preset?.curbTone || "standard";
-  const walkwayTone = preset?.walkwayTone || "standard";
-  const tone = preset?.nightLightTone === "cool" ? "cool" : "warm";
-  const opts = {
-    standalone: true,
-    quality: "high",
-    brandHex,
-    tone,
-    level,
-    architecture: resolved,
-    ...(emblem ? { emblem } : {}),
-  };
-  return {
-    id: "market",
-    opts,
-    surfaceTones: { curbTone, walkwayTone },
-    cacheKey: JSON.stringify([
-      "preset-card-v1",
-      "market",
-      level,
-      resolved.signature,
-      brandHex,
-      emblem,
-      curbTone,
-      walkwayTone,
-      tone,
-    ]),
-  };
+// Use the same factory and upgrade options as the station cards, but resolve
+// architecture against the actual pump index or building selected in the studio.
+export function workshopTarget(state, target, level, brandHex) {
+  const id = /^pump\d+$/.test(target) ? "pump" : target;
+  const spec = previewSpec({ cardId: "facility-" + id }, state, brandHex);
+  if (!spec) return;
+  const { architecture, emblem, ...opts } = spec.opts;
+  return { id, target, opts: { ...opts, level } };
 }
 
-export function renderPresetThumbnail(preset, state, brandHex = "#c83c35") {
-  const spec = presetPreviewSpec(preset, state, brandHex);
+export function presetPreviewSpec(preset, state, brandHex = "#c83c35", selection) {
+  const { id, target, opts } = selection ?? workshopTarget(state, "market", state.facilities.market || 1, brandHex);
+  const architecture = resolveBuildingArchitecture(preset, target, opts.level);
+  const surfaceTones = {
+    curbTone: preset.curbTone || "standard",
+    walkwayTone: preset.walkwayTone || "standard",
+  };
+  const options = { ...opts, architecture, brandHex, emblem: preset.emblem, tone: preset.nightLightTone || "warm" };
+  return { id, opts: options, surfaceTones,
+    cacheKey: JSON.stringify(["preset", target, options, surfaceTones]) };
+}
+
+export function renderPresetThumbnail(preset, state, brandHex, selection) {
   try {
-    return cache.get(spec);
+    return cache.get(presetPreviewSpec(preset, state, brandHex, selection));
   } catch {
     return undefined;
   }
 }
 
-export function renderStyleThumbnail(style, brandHex = "#c83c35", emblem = undefined) {
-  const spec = {
-    id: "market",
-    opts: {
-      standalone: true,
-      quality: "high",
-      brandHex,
-      tone: "warm",
-      level: 3,
-      architecture: style,
-      ...(emblem ? { emblem } : {}),
-    },
-    cacheKey: JSON.stringify(["style-card-v2", style, brandHex, emblem || ""]),
-  };
+export function renderStyleThumbnail(style, selection, emblem) {
+  const { id, target } = selection;
+  const opts = { ...selection.opts, architecture: style, emblem };
   try {
-    return cache.get(spec);
+    return cache.get({ id, opts, cacheKey: JSON.stringify(["style", target, opts]) });
   } catch {
     return undefined;
   }

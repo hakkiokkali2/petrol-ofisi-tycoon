@@ -5,7 +5,7 @@ import {
   REAR_LAND_MAX_Z,
   ROAD_HALF_WIDTH,
   WORLD_HALF_LENGTH,
-  WORLD_OUTER_X,
+  WORLD_OUTER_X, eastOuterX, westPlots,
   items,
   resolve,
   slots,
@@ -136,20 +136,21 @@ export function editLayer({
 
   function grid() {
     n = 0;
+    const edge = (d) => d < 0 ? WORLD_OUTER_X : eastOuterX(state);
     const max = WORLD_HALF_LENGTH;
     const limit = BUILD_HALF_LENGTH;
     for (const d of [-1, 1]) {
-      for (let x = ROAD_HALF_WIDTH; x <= WORLD_OUTER_X; x += 2)
+      for (let x = ROAD_HALF_WIDTH; x <= edge(d); x += 2)
         line(d * x, -max, d * x, max, 0x728583, 0.105);
       for (let z = -max; z <= max; z += 2)
-        line(ROAD_HALF_WIDTH * d, z, WORLD_OUTER_X * d, z, 0x728583, 0.105);
+        line(ROAD_HALF_WIDTH * d, z, edge(d) * d, z, 0x728583, 0.105);
     }
     for (const d of [-1, 1]) {
       for (const side of [-1, 1])
         line(
           ROAD_HALF_WIDTH * d,
           limit * side,
-          WORLD_OUTER_X * d,
+          edge(d) * d,
           limit * side,
           0xf6af52,
           0.135,
@@ -160,16 +161,19 @@ export function editLayer({
       }
     }
     if (!state.eastWingUnlocked)
-      for (let x = EAST_WING_MIN_X; x <= WORLD_OUTER_X; x += 2)
+      for (let x = EAST_WING_MIN_X; x <= eastOuterX(state); x += 2)
         line(x, -limit, x, limit, 0xba6656, 0.11);
-    if (state.westSouthUnlocked === false)
-      for (let z = 0; z <= limit; z += 2)
-        line(-WORLD_OUTER_X, z, -ROAD_HALF_WIDTH, z, 0xba6656, 0.11);
-    if (!state.rearLandUnlocked)
-      for (let z = -limit; z <= (state.westSouthUnlocked === undefined ? REAR_LAND_MAX_Z : 0); z += 2)
-        line(-WORLD_OUTER_X, z, -ROAD_HALF_WIDTH, z, 0xba6656, 0.11);
+    if (state.westSouthUnlocked === undefined) {
+      if (!state.rearLandUnlocked)
+        for (let z = -limit; z <= REAR_LAND_MAX_Z; z += 2)
+          line(-WORLD_OUTER_X, z, -ROAD_HALF_WIDTH, z, 0xba6656, 0.11);
+    } else for (const plot of westPlots(state)) {
+      if (plot.id === "westNorth" ? state.rearLandUnlocked : state.westSouthUnlocked) continue;
+      for (let z = Math.max(-limit, plot.minZ); z <= Math.min(limit, plot.maxZ); z += 2)
+        line(plot.minX, z, plot.maxX, z, 0xba6656, 0.11);
+    }
     gridCount = n;
-    gridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}:${state.westSouthUnlocked}`;
+    gridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}:${state.westSouthUnlocked}:${state.westLayout}`;
   }
 
   function route(curve, c) {
@@ -267,7 +271,7 @@ export function editLayer({
     activeMoves = m;
     const p = resolve(m, id);
     const wasVisible = group.visible;
-    const nextGridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}:${state.westSouthUnlocked}`;
+    const nextGridKey = `${Number(Boolean(state.eastWingUnlocked))}:${Number(Boolean(state.rearLandUnlocked))}:${state.westSouthUnlocked}:${state.westLayout}`;
     if (!wasVisible || nextGridKey !== gridKey) grid();
     group.visible = true;
     n = gridCount;

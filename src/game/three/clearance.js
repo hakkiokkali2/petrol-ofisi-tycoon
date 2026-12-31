@@ -1,6 +1,6 @@
 import { getLockedLandRects } from "./landParcels.js";
 import {
-  GATE_OFFSET,
+  GATE_OFFSET, WORLD_OUTER_X, eastOuterX,
   items,
   slots,
   resolve,
@@ -146,7 +146,7 @@ const turn = (a, b) => Math.abs(((a - b + 12) % 8) - 4);
 // A* on (position,heading), so a long body cannot turn a corner just
 // because its centre fits. The final curve is checked again after smoothing.
 // Searches are synchronous. Share flat scratch buffers (zero per-node GC).
-const GX = 120;
+const GX = 64 + eastOuterX({ westLayout: "parallel" });
 const GZ = 112;
 const size = GX * GZ * 8;
 const cost = new Float32Array(size),
@@ -172,7 +172,7 @@ function ensureHeap(need) {
   heapG = ng;
 }
 
-export function planner(boxes) {
+export function planner(boxes, east = WORLD_OUTER_X) {
   // Lazily cache (x, z, heading) clearance state per (model, margin) across legs
   // of the same layout so shared pump/shop/depot searches never re-test identical poses.
   const stateCache = new Map();
@@ -198,7 +198,7 @@ export function planner(boxes) {
   ) {
     const sx = Math.round(start[0]);
     const sz = Math.round(start[1]);
-    if (sx < -60 || sx >= 60 || sz < -55 || sz >= 57) return null;
+    if (sx < -60 || sx >= east + 4 || sz < -55 || sz >= 57) return null;
 
     const p = getVehicleProfile(model);
     const w = p.halfWidth + margin,
@@ -301,7 +301,7 @@ export function planner(boxes) {
           v = DIR_Z[nd];
         const x = nx + u,
           z = nz + v;
-        if (x * side < 7 || x * side > 54 || z < -limit || z > limit) continue;
+        if (x * side < 7 || x * side > (side < 0 ? WORLD_OUTER_X : east) - 2 || z < -limit || z > limit) continue;
 
         const nk = (x + 60 + (z + 55) * GX) * 8 + nd;
         let st = cellState[nk];

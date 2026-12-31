@@ -6785,3 +6785,53 @@ test("9I.4-C environment surface tones and style decoration suggestions use real
   assert.equal(s.cash, cashBefore);
   assert.equal(getDecorationStarBonus(s), starBefore);
 });
+
+test('3D parallel parcels require front first and keep ownership through POT6', async () => {
+  const {buyWestParcel, buyRearLand} = await import('../src/core/economy');
+  const {extractSaveData, importSaveCode, exportSaveCode, selectSaveMode} = await import('../src/core/saveSystem');
+  const s = createRuntimeState(createInitialSaveData('Sıra'), false);
+  s.westLayout = 'parallel';
+  s.westSouthUnlocked = false;
+  s.cash = 120000;
+  assert.equal(buyWestParcel(s, 'south'), false);
+  assert.equal(buyRearLand(s).ok, false);
+  assert.equal(s.cash, 120000);
+  s.cash = 29999;
+  assert.equal(buyWestParcel(s,'north'), false);
+  s.cash = 120000;
+  assert.ok(buyWestParcel(s,'north'));
+  assert.equal(buyWestParcel(s,'north'), false);
+  assert.equal(s.cash, 90000);
+  selectSaveMode('3d');
+  try {
+    const old = extractSaveData(s);
+    old.settings.showDailyReport = false;
+    const data = importSaveCode(exportSaveCode(old)).data!;
+    assert.equal(data.settings.showDailyReport, true);
+    const loaded = createRuntimeState(data,true);
+    assert.equal(loaded.westLayout,'parallel');
+    loaded.cash = 89999;
+    assert.equal(buyWestParcel(loaded,'south'), false);
+    loaded.cash = 90000;
+    assert.ok(buyWestParcel(loaded,'south'));
+    assert.equal(loaded.cash,0);
+    assert.equal(buyWestParcel(loaded,'south'), false);
+  } finally { selectSaveMode('classic'); }
+});
+
+test('Classic purchase remains accessible after importing a parallel 3D save', async () => {
+  const {buyRearLand} = await import('../src/core/economy');
+  const {extractSaveData, importSaveCode, exportSaveCode} = await import('../src/core/saveSystem');
+  const {REAR_LAND_COST, REAR_LAND_REQUIRED_OFFICE} = await import('../src/core/config');
+  const s = createRuntimeState(createInitialSaveData('Aktarım'), false);
+  s.westLayout = 'parallel';
+  s.westSouthUnlocked = false;
+  const code = exportSaveCode(extractSaveData(s));
+  const imported = createRuntimeState(importSaveCode(code).data!, true);
+  imported.cash = REAR_LAND_COST;
+  imported.officeLevel = REAR_LAND_REQUIRED_OFFICE;
+  assert.equal(buyRearLand(imported).ok, false);
+  assert.ok(buyRearLand(imported, 'classic').ok);
+  assert.equal(imported.cash, 0);
+  assert.equal(imported.rearLandUnlocked, true);
+});

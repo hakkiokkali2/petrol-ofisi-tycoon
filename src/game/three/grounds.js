@@ -1,7 +1,7 @@
 import * as T from "three";
 import {
   WORLD_HALF_LENGTH,
-  WORLD_OUTER_X,
+  WORLD_OUTER_X, eastOuterX, ROAD_HALF_WIDTH,
   colors,
   gate,
   items,
@@ -16,7 +16,7 @@ export function grounds(scene, box) {
   const cells = [];
   for (const side of [-1, 1]) {
     const limit = WORLD_HALF_LENGTH;
-    for (let x = 7; x < WORLD_OUTER_X; x += 2)
+    for (let x = 7; x < (side < 0 ? WORLD_OUTER_X : eastOuterX({ westLayout: "parallel" })); x += 2)
       for (let z = 1 - limit; z < limit; z += 2) {
         const a = side * x,
           i = verts.length / 3;
@@ -58,6 +58,9 @@ export function grounds(scene, box) {
   scene.add(group);
   const meadowBase = new T.Color(0x89bb66).offsetHSL(0, -0.16, -0.04);
   return (paint, state = null) => {
+    // East columns are appended last, so legacy saves can hide the extension.
+    const columns = (WORLD_OUTER_X + eastOuterX(state) - 2 * ROAD_HALF_WIDTH) / 2;
+    g.setDrawRange(0, columns * WORLD_HALF_LENGTH * 6);
     const color = new T.Color();
     cells.forEach((key, i) => {
       const custom = paint[key];

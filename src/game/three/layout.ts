@@ -20,7 +20,6 @@ export type Moves = Record<string, [number, number, number]>;
 export type Blueprint = { moves: Moves; paint: Record<string, string> };
 export type Layout = { current: Blueprint; templates: Blueprint[] };
 
-// Paket 9B.3-C — Symmetric East/West Station Map Constants (50 × 104 m = 5,200 m² per side)
 export function starterLayout(): Layout {
   return {
     current: {
@@ -31,8 +30,35 @@ export function starterLayout(): Layout {
   };
 }
 
-export function westLock(s: StructureOwnershipState, x: number, z: number, halfDepth = 0) {
+export const ROAD_HALF_WIDTH = 6;
+export const WORLD_OUTER_X = 56;
+export const WORLD_HALF_LENGTH = 52;
+const westBounds = { minX: -WORLD_OUTER_X, maxX: -14, minZ: -WORLD_HALF_LENGTH, maxZ: WORLD_HALF_LENGTH };
+const legacyPlots = [
+  { ...westBounds, id: "westNorth", maxZ: 0 },
+  { ...westBounds, id: "westSouth", minZ: 0 },
+] as const;
+const parallelPlots = [
+  { ...westBounds, id: "westNorth", minX: -35 },
+  { ...westBounds, id: "westSouth", maxX: -35 },
+] as const;
+
+export function westPlots(s: StructureOwnershipState) {
+  return s.westLayout === "parallel" ? parallelPlots : legacyPlots;
+}
+
+export function eastOuterX(s?: StructureOwnershipState | null) {
+  return s?.westLayout === "parallel" ? 66 : WORLD_OUTER_X;
+}
+
+export function westLock(s: StructureOwnershipState, x: number, z: number, halfDepth = 0, halfWidth = 0) {
   if (x >= 0) return "";
+  if (s.westLayout === "parallel") {
+    if (!s.rearLandUnlocked) return "Önce Yol Kenarı parselini satın al.";
+    if (!s.westSouthUnlocked && x - halfWidth < westPlots(s)[0].minX)
+      return "Önce Arka Parseli satın al.";
+    return "";
+  }
   if (!s.rearLandUnlocked && z - halfDepth < (s.westSouthUnlocked === undefined ? REAR_LAND_MAX_Z : 0))
     return s.westSouthUnlocked === undefined ? "Önce arka araziyi aç" : "Önce kuzey parselini aç";
   if (s.westSouthUnlocked === false && z + halfDepth > 0)
@@ -40,9 +66,6 @@ export function westLock(s: StructureOwnershipState, x: number, z: number, halfD
   return "";
 }
 
-export const ROAD_HALF_WIDTH = 6;
-export const WORLD_OUTER_X = 56;
-export const WORLD_HALF_LENGTH = 52;
 export const BUILD_HALF_LENGTH = 48;
 export const GATE_OFFSET = 50;
 export const EAST_WING_MIN_X = 38;
@@ -132,10 +155,10 @@ function isValidMoveTuple(p: unknown): p is [number, number, number] {
   );
 }
 
-function isWithinWorldBounds(p: ReturnType<typeof resolve>): boolean {
+function isWithinWorldBounds(p: ReturnType<typeof resolve>, state?: StructureOwnershipState | null): boolean {
   return !(
     Math.abs(p.x) - p.w < ROAD_HALF_WIDTH ||
-    Math.abs(p.x) + p.w > WORLD_OUTER_X ||
+    p.x - p.w < -WORLD_OUTER_X || p.x + p.w > eastOuterX(state) ||
     Math.abs(p.z) + p.h > BUILD_HALF_LENGTH
   );
 }
@@ -179,12 +202,12 @@ export function validatePlan(
     const moved = Boolean(m[p.id]);
     const isCandidate = hasOwnershipOverride(p.id, opts);
     if ((moved || isCandidate) && s) {
-      const locked = westLock(s, p.x, p.z, p.h);
+      const locked = westLock(s, p.x, p.z, p.h, p.w);
       if (locked) return locked;
       if (p.x + p.w > EAST_WING_MIN_X && !s.eastWingUnlocked)
         return "Önce doğu kanadını aç";
     }
-    if ((moved || isCandidate) && !isWithinWorldBounds(p))
+    if ((moved || isCandidate) && !isWithinWorldBounds(p, s))
       return p.name + " yol veya arazi sınırında";
     for (const q of all.slice(i + 1)) {
       const qMoved = Boolean(m[q.id]);
@@ -202,7 +225,7 @@ export function validatePlan(
   return "";
 }
 
-function sanitizeBlueprintStructure(raw: unknown): Blueprint | null {
+function sanitizeBlueprintStructure(raw: unknown, state?: StructureOwnershipState | null): Blueprint | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const p = raw as Partial<Blueprint>;
   if (!p.moves || typeof p.moves !== "object" || Array.isArray(p.moves)) return null;
@@ -226,7 +249,7 @@ function sanitizeBlueprintStructure(raw: unknown): Blueprint | null {
     if (!Object.hasOwn(items, id) || !isValidMoveTuple(tuple)) continue;
     const copy: [number, number, number] = [tuple[0], tuple[1], tuple[2]];
     const resolved = resolve({ [id]: copy }, id);
-    if (!isWithinWorldBounds(resolved)) continue;
+    if (!isWithinWorldBounds(resolved, state)) continue;
     moves[id] = copy;
   }
 
@@ -277,7 +300,7 @@ export function findUnplacedDefaultConflicts(
         Math.abs(p.x - q.x) < p.w + q.w &&
         Math.abs(p.z - q.z) < p.h + q.h,
     );
-    if (overlapsMoved || (state.westSouthUnlocked !== undefined && westLock(state, p.x, p.z, p.h))) conflicts.push(p.id);
+    if (overlapsMoved || (state.westSouthUnlocked !== undefined && westLock(state, p.x, p.z, p.h, p.w))) conflicts.push(p.id);
   }
   return conflicts;
 }
@@ -327,7 +350,7 @@ export function normalizeLayout(
 ): Layout | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   const l = raw as Partial<Layout>;
-  const currentStruct = sanitizeBlueprintStructure(l.current);
+  const currentStruct = sanitizeBlueprintStructure(l.current, state);
   if (!currentStruct) return;
 
   const current: Blueprint = {
@@ -340,7 +363,7 @@ export function normalizeLayout(
   const templates: Blueprint[] = Array.isArray(l.templates)
     ? l.templates
         .slice(0, 3)
-        .map((tpl) => sanitizeBlueprintStructure(tpl))
+        .map((tpl) => sanitizeBlueprintStructure(tpl, state))
         .filter((tpl): tpl is Blueprint => tpl !== null)
     : [];
 

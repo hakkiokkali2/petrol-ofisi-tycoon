@@ -3,7 +3,7 @@ import { SURFACE_TONE_META } from "../../core/architecture";
 import {
   EAST_WING_REQUIRED_OFFICE_LEVEL,
   EAST_WING_UNLOCK_COST,
-  WEST_NORTH_COST, WEST_SOUTH_COST,
+  WEST_NORTH_COST, WEST_SOUTH_COST, WEST_FRONT_COST, WEST_BACK_COST,
   REAR_LAND_COST,
   REAR_LAND_REQUIRED_OFFICE,
 } from "../../core/config";
@@ -13,7 +13,7 @@ import { GROUND_Y, PALETTE } from "./models/shared.js";
 import {
   REAR_LAND_MAX_Z,
   WORLD_HALF_LENGTH,
-  WORLD_OUTER_X,
+  WORLD_OUTER_X, eastOuterX, westPlots,
 } from "./layout";
 
 // ============================================================================
@@ -48,14 +48,12 @@ export const LAND_ZONES = Object.freeze({
   }),
   // Leave the shared access lane along the highway clear for both gates.
   westNorth: Object.freeze({
-    id: "westNorth", minX: -WORLD_OUTER_X, maxX: -14,
-    minZ: -WORLD_HALF_LENGTH, maxZ: 0, cost: WEST_NORTH_COST,
+    ...westPlots({})[0], cost: WEST_NORTH_COST,
     requiredOffice: 1, title: "KUZEY PARSELİ", billboardPos: [-35, -26],
     billboardYaw: -0.52, billboardSize: [6.4, 3.6], gateEdge: "east",
   }),
   westSouth: Object.freeze({
-    id: "westSouth", minX: -WORLD_OUTER_X, maxX: -14,
-    minZ: 0, maxZ: WORLD_HALF_LENGTH, cost: WEST_SOUTH_COST,
+    ...westPlots({})[1], cost: WEST_SOUTH_COST,
     requiredOffice: 1, title: "GÜNEY PARSELİ", billboardPos: [-35, 26],
     billboardYaw: -0.52, billboardSize: [6.4, 3.6], gateEdge: "east",
   }),
@@ -75,7 +73,19 @@ export const LAND_ZONES = Object.freeze({
   }),
 });
 
-const zones = Object.values(LAND_ZONES);
+const legacyZones = Object.values(LAND_ZONES);
+const parallel = { westLayout: "parallel" };
+const [front, back] = westPlots(parallel);
+const east = { ...LAND_ZONES.eastWing, maxX: eastOuterX(parallel) };
+const parallelZones = [
+  LAND_ZONES.rearLand,
+  { ...LAND_ZONES.westNorth, ...front, title: "YOL KENARI", cost: WEST_FRONT_COST, skipWest: true,
+    billboardPos: [(front.minX + front.maxX) / 2, 0] },
+  { ...LAND_ZONES.westSouth, ...back, title: "ARKA PARSEL", cost: WEST_BACK_COST, needsFront: true,
+    billboardPos: [(back.minX + back.maxX) / 2, 0] },
+  { ...east, billboardPos: [(east.minX + east.maxX) / 2, 0] },
+];
+const zonesFor = state => state.westLayout === "parallel" ? parallelZones : legacyZones;
 function locked(id, state) {
   const split = state.westSouthUnlocked !== undefined;
   if (id === "eastWing") return !state.eastWingUnlocked;
@@ -85,7 +95,7 @@ function locked(id, state) {
 
 export function getLockedLandRects(state) {
   if (!state) return [];
-  return zones.filter(zone => locked(zone.id, state)).map(z => ({
+  return zonesFor(state).filter(zone => locked(zone.id, state)).map(z => ({
     id: z.id, x: (z.minX + z.maxX) / 2, z: (z.minZ + z.maxZ) / 2,
     w: (z.maxX - z.minX) / 2, h: (z.maxZ - z.minZ) / 2,
   }));
@@ -93,7 +103,7 @@ export function getLockedLandRects(state) {
 
 export function isInLockedLand(x, z, state) {
   if (!state) return false;
-  return zones.some(r => locked(r.id, state) &&
+  return zonesFor(state).some(r => locked(r.id, state) &&
     x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ);
 }
 
@@ -194,7 +204,7 @@ function addWallSpan(bucket, x1, z1, x2, z2, toneColors) {
   }
 }
 
-function buildPerimeterGeometry(rearUnlocked, eastUnlocked, curbTone, south) {
+function buildPerimeterGeometry(rearUnlocked, eastUnlocked, curbTone, south, state) {
   const b = createBucket();
   const outerZ = WORLD_HALF_LENGTH + 0.25; // ±52.25 symmetric on west & east
   const outerX = WORLD_OUTER_X + 0.25;     // ±56.25
@@ -213,7 +223,11 @@ function buildPerimeterGeometry(rearUnlocked, eastUnlocked, curbTone, south) {
         };
 
   // ---- WEST SIDE OWNED BOUNDARY ----
-  if (south !== undefined) {
+  if (state.westLayout === "parallel") {
+    const edge = south ? -outerX : (rearUnlocked ? front.minX : front.maxX) - 0.15;
+    addWallSpan(b, edge, -outerZ, edge, outerZ, toneColors);
+    for (const z of [-outerZ, outerZ]) addWallSpan(b, edge, z, -11.5, z, toneColors);
+  } else if (south !== undefined) {
     for (const side of [-1, 1]) {
       const owned = side < 0 ? rearUnlocked : south;
       const edge = owned ? -outerX : -14.15;
@@ -236,7 +250,7 @@ function buildPerimeterGeometry(rearUnlocked, eastUnlocked, curbTone, south) {
     }
   }
   // ---- EAST SIDE OWNED BOUNDARY (symmetric Z = ±52.25; locked wall at 39.25 clears Cafe/ParkingLot x<=39) ----
-  const eastMaxX = eastUnlocked ? outerX : LAND_ZONES.eastWing.minX + 0.05;
+  const eastMaxX = eastUnlocked ? eastOuterX(state) + 0.25 : LAND_ZONES.eastWing.minX + 0.05;
   // North border (clear of east entry gate at [+8, -50])
   addWallSpan(b, 11.5, -outerZ, eastMaxX, -outerZ, toneColors);
   // South border (clear of east exit gate at [+8, +50])
@@ -340,7 +354,7 @@ function addFenceSpan(bucket, x1, z1, x2, z2, hasGate = false) {
 function buildForSaleLotGeometry(zone) {
   const b = createBucket();
   const pad = 0.45;
-  const x0 = zone.minX + pad;
+  const x0 = zone.minX + (zone.skipWest ? -pad : pad);
   const x1 = zone.maxX - pad;
   const z0 = zone.minZ + pad;
   const z1 = zone.maxZ - pad;
@@ -349,7 +363,7 @@ function buildForSaleLotGeometry(zone) {
   addFenceSpan(b, x0, z0, x1, z0, zone.gateEdge === "north");
   addFenceSpan(b, x1, z0, x1, z1, zone.gateEdge === "east");
   addFenceSpan(b, x1, z1, x0, z1, zone.gateEdge === "south");
-  addFenceSpan(b, x0, z1, x0, z0, zone.gateEdge === "west");
+  if (!zone.skipWest) addFenceSpan(b, x0, z1, x0, z0, zone.gateEdge === "west");
 
   // Natural wild meadow accents (dirt patches at y = 0.054, bushes & field stones)
   const [bx, bz] = zone.billboardPos;
@@ -523,7 +537,8 @@ function createRealtorBillboard(zone) {
     const god = Boolean(state && isGodMode(state));
     const officeLv = state?.officeLevel ?? 1;
     const cash = state?.cash ?? 0;
-    const officeOk = god || officeLv >= zone.requiredOffice;
+    const waiting = zone.needsFront && !state?.rearLandUnlocked;
+    const officeOk = !waiting && (god || officeLv >= zone.requiredOffice);
     const affordable = officeOk && (god || cash >= zone.cost);
 
     const nextStatus = !officeOk
@@ -531,7 +546,7 @@ function createRealtorBillboard(zone) {
       : affordable
         ? "affordable"
         : "ready";
-    const badge = !officeOk
+    const badge = waiting ? "ÖNCE YOL KENARI" : !officeOk
       ? `OFİS SV.${zone.requiredOffice} GEREKLİ`
       : affordable
         ? "✓ HEMEN SATIN AL"
@@ -602,9 +617,10 @@ export function createLandParcels(scene) {
   perimeterMesh.receiveShadow = true;
   group.add(perimeterMesh);
 
-  // 2. Two toggleable locked for-sale parcels (Rear Land & East Wing)
+  // Recreate only the changed parcel models when loading another layout.
   const parcels = {};
-  for (const zone of zones) {
+  let zones;
+  function createParcel(zone) {
     const lotGroup = new T.Group();
     lotGroup.name = "for_sale_" + zone.id;
 
@@ -621,7 +637,7 @@ export function createLandParcels(scene) {
 
     const lotClickBox = new T.Box3(
       new T.Vector3(zone.minX, 0, zone.minZ),
-      new T.Vector3(zone.maxX, 1.8, zone.maxZ),
+      new T.Vector3(zone.maxX, 0.05, zone.maxZ),
     );
 
     parcels[zone.id] = {
@@ -638,15 +654,15 @@ export function createLandParcels(scene) {
   let perimeterRebuilds = 0;
   let disposed = false;
 
-  function rebuildPerimeter(rearUnlocked, eastUnlocked, curbTone, south) {
+  function rebuildPerimeter(rearUnlocked, eastUnlocked, curbTone, south, state) {
     const tone = SURFACE_TONE_META[curbTone] ? curbTone : "standard";
-    const key = `${Number(rearUnlocked)}:${Number(eastUnlocked)}:${tone}:${south}`;
+    const key = `${Number(rearUnlocked)}:${Number(eastUnlocked)}:${tone}:${south}:${state.westLayout}`;
     if (key === lastUnlockKey) return false;
     lastUnlockKey = key;
     perimeterRebuilds++;
 
     const prev = perimeterMesh.geometry;
-    const next = buildPerimeterGeometry(rearUnlocked, eastUnlocked, tone, south);
+    const next = buildPerimeterGeometry(rearUnlocked, eastUnlocked, tone, south, state);
     perimeterMesh.geometry = next ?? new T.BufferGeometry();
     perimeterMesh.visible = Boolean(next);
     if (prev) prev.dispose();
@@ -658,7 +674,20 @@ export function createLandParcels(scene) {
     const rearUnlocked = Boolean(state?.rearLandUnlocked);
     const eastUnlocked = Boolean(state?.eastWingUnlocked);
 
-    let changed = rebuildPerimeter(rearUnlocked, eastUnlocked, curbTone, state.westSouthUnlocked);
+    if (zones !== zonesFor(state)) {
+      zones = zonesFor(state);
+      for (const zone of zones) {
+        const old = parcels[zone.id];
+        if (old?.zone === zone) continue;
+        if (old) {
+          group.remove(old.group);
+          old.lotGeo.dispose();
+          old.billboard.dispose();
+        }
+        createParcel(zone);
+      }
+    }
+    let changed = rebuildPerimeter(rearUnlocked, eastUnlocked, curbTone, state.westSouthUnlocked, state);
     for (const zone of zones) {
       const parcel = parcels[zone.id];
       const visible = locked(zone.id, state);
@@ -680,18 +709,16 @@ export function createLandParcels(scene) {
     for (const zone of zones) parcels[zone.id].billboard.setNight(dusk, quality);
   }
 
-  // Returns "rearLand" | "eastWing" | null when a ray clicks a visible locked billboard or fenced lot.
+  // Give elevated signs priority over the ground beneath the ray.
   function hitTest(ray) {
     if (!ray) return null;
     for (const { id } of zones) {
       const p = parcels[id];
-      if (!p.group.visible) continue;
-      if (
-        ray.intersectsBox(p.billboard.clickBox) ||
-        ray.intersectsBox(p.lotClickBox)
-      ) {
-        return id;
-      }
+      if (p.group.visible && ray.intersectsBox(p.billboard.clickBox)) return id;
+    }
+    for (const { id } of zones) {
+      const p = parcels[id];
+      if (p.group.visible && ray.intersectsBox(p.lotClickBox)) return id;
     }
     return null;
   }

@@ -815,7 +815,7 @@ export function migrateV5ToV6(d: Record<string, unknown>): Record<string, unknow
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
-      showDailyReport: settings.showDailyReport !== false,
+      showDailyReport: activeMode === '3d' || settings.showDailyReport !== false,
       festivalTheme: normalizeFestivalTheme(settings.festivalTheme),
     },
   };
@@ -888,6 +888,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     branchIndex: clampInt(state.branchIndex, 0, 0, 4),
     stationExpansion: clampInt(state.stationExpansion, 1, 1, 4) as StationExpansionTier,
     officeLevel: clampInt(state.officeLevel, 1, 1, OFFICE_MAX_LEVEL),
+    westLayout: state.westLayout,
     westSouthUnlocked: state.westSouthUnlocked,
     rearLandUnlocked: Boolean(state.rearLandUnlocked) || state.facilities.evCharger >= 1 || anyRearBuilt,
     rearFacilities,
@@ -1018,7 +1019,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
       godMode: Boolean(state.settings.godMode),
       giftOnlyOnUnlock: Boolean(state.settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(state.settings.flagStyle),
-      showDailyReport: state.settings.showDailyReport !== false,
+      showDailyReport: activeMode === '3d' || state.settings.showDailyReport !== false,
       festivalTheme: normalizeFestivalTheme(state.settings.festivalTheme),
     },
   };
@@ -1133,6 +1134,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     branchIndex: clampInt(record.branchIndex, 0, 0, 4),
     stationExpansion: clampInt(record.stationExpansion, 1, 1, 4) as StationExpansionTier,
     officeLevel,
+    westLayout: record.westLayout === 'parallel' && typeof record.westSouthUnlocked === 'boolean' ? 'parallel' : undefined,
     westSouthUnlocked: typeof record.westSouthUnlocked === "boolean" ? record.westSouthUnlocked : undefined,
     rearLandUnlocked,
     rearFacilities,
@@ -1254,7 +1256,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       godMode: Boolean(settings.godMode),
       giftOnlyOnUnlock: Boolean(settings.giftOnlyOnUnlock),
       flagStyle: normalizeFlagStyle(settings.flagStyle),
-      showDailyReport: settings.showDailyReport !== false,
+      showDailyReport: activeMode === '3d' || settings.showDailyReport !== false,
       festivalTheme: normalizeFestivalTheme(settings.festivalTheme),
     },
   };

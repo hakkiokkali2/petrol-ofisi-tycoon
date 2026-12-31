@@ -651,6 +651,7 @@ export interface SaveDataV6
   version: 6;
   officeLevel: number;
   rearLandUnlocked: boolean;
+  westLayout?: 'parallel';
   westSouthUnlocked?: boolean;
   rearFacilities: Record<RearFacilityId, number>;
   loan: LoanState;

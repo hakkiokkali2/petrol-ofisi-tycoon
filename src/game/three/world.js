@@ -119,11 +119,12 @@ export function buildWorld(r) {
     for (let i = 0; i < 360; i++) {
       let a = rnd() * 138 - 69,
         b = rnd() * 138 - 69;
-      if (Math.abs(a - road) < 6 || (b > -56 && b < 56 && a > -60 && a < 60))
+      // This scenery persists across saves. Keep the widest east lot clear.
+      if (Math.abs(a - road) < 8 || (Math.abs(b) < 56 && a > -60 && a < 70))
         continue;
       let h = 2 + rnd() * 4;
-      box(a, 0.72, b, 0.38, 1.6, 0.38, 0x825444);
       if (Math.abs(a) <= 68 && Math.abs(b) <= 64) {
+        box(a, 0.72, b, 0.38, 1.6, 0.38, 0x825444);
         const col = new T.Color([0x267960, 0x548f42, 0x297d4a][i % 3]);
         col.offsetHSL(0, -0.16, -0.04);
         treeCanopySpecs.push({

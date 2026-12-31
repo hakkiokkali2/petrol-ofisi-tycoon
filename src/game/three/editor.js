@@ -1,7 +1,8 @@
-import { starterLayout, westLock } from "./layout";
+import { starterLayout, westLock, eastOuterX } from "./layout";
 import {
   BUILD_HALF_LENGTH,
   ROAD_HALF_WIDTH,
+  EAST_WING_MIN_X,
   WORLD_OUTER_X,
   items,
   slots,
@@ -279,7 +280,8 @@ export function editor(host, s, bus, apply, layer, onConfirmBuy) {
       if (
         westLock(s, x, z) ||
         Math.abs(x) < ROAD_HALF_WIDTH ||
-        Math.abs(x) >= WORLD_OUTER_X ||
+        x <= -WORLD_OUTER_X || x >= eastOuterX(s) ||
+        (s.westLayout === "parallel" && !s.eastWingUnlocked && x >= EAST_WING_MIN_X) ||
         Math.abs(z) >= BUILD_HALF_LENGTH
       )
         return;

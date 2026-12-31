@@ -11,6 +11,7 @@ import {
   laneId,
   isStructureActive,
   findUnplacedDefaultConflicts,
+  eastOuterX,
 } from "./layout";
 import { network, trafficLayoutKey } from "./network";
 import { CAMERA_DISTANCE, fitGround, nearZoom, groundShift, framing, offset } from "./camera";
@@ -98,7 +99,7 @@ export function createView(
   const anchor = { x: 0, y: 0 };
   function translate(dx, dy, unit) {
     const delta = groundShift(dx, dy, unit);
-    shift.x = T.MathUtils.clamp(shift.x + delta.x, -62, 62);
+    shift.x = T.MathUtils.clamp(shift.x + delta.x, -62, eastOuterX(fleet.state) + 6);
     shift.z = T.MathUtils.clamp(shift.z + delta.z, -60, 60);
   }
   function camera() {
@@ -146,7 +147,7 @@ export function createView(
       overview,
     );
     shift.set(
-      T.MathUtils.clamp(op.reveal.x - f.x, -62, 62),
+      T.MathUtils.clamp(op.reveal.x - f.x, -62, eastOuterX(fleet.state) + 6),
       0,
       T.MathUtils.clamp(op.reveal.z - f.z, -60, 60),
     );

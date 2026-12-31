@@ -3,7 +3,7 @@ import { SURFACE_TONE_META } from "../../core/architecture";
 import {
   ROAD_HALF_WIDTH,
   WORLD_HALF_LENGTH,
-  WORLD_OUTER_X,
+  WORLD_OUTER_X, eastOuterX,
   items,
   laneId,
   resolve,
@@ -83,9 +83,9 @@ function buildGeometry(bucket) {
   return g;
 }
 
-function snapCell(wx, wz) {
+function snapCell(wx, wz, state) {
   const ax = Math.abs(wx);
-  if (ax < ROAD_HALF_WIDTH || ax > WORLD_OUTER_X) return null;
+  if (ax < ROAD_HALF_WIDTH || ax > (wx < 0 ? WORLD_OUTER_X : eastOuterX(state))) return null;
   const side = wx < 0 ? -1 : 1;
   const limit = WORLD_HALF_LENGTH;
   if (Math.abs(wz) > limit) return null;
@@ -93,7 +93,7 @@ function snapCell(wx, wz) {
   const cz = 2 * Math.floor((wz + limit) / 2) + 1 - limit;
   if (
     Math.abs(cx) < ROAD_HALF_WIDTH + 1 ||
-    Math.abs(cx) > WORLD_OUTER_X - 1 ||
+    Math.abs(cx) > (cx < 0 ? WORLD_OUTER_X : eastOuterX(state)) - 1 ||
     Math.abs(cz) > limit - 1
   )
     return null;
@@ -247,7 +247,7 @@ export function createPavementLayer(scene) {
       "|" +
       ownershipSignature(state, opts) +
       "|" +
-      state?.westSouthUnlocked + ":" +
+      state?.westLayout + ":" + state?.westSouthUnlocked + ":" +
       Number(Boolean(state?.rearLandUnlocked)) +
       ":" +
       Number(Boolean(state?.eastWingUnlocked)) +
@@ -297,7 +297,7 @@ export function createPavementLayer(scene) {
           ? WORLD_OUTER_X
           : state && !state.eastWingUnlocked
             ? LAND_ZONES.eastWing.minX
-            : WORLD_OUTER_X;
+            : eastOuterX(state);
       const rects = [...local, ...holes, ...masks, ...localLocked].filter(
         (q) => q.x * side > 0,
       );
@@ -368,7 +368,7 @@ export function createPavementLayer(scene) {
       const hw = w * 0.5;
       const hd = d * 0.5;
       if (Math.abs(cx) - hw < ROAD_HALF_WIDTH + 0.06) return true;
-      if (Math.abs(cx) + hw > WORLD_OUTER_X - 0.06) return true;
+      if (Math.abs(cx) + hw > (cx < 0 ? WORLD_OUTER_X : eastOuterX(state)) - 0.06) return true;
       if (Math.abs(cz) + hd > limitZ) return true;
       if (overlapsPaint(cx, cz, hw, hd)) return true;
       if (
@@ -412,7 +412,7 @@ export function createPavementLayer(scene) {
         SHOPS.carWash.z,
         0,
       );
-      const sc = snapCell(wx, wz);
+      const sc = snapCell(wx, wz, state);
       if (!sc || !painted[keyOf(sc[0], sc[1])]) {
         // Exit wet tire track (+0.078) extending past tunnel exit (-Z in local carWash space)
         const [ex, ez] = transform(
@@ -465,7 +465,7 @@ export function createPavementLayer(scene) {
         l.z + l.direction * 2.35,
         0,
       );
-      const sc = snapCell(sx, sz);
+      const sc = snapCell(sx, sz, state);
       if (sc && painted[keyOf(sc[0], sc[1])]) continue;
       pushQuad(
         markBucket,
@@ -496,7 +496,7 @@ export function createPavementLayer(scene) {
     }
     for (const z of zebraSpots) {
       const [zx, zz, zyaw] = transform(moves, z.id, z.u, z.v, z.yaw);
-      const sc = snapCell(zx, zz);
+      const sc = snapCell(zx, zz, state);
       if (sc && painted[keyOf(sc[0], sc[1])]) continue;
       const c = Math.cos(zyaw);
       const s = Math.sin(zyaw);
@@ -520,7 +520,7 @@ export function createPavementLayer(scene) {
     if (!state || isStructureActive(state, "airWater", opts)) {
       const [ox, oz] = places.airWater;
       const [ax, az, ayaw] = transform(moves, "airWater", ox, oz, 0);
-      const sc = snapCell(ax, az);
+      const sc = snapCell(ax, az, state);
       if (!sc || !painted[keyOf(sc[0], sc[1])]) {
         for (const side of [-1, 1]) {
           const [bx, bz] = transform(
@@ -539,7 +539,7 @@ export function createPavementLayer(scene) {
       if (state && !isStructureActive(state, id, opts)) continue;
       const site = SHOPS[id];
       const [ex, ez, eyaw] = transform(moves, id, site.x, site.z + 5.65, 0);
-      const sc = snapCell(ex, ez);
+      const sc = snapCell(ex, ez, state);
       if (sc && painted[keyOf(sc[0], sc[1])]) continue;
       pushQuad(markBucket, ex, 0.085, ez, 2.4, 0.18, COL_YELLOW, eyaw);
       markingCount++;

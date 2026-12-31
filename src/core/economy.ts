@@ -1,4 +1,4 @@
-import { WEST_NORTH_COST, WEST_SOUTH_COST } from "./config";
+import { WEST_FRONT_COST, WEST_BACK_COST, WEST_NORTH_COST, WEST_SOUTH_COST } from "./config";
 import { availableCash, policies } from "./stationPolicy";
 import {
   ACHIEVEMENTS,
@@ -134,6 +134,10 @@ export function isDecorSlotUnlocked(state: RuntimeGameState, slotId: DecorSlotId
   const slot = DECOR_SLOT_DEFS[slotId];
   if (!slot) return false;
   if (state.westSouthUnlocked !== undefined) {
+    if (state.westLayout === 'parallel') {
+      if (slotId === 'rear_west_1') return state.westSouthUnlocked;
+      if (slotId === 'forecourt_sw_1') return state.rearLandUnlocked;
+    }
     if (slotId === 'forecourt_sw_1') return state.westSouthUnlocked;
     if (slotId === 'forecourt_mid_w') return state.rearLandUnlocked;
     if (slot.zone === 'rearLand') return state.rearLandUnlocked;
@@ -562,11 +566,17 @@ export function canBuyRearLand(state: RuntimeGameState): { ok: boolean; reason?:
   return { ok: true };
 }
 
+export function westParcelCost(state: RuntimeGameState, north: boolean) {
+  if (state.westLayout === 'parallel') return north ? WEST_FRONT_COST : WEST_BACK_COST;
+  return north ? WEST_NORTH_COST : WEST_SOUTH_COST;
+}
+
 export function buyWestParcel(state: RuntimeGameState, side: 'north' | 'south') {
   if (state.westSouthUnlocked === undefined) return false;
   const north = side === 'north';
   if (north ? state.rearLandUnlocked : state.westSouthUnlocked) return false;
-  const cost = north ? WEST_NORTH_COST : WEST_SOUTH_COST;
+  if (state.westLayout === 'parallel' && !north && !state.rearLandUnlocked) return false;
+  const cost = westParcelCost(state, north);
   if (!isGodMode(state) && state.cash < cost) return false;
   spendCash(state, cost);
   if (north) {
@@ -579,7 +589,8 @@ export function buyWestParcel(state: RuntimeGameState, side: 'north' | 'south') 
   return true;
 }
 
-export function buyRearLand(state: RuntimeGameState): { ok: boolean; reason?: string } {
+export function buyRearLand(state: RuntimeGameState, mode: 'classic' | '3d' = '3d'): { ok: boolean; reason?: string } {
+  if (mode === '3d' && state.westLayout === 'parallel') return { ok: false, reason: 'Karşı Yaka bölümünden parsel seç.' };
   const check = canBuyRearLand(state);
   if (!check.ok) return check;
   spendCash(state, REAR_LAND_COST);

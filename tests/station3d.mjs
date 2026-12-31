@@ -54,6 +54,28 @@ try {
     });
   }
   await page.tap(".btn-start");
+  await page.tap('[data-tab="station"]');
+  await page.tap('[data-subtab="growth"]');
+  const office = page.locator('[data-card-id="office-hq"]');
+  assert.equal(await office.locator('[data-action="expand-station"]').count(), 1);
+  assert.equal(await page.locator('[data-action="expand-station"]').count(), 1);
+  await office.locator("#expansion-section > summary").press("Enter");
+  assert.ok(await office.locator('[data-action="expand-station"]').isVisible());
+  await page.keyboard.press("Escape");
+  await page.tap('[data-tab="settings"]');
+  for (const id of ["gift-mode", "season-info", "daily-report", "festival-theme"])
+    assert.equal(await page.locator('[data-card-id="settings-' + id + '"]').count(), 0);
+  const appearance = page.locator('[data-settings-group="appearance"]');
+  await appearance.locator("summary").tap();
+  for (const id of ["brand-color", "flag-style"]) {
+    const selector = '[data-card-id="settings-' + id + '"]';
+    assert.equal(await page.locator(selector).count(), 1);
+    assert.ok(await appearance.locator(selector).isVisible());
+  }
+  await appearance.locator('[data-action="set-flag-style"][data-val="wave"]').tap();
+  await appearance.locator('[data-action="cancel-appearance"]').tap();
+  assert.ok(await appearance.locator('[data-val="classic"][aria-pressed="true"]').count());
+  await page.keyboard.press("Escape");
   await page.waitForFunction(
     () => window.__POT_DEBUG__?.getSceneSnapshot().visiblePumps === 1,
   );

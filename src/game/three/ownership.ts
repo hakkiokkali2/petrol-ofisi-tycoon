@@ -12,6 +12,7 @@ export interface StructureOwnershipState {
   stationExpansion?: number;
   officeLevel?: number;
   rearLandUnlocked?: boolean;
+  westLayout?: "parallel";
   westSouthUnlocked?: boolean;
   eastWingUnlocked?: boolean;
   upgrades?: Partial<Record<string, number>>;

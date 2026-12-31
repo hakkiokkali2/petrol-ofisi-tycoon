@@ -40,7 +40,7 @@ import { isDecorSlotUnlocked, selectOrBuyBrandColor } from "../../core/economy";
 import { formatTL } from "../../core/format";
 import { isStructureActive, items } from "./layout";
 import { computePumpTier } from "./models/pump.js";
-import { renderPresetThumbnail, renderStyleThumbnail } from "./previews.js";
+import { workshopTarget, renderPresetThumbnail, renderStyleThumbnail } from "./previews.js";
 import { createWorkshopHistory } from "./workshopHistory.js";
 import { createWorkshopNavigation } from "./workshopNavigation.js";
 import "./workshop.css";
@@ -155,7 +155,7 @@ export function createWorkshop({
               ${styleIds
                 .map(
                   (id) =>
-                    `<button type="button" data-ws-struct-style="${id}" aria-pressed="false">${styles[id]}</button>`,
+                    `<button type="button" data-ws-struct-style="${id}" aria-pressed="false"><span class="ws-structure-thumb"></span>${styles[id]}</button>`,
                 )
                 .join("")}
             </div>
@@ -838,27 +838,36 @@ export function createWorkshop({
     });
   }
 
+  function previewSelection(brandHex) {
+    const target = selectedTarget === "allPumps" ? activeNormalPumps()[0] : selectedTarget;
+    return workshopTarget(state, target, levelForTarget(target), brandHex);
+  }
+
   function renderStyleThumbnails() {
     const activeId = getActiveIdentityObject();
     const brandHex = getBrandColorTheme(activeId.brandColor).primaryHex;
     const emblem = activeId.emblem || "";
-    const thumbKey = brandHex + "|" + emblem;
+    const selection = previewSelection(brandHex);
+    const thumbKey = JSON.stringify([selection, emblem]);
     if (lastThumbKey === thumbKey) return;
     lastThumbKey = thumbKey;
     for (const id of styleIds) {
       const box = root.querySelector(`[data-ws-thumb="${id}"]`);
       if (!box) continue;
-      const src = renderStyleThumbnail(id, brandHex, emblem || undefined);
-      if (!src) continue;
-      let img = box.querySelector("img");
-      if (!img) {
-        img = document.createElement("img");
-        img.alt = "";
-        img.decoding = "async";
-        box.prepend(img);
+      const mini = root.querySelector('[data-ws-struct-style="' + id + '"] .ws-structure-thumb');
+      const src = selection && renderStyleThumbnail(id, selection, emblem || undefined);
+      for (const holder of [box, mini]) {
+        if (!holder) continue;
+        holder.querySelector("img")?.remove();
+        holder.classList.toggle("has-img", Boolean(src));
+        holder.title = src ? labelForTarget(selectedTarget) : "Önizleme kullanılamıyor";
+        if (src) {
+          const img = document.createElement("img");
+          img.alt = labelForTarget(selectedTarget);
+          img.src = src;
+          holder.prepend(img);
+        }
       }
-      img.src = src;
-      box.classList.add("has-img");
     }
   }
 
@@ -1094,17 +1103,8 @@ export function createWorkshop({
   }
 
   function schedulePresetThumbnail(slot, preset, thumbBox, brandHex) {
-    const key = JSON.stringify([
-      preset.style,
-      preset.overrides?.market || "",
-      preset.partOverrides?.market || null,
-      preset.emblem || "",
-      preset.curbTone || "standard",
-      preset.walkwayTone || "standard",
-      preset.nightLightTone || "warm",
-      brandHex,
-      state.facilities.market || 1,
-    ]);
+    const selection = previewSelection(brandHex);
+    const key = JSON.stringify([preset, selection]);
     const existingImg = thumbBox.querySelector("img");
     if (slotThumbKeys[slot] === key && existingImg) return;
     slotThumbKeys[slot] = key;
@@ -1113,7 +1113,7 @@ export function createWorkshop({
       if (!openState || token !== slotRenderTokens[slot] || !thumbBox.isConnected) {
         return;
       }
-      const src = renderPresetThumbnail(preset, state, brandHex);
+      const src = renderPresetThumbnail(preset, state, brandHex, selection);
       if (!openState || token !== slotRenderTokens[slot] || !thumbBox.isConnected) {
         return;
       }

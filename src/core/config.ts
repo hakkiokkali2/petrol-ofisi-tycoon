@@ -614,6 +614,8 @@ export function getOfficeLevelDef(level: number): OfficeLevelDef {
   return OFFICE_LEVEL_DEFS[clamped - 1];
 }
 
+export const WEST_FRONT_COST = 30_000;
+export const WEST_BACK_COST = 90_000;
 export const WEST_NORTH_COST = 60_000;
 export const WEST_SOUTH_COST = 25_000;
 export const REAR_LAND_COST = 2_500_000;
@@ -954,6 +956,17 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
       '4 dev ağır vasıta ve şantiye aracı (Damperli Hafriyat Kamyonu, Beton Mikseri, Mini Ekskavatörlü Lowbed, İtfaiye Aracı) otoyol ve TIR peronuna eklendi.',
       'NPC müşteri çeşitliliği 3 tipten 12 gerçekçi 2.5D karaktere çıkarıldı (şantiye baretli şoför, deri ceketli motorcu, iş insanı, turist, kurye vb.) ve indikleri araçla eşleştirildi.',
       'Tüm çalışanlar (Pompacı, Teknisyen, Güvenlik, Oto Yıkama, Barista, Depo Görevlisi) farklı saç/ten varyasyonları, role özel iş kıyafetleri, el aletleri ve Sv.4+ kıdemli yaka şeridiyle gerçekçi insan olarak yenilendi.',
+    ],
+  },
+  {
+    version: '3D Beta v1.1',
+    date: '31 Aralık 2026',
+    title: 'Karşı Yaka ve yenilenen kır manzarası',
+    items: [
+      'Yeni istasyonlarda yol kenarını 30.000 TL’ye, ardından arka parseli 90.000 TL’ye alabilirsin. Doğu Kanadı 10 metre genişledi.',
+      'Uzak tarlalar, köy evleri ve çiftlikler yenilendi. Mevcut kayıtların arazi sınırları korundu.',
+      'Saha kapasitesini Yönetim Ofisinden, renk ve bayrağı Ayarlar → Görünüm bölümünden yönetebilirsin.',
+      'Stil kartlarında seçtiğin yapıyı görürsün. Gün sonu Z raporu artık otomatik açılır.',
     ],
   },
   {
@@ -3663,6 +3676,7 @@ export function createRuntimeState(
     ...save,
     vehicleGallery3d: 'vehicleGallery3d' in save ? save.vehicleGallery3d : undefined,
     architecture: normalizeArchitecture("architecture" in save ? save.architecture : undefined),
+    westLayout: maybeV5.westLayout,
     westSouthUnlocked: maybeV5.westSouthUnlocked,
     layout3d:'layout3d' in save?save.layout3d:undefined,editing3d:false,
     version: SAVE_VERSION,

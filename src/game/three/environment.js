@@ -131,6 +131,7 @@ export function mapKey(s) {
     s.upgrades,
     s.investments,
     s.rearLandUnlocked,
+    s.westLayout,
     s.westSouthUnlocked,
     s.rearFacilities,
     s.eastWingUnlocked,
@@ -294,35 +295,31 @@ export function landscape(k, s, labels, selected, tint, opts) {
       z = -12 + mk.flagZ,
       poleY = mk.roofY + 1.3;
     t(x, poleY, z, 0.11, 2.6, 0.11, ink);
-    b(x + 0.82, poleY + 0.82, z, 1.64, 0.91, 0.08, accent);
+    ball(x, poleY + 1.34, z, 0.18, 0.18, 0.18, gold);
     const style = s.settings.flagStyle;
-    if (style === "wave") {
-      for (let n = 0; n < 6; n++)
-        b(
-          x + 0.22 + n * 0.24,
-          poleY + 0.82 + 0.115 * Math.sin(n * 1.2),
-          z + 0.06,
-          0.26,
-          0.19,
-          0.05,
-          cream,
-        );
-    } else if (style === "star") {
-      for (let n = 0; n < 5; n++)
-        b(x + 0.8, poleY + 0.82, z + 0.06, 0.12, 0.62, 0.054, cream, 0, 0, n * 0.628);
-    } else
-      b(
-        x + 0.77,
-        poleY + 0.82,
-        z + 0.06,
-        0.36,
-        0.36,
-        0.05,
-        cream,
-        0,
-        0,
-        style === "diamond" ? 0.785 : 0,
-      );
+    const y = poleY + 0.82;
+    // Kıvrımlı kumaş ve iki taraftan da görülebilen desen.
+    for (let i = 0; i < 8; i++) {
+      const u = (i + 0.5) * 0.205;
+      const fold = z + Math.sin(u * 4) * 0.047;
+      b(x + u, y, fold, 0.211, 0.91, 0.068, brand, 0, -0.18 * Math.cos(u * 4));
+      if (style === "wave") {
+        b(x + u, y + 0.09 * Math.sin(u * 6), fold, 0.211, 0.19, 0.11, cream);
+      } else if (style !== "diamond" && style !== "star") {
+        b(x + u, y, fold, 0.211, 0.19, 0.11, cream);
+        b(x + u, y - 0.14, fold, 0.211, 0.09, 0.11, gold);
+      }
+    }
+    if (style === "star") {
+      for (let i = 0; i < 5; i++) {
+        const angle = i * Math.PI * 0.4;
+        b(x + 0.82 - 0.13 * Math.sin(angle), y + 0.13 * Math.cos(angle),
+          z, 0.15, 0.37, 0.18, cream, 0, 0, angle);
+      }
+    } else if (style === "diamond") {
+      b(x + 0.82, y, z, 0.5, 0.5, 0.18, cream, 0, 0, Math.PI / 4);
+      b(x + 0.82, y, z, 0.25, 0.25, 0.19, brand, 0, 0, Math.PI / 4);
+    }
   }
   if (fest !== "none") {
     const count = Math.max(10, Math.round(mk.festW / 0.58));

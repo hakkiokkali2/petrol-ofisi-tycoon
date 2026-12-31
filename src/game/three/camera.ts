@@ -1,4 +1,4 @@
-import { WORLD_HALF_LENGTH, WORLD_OUTER_X, resolve } from "./layout";
+import { WORLD_HALF_LENGTH, WORLD_OUTER_X, eastOuterX, resolve } from "./layout";
 import { sites, level, places } from "./operations";
 import { PUMP_SITES, SHOPS } from "./sites";
 import type { RuntimeGameState } from "../../core/types";
@@ -48,9 +48,8 @@ export function framing(
       }
   }
   if (overview) {
-    // Symmetric overview around highway centerline (X = 0): fits full West [-56..-6, ±52]
-    // and East [+6..+56, ±52] boundaries at identical scale on mobile and desktop.
-    include(0, 0, WORLD_OUTER_X * 2, WORLD_HALF_LENGTH * 2, 12);
+    const east = eastOuterX(s);
+    include((east - WORLD_OUTER_X) / 2, 0, east + WORLD_OUTER_X, WORLD_HALF_LENGTH * 2, 12);
   } else {
     include(13.5, 1, 18, 16, 5);
     include(0, 0, 10, 24, 1);

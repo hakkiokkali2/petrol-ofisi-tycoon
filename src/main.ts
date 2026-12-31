@@ -42,9 +42,11 @@ function bootstrap(createStationGame: StationFactory): void {
   const state = createRuntimeState(loaded.data, loaded.found);
   function initializeSite() {
     if (!beta) return;
+    state.westLayout = 'parallel';
     state.westSouthUnlocked = false;
     state.layout3d = starterLayout();
   }
+  if (beta) state.settings.showDailyReport = true;
   if (!loaded.found) initializeSite();
   const bus = new EventBus();
   bus.on('game:branchExpanded', initializeSite);

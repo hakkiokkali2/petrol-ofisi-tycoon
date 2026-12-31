@@ -35,7 +35,7 @@ import {
   EAST_WING_MIN_X,
   REAR_LAND_MAX_Z,
   ROAD_HALF_WIDTH,
-  WORLD_OUTER_X,
+  WORLD_OUTER_X, eastOuterX,
   findUnplacedDefaultConflicts,
   isStructureActive,
   isStructureOwned,
@@ -442,7 +442,7 @@ export function findInitialPlacement(
   const origX = spec[1];
   const origZ = spec[2];
   const origSide = Math.sign(origX) || 1;
-  const maxEastX = state.eastWingUnlocked ? WORLD_OUTER_X : EAST_WING_MIN_X;
+  const maxEastX = state.eastWingUnlocked ? eastOuterX(state) : EAST_WING_MIN_X;
   const minWestZ = state.rearLandUnlocked ? -BUILD_HALF_LENGTH : state.westSouthUnlocked === undefined ? REAR_LAND_MAX_Z : 0;
 
   const candidates: Array<{

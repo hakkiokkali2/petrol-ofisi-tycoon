@@ -8426,6 +8426,25 @@ test("9B.4 route binding exception restores ownership, expenses and old network 
 });
 
 import { planCountryside, createCountryside } from "../src/game/three/countryside.js";
+test("Distant fields frame both ends of the highway without crossing plots or farmyards", () => {
+  const { fields, houses } = planCountryside(27);
+  for (const side of [-1, 1]) {
+    const cluster = fields.filter(([x,z]) => side*x > 0 && side*z < -60);
+    assert.ok(cluster.length >= 4);
+  }
+  const bounds = fields.map(([x,z,w,d,skew]) => ({
+    left: x-w-Math.abs(skew), right: x+w+Math.abs(skew), top: z-d, bottom: z+d,
+  }));
+  for (const [i,a] of bounds.entries()) {
+    assert.ok(a.right < -10 || a.left > 10);
+    assert.ok(a.right < -56 || a.left > 66 || a.bottom < -56 || a.top > 56);
+    for (const [x,z,s] of houses)
+      assert.ok(a.right < x-5*s || a.left > x+5*s || a.bottom < z-4*s || a.top > z+4*s);
+    for (const b of bounds.slice(i+1))
+      assert.ok(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+  }
+});
+
 test("9C.1 landscape is stable, clear of lots and highway, and disposable", () => {
   const plan = planCountryside(27);
   assert.deepEqual(plan, planCountryside(27));
@@ -8438,8 +8457,8 @@ test("9C.1 landscape is stable, clear of lots and highway, and disposable", () =
     m.geometry.addEventListener("dispose",()=>disposed++);
     const p = m.geometry.attributes.position;
     for (let i=0;i<p.count;i++) {
-      const x=Math.abs(p.getX(i)), z=Math.abs(p.getZ(i));
-      if (!(x>=8 && (x>=60 || z>=56))) assert.fail([m.name,x,z].join(" "));
+      const x=p.getX(i), z=Math.abs(p.getZ(i));
+      if (!(Math.abs(x)>=8 && (x<=-60 || x>=66 || z>=56))) assert.fail([m.name,x,z].join(" "));
     }
     triangles += (m.geometry.index?.count ?? p.count)/3;
     assert.equal(m.castShadow,false);
@@ -14558,4 +14577,89 @@ test("9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlant�
 
   assert.equal(checkedCombos, 84, "Expected all 84 motorcycle LOD/park/ride/steer combinations to be checked");
   assert.deepEqual(failures, [], "9H_2D kickstand & connectivity failures:\n" + failures.join("\n"));
+});
+test("parallel west strips share a longitudinal boundary and retain old saves", async () => {
+  const {s,m} = await trafficBeta();
+  const { validatePlan, normalizeLayout } = await import("../src/game/three/layout.ts");
+  const { getLockedLandRects } = await import("../src/game/three/landParcels.js");
+  s.westLayout = "parallel";
+  assert.deepEqual(getLockedLandRects(s).slice(0, 2).map(({x,z,w,h}) => [x,z,w,h]),
+    [[-24.5,0,10.5,52],[-45.5,0,10.5,52]]);
+  s.rearLandUnlocked = true;
+  m.pump0 = [-32,20,0];
+  assert.equal(validatePlan(m,s), "");
+  m.pump0[2] = 1;
+  assert.ok(validatePlan(m,s));
+  m.pump0 = [-24,-20,0];
+  const front = network(m,1,s);
+  assert.ok(!front.error && !front.lanes[0].arrival.routeMeta.blocked);
+  assert.equal(front.isClear(-45,20), false);
+  for (const curve of [front.lanes[0].arrival, front.lanes[0].exit])
+    for (const p of curve.getSpacedPoints(300)) assert.ok(p.x > -35);
+  s.westSouthUnlocked = true;
+  m.pump0 = [-45,20,0];
+  const both = network(m,2,s);
+  assert.ok(!both.error && !both.lanes[0].arrival.routeMeta.blocked);
+  delete s.westLayout;
+  s.rearLandUnlocked = false;
+  assert.deepEqual(normalizeLayout(s.layout3d,s)?.current.moves, m);
+});
+
+test("parallel lots update price badges, hit targets and heavy vehicle clearance", async () => {
+  const {s,m} = await trafficBeta();
+  const { firstHit } = await import("../src/game/three/clearance.js");
+  const { getLockedLandRects } = await import("../src/game/three/landParcels.js");
+  s.westLayout = "parallel";
+  s.cash = 120000;
+  const lots = createLandParcels(new Scene());
+  const tap = (x: number, z: number) => lots.hitTest(new Ray(new Vector3(x, 10, z), new Vector3(0, -1, 0)));
+  try {
+    lots.sync(s);
+    assert.equal(lots.getBillboardState().westNorth.cost, 30000);
+    assert.equal(lots.getBillboardState().westSouth.cost, 90000);
+    assert.match(lots.getBillboardState().westSouth.badge, /YOL KENARI/);
+    for (const z of [-49,0,49]) {
+      assert.equal(tap(-24.5,z), "westNorth");
+      assert.equal(tap(-45.5,z), "westSouth");
+      assert.equal(tap(64,z), "eastWing");
+    }
+    s.rearLandUnlocked = true;
+    lots.sync(s);
+    assert.equal(tap(-24.5,0), null);
+    assert.equal(lots.getBillboardState().westSouth.status, "affordable");
+    s.stationExpansion = 3;
+    s.investments.heavyTruckBay = 1;
+    m.freight = [-28,19,0];
+    const heavy = network(m,1,s).lanes[12];
+    for (const curve of [heavy.arrival, heavy.exit]) {
+      assert.ok(!curve.routeMeta.inactive && !curve.routeMeta.blocked);
+      assert.equal(firstHit(curve, getLockedLandRects(s), "heavy"), null);
+    }
+    s.westSouthUnlocked = true;
+    lots.sync(s);
+    assert.equal(tap(-45.5,0), null);
+  } finally {
+    lots.dispose();
+  }
+});
+
+test("parallel east wing extends to 66 without changing west or old saves", async () => {
+  const {s,m} = await trafficBeta();
+  const { validatePlan, normalizeLayout } = await import("../src/game/three/layout.ts");
+  s.westLayout = "parallel";
+  m.pump0 = [61,20,0];
+  assert.ok(validatePlan(m,s));
+  s.eastWingUnlocked = true;
+  assert.equal(validatePlan(m,s), "");
+  assert.deepEqual(normalizeLayout(s.layout3d,s)?.current.moves, m);
+  const east = network(m,1,s);
+  assert.ok(!east.error && !east.lanes[0].arrival.routeMeta.blocked);
+  m.pump0 = [65,20,0];
+  assert.ok(validatePlan(m,s));
+  s.rearLandUnlocked = s.westSouthUnlocked = true;
+  m.pump0 = [-61,20,0];
+  assert.ok(validatePlan(m,s));
+  delete s.westLayout;
+  m.pump0 = [61,20,0];
+  assert.ok(validatePlan(m,s));
 });

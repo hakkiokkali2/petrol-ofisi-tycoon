@@ -269,6 +269,18 @@ try {
     assert.equal(await page.locator('[data-ws-target="market"]').count(), 1);
     assert.equal(await page.locator('[data-ws-target="board"]').count(), 1);
 
+    const thumbs = new Map();
+    for (const target of ["pump0", "market", "office", "pump1", "freight", "board", "allPumps"]) {
+      await page.click('[data-ws-target="' + target + '"]');
+      const images = await page.locator('[data-ws-struct-style] img').evaluateAll(imgs => imgs.map(i => i.src));
+      assert.equal(images.length, 4, target);
+      assert.ok(images.every(src => src.startsWith("data:image/")));
+      thumbs.set(target, images[0]);
+    }
+    assert.notEqual(thumbs.get("pump0"), thumbs.get("market"));
+    assert.equal(thumbs.get("pump0"), thumbs.get("allPumps"));
+    assert.notEqual(thumbs.get("freight"), thumbs.get("pump0"));
+
     // Office L5 has cladding part visible
     await page.click('[data-ws-target="office"]');
     assert.equal(await page.locator('.ws-parts-list [data-ws-part="cladding"]').count(), 1);

@@ -1,5 +1,4 @@
-import { WEST_NORTH_COST, WEST_SOUTH_COST } from "../core/config";
-import { buyWestParcel } from "../core/economy";
+import { buyWestParcel, westParcelCost } from "../core/economy";
 import { iconSvg } from '../assets/svgIcons';
 import { normalizeStationName } from '../core/architecture';
 import {
@@ -260,6 +259,8 @@ export class UIManager {
   private lastDecisionIconName = '';
   private lastComboIconName = '';
   private lastFtueStepRendered = -1;
+  private readonly beta = new URLSearchParams(location.search).get('view') === '3d';
+  private appearanceDraft?: { color: BrandColorId; flag: FlagStyle };
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
   private selectedShopId: FacilityId | null = null;
   private selectedDecorSlotId: DecorSlotId = 'forecourt_sw_1';
@@ -656,6 +657,9 @@ export class UIManager {
       this.pendingConfirmAction = null;
       if (val === 'confirm' && fn) {
         fn();
+      } else if (this.appearanceDraft && this.state.activeTab === 'settings') {
+        this.appearanceDraft = undefined;
+        this.renderActiveTab(true);
       }
       this.flushQueuedZReport();
     });
@@ -774,7 +778,7 @@ export class UIManager {
                 : '[data-card-id="east-wing-unlock"]'
               : openRearLand
                 ? this.state.rearLandUnlocked
-                  ? '#rear-land-section'
+                  ? this.state.westLayout === 'parallel' && !this.state.westSouthUnlocked ? '[data-card-id="south-land-unlock"]' : '#rear-land-section'
                   : '[data-card-id="rear-land-unlock"]'
                 : '');
 
@@ -804,6 +808,7 @@ export class UIManager {
         ) {
           this.stationSubTab = 'ops';
         } else if (
+          targetSelector.includes('expand-station') ||
           targetSelector.includes('expansion-section') ||
           targetSelector.includes('investments-section') ||
           targetSelector.includes('station-') ||
@@ -840,6 +845,8 @@ export class UIManager {
               ? this.tabContentEl.querySelector<HTMLElement>('[data-card-id="upgrade-airWater"]')
               : null);
         if (!target) return;
+        const capacity = target.closest<HTMLDetailsElement>('details#expansion-section');
+        if (capacity) capacity.open = true;
         if (this.focusPulseTimer !== null) {
           window.clearTimeout(this.focusPulseTimer);
           this.focusPulseTimer = null;
@@ -1177,6 +1184,43 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
 
+      if (this.beta && this.state.activeTab === 'settings') {
+        const color = this.appearanceDraft?.color ?? this.state.brandColor;
+        const flag = this.appearanceDraft?.flag ?? this.state.settings.flagStyle ?? 'classic';
+        if (action === 'select-brand-color' || action === 'set-flag-style' || action === 'cancel-appearance') {
+          const nextColor = BRAND_COLOR_IDS.find(id => id === btn.dataset.brandColor);
+          const nextFlag = FLAG_STYLES.find(f => f.id === btn.dataset.val);
+          this.appearanceDraft = action === 'cancel-appearance' ? undefined :
+            { color: nextColor ?? color, flag: nextFlag?.id ?? flag };
+          this.renderActiveTab(true);
+          return;
+        }
+        if (action === 'apply-appearance') {
+          const price = this.appearanceCost(color);
+          this.openConfirmDialog('Görünümü uygula',
+            `${BRAND_COLOR_THEMES[color].name} · ${FLAG_STYLES.find(f => f.id === flag)?.label} bayrak. ${price ? formatTL(price) : 'Ücretsiz'}`,
+            'Uygula', false, () => {
+              if (!this.appearanceDraft || this.appearanceCost(color) !== price) return;
+              const res = selectOrBuyBrandColor(this.state, color);
+              if (!res.ok) {
+                this.showToast('Bu renk için bakiye yetersiz.', 'warn');
+                return;
+              }
+              this.state.settings.flagStyle = flag;
+              this.appearanceDraft = undefined;
+              this.bus.emit('station:brandColorChanged', { brandColor: color });
+              this.bus.emit('flag:changed', { flagStyle: flag });
+              this.bus.emit('settings:changed');
+              this.bus.emit('state:changed');
+              this.callbacks.onManualSave();
+              this.renderTopHud();
+              this.renderActiveTab(true);
+              this.showToast('İstasyon görünümü güncellendi.', 'success');
+            });
+          return;
+        }
+      }
+
       if (action === 'gallery') {
         const { filter, page } = btn.dataset;
         if (filter) this.gallery.change('filter', filter);
@@ -1236,9 +1280,9 @@ export class UIManager {
         soundEngine.playUpgradeBuy();
         if (north) this.bus.emit('rearLand:unlocked');
         this.bus.emit('state:changed');
-        this.showToast(north ? 'Kuzey parseli açıldı.' : 'Güney parseli açıldı.', 'gold');
+        this.showToast(this.state.westLayout === 'parallel' ? (north ? 'Yol Kenarı açıldı.' : 'Arka parsel açıldı.') : north ? 'Kuzey parseli açıldı.' : 'Güney parseli açıldı.', 'gold');
       } else if (action === 'buy-rear-land') {
-        const res = buyRearLand(this.state);
+        const res = buyRearLand(this.state, this.beta ? '3d' : 'classic');
         if (res.ok) {
           soundEngine.playUpgradeBuy();
           soundEngine.triggerHaptic([14, 24, 14]);
@@ -1748,7 +1792,7 @@ export class UIManager {
             : 'God Mode kapatıldı. Normal ekonomi aktif.',
           nextEnabled ? 'gold' : 'info'
         );
-      } else if (action === 'toggle-daily-report') {
+      } else if (!this.beta && action === 'toggle-daily-report') {
         const nextVal = this.state.settings.showDailyReport === false;
         this.state.settings.showDailyReport = nextVal;
         if (!nextVal) {
@@ -1763,7 +1807,7 @@ export class UIManager {
           nextVal ? 'Gün Sonu Z-Raporu kartı açıldı.' : 'Gün Sonu Z-Raporu kartı kapatıldı.',
           'info'
         );
-      } else if (action === 'set-gift-mode') {
+      } else if (!this.beta && action === 'set-gift-mode') {
         const onlyOnUnlock = btn.dataset.val === 'unlock';
         if (this.state.settings.giftOnlyOnUnlock !== onlyOnUnlock) {
           this.state.settings.giftOnlyOnUnlock = onlyOnUnlock;
@@ -1835,7 +1879,7 @@ export class UIManager {
           this.renderActiveTab(true);
           this.showToast(`Bayrak stili: ${found.label}`, 'success');
         }
-      } else if (action === 'set-festival-theme') {
+      } else if (!this.beta && action === 'set-festival-theme') {
         const raw = btn.dataset.val as FestivalThemeId | undefined;
         const found = FESTIVAL_THEMES.find((t) => t.id === raw);
         if (found) {
@@ -2717,6 +2761,7 @@ export class UIManager {
     if (tab !== 'facilities') {
       this.selectedShopId = null;
     }
+    this.appearanceDraft = undefined;
     this.state.activeTab = tab;
     this.modalOpen = true;
     this.modalOpenedAtMs = performance.now();
@@ -2731,6 +2776,7 @@ export class UIManager {
   }
 
   private closeModal(): void {
+    this.appearanceDraft = undefined;
     this.selectedShopId = null;
     if (!this.modalOpen && this.mgmtModalEl.hidden) return;
     this.modalOpen = false;
@@ -2941,7 +2987,7 @@ export class UIManager {
             ? '1'
             : '0';
       const rearLandCheck = canBuyRearLand(s);
-      const rearLandSig = `${s.westSouthUnlocked}:${s.cash >= WEST_NORTH_COST}:${s.cash >= WEST_SOUTH_COST}:${s.rearLandUnlocked ? 1 : 0}:${rearLandCheck.ok ? 1 : 0}`;
+      const rearLandSig = `${s.westSouthUnlocked}:${s.cash >= westParcelCost(s,true)}:${s.cash >= westParcelCost(s,false)}:${s.rearLandUnlocked ? 1 : 0}:${rearLandCheck.ok ? 1 : 0}`;
       const rearFacSig = REAR_FACILITY_IDS.map((id) => {
         const check = canBuyRearFacilityUpgrade(s, id);
         const stateTag =
@@ -3011,8 +3057,8 @@ export class UIManager {
       if (unlockedBrands.includes(id) || def.cost <= 0) return 'U';
       return god || s.cash >= def.cost ? '1' : '0';
     }).join('');
-    const seasonId = getCurrentSeason(s).id;
-    return `set|${godSig}|sn:${seasonId}|fest:${s.settings.festivalTheme ?? 'auto'}|dr:${s.settings.showDailyReport !== false ? 1 : 0}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
+    const classic = this.beta ? '' : `sn:${getCurrentSeason(s).id}|fest:${s.settings.festivalTheme ?? 'auto'}|dr:${s.settings.showDailyReport !== false ? 1 : 0}|go:${s.settings.giftOnlyOnUnlock ? 1 : 0}`;
+    return `set|${godSig}|${classic}|fs:${s.settings.flagStyle ?? 'classic'}|off:${officeLvl}|${s.settings.soundEnabled}|${Math.round(s.settings.soundVolume * 100)}|${Math.round(s.settings.ambientVolume * 100)}|${s.settings.hapticsEnabled}|${s.settings.quality}|${s.settings.timeLock}|${s.settings.weatherMode}|${s.settings.gameSpeed}|${s.settings.reduceMotion}|${s.settings.orientationMode}|${s.settings.themeMode}|${s.settings.fontSize}|${s.settings.colorBlindSafe}|${s.settings.fpsMode}|${s.settings.autoQuality}|${s.stationName}|bc:${s.brandColor}:${brandAff}|nlt:${s.settings.nightLightTone ?? 'warm'}`;
   }
 
   private renderActiveTabIfNeeded(force: boolean): void {
@@ -3038,14 +3084,23 @@ export class UIManager {
     const revision = ++this.previewRevision;
     this.stopPreviews?.();
     this.stopPreviews = undefined;
-    const savedScroll = forceResetSig ? -1 : this.tabContentEl.scrollTop;
+    const preservePanel = this.beta && (this.state.activeTab === 'settings' || this.state.activeTab === 'station');
+    const savedScroll = forceResetSig && !preservePanel ? -1 : this.tabContentEl.scrollTop;
+    const focusables = '.settings-list :is(summary,button,input), .office-hq-card :is(summary,button)';
+    const focusIndex = preservePanel
+      ? Array.from(this.tabContentEl.querySelectorAll(focusables)).findIndex(el => el === document.activeElement)
+      : -1;
     if (forceResetSig) {
       this.lastTabSignature = this.computeTabSignature();
     }
     switch (this.state.activeTab) {
-      case 'station':
+      case 'station': {
+        const expanded = this.tabContentEl.querySelector<HTMLDetailsElement>('details#expansion-section')?.open;
         this.tabContentEl.innerHTML = this.buildStationTab();
+        const capacity = this.tabContentEl.querySelector<HTMLDetailsElement>('details#expansion-section');
+        if (capacity && expanded) capacity.open = true;
         break;
+      }
       case 'staff':
         this.tabContentEl.innerHTML = this.buildStaffTab();
         break;
@@ -3073,11 +3128,11 @@ export class UIManager {
         break;
       }
       case 'settings': {
-        const selector = '.release-archive, .release-row';
+        const selector = '[data-settings-group], .release-archive, .release-row';
         const expanded = Array.from(this.tabContentEl.querySelectorAll<HTMLDetailsElement>(selector), el => el.open);
         this.tabContentEl.innerHTML = this.buildSettingsTab();
         this.tabContentEl.querySelectorAll<HTMLDetailsElement>(selector).forEach((el, i) => {
-          if (expanded[i]) el.open = true;
+          if (i < expanded.length) el.open = expanded[i];
         });
         break;
       }
@@ -3095,6 +3150,9 @@ export class UIManager {
         this.mountCatalog = mountPreviews;
         mount();
       }).catch(error => console.warn('Tesis önizlemeleri yüklenemedi', error));
+    }
+    if (focusIndex >= 0) {
+      this.tabContentEl.querySelectorAll<HTMLElement>(focusables)[focusIndex]?.focus({ preventScroll: true });
     }
     if (savedScroll > 0) {
       this.tabContentEl.scrollTop = savedScroll;
@@ -3416,6 +3474,119 @@ export class UIManager {
       `;
     }).join('');
 
+    const expCheck = canExpandStation(this.state);
+    const curExp = expCheck.current;
+    const nextExp = expCheck.next;
+    const expReqOffice = nextExp
+      ? (expCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForExpansion(nextExp.tier))
+      : 1;
+    const expOfficeLocked = !god && Boolean(nextExp && (expCheck.officeLocked || officeLevel < expReqOffice));
+    const expPct = nextExp
+      ? god
+        ? 100
+        : Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100))
+      : 100;
+    const curTrafficBonusPct = Math.round((curExp.trafficMult - 1) * 100);
+    const curProfitBonusPct = Math.round((curExp.profitMult - 1) * 100);
+    const expStepperHtml = STATION_EXPANSIONS.map((tierDef) => {
+      const stateCls =
+        tierDef.tier < curExp.tier
+          ? 'is-done'
+          : tierDef.tier === curExp.tier
+            ? 'is-current'
+            : nextExp && tierDef.tier === nextExp.tier
+              ? 'is-next'
+              : '';
+      return `
+        <div class="exp-step ${stateCls}">
+          <span class="exp-step-dot">${tierDef.tier}</span>
+          <span class="exp-step-label">Sv.${tierDef.tier}</span>
+        </div>
+      `;
+    }).join('');
+
+    const expansionSectionHtml = `
+      ${this.beta ? `<details id="expansion-section" class="capacity-details">
+        <summary>Saha Kapasitesi · Sv.${curExp.tier}/4</summary>` : `
+      <div id="expansion-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('expand', 15)} İstasyon Büyütme</h2>
+          <span class="section-hint">${escapeHtml(curExp.shortLabel)} / 4</span>
+        </div>` }
+        <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''} ${expOfficeLocked ? 'is-office-locked' : ''}">
+          <div class="expansion-top">
+            <div class="expansion-title-wrap">
+              <span class="expansion-tier-pill">${escapeHtml(curExp.shortLabel)}</span>
+              <strong class="expansion-name">${escapeHtml(curExp.name)}</strong>
+            </div>
+            <div class="expansion-stepper" aria-label="Saha seviyesi ${curExp.tier} / 4">
+              ${expStepperHtml}
+            </div>
+          </div>
+
+          <div class="expansion-stats-row">
+            <span>Pompa: <strong>${curExp.maxPumps}</strong></span>
+            <span>Aktif Şerit: <strong>${getTotalActiveFuelingLanes(this.state)}</strong></span>
+            <span>Trafik: <strong>+${curTrafficBonusPct}%</strong></span>
+            <span>Gelir: <strong>+${curProfitBonusPct}%</strong></span>
+            <span>EV: <strong>${curExp.evSlotCount}</strong></span>
+            <span>Servis: <strong>${curExp.carWashSlotCount}x</strong></span>
+          </div>
+
+          ${
+            nextExp
+              ? `
+            <div class="expansion-next-box">
+              <div class="expansion-next-head">
+                <strong>Sonraki: ${escapeHtml(nextExp.name)} (${escapeHtml(nextExp.shortLabel)})</strong>
+                <span class="expansion-next-cost">${formatTL(nextExp.cost)}</span>
+              </div>
+              <div class="expansion-highlights">
+                ${nextExp.highlights
+                  .map((hl) => `<span class="expansion-hl-chip">${iconSvg('check', 11)} ${escapeHtml(hl)}</span>`)
+                  .join('')}
+              </div>
+              ${
+                expOfficeLocked
+                  ? `<div class="office-gate-pill">${iconSvg('building', 12)} <span>Ofis Sv.${expReqOffice} Gerekli</span></div>`
+                  : ''
+              }
+              <div class="expansion-action-row">
+                <div class="expansion-progress-wrap">
+                  <div class="fuel-bar-track expansion-bar-track">
+                    <div class="fuel-bar-fill ${expCheck.canExpand ? 'tone-ok' : 'tone-gold'}" style="width:${expPct.toFixed(1)}%"></div>
+                  </div>
+                  <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, nextExp.cost))} / ${formatTL(nextExp.cost)}</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn ${expCheck.canExpand ? 'btn-gold' : 'btn-secondary'} expansion-buy-btn"
+                  data-action="expand-station"
+                  ${!expCheck.canExpand ? 'disabled' : ''}
+                >
+                  ${iconSvg(expOfficeLocked ? 'building' : 'expand', 14)}
+                  <span>${
+                    expOfficeLocked
+                      ? `Ofis Sv.${expReqOffice} Gerekli`
+                      : expCheck.canExpand
+                        ? `Büyüt • ${formatTL(nextExp.cost)}`
+                        : formatTL(nextExp.cost)
+                  }</span>
+                </button>
+              </div>
+            </div>
+          `
+              : `
+            <div class="expansion-max-banner">
+              ${iconSvg('crown', 16)}
+              <span>Maksimum saha büyüklüğüne ulaşıldı! ${escapeHtml(curExp.name)} tam kapasite çalışıyor.</span>
+            </div>
+          `
+          }
+        </div>
+      ${this.beta ? "</details>" : "</div>"}
+    `;
+
     const officeSectionHtml = `
       <div id="office-section" class="panel-section">
         <div class="section-row">
@@ -3492,118 +3663,8 @@ export class UIManager {
             </div>
           `
           }
+          ${this.beta ? expansionSectionHtml : ""}
         </article>
-      </div>
-    `;
-
-    const expCheck = canExpandStation(this.state);
-    const curExp = expCheck.current;
-    const nextExp = expCheck.next;
-    const expReqOffice = nextExp
-      ? (expCheck.requiredOfficeLevel ?? getRequiredOfficeLevelForExpansion(nextExp.tier))
-      : 1;
-    const expOfficeLocked = !god && Boolean(nextExp && (expCheck.officeLocked || officeLevel < expReqOffice));
-    const expPct = nextExp
-      ? god
-        ? 100
-        : Math.max(0, Math.min(100, (this.state.cash / Math.max(1, nextExp.cost)) * 100))
-      : 100;
-    const curTrafficBonusPct = Math.round((curExp.trafficMult - 1) * 100);
-    const curProfitBonusPct = Math.round((curExp.profitMult - 1) * 100);
-    const expStepperHtml = STATION_EXPANSIONS.map((tierDef) => {
-      const stateCls =
-        tierDef.tier < curExp.tier
-          ? 'is-done'
-          : tierDef.tier === curExp.tier
-            ? 'is-current'
-            : nextExp && tierDef.tier === nextExp.tier
-              ? 'is-next'
-              : '';
-      return `
-        <div class="exp-step ${stateCls}">
-          <span class="exp-step-dot">${tierDef.tier}</span>
-          <span class="exp-step-label">Sv.${tierDef.tier}</span>
-        </div>
-      `;
-    }).join('');
-
-    const expansionSectionHtml = `
-      <div id="expansion-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('expand', 15)} İstasyon Büyütme</h2>
-          <span class="section-hint">${escapeHtml(curExp.shortLabel)} / 4</span>
-        </div>
-        <div class="expansion-card ${expCheck.canExpand ? 'is-ready' : ''} ${!nextExp ? 'is-maxed' : ''} ${expOfficeLocked ? 'is-office-locked' : ''}">
-          <div class="expansion-top">
-            <div class="expansion-title-wrap">
-              <span class="expansion-tier-pill">${escapeHtml(curExp.shortLabel)}</span>
-              <strong class="expansion-name">${escapeHtml(curExp.name)}</strong>
-            </div>
-            <div class="expansion-stepper" aria-label="Saha seviyesi ${curExp.tier} / 4">
-              ${expStepperHtml}
-            </div>
-          </div>
-
-          <div class="expansion-stats-row">
-            <span>Pompa: <strong>${curExp.maxPumps}</strong></span>
-            <span>Aktif Şerit: <strong>${getTotalActiveFuelingLanes(this.state)}</strong></span>
-            <span>Trafik: <strong>+${curTrafficBonusPct}%</strong></span>
-            <span>Gelir: <strong>+${curProfitBonusPct}%</strong></span>
-            <span>EV: <strong>${curExp.evSlotCount}</strong></span>
-            <span>Servis: <strong>${curExp.carWashSlotCount}x</strong></span>
-          </div>
-
-          ${
-            nextExp
-              ? `
-            <div class="expansion-next-box">
-              <div class="expansion-next-head">
-                <strong>Sonraki: ${escapeHtml(nextExp.name)} (${escapeHtml(nextExp.shortLabel)})</strong>
-                <span class="expansion-next-cost">${formatTL(nextExp.cost)}</span>
-              </div>
-              <div class="expansion-highlights">
-                ${nextExp.highlights
-                  .map((hl) => `<span class="expansion-hl-chip">${iconSvg('check', 11)} ${escapeHtml(hl)}</span>`)
-                  .join('')}
-              </div>
-              ${
-                expOfficeLocked
-                  ? `<div class="office-gate-pill">${iconSvg('building', 12)} <span>Ofis Sv.${expReqOffice} Gerekli</span></div>`
-                  : ''
-              }
-              <div class="expansion-action-row">
-                <div class="expansion-progress-wrap">
-                  <div class="fuel-bar-track expansion-bar-track">
-                    <div class="fuel-bar-fill ${expCheck.canExpand ? 'tone-ok' : 'tone-gold'}" style="width:${expPct.toFixed(1)}%"></div>
-                  </div>
-                  <span class="expansion-progress-text">${formatTL(Math.min(this.state.cash, nextExp.cost))} / ${formatTL(nextExp.cost)}</span>
-                </div>
-                <button
-                  type="button"
-                  class="btn ${expCheck.canExpand ? 'btn-gold' : 'btn-secondary'} expansion-buy-btn"
-                  data-action="expand-station"
-                  ${!expCheck.canExpand ? 'disabled' : ''}
-                >
-                  ${iconSvg(expOfficeLocked ? 'building' : 'expand', 14)}
-                  <span>${
-                    expOfficeLocked
-                      ? `Ofis Sv.${expReqOffice} Gerekli`
-                      : expCheck.canExpand
-                        ? `Büyüt • ${formatTL(nextExp.cost)}`
-                        : formatTL(nextExp.cost)
-                  }</span>
-                </button>
-              </div>
-            </div>
-          `
-              : `
-            <div class="expansion-max-banner">
-              ${iconSvg('crown', 16)}
-              <span>Maksimum saha büyüklüğüne ulaşıldı! ${escapeHtml(curExp.name)} tam kapasite çalışıyor.</span>
-            </div>
-          `
-          }
-        </div>
       </div>
     `;
 
@@ -3730,7 +3791,7 @@ export class UIManager {
     return `
       ${officeSectionHtml}
 
-      ${expansionSectionHtml}
+      ${this.beta ? '' : expansionSectionHtml}
 
       <div class="panel-section">
         <div class="section-row">
@@ -4392,7 +4453,8 @@ export class UIManager {
 
   private buildFacilitiesTab(): string {
     const splitWest = this.splitWest;
-    const rearName = splitWest ? 'Kuzey parseli' : 'Arka Arazi';
+    const parallel = this.state.westLayout === 'parallel';
+    const rearName = parallel ? 'Yol Kenarı' : splitWest ? 'Kuzey parseli' : 'Arka Arazi';
     if (this.selectedShopId) {
       if ((this.state.facilities[this.selectedShopId] ?? 0) >= 1) {
         return this.buildShopDetailView(this.selectedShopId);
@@ -4524,14 +4586,15 @@ export class UIManager {
     };
 
     const parcelCard = (north: boolean) => {
-      const cost = north ? WEST_NORTH_COST : WEST_SOUTH_COST;
+      const cost = westParcelCost(this.state, north);
+      const blocked = parallel && !north && !this.state.rearLandUnlocked;
       const owned = north ? this.state.rearLandUnlocked : this.state.westSouthUnlocked;
       if (owned) return '';
       return `<article class="rear-land-banner" data-card-id="${north ? 'rear-land-unlock' : 'south-land-unlock'}">
-        <h3 class="rear-land-title">${north ? 'Kuzey' : 'Güney'} parseli · %50</h3>
-        <p class="rear-land-desc">${north ? 'Arka araziyi açar. EV şarj ve arka tesisler için gereklidir.' : 'Yeni pompalar ve tesisler için bağımsız inşaat alanı.'}</p>
+        <h3 class="rear-land-title">${parallel ? (north ? '1 · Yol Kenarı' : '2 · Arka') : north ? 'Kuzey' : 'Güney'} parseli · %50</h3>
+        <p class="rear-land-desc">${blocked ? 'Önce Yol Kenarı parselini satın al.' : parallel ? (north ? 'Yol boyunca ilk inşaat alanını açar.' : 'Alanı arka sınıra kadar genişletir.') : north ? 'Arka araziyi açar. EV şarj ve arka tesisler için gereklidir.' : 'Yeni pompalar ve tesisler için bağımsız inşaat alanı.'}</p>
         <button class="btn btn-gold rear-land-buy-btn" data-action="buy-west-${north ? 'north' : 'south'}"
-          ${god || this.state.cash >= cost ? '' : 'disabled'}>Satın al · ${formatTL(cost)}</button>
+          ${!blocked && (god || this.state.cash >= cost) ? '' : 'disabled'}>Satın al · ${formatTL(cost)}</button>
       </article>`;
     };
     let rearLandSectionContentHtml = '';
@@ -4880,7 +4943,7 @@ export class UIManager {
       <div id="rear-land-section" class="panel-section">
         <div class="section-row">
           <h2 class="section-title">${iconSvg('expand', 15)} ${splitWest ? 'Karşı Yaka' : 'Arka Arazi Kompleksi'}</h2>
-          <span class="section-hint">${splitWest ? 'İki bağımsız parsel' : this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
+          <span class="section-hint">${parallel ? 'Önce yol kenarı, ardından arka parsel' : splitWest ? 'İki bağımsız parsel' : this.state.rearLandUnlocked ? '4 Seviyeli Arka Tesis' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
         </div>
         ${splitWest && this.state.rearLandUnlocked ? parcelCard(false) : ''}
         ${rearLandSectionContentHtml}
@@ -4934,7 +4997,7 @@ export class UIManager {
             const statusTagHtml = isOccupied
               ? `<span class="decor-slot-tag is-occupied">Dolu</span>`
               : !unlocked
-                ? `<span class="decor-slot-tag is-locked">${zone === 'forecourt' ? (sid === 'forecourt_sw_1' ? 'Güney' : 'Kuzey') : zone === 'rearLand' ? 'Arka Arazi' : 'Plaza'}</span>`
+                ? `<span class="decor-slot-tag is-locked">${zone === 'forecourt' ? (this.state.westLayout === 'parallel' ? 'Yol Kenarı' : sid === 'forecourt_sw_1' ? 'Güney' : 'Kuzey') : zone === 'rearLand' ? 'Arka Arazi' : 'Plaza'}</span>`
                 : '';
             return `
               <button
@@ -5648,15 +5711,22 @@ export class UIManager {
     return `<svg class="flag-style-svg" viewBox="0 0 28 18" width="28" height="18" aria-hidden="true"><rect x="2" y="1.5" width="2" height="15" rx="1" fill="currentColor" fill-opacity="0.55"/>${inner}</svg>`;
   }
 
+  private appearanceCost(color: BrandColorId): number {
+    return isGodMode(this.state) || this.state.unlockedBrandColors?.includes(color)
+      ? 0 : BRAND_COLOR_THEMES[color].cost;
+  }
+
   private buildSettingsTab(): string {
-    const beta = new URLSearchParams(location.search).get('view') === '3d';
+    const beta = this.beta;
     const releases = PATCH_NOTES.filter(note => beta !== note.version.startsWith('v'));
     const currentVersion = beta ? releases[0].version : 'Klasik ' + releases[0].version;
     const st = this.state.settings;
     const god = isGodMode(this.state);
-    const season = getCurrentSeason(this.state);
-    const brandHex = getBrandColorTheme(this.state.brandColor).primaryHex;
-    const activeFlagStyle: FlagStyle = st.flagStyle ?? 'classic';
+    const color = this.appearanceDraft?.color ?? this.state.brandColor;
+    const { primaryHex: brandHex, accentHex } = getBrandColorTheme(color);
+    const activeFlagStyle = this.appearanceDraft?.flag ?? st.flagStyle ?? 'classic';
+    const price = this.appearanceCost(color);
+    const changed = color !== this.state.brandColor || activeFlagStyle !== (st.flagStyle ?? 'classic');
     const volPct = Math.round(st.soundVolume * 100);
     const ambPct = Math.round(st.ambientVolume * 100);
     const osSchemeLabel = this.darkMediaQuery?.matches ? 'Karanlık' : 'Açık';
@@ -5684,10 +5754,12 @@ export class UIManager {
       : ['crimson'];
     const brandColorButtonsHtml = BRAND_COLOR_IDS.map((colorId) => {
       const theme = BRAND_COLOR_THEMES[colorId];
-      const isActive = this.state.brandColor === colorId;
+      const isActive = color === colorId;
       const isUnlocked = unlockedBrands.includes(colorId) || theme.cost <= 0;
       const canAfford = isUnlocked || god || this.state.cash >= theme.cost;
-      const statusText = isActive
+      const statusText = beta
+        ? (isActive ? '✓ ' : '') + (isUnlocked ? 'Sahip' : 'Kilitli · ' + formatTL(theme.cost))
+        : isActive
         ? 'Aktif'
         : isUnlocked
           ? 'Seç'
@@ -5695,14 +5767,14 @@ export class UIManager {
       return `
         <button
           type="button"
-          class="brand-swatch-btn ${isActive ? 'is-active' : ''} ${!canAfford ? 'is-locked' : ''}"
+          class="brand-swatch-btn ${isActive ? 'is-active' : ''} ${!beta && !canAfford ? 'is-locked' : ''}"
           data-action="select-brand-color"
           data-brand-color="${colorId}"
           aria-pressed="${isActive ? 'true' : 'false'}"
-          ${!canAfford ? 'disabled' : ''}
+          ${!beta && !canAfford ? 'disabled' : ''}
           style="--swatch-color:${theme.primaryHex}"
         >
-          <span class="brand-swatch-dot" style="background:${theme.primaryHex}" aria-hidden="true"></span>
+          <span class="brand-swatch-dot" style="background:linear-gradient(120deg,${theme.primaryHex} 60%,${beta ? theme.accentHex : theme.primaryHex} 60%)" aria-hidden="true"></span>
           <span class="brand-swatch-meta">
             <span class="brand-swatch-name">${escapeHtml(theme.name)}</span>
             <span class="brand-swatch-status">${escapeHtml(statusText)}</span>
@@ -5711,8 +5783,7 @@ export class UIManager {
       `;
     }).join('');
 
-    return `
-      <div class="panel-section settings-list">
+    const archiveRows = `
         <details class="release-archive" data-card-id="settings-patch-notes">
           <summary>${iconSvg('clipboard', 17)} Güncelleme Notları <small>${escapeHtml(currentVersion)}</small></summary>
           ${releases.map(entry => `
@@ -5722,6 +5793,8 @@ export class UIManager {
               <ul>${entry.items.map(item => '<li>' + escapeHtml(item) + '</li>').join('')}</ul>
             </details>`).join('')}
         </details>
+    `;
+    const testModeRows = `
         <div class="setting-row god-mode-card ${god ? 'is-active' : ''}" data-card-id="settings-god-mode">
           <div class="setting-info">
             <h3 class="setting-heading-icon">
@@ -5735,7 +5808,8 @@ export class UIManager {
             ${god ? 'Açık' : 'Kapalı'}
           </button>
         </div>
-
+    `;
+    const legacyRows = beta ? '' : `
         <div class="setting-row setting-col" data-card-id="settings-gift-mode">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('sparkles', 17)}<span>Hediye Paketi Sıklığı</span></h3>
@@ -5746,15 +5820,13 @@ export class UIManager {
             { val: 'unlock', label: 'Sadece Açılışta' },
           ])}
         </div>
-
         <div class="setting-row season-info-row" data-card-id="settings-season-info">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('sun', 17)}<span>Aktif Mevsim</span></h3>
             <p>Gün döngüsüyle otomatik değişir; trafik ve kafe/market talebini etkiler</p>
           </div>
-          <span class="season-status-pill">${escapeHtml(season.label)}</span>
+          <span class="season-status-pill">${escapeHtml(getCurrentSeason(this.state).label)}</span>
         </div>
-
         <div class="setting-row" data-card-id="settings-daily-report">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('clipboard', 17)}<span>Gün Sonu Z-Raporu</span></h3>
@@ -5764,10 +5836,11 @@ export class UIManager {
             ${st.showDailyReport !== false ? 'Açık' : 'Kapalı'}
           </button>
         </div>
-
+    `;
+    const themeRows = `
         <div class="setting-row setting-col">
           <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('contrast', 17)}<span>Tema (Görünüm)</span></h3>
+            <h3 class="setting-heading-icon">${iconSvg('contrast', 17)}<span>${beta ? 'Arayüz teması' : 'Tema (Görünüm)'}</span></h3>
             <p>Göz yormayan açık veya karanlık tema seçimi (Sistem: ${osSchemeLabel})</p>
           </div>
           ${seg('set-theme', st.themeMode, [
@@ -5776,17 +5849,15 @@ export class UIManager {
             { val: 'system', label: `Sistem (${osSchemeLabel})` },
           ])}
         </div>
-
         <div class="setting-row setting-col" data-card-id="settings-brand-color">
           <div class="setting-info">
-            <h3 class="setting-heading-icon">${iconSvg('sparkle', 17)}<span>İstasyon Marka Rengi</span></h3>
-            <p>Kanopi, totem ve üst marka logosu rengini özelleştir</p>
+            <h3 class="setting-heading-icon">${iconSvg('sparkle', 17)}<span>${beta ? 'İstasyon Rengi' : 'İstasyon Marka Rengi'}</span></h3>
+            <p>${beta ? 'Kilitli renkleri önizleyebilir, ücretini bir kez ödeyerek açabilirsin.' : 'Kanopi, totem ve üst marka logosu rengini özelleştir'}</p>
           </div>
           <div class="brand-color-grid" role="group" aria-label="İstasyon Marka Rengi">
             ${brandColorButtonsHtml}
           </div>
         </div>
-
         <div class="setting-row setting-col" data-card-id="settings-flag-style">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('target', 17)}<span>Bayrak &amp; Logo Stili</span></h3>
@@ -5806,13 +5877,34 @@ export class UIManager {
                   style="--flag-accent:${brandHex}"
                 >
                   ${this.renderFlagPreviewSvg(f.id, brandHex)}
-                  <span class="flag-style-label">${escapeHtml(f.label)}</span>
+                  <span class="flag-style-label">${isActive && beta ? '✓ ' : ''}${escapeHtml(f.label)}</span>
+                  ${beta ? '<small>' + escapeHtml(f.desc) + '</small>' : ''}
                 </button>
               `;
             }).join('')}
           </div>
+          ${beta ? `
+            <div class="appearance-preview">
+              <svg viewBox="0 0 140 72" width="140" role="img" aria-label="Pompa ve tabela önizlemesi">
+                <path d="M21 57V12h58v45M115 58V16" stroke="#64748b" stroke-width="6" fill="none"/>
+                <path d="M60 32q11 0 8 13t-8 3" fill="none" stroke="#334155" stroke-width="3"/>
+                <path fill="${brandHex}" d="M4 5h92v12H4zM36 24h24v34H36zM98 9h34v39H98z"/>
+                <path fill="${accentHex}" d="M4 12h92v5H4zM36 42h24v16H36zM98 36h34v12H98z"/>
+                <path fill="white" d="M40 28h16v10H40zM102 17h26v4h-26zM102 25h26v4h-26z"/>
+                <path stroke="#94a3b8" stroke-width="4" d="M6 59H135"/>
+              </svg>
+              ${this.renderFlagPreviewSvg(activeFlagStyle, brandHex)}
+            </div>
+            <div class="setting-actions">
+              <button type="button" class="btn btn-secondary" data-action="cancel-appearance">Vazgeç</button>
+              <button type="button" class="btn btn-primary" data-action="apply-appearance"
+                ${!changed || price > this.state.cash ? 'disabled' : ''}>
+                ${price > this.state.cash ? 'Yetersiz bakiye' : 'Uygula'} · ${price ? formatTL(price) : 'Ücretsiz'}
+              </button>
+            </div>` : ''}
         </div>
-
+    `;
+    const festivalRows = beta ? '' : `
         ${(() => {
           const prefFestival: FestivalThemeId = st.festivalTheme ?? 'auto';
           const resolvedFestival = getActiveFestivalTheme(this.state);
@@ -5852,7 +5944,8 @@ export class UIManager {
             </div>
           `;
         })()}
-
+    `;
+    const lightRows = `
         <div class="setting-row setting-col" data-card-id="settings-night-light-tone">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('lightbulb', 17)}<span>Gece Aydınlatma Tonu</span></h3>
@@ -5863,7 +5956,8 @@ export class UIManager {
             { val: 'cool', label: 'Soğuk LED' },
           ])}
         </div>
-
+    `;
+    const accessRows = `
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('typeSize', 17)}<span>Yazı Boyutu</span></h3>
@@ -5874,7 +5968,6 @@ export class UIManager {
             { val: 'large', label: 'Büyük' },
           ])}
         </div>
-
         <div class="setting-row">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('eye', 17)}<span>Renk Körü Güvenli Mod</span></h3>
@@ -5884,7 +5977,6 @@ export class UIManager {
             ${st.colorBlindSafe ? 'Açık' : 'Kapalı'}
           </button>
         </div>
-
         <div class="setting-row">
           <div class="setting-info">
             <h3>Sarsıntı &amp; Hareketi Azalt</h3>
@@ -5894,7 +5986,8 @@ export class UIManager {
             ${st.reduceMotion ? 'Açık' : 'Kapalı'}
           </button>
         </div>
-
+    `;
+    const soundRows = `
         <div class="setting-row">
           <div class="setting-info">
             <h3>Ses Efektleri</h3>
@@ -5904,7 +5997,6 @@ export class UIManager {
             ${st.soundEnabled ? 'Açık' : 'Kapalı'}
           </button>
         </div>
-
         <div class="setting-row">
           <div class="setting-info">
             <h3>Efekt Sesi (SFX)</h3>
@@ -5922,7 +6014,6 @@ export class UIManager {
             aria-valuetext="%${volPct}"
           />
         </div>
-
         <div class="setting-row">
           <div class="setting-info">
             <h3>Ortam Ambiyansı</h3>
@@ -5940,7 +6031,6 @@ export class UIManager {
             aria-valuetext="%${ambPct}"
           />
         </div>
-
         <div class="setting-row">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('vibrate', 17)}<span>Dokunsal Titreşim</span></h3>
@@ -5950,7 +6040,8 @@ export class UIManager {
             ${st.hapticsEnabled ? 'Açık' : 'Kapalı'}
           </button>
         </div>
-
+    `;
+    const graphicsRows = `
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('gauge', 17)}<span>Kare Hızı (FPS)</span></h3>
@@ -5962,7 +6053,6 @@ export class UIManager {
             { val: '120', label: '120 Hz' },
           ])}
         </div>
-
         <div class="setting-row">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('battery', 17)}<span>Otomatik Kalite (Pil/Isı)</span></h3>
@@ -5972,7 +6062,6 @@ export class UIManager {
             ${st.autoQuality ? 'Açık' : 'Kapalı'}
           </button>
         </div>
-
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Görsel Kalite &amp; Pil Optimizasyonu</h3>
@@ -5984,7 +6073,8 @@ export class UIManager {
             { val: 'battery', label: 'Pil Tasarrufu' },
           ])}
         </div>
-
+    `;
+    const generalRows = `
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Gündüz / Gece Döngüsü</h3>
@@ -5996,7 +6086,6 @@ export class UIManager {
             { val: 'night', label: 'Gece' },
           ])}
         </div>
-
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Hava Durumu</h3>
@@ -6008,7 +6097,6 @@ export class UIManager {
             { val: 'rain', label: 'Yağmurlu' },
           ])}
         </div>
-
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Oyun Hızı</h3>
@@ -6019,7 +6107,6 @@ export class UIManager {
             { val: 1.5, label: '1.5x Hızlı' },
           ])}
         </div>
-
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('phoneRotate', 16)}<span>Ekran Düzeni</span></h3>
@@ -6030,7 +6117,6 @@ export class UIManager {
             { val: 'portrait', label: 'Dikey Kilitle' },
           ])}
         </div>
-
         <div class="setting-row">
           <div class="setting-info">
             <h3 class="setting-heading-icon">${iconSvg('lightbulb', 16)}<span>Hızlı Başlangıç İpuçları</span></h3>
@@ -6040,7 +6126,6 @@ export class UIManager {
             Tekrar Göster
           </button>
         </div>
-
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>İstasyon Tabelası Adı</h3>
@@ -6058,7 +6143,8 @@ export class UIManager {
             <button type="button" class="btn btn-gold" data-action="save-station-name">Kaydet</button>
           </div>
         </div>
-
+    `;
+    const backupRows = `
         <div class="setting-row setting-col">
           <div class="setting-info">
             <h3>Kayıt Yedekleme</h3>
@@ -6086,8 +6172,22 @@ export class UIManager {
             <span>Kaydı Sıfırla</span>
           </button>
         </div>
-      </div>
     `;
+    const section = (id: string, title: string, content: string, open = false) => `
+      <details data-settings-group="${id}" ${open ? 'open' : ''}>
+        <summary>${title}</summary>
+        <div class="settings-list">${content}</div>
+      </details>`;
+    const rows = beta ? [
+      section('general', 'Genel', generalRows + testModeRows, true),
+      section('appearance', 'Görünüm', themeRows + lightRows),
+      section('sound', 'Ses ve titreşim', soundRows),
+      section('graphics', 'Grafik ve performans', graphicsRows),
+      section('accessibility', 'Erişilebilirlik', accessRows),
+      section('save', 'Kayıt ve sürüm bilgileri', backupRows + archiveRows, true),
+    ] : [archiveRows, testModeRows, legacyRows, themeRows, festivalRows, lightRows, accessRows,
+      soundRows, graphicsRows, generalRows, backupRows];
+    return `<div class="panel-section settings-list">${rows.join('')}</div>`;
   }
 
   public showToast(text: string, tone: 'info' | 'success' | 'warn' | 'gold' = 'info'): void {

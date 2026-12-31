@@ -3,7 +3,7 @@ import * as T from "three";
 import { getVehicleProfile } from "./motion.js";
 import {
   GATE_OFFSET,
-  WORLD_OUTER_X,
+  WORLD_OUTER_X, eastOuterX,
   items,
   resolve,
   gate,
@@ -23,7 +23,7 @@ export function trafficLayoutKey(moves = {}, state, opts) {
     .sort();
   const ownSig = state || opts ? ownershipSignature(state, opts) : "";
   const movesPart = keys.map((id) => id + ":" + moves[id].join(",")).join("|");
-  const land = state ? [state.rearLandUnlocked, state.westSouthUnlocked, state.eastWingUnlocked].join(",") : "";
+  const land = state ? [state.westLayout, state.rearLandUnlocked, state.westSouthUnlocked, state.eastWingUnlocked].join(",") : "";
   return ownSig ? ownSig + "|" + land + "|" + movesPart : movesPart;
 }
 
@@ -93,6 +93,8 @@ function smoothCorners(points, keep) {
 }
 // Build the pedestrian mask and vehicle planner on layout change, never in the render loop.
 export function network(moves, revision = 0, state, opts) {
+  const east = eastOuterX(state);
+  const stride = east + 64;
   const boxes = obstacles(moves, state, opts);
   const westCurves = getSideCache(
     "-1",
@@ -100,11 +102,11 @@ export function network(moves, revision = 0, state, opts) {
   );
   const eastCurves = getSideCache(
     "1",
-    boxes.filter((b) => b.x + b.w > -5),
+    [east, ...boxes.filter((b) => b.x + b.w > -5)],
   );
-  const used = new Uint8Array(120 * 112),
-    index = (x, z) => x + 60 + (z + 55) * 120;
-  const inBounds = (x, z) => x >= -59 && x <= 59 && z >= -54 && z <= 55;
+  const used = new Uint8Array(stride * 112),
+    index = (x, z) => x + 60 + (z + 55) * stride;
+  const inBounds = (x, z) => x >= -59 && x <= east + 3 && z >= -54 && z <= 55;
   for (const p of boxes) {
     const pad = 0.4;
     for (let x = Math.ceil(p.x - p.w - pad); x <= p.x + p.w + pad; x++)
@@ -126,7 +128,7 @@ export function network(moves, revision = 0, state, opts) {
     let last;
     while (true) {
       const next = prev[a] - a;
-      if (next !== last) list.push([(a % 120) - 60, Math.floor(a / 120) - 55]);
+      if (next !== last) list.push([(a % stride) - 60, Math.floor(a / stride) - 55]);
       if (!next) break;
       last = next;
       a = prev[a];
@@ -240,7 +242,7 @@ export function network(moves, revision = 0, state, opts) {
     }
     return drive([x, z], g, yaw, null, model, meta, [], ends, false, false);
   }
-  const plan = planner(boxes);
+  const plan = planner(boxes, east);
   function drive(
     start,
     goal,
@@ -700,13 +702,13 @@ export function network(moves, revision = 0, state, opts) {
 
     for (let i = 0; i < q.length && !found; i++) {
       const a = q[i];
-      for (const b of [a + 120, a - 120, a + 1, a - 1]) {
+      for (const b of [a + stride, a - stride, a + 1, a - 1]) {
         if (b < 0 || b >= used.length || prev[b] !== -1 || used[b]) continue;
-        const u = (b % 120) - 60,
-          v = Math.floor(b / 120) - 55;
+        const u = (b % stride) - 60,
+          v = Math.floor(b / stride) - 55;
         if (
           u < -WORLD_OUTER_X ||
-          u > WORLD_OUTER_X ||
+          u > east ||
           v < -GATE_OFFSET ||
           v > GATE_OFFSET
         )
