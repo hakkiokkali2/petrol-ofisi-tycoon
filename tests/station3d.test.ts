@@ -14440,7 +14440,7 @@ test("9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlant�
     return parts;
   };
 
-  const connectedComponentCount = (parts: PartObb[], contactEps = 0.008) => {
+  const connectedComponentCount = (parts: PartObb[], contactEps = 0.001) => {
     const n = parts.length;
     const vis = new Array(n).fill(false);
     let comps = 0;
@@ -14465,27 +14465,31 @@ test("9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlant�
   const prof = getVehicleProfile("motorcycle");
   const allBikeIds: (string | null)[] = [null, ...bv.BIKE_BODIES.map((b: any) => b.id)];
   const failures: string[] = [];
+  let checkedCombos = 0;
 
   for (const bid of allBikeIds) {
     const name = bid ?? "motorcycle_orig";
 
-    // 1, 2, 3, 5, 6, 7, 8, 9, 10, 13. Parked (riderVisible=false): kickstand grounded <= 0.002m & single connected assembly
-    for (const lod of [1, 2]) {
+    // 7 models x 3 LODs (0, 1, 2) parked (riderVisible=false): 21 combinations
+    for (const lod of [0, 1, 2]) {
+      checkedCombos++;
       const parts = collectParts(bid, lod, false, 0);
-      // Kickstand ground contact check (box parts on left side x < -0.10, touching ground near y=0.06)
-      const ksParts = parts.filter((p) => p.layerIdx === 0 && p.center.x < -0.1 && p.center.y < 0.36);
-      if (ksParts.length === 0) {
-        failures.push(`${name} parked L${lod}: missing kickstand`);
-      } else {
-        const minKsY = Math.min(...ksParts.map((p) => p.minY));
-        if (Math.abs(minKsY - 0.06) > 0.002) {
-          failures.push(`${name} parked L${lod}: kickstand minY=${minKsY.toFixed(6)} (gap ${(minKsY - 0.06).toFixed(6)} > 0.002)`);
+      if (lod >= 1) {
+        // Kickstand ground contact check (box parts on left side x < -0.10, touching ground near y=0.06)
+        const ksParts = parts.filter((p) => p.layerIdx === 0 && p.center.x < -0.1 && p.center.y < 0.36);
+        if (ksParts.length === 0) {
+          failures.push(`${name} parked L${lod}: missing kickstand`);
+        } else {
+          const minKsY = Math.min(...ksParts.map((p) => p.minY));
+          if (Math.abs(minKsY - 0.06) > 0.002) {
+            failures.push(`${name} parked L${lod}: kickstand minY=${minKsY.toFixed(6)} (gap ${(minKsY - 0.06).toFixed(6)} > 0.002)`);
+          }
         }
       }
-      // Every physical part must be mechanically connected in one chain to the chassis (comps === 1)
-      const comps = connectedComponentCount(parts);
+      // Every physical part must be mechanically connected in one chain to the chassis (comps === 1 at <= 0.001m)
+      const comps = connectedComponentCount(parts, 0.001);
       if (comps !== 1) {
-        failures.push(`${name} parked L${lod}: ${comps} disconnected OBB components (expected 1)`);
+        failures.push(`${name} parked L${lod}: ${comps} disconnected OBB components (expected 1, eps=0.001m)`);
       }
       // Physics bounds still strictly honored
       for (const p of parts) {
@@ -14496,9 +14500,11 @@ test("9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlant�
       }
     }
 
-    // 4, 11. Riding (riderVisible=true): NO kickstand near ground, single connected bike+rider assembly (straight & steered!)
-    for (const lod of [1, 2]) {
+    // 7 models x 3 LODs (0, 1, 2) x 3 steers (0, +0.28, -0.28) riding (riderVisible=true): 63 combinations
+    // Total combinations verified = 21 + 63 = 84
+    for (const lod of [0, 1, 2]) {
       for (const steer of [0, 0.28, -0.28]) {
+        checkedCombos++;
         const parts = collectParts(bid, lod, true, steer);
         const lowKs = parts.filter(
           (p) => p.layerIdx === 0 && p.center.x < -0.12 && p.minY < 0.14 && p.half[1] < 0.05,
@@ -14506,22 +14512,20 @@ test("9H_2D Motosiklet ayaklık zemin teması ve gerçek 3B OBB parça bağlant�
         if (lowKs.length > 0) {
           failures.push(`${name} riding L${lod} steer=${steer}: kickstand must be hidden while riding`);
         }
-        const comps = connectedComponentCount(parts);
+        const comps = connectedComponentCount(parts, 0.001);
         if (comps !== 1) {
-          failures.push(`${name} riding L${lod} steer=${steer}: ${comps} disconnected OBB components (expected 1)`);
+          failures.push(`${name} riding L${lod} steer=${steer}: ${comps} disconnected OBB components (expected 1, eps=0.001m)`);
         }
-      }
-    }
-
-    // Touring & all bikes LOD 0 connectivity (luggage & body must stay connected even at LOD 0)
-    if (bid !== null) {
-      const lod0Parts = collectParts(bid, 0, false, 0);
-      const comps0 = connectedComponentCount(lod0Parts);
-      if (comps0 !== 1) {
-        failures.push(`${name} parked L0: ${comps0} disconnected OBB components (expected 1)`);
+        for (const p of parts) {
+          if (p.maxAbsX > prof.halfWidth + 0.001 || p.maxAbsZ > prof.halfLength + 0.001) {
+            failures.push(`${name} riding L${lod} steer=${steer}: out of bounds (${p.maxAbsX.toFixed(3)}x${p.maxAbsZ.toFixed(3)})`);
+            break;
+          }
+        }
       }
     }
   }
 
+  assert.equal(checkedCombos, 84, "Expected all 84 motorcycle LOD/park/ride/steer combinations to be checked");
   assert.deepEqual(failures, [], "9H_2D kickstand & connectivity failures:\n" + failures.join("\n"));
 });

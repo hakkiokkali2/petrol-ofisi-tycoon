@@ -201,7 +201,11 @@ function drawBikeRider(ctx, rig, helmetColor, jacketColor) {
   const helmZ = shoulderZ + 0.04 * sinL;
 
   if (lod === 0) {
-    b(0, torsoMidY, torsoMidZ, 0.42, 0.48, 0.28, jacketColor, lean, 0, 0);
+    // Extend simplified LOD 0 rider block slightly down into seatAnchor so rider never floats on any model
+    const lowY = seatY - 0.03;
+    const lowZ = seatZ;
+    const h0 = Math.hypot(shoulderY - lowY, shoulderZ - lowZ) + 0.04;
+    b(0, (lowY + shoulderY) * 0.5, (lowZ + shoulderZ) * 0.5, 0.42, h0, 0.28, jacketColor, lean, 0, 0);
     ball(0, helmY, helmZ, 0.34, 0.34, 0.36, helmetColor);
     return;
   }
@@ -346,7 +350,7 @@ export function drawMotorcycleBody(body, ctx) {
       for (let si = 0; si < 2; si++) {
         b(PAIR_SIDES[si] * 0.24, 0.64, 0.26, 0.025, 0.12, 0.72, accentDark);
       }
-      drawSegment(b, 0.14, 0.46, 0.02, 0.22, 0.42, -0.32, 0.065, 0.065, steelMid);
+      drawSegment(b, 0.14, 0.46, 0.02, 0.22, 0.48, -0.44, 0.065, 0.065, steelMid);
       t(0.22, 0.48, -0.52, 0.11, 0.58, 0.11, chrome, Math.PI * 0.5 - 0.32, 0, 0);
     }
     drawSteeredHandlebar(b, rig, steer, ink, riderGlove, lod);
@@ -497,10 +501,10 @@ export function drawMotorcycleBody(body, ctx) {
     }
     b(0, 0.9, 0.86, 0.2, 0.06, 0.52, lowerBodyColor, 0.1, steer, 0); // high beak front fender
     b(0, 1.06, 0.62, 0.26, 0.24, 0.06, white, -0.22, steer, 0); // front racing number plate
-    b(0, 0.94, -1.03, 0.12, 0.07, 0.05, rearCol);
+    b(0, 0.89, -1.01, 0.12, 0.07, 0.05, rearCol);
     if (lod >= 1) {
       // High tucked off-road exhaust silencer + header pipe
-      drawSegment(b, 0.13, 0.6, 0.08, 0.18, 0.68, -0.28, 0.055, 0.055, metal);
+      drawSegment(b, 0.13, 0.6, 0.08, 0.18, 0.73, -0.34, 0.055, 0.055, metal);
       t(0.18, 0.72, -0.52, 0.09, 0.54, 0.09, metal, Math.PI * 0.5 - 0.16, 0, 0);
     }
     drawSteeredHandlebar(b, rig, steer, ink, riderGlove, lod);

@@ -214,3 +214,9 @@
 - `npm run test:3d`: **Geçti**.
 - Görsel doğrulama (Playwright Edge): 7 motosiklet sürücülü yan, sürücüsüz park (sol yan ayaklıklar), ayaklık/salıncak/bagaj yakın çekim, arka 3/4, ön 3/4, uzak LOD 0 ve sola/sağa (`±0.30 rad`) çevrilmiş gidon açılarında incelendi; tüm ayaklıkların zemine tam oturduğu, bagaj taşıyıcılarının ve arka salıncakların kesintisiz bağlandığı doğrulandı.
 - **Bilinen eksikler / ölçülmemiş noktalar:** Fiziksel mobil cihaz testi yapılmadı; `9H.3` paketine geçilmedi.
+
+## 9H.2D Son Hassas Geometri Düzeltmesi (`<= 0.001 m`, 84 Kombinasyon)
+- **Uzak Kamera (LOD 0) Sürücü Teması (`src/game/three/motorcycleBodies.js`):** `drawBikeRider()` LOD 0 gövde bloğu ek parça eklenmeden `seatAnchor` içine (`lowY = seatY - 0.03`) uzatıldı; mevcut sürücü eğim açısı (`lean`) korunurken `scooter` (`0.018844 m → 0 m`) ve `chopper` (`0.010472 m → 0 m`) LOD 0 sürücü boşlukları giderildi.
+- **Küçük Parça Bağlantıları (`src/game/three/motorcycleBodies.js`):** Ek geometri eklenmeden yalnız konum/uzunluk ayarıyla `sport_bike` egzoz başlığı `(0.22, 0.48, -0.44)` (`0.006982 m → 0 m`), `dirt_bike` arka stop lambası `(0, 0.89, -1.01)` (`0.004463 m → 0 m`) ve `dirt_bike` egzoz başlığı `(0.18, 0.73, -0.34)` (`0.002144 m → 0 m`) tam temaslı hizalandı.
+- **Sıkılaştırılmış 1 mm / 84 Kombinasyon OBB Regresyon Testi (`tests/station3d.test.ts`):** `connectedComponentCount()` toleransı `0.008 m → 0.001 m` indirildi ve 7 motosikletin tamamı `LOD 0/1/2` × `{park, düz sürüş, sağ dönüş +0.28, sol dönüş -0.28}` = **84/84 kombinasyon** üzerinden doğrulandı (önce mevcut `5146ddd` kodunda 20 başarısız kombinasyonla tüm 5 boşluğun yakalandığı doğrulandı).
+- **Doğrulama:** `9H_2D ` (**4/4**), `npx tsc --noEmit` (**0 hata**), `npm test` (**287/287**), `npm run test:3d` (**Geçti**), geçici üretim derlemesi (**Geçti**, `532ms`, `dist/` korundu); `kit.js` tampon tüketimi değişmedi (`+0` parça).
