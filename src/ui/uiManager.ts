@@ -765,6 +765,13 @@ export class UIManager {
       this.renderActiveTabIfNeeded(false);
     });
 
+    this.bus.on('scene:service',({shop})=>{
+      if(!this.state.started||this.state.editing3d)return;
+      void import('./serviceCenter').then(({openCenter})=>openCenter(this.state,()=>{
+        this.bus.emit('state:changed');
+        this.callbacks.onManualSave();
+      },1,shop));
+    });
     this.bus.on('scene:focusUpgrade', (payload) => {
       const { openShopId, openOffice, openRearLand, openEastWing, openDecorSlot } = payload;
       if (!this.state.started) return;
@@ -1196,7 +1203,7 @@ export class UIManager {
         void import('./serviceCenter').then(({openCenter})=>openCenter(this.state,()=>{
           this.bus.emit('state:changed');
           this.callbacks.onManualSave();
-        }));
+        },btn.dataset.section==="staff"?4:6));
         return;
       }
       if (this.state.activeTab === 'settings') {
@@ -4142,6 +4149,7 @@ export class UIManager {
     `;
 
     const subTabsHtml = `
+      <button class="open-service" data-action="service-center" data-section="staff">Otomotiv personeli ↗</button>
       <div class="subtab-bar staff-subtab-bar" role="tablist" aria-label="Personel yönetim sekmeleri">
         <button
           type="button"

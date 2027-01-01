@@ -1,3 +1,4 @@
+import {mapYard,yardHit} from "./serviceYard.js";
 import { createArchitectureSync } from "../../core/architecture";
 import { createSoundField } from "./atmosphere.js";
 import { director } from "./director.js";
@@ -81,6 +82,7 @@ export function createView(
     updateWind,
     countryside,
   } = buildWorld(r);
+  const serviceMap=mapYard(scene);
   const fixed = kit(scene, true),
     live = kit(scene),
     draw = animate();
@@ -460,6 +462,8 @@ export function createView(
         onDelivery?.(null);
       }
 
+      const shop=yardHit(s.serviceCenter,hits);
+      if(shop){fleet.bus.emit("scene:service",{shop});return}
       if (plotHit("board", 6.6)) {
         onPanel("prices");
         return;
@@ -1151,6 +1155,7 @@ export function createView(
       }
       dirty = true;
     }
+    serviceMap(state.serviceCenter,reduced,activeQuality);
     studio.frame(cameraDt,reduced,layoutRevision);
     if (dirty) {
       r.render(scene, cam);

@@ -3,6 +3,10 @@ import { formatTL as money } from "../core/format";
 import { getFacilityServiceSpeedMultiplier } from "../core/economy";
 import {
   center,
+  plate,
+  moveShop,
+  bays,
+  workshops,
   shops,
   shopIds,
   parts,
@@ -40,7 +44,34 @@ const tabs = [
   "Parçalar",
   "Personel",
   "Rapor",
+  "Genel bakış",
 ];
+const info: Record<Shop, string> = {
+  mechanic:
+    "Otomobiller otomatik gelir. Boş lifte alınır, arıza tespiti veya bakım yapılır. Son kontrolden sonra ödeme alınır.",
+  body: "Çizik veya göçükle gelen otomobilde panel ya da boya seti kullanılır. Onarım ve kontrol bitince araç teslim edilir.",
+  heavy:
+    "Tırlar geniş kanala girer. Lastik, aks veya uzun yol bakımı tamamlanınca ödeme yapıp ayrılır.",
+  parking:
+    "Atölye doluysa araç burada bekler. Yer açıldığında sıradaki araç otomatik alınır. Doğrudan gelir üretmez.",
+  tow: "Çağrıyı 40 saniye içinde kabul et veya otomatik gönderimi aç. Çekici aracı boş mekanik bölmesine getirir. Arıza tespiti açık olmalı. Teslimde 6.500 TL ek ücret alınır.",
+  depot:
+    "Üçlü parça siparişlerini saklar. Her seviye parça başına dört yer açar, teslimatı iki saniye hızlandırır. Doğrudan gelir üretmez.",
+};
+const symbols = ["⚙", "◈", "▰", "⚑", "P", "▤"];
+const speed = (id: Shop) => (id === "parking" ? 5 : id === "tow" ? 10 : 12);
+function benefit(id: Shop, l: number) {
+  if (id === "depot") return 6 + 4 * l + " adet / parça";
+  if (id === "parking") return l * 2 + " bekleme cebi";
+  if (!l) return "Kurulmadı";
+  if (id === "tow")
+    return (10 / (1 + 0.15 * (l - 1))).toFixed(1) + " sn tek yön";
+  return (
+    (id === "mechanic" ? 1 + Number(l >= 3) + Number(l === 5) : 1) +
+    " bölme · hız +%" +
+    (l - 1) * 10
+  );
+}
 const styles = ["Endüstriyel", "Tuğla", "Cam", "Prestij"];
 const names = ["Sedan", "SUV", "Taksi", "Panelvan"];
 const button = (key: string, label: string, active = false, disabled = false) =>
@@ -58,17 +89,28 @@ function report(title: string, d: Center["today"]) {
   );
 }
 
-export function openCenter(s: RuntimeGameState, save: () => void) {
+export function openCenter(
+  s: RuntimeGameState,
+  save: () => void,
+  initial = 6,
+  shop: Shop = "mechanic",
+) {
   if (document.querySelector("dialog.service-center")) return;
   const c = center(s),
-    view = { shop: "mechanic" as Shop, preview: 0 };
-  let tab = c.levels.mechanic || c.tireProgress || c.vipProgress ? 0 : 1;
+    view = { shop, preview: 0, watch: 0 };
+  let tab = initial,
+    confirm = false,
+    filter = 0,
+    partFilter = "all",
+    selected = "",
+    appearance = false;
+  const scroll = new Map<number, number>();
   const el = document.createElement("dialog");
   el.className = "service-center";
   el.setAttribute("aria-label", "Otomotiv Servis Merkezi");
   el.innerHTML = `<header><b>Servis Merkezi</b><output></output>${button("x", "Kapat")}</header>
-    <nav></nav><section><div class="yard"><canvas aria-label="Servis avlusu"></canvas><aside></aside></div>
-    <div class="board"><div class="stabs"></div><div class="sbody"></div><footer role="status"></footer></div></section>`;
+    <section><div class="stabs"></div><div class="yard"><canvas aria-label="Servis avlusu"></canvas><aside></aside></div>
+    <div class="board"><nav></nav><div class="sbody"></div><footer role="status"></footer></div></section>`;
   document.body.append(el);
   el.showModal();
   const get = (q: string) => el.querySelector<HTMLElement>(q)!;
@@ -85,52 +127,220 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
       l = c.levels[id],
       def = shops[id],
       req = requirement(s, id);
-    if (tab === 1)
+    const d = c.today;
+    const overview = () => {
+      const stats = [
+        ["Ciro", money(d.sales)],
+        ["Katkı", money(d.sales - d.materials - d.wages)],
+        ["Tamamlanan", d.count],
+        ["Bekleyen", c.jobs.filter((j) => !j.phase).length],
+        ["Parça", money(d.materials)],
+        ["Maaş", money(d.wages)],
+      ];
+      const warnings = parts
+        .map((p, i) =>
+          c.missed[i]
+            ? row(
+                p + " · " + c.missed[i] + " iş kaçtı",
+                c.shipments[i] ? "İkmal yolda" : c.inventory[i] + " adet kaldı",
+                button("link-3", "Stoklara git"),
+              )
+            : "",
+        )
+        .join("");
+      return (
+        '<div class="kpis">' +
+        stats.map(([a, b]) => "<div>" + a + "<b>" + b + "</b></div>").join("") +
+        "</div>" +
+        (c.call
+          ? row(
+              "Yol yardım çağrısı",
+              Math.ceil(c.call) + " sn kaldı",
+              button("link-0", "Çağrıya git"),
+            )
+          : "") +
+        (!c.levels.mechanic
+          ? row(
+              "İlk adım · Mekanik servis",
+              "Ofis 2 ve Lastik Atölyesi 2 ile açılır. Uzman işe almadan başlayabilirsin.",
+            )
+          : "") +
+        warnings +
+        (d.noRoom
+          ? row(
+              "Yer olmadığı için " + d.noRoom + " iş kaçtı",
+              c.levels.parking < 5
+                ? "Otopark yükseltmesi iki bekleme cebi açar."
+                : "Yoğun işleri geçici olarak kapatabilirsin.",
+              button(c.levels.parking < 5 ? "go-parking" : "tab-2", "İncele"),
+            )
+          : "") +
+        shopIds
+          .map((k, i) => {
+            const jobs = c.jobs.filter(
+                (j) => j.phase && tasks[j.task].shop === k,
+              ),
+              w = workshops.find((v) => v === k);
+            const status = !c.levels[k]
+              ? "Kurulmadı"
+              : w
+                ? jobs.length +
+                  "/" +
+                  bays(c, w) +
+                  " bölme dolu · " +
+                  Math.round(c.busy[workshops.indexOf(w)]) +
+                  " sn ortalama kullanım"
+                : k === "parking"
+                  ? c.jobs.filter((j) => !j.phase).length +
+                    "/" +
+                    capacity(c) +
+                    " cep dolu"
+                  : k === "tow"
+                    ? c.jobs.some((j) => j.pickup && j.phase < 4)
+                      ? "Görevde"
+                      : "Hazır"
+                    : c.shipments.filter(Boolean).length + " sipariş yolda";
+            return row(
+              '<i class="' +
+                (!c.levels[k] ? "off" : jobs.length ? "busy" : "ready") +
+                '">' +
+                symbols[i] +
+                "</i> " +
+                shops[k].name,
+              status,
+              button("go-" + k, c.levels[k] ? "Yönet" : "İncele"),
+            );
+          })
+          .join("") +
+        button("link-5", "Günlük rapor")
+      );
+    };
+    if (tab === 6) return overview();
+    if (tab === 1) {
+      const cost = price(c, id),
+        short = !s.settings.godMode && s.cash < cost;
+      const conditions = [
+        "Ofis Sv. " +
+          def.office +
+          (s.officeLevel >= def.office ? " ✓" : " gerekli"),
+      ];
+      if (id === "mechanic")
+        conditions.push(
+          "Lastik Sv. 2" + (s.facilities.tireService >= 2 ? " ✓" : " gerekli"),
+        );
+      if (id === "body" || id === "tow") {
+        const m = id === "tow" ? 3 : 2;
+        conditions.push(
+          "Mekanik Sv. " + m + (c.levels.mechanic >= m ? " ✓" : " gerekli"),
+        );
+      }
+      const crew = def.role
+        ? def.role +
+          " · isteğe bağlı<br>" +
+          money(def.wage * 5) +
+          " işe alım · " +
+          money(def.wage) +
+          "/gün · " +
+          (id === "parking" ? "talep" : id === "tow" ? "çekici" : "işlem") +
+          " hızı +%" +
+          speed(id)
+        : "İstasyonun depo görevlisi teslimatı hızlandırır. Yeni personel gerekmez.";
       return (
         row(
-          def.name + " · " + (l ? "Sv. " + l : "Kurulmadı"),
-          req || "Servis avlusunda sabit alan",
-          l === 5
-            ? ""
-            : button(
-                "buy",
-                (l ? "Yükselt" : "Kur") + " · " + money(price(c, id)),
-                false,
-                !!req,
-              ),
+          def.name + " · " + (l ? "Sv. " + l + "/5" : "Kurulmadı"),
+          info[id],
         ) +
-        row("Seviye önizlemesi", "Seçilen seviyeyi avluda gösterir.") +
+        (l === 5
+          ? row("En yüksek seviye", benefit(id, l))
+          : row(
+              (l ? "Sv. " + l + " → " + (l + 1) : "Kurulum") +
+                " · " +
+                money(cost),
+              (l ? benefit(id, l) + " → " : "") +
+                benefit(id, l + 1) +
+                "<br>" +
+                conditions.join(" · ") +
+                (short
+                  ? "<br>Eksik bakiye " + money(cost - s.cash)
+                  : confirm
+                    ? "<br>Kalan bakiye " +
+                      money(s.cash - (s.settings.godMode ? 0 : cost))
+                    : ""),
+              confirm
+                ? button("back", "Vazgeç") +
+                    button("approve", "Onayla", true, !!req || short)
+                : button("buy", l ? "Yükselt" : "Kur", true, !!req || short),
+            )) +
+        row(
+          "Personel",
+          crew,
+          def.role && l ? button("link-4", "Personel") : "",
+        ) +
+        tasks
+          .filter((t) => t.shop === id)
+          .map((t) =>
+            row(
+              t.name,
+              t.seconds +
+                " sn temel süre · " +
+                money(t.price) +
+                "<br>" +
+                (t.part < 0
+                  ? "Parça gerekmez"
+                  : parts[Number(t.part)] + " · " + money(partCost(t.part))) +
+                " · " +
+                money(t.price - partCost(t.part)) +
+                " katkı",
+            ),
+          )
+          .join("") +
+        (["mechanic", "body", "heavy"].includes(id)
+          ? row(
+              "İlk kurulum",
+              "Gerekli her parçadan en az üç adet verilir. Yer ve stok varsa iş otomatik başlar.",
+              button("tab-2", "Hizmetler"),
+            )
+          : "") +
+        row(
+          "3D önizleme",
+          "Önizleme seviyesi satın alma hedefini değiştirmez.",
+        ) +
         [0, 1, 2, 3, 4, 5]
           .map((i) =>
             button("level-" + i, i ? String(i) : "Canlı", view.preview === i),
           )
           .join("") +
-        row("Mimari", "Görünümü ücretsiz değiştir.") +
-        styles
-          .map((v, i) => button("style-" + i, v, i === c.styles[id]))
-          .join("") +
         row(
-          "Gelişim",
-          {
-            mechanic:
-              "Sv. 2 teşhis ekranı · Sv. 3 ikinci lift · Sv. 4 danışma katı · Sv. 5 üçüncü lift",
-            body: "Çizik, göçük, tampon ve boya işleri. Her seviyede işlem hızlanır.",
-            heavy:
-              "Ayrı geniş servis yolu ve muayene kanalı. Her seviyede işlem hızlanır.",
-            parking:
-              "Her seviyede iki güvenli bekleme cebi. Doluysa yeni talep geri çevrilir.",
-            tow: "Çağrı için arıza tespiti açık ve mekanik bölmesi boş olmalı. Seviye arttıkça yol kısalır.",
-            depot:
-              "Her seviyede parça başına dört ek yer ve iki saniye daha hızlı teslimat.",
-          }[id],
+          "Mimari",
+          "Ücretsiz görünüm seçimi",
+          button("appearance", appearance ? "Gizle" : "Düzenle"),
         ) +
-        row(
-          "İşleyiş",
-          "İlk kurulumda kullanılan parçaların her birinden en az üç adet verilir. Usta olmadan da çalışır.",
-        )
+        (appearance
+          ? styles
+              .map((v, i) => button("style-" + i, v, i === c.styles[id]))
+              .join("")
+          : "") +
+        (l
+          ? row(
+              "Haritadaki konum",
+              "1–3 kuzey, 4–6 güney yolunda. Dolu alanlar yer değiştirir. Taşınırken yeni iş alımı durur ve mevcut işler tamamlanır.",
+            ) +
+            shopIds
+              .map((_, i) =>
+                button(
+                  "slot-" + i,
+                  "Alan " + (i + 1),
+                  c.yardSlots[shopIds.indexOf(id)] === i,
+                  !!c.moving || c.yardSlots[shopIds.indexOf(id)] === i,
+                ),
+              )
+              .join("")
+          : "")
       );
+    }
     if (tab === 2)
       return (
+        button("link-0", "← İş emirleri") +
         row("Kuyruk önceliği", "İki kez geride kalan araç öncelik kazanır.") +
         priorities
           .map((v, i) => button("policy-" + i, v, c.policy === i))
@@ -172,11 +382,37 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
           "İhtiyaçta üçlü paket satın alınır. VIP otomatik ikmali için depo kur.",
           button("auto", c.auto ? "Otomatik" : "Elle", c.auto),
         ) +
+        ["all", "mechanic", "body", "heavy", "vip"]
+          .map((k) =>
+            button(
+              "parts-" + k,
+              k === "all"
+                ? "Tümü"
+                : k === "vip"
+                  ? "VIP"
+                  : shops[k as Shop].name,
+              k === partFilter,
+            ),
+          )
+          .join("") +
         parts
-          .map((p, i) =>
-            row(
+          .map((p, i) => {
+            const uses = tasks.filter((t) => t.part === i);
+            if (
+              partFilter !== "all" &&
+              !(i === 7 && partFilter === "vip") &&
+              !uses.some((t) => t.shop === partFilter)
+            )
+              return "";
+            return row(
               p + " · " + c.inventory[i] + " kullanılabilir",
-              reserved(c, i) +
+              (i === 7 ? "VIP kaplama" : uses.map((t) => t.name).join(" · ")) +
+                "<br>" +
+                money(partCost(i)) +
+                "/adet · Bugün " +
+                c.used[i] +
+                " kullanıldı<br>" +
+                reserved(c, i) +
                 " ayrıldı · " +
                 (c.shipments[i]
                   ? "3 yolda · " + Math.ceil(c.shipments[i]) + " sn"
@@ -187,9 +423,15 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
                 false,
                 !!c.shipments[i] ||
                   c.inventory[i] + reserved(c, i) + 3 > stockLimit(c),
-              ),
-            ),
-          )
+              ) +
+                button(
+                  "manual-" + i,
+                  c.manualParts.includes(i) || !c.auto ? "Elle" : "Otomatik",
+                  c.auto && !c.manualParts.includes(i),
+                  !c.auto,
+                ),
+            );
+          })
           .join("")
       );
     if (tab === 4)
@@ -201,15 +443,53 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
               shops[k].role + " · " + c.crew[k] + "/5",
               !c.levels[k]
                 ? shops[k].name + " gerekli"
-                : money(dailyWage(c, k)) +
-                    "/gün · " +
+                : shops[k].name +
+                    " · " +
+                    money(dailyWage(c, k)) +
+                    (c.crew[k] < 5
+                      ? " → " +
+                        money(
+                          dailyWage(
+                            { ...c, crew: { ...c.crew, [k]: c.crew[k] + 1 } },
+                            k,
+                          ),
+                        )
+                      : "") +
+                    "/gün<br>" +
                     (k === "parking"
                       ? "Talep"
                       : k === "tow"
                         ? "Yol"
                         : "İşlem") +
                     " hızı +%" +
-                    c.crew[k] * (k === "parking" ? 5 : k === "tow" ? 10 : 12),
+                    c.crew[k] * speed(k) +
+                    (c.crew[k] < 5
+                      ? " → +%" + (c.crew[k] + 1) * speed(k)
+                      : "") +
+                    tasks
+                      .filter((t) => t.shop === k)
+                      .map(
+                        (t) =>
+                          "<br>" +
+                          t.name +
+                          " · " +
+                          (
+                            t.seconds /
+                            (1 + 0.1 * (c.levels[k] - 1) + 0.12 * c.crew[k])
+                          ).toFixed(1) +
+                          " sn" +
+                          (c.crew[k] < 5
+                            ? " → " +
+                              (
+                                t.seconds /
+                                (1 +
+                                  0.1 * (c.levels[k] - 1) +
+                                  0.12 * (c.crew[k] + 1))
+                              ).toFixed(1) +
+                              " sn"
+                            : ""),
+                      )
+                      .join(""),
               button(
                 "hire-" + k,
                 c.crew[k] === 5
@@ -243,11 +523,26 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
         (c.today.noStock
           ? row("Stok yetersiz", "Parçalar bölümünden ikmali kontrol et.")
           : "") +
+        (selected
+          ? row(
+              selected + " · Servis geçmişi",
+              money(
+                c.history
+                  .filter((h) => plate(h) === selected)
+                  .reduce((sum, h) => sum + h.price, 0),
+              ) + " · Son 96 kayıt içinde",
+              button("clear", "Tümü"),
+            )
+          : "") +
         c.history
+          .filter((h) => !selected || plate(h) === selected)
           .map((h) =>
             row(
-              "#" + h.id + " · " + tasks[h.task].name,
-              "Tahsil edildi · " + money(h.price),
+              plate(h) + " · " + tasks[h.task].name,
+              (h.day ? h.day + ". gün · " : "") +
+                "Tahsil edildi · " +
+                money(h.price),
+              button("history-" + h.id, "Geçmiş"),
             ),
           )
           .join("")
@@ -273,13 +568,25 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
           " bekleme cebi dolu · Bugün " +
           money(c.today.sales),
       ) +
+      ["Tümü", "İşlemde", "Bekleyen", "Çekici"]
+        .map((v, i) => button("filter-" + i, v, filter === i))
+        .join("") +
+      button("link-5", "Tamamlanan") +
+      button("tab-2", "Hizmetler") +
       c.jobs
+        .filter(
+          (j) =>
+            !filter ||
+            (filter === 1 ? j.phase >= 4 : filter === 2 ? !j.phase : j.pickup),
+        )
         .map((j) => {
           const t = tasks[j.task],
             target = j.phase === 0 ? "parking" : j.phase < 4 ? "tow" : t.shop;
           return row(
-            "#" + j.id + " · " + t.name,
-            (t.shop === "heavy" ? "Tır" : names[j.model]) +
+            plate(j) + " · " + t.name,
+            shops[target].name +
+              " · " +
+              (t.shop === "heavy" ? "Tır" : names[j.model]) +
               " · " +
               phases[j.phase] +
               " · " +
@@ -288,12 +595,17 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
                   " sn kaldı"
                 : Math.floor(j.wait) + " sn bekledi") +
               "<br>" +
+              money(payout(j)) +
+              " − " +
+              money(partCost(t.part)) +
+              " parça = " +
               money(payout(j) - partCost(t.part)) +
               " katkı · " +
               (c.crew[t.shop] ? shops[t.shop].role : "Standart ekip") +
               (j.visit ? (j.visit === 1 ? " · Market" : " · Kafe") : "") +
               (j.phase ? bar(j.elapsed / duration(c, j)) : ""),
-            button("focus-" + target, "İzle") +
+            button("watch-" + j.id, "İzle") +
+              button("history-" + j.id, "Geçmiş") +
               (!j.phase ? button("cancel-" + j.id, "İptal") : ""),
           );
         })
@@ -333,6 +645,18 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
       el.close();
       return;
     }
+    const watched = c.jobs.find((j) => j.id === view.watch);
+    if (!watched && view.watch) {
+      view.watch = 0;
+      note.textContent =
+        "Araç teslim edildi. Tahsilatı Rapor bölümünde görebilirsin.";
+    }
+    if (watched)
+      view.shop = !watched.phase
+        ? "parking"
+        : watched.phase < 4
+          ? "tow"
+          : tasks[watched.task].shop;
     get("output").textContent = money(s.cash);
     get("aside").textContent =
       shops[view.shop].name +
@@ -343,10 +667,21 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
     const active = body.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).dataset.key
       : undefined;
-    const html = content();
+    const html =
+      (c.moving
+        ? row(
+            shops[c.moving.shop].name + " → Alan " + (c.moving.slot + 1),
+            "Taşınma için " +
+              c.jobs.length +
+              " işin bitmesi bekleniyor. Yeni iş alımı durdu.",
+            button("abort", "Vazgeç"),
+          )
+        : "") + content();
     if (body.dataset.last !== html) {
+      const top = body.scrollTop;
       body.dataset.last = html;
       body.innerHTML = html;
+      body.scrollTop = top;
       if (active)
         body
           .querySelector<HTMLElement>('[data-key="' + active + '"]')
@@ -354,6 +689,7 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
     }
   }
   function render() {
+    get("nav").hidden = tab !== 1;
     get("nav").innerHTML = shopIds
       .map((id) =>
         button(
@@ -363,8 +699,10 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
         ),
       )
       .join("");
-    get(".stabs").innerHTML = tabs
-      .map((v, i) => button("tab-" + i, v, tab === i))
+    get(".stabs").innerHTML = [6, 1, 0, 3, 4, 5]
+      .map((i) =>
+        button("tab-" + i, tabs[i], tab === i || (tab === 2 && i === 0)),
+      )
       .join("");
     refresh();
     for (const b of el.querySelectorAll(
@@ -381,17 +719,60 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
       k = b as Shop;
     let ok = true;
     note.textContent = "";
+    scroll.set(tab, body.scrollTop);
+    const old = tab;
+    if (a !== "approve") confirm = false;
+    if (["shop", "go", "tab", "history"].includes(a)) view.watch = 0;
     switch (a) {
+      case "appearance":
+        appearance = !appearance;
+        break;
+      case "slot":
+        ok = moveShop(c, view.shop, i);
+        break;
+      case "abort":
+        c.moving = undefined;
+        break;
+      case "manual":
+        c.manualParts = c.manualParts.includes(i)
+          ? c.manualParts.filter((v) => v !== i)
+          : [...c.manualParts, i];
+        break;
+      case "parts":
+        partFilter = b;
+        break;
+      case "filter":
+        filter = i;
+        break;
+      case "history": {
+        const j = [...c.jobs, ...c.history].find((h) => h.id === i);
+        if (j) {
+          selected = plate(j);
+          tab = 5;
+          scroll.set(5, 0);
+        }
+        break;
+      }
+      case "clear":
+        selected = "";
+        break;
+      case "watch":
+        view.watch = i;
+        break;
       case "x":
         el.close();
         return;
+      case "go":
       case "focus":
       case "shop":
         view.shop = k;
         view.preview = 0;
-        tab = a === "shop" ? 1 : 0;
+        tab = a === "focus" ? 0 : 1;
+        appearance = false;
+        scroll.set(tab, 0);
         body.scrollTop = 0;
         break;
+      case "link":
       case "tab":
         tab = i;
         view.preview = 0;
@@ -404,6 +785,11 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
         c.styles[view.shop] = i;
         break;
       case "buy":
+        confirm = true;
+        break;
+      case "approve":
+        if (!confirm) return;
+        confirm = false;
         ok = upgradeShop(s, view.shop);
         view.preview = 0;
         break;
@@ -444,8 +830,37 @@ export function openCenter(s: RuntimeGameState, save: () => void) {
         a === "accept"
           ? "Boş mekanik bölmesi ve açık arıza tespiti gerekli."
           : "Bakiyeyi, kurulum ve kapasiteyi kontrol et.";
-    else if (!["shop", "focus", "level", "tab"].includes(a)) save();
+    else if (
+      [
+        "approve",
+        "slot",
+        "abort",
+        "style",
+        "manual",
+        "hire",
+        "part",
+        "auto",
+        "task",
+        "policy",
+        "accept",
+        "reject",
+        "dispatch",
+        "cancel",
+      ].includes(a)
+    )
+      save();
     render();
+    if (a === "link") view.watch = 0;
+    if (old !== tab) body.scrollTop = scroll.get(tab) || 0;
+    if (a === "slot" && c.moving) body.scrollTop = 0;
+    if (a === "buy")
+      body.querySelector<HTMLElement>('[data-key="approve"]')?.focus();
+    if (a === "shop" || a === "go") body.scrollTop = 0;
+    if (a === "history") body.scrollTop = 0;
+    if (a !== "buy")
+      el
+        .querySelector<HTMLElement>('[data-key="' + key + '"]:not(:disabled)')
+        ?.focus({ preventScroll: true });
   };
   el.onkeydown = (e) => e.stopPropagation();
   const timer = setInterval(refresh, 400);

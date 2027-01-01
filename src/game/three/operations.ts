@@ -1103,10 +1103,10 @@ export class Operations {
         if(id==="detailGarage" && amount>0){
           const c=center(s);
           if(c.vip>=2 && c.inventory[7]){
-            c.inventory[7]--;c.today.materials+=180;
+            c.inventory[7]--;c.used[7]++;c.today.materials+=180;
             amount+=c.vip===2?4500:3500;
           }
-          if(c.auto&&c.levels.depot&&s.rearFacilities.detailGarage>=3&&c.inventory[7]<=1)orderPart(s,7);
+          if(c.auto&&!c.manualParts.includes(7)&&c.levels.depot&&s.rearFacilities.detailGarage>=3&&c.inventory[7]<=1)orderPart(s,7);
           c.vipProgress=0;
           c.lastVip=amount;
           c.vipCount++;

@@ -49,6 +49,7 @@ export interface GameEvents {
     auto: boolean;
   };
   'tanker:refillComplete': { target: FuelType | 'all'; liters: number };
+  'scene:service': {shop:import('./serviceOrders').Shop};
   'scene:focusUpgrade': {
     tab: TabId;
     selector: string;

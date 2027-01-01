@@ -1,4 +1,6 @@
 import { ServiceVisit } from "../src/game/three/services.ts";
+import { Scene } from "three";
+import { mapYard, yardHit } from "../src/game/three/serviceYard.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -22,6 +24,8 @@ import {
   stepCenter,
   tireOptions,
   tireQuote,
+  plate,
+  moveShop,
   upgradeShop,
 } from "../src/core/serviceOrders.ts";
 
@@ -51,6 +55,86 @@ test("v1.4 • ödenmiş seri numarasıyla tekrar tahsilat yapılamaz", () => {
     jobs: [{ id: 42, task: 0, phase: 6, elapsed: 2 }],
   });
   assert.equal(c.jobs.length, 0);
+});
+test("v1.4.1 • parça seçimi, tüketim ve plaka geçmişi POT6 ile korunur", () => {
+  const s = game(),
+    c = center(s);
+  upgradeShop(s, "mechanic");
+  c.manualParts = [0];
+  c.yardSlots = [2, 1, 0, 3, 4, 5];
+  c.timer = 60;
+  assert.ok(admit(c, 1));
+  stepCenter(s, 3);
+  stepCenter(s, 24);
+  stepCenter(s, 2);
+  const d = center(reload(s));
+  assert.equal(d.used[0], 1);
+  assert.deepEqual(d.manualParts, [0]);
+  assert.equal(d.yardSlots[0], 2);
+  assert.equal(d.history[0].day, 1);
+  assert.equal(plate(d.history[0]), plate(d.jobs[0]));
+  assert.equal(plate(d.jobs[0]), plate({ task: 1, id: 25 }));
+});
+test("v1.4.1 • kayıt çakışması, stok önerisi ve gün kapanışı", () => {
+  const s = game(),
+    c = center(s);
+  assert.deepEqual(
+    normalizeCenter({ yardSlots: [1, 1, 1, 1, 1, 1] }).yardSlots,
+    [0, 1, 2, 3, 4, 5],
+  );
+  upgradeShop(s, "mechanic");
+  c.inventory[0] = 0;
+  c.manualParts = [0];
+  c.disabled = [0, 2, 3];
+  stepCenter(s, 0.1);
+  assert.equal(c.missed[0], 1);
+  assert.equal(c.shipments[0], 0);
+  closeCenterDay(s);
+  assert.equal(c.missed[0], 0);
+  assert.equal(c.yesterday.noStock, 1);
+  c.manualParts = [];
+  c.timer = 0;
+  stepCenter(s, 0.1);
+  assert.ok(c.shipments[0] > 0);
+});
+test("v1.4.1 • taşınma çıkış bitene kadar bekler ve kayıtla devam eder", () => {
+  const s = game(),
+    c = center(s);
+  upgradeShop(s, "mechanic");
+  c.timer = 60;
+  admit(c, 0);
+  assert.ok(moveShop(c, "mechanic", 3));
+  assert.equal(c.yardSlots[0], 0);
+  assert.equal(admit(c, 0), false);
+  const next = reload(s),
+    d = center(next);
+  for (const dt of [3, 12, 2]) stepCenter(next, dt);
+  assert.equal(d.yardSlots[0], 0);
+  stepCenter(next, 3);
+  assert.equal(d.yardSlots[0], 3);
+  assert.equal(d.yardSlots[3], 0);
+  assert.ok(!d.moving);
+});
+test("v1.4.1 • en yüksek seviyede altı birim ve on bekleyen araç çizilir", () => {
+  const s = game(),
+    c = center(s);
+  for (const id of Object.keys(c.levels)) c.levels[id] = 5;
+  c.inventory.fill(20);
+  for (const task of [0, 1, 2, 7, 8, ...Array(10).fill(8)])
+    assert.ok(admit(c, task));
+  const scene = new Scene(),
+    update = mapYard(scene);
+  for (let i = 0; i < 70; i++) {
+    stepCenter(s, 0.2);
+    update(c, false, "balanced");
+  }
+  assert.equal(
+    yardHit(c, (x, z) => x === 19 && z < 0),
+    "mechanic",
+  );
+  assert.equal(scene.children.filter((g) => g.visible).length, 7);
+  update(undefined, false, "balanced");
+  assert.ok(scene.children.every((g) => !g.visible));
 });
 function game() {
   const s = createRuntimeState(createInitialSaveData(), false);

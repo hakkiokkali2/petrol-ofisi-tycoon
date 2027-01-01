@@ -163,6 +163,12 @@ export type Center = {
   inventory: number[];
   shipments: number[];
   auto: boolean;
+  manualParts: number[];
+  used: number[];
+  missed: number[];
+  busy: number[];
+  yardSlots: number[];
+  moving?: { shop: Shop; slot: number };
   dispatch: boolean;
   policy: number;
   disabled: number[];
@@ -180,7 +186,7 @@ export type Center = {
   lastTire: number;
   lastVip: number;
   vipCount: number;
-  history: { id: number; task: number; price: number }[];
+  history: { day: number; id: number; task: number; price: number }[];
 };
 const num = (v: unknown, max: number) =>
   typeof v === "number" && Number.isFinite(v)
@@ -218,6 +224,13 @@ export function normalizeCenter(input: unknown): Center {
     inventory,
     shipments,
     auto: v.auto !== false,
+    manualParts: parts
+      .map((_, i) => i)
+      .filter((i) => Array.isArray(v.manualParts) && v.manualParts.includes(i)),
+    used: parts.map((_, i) => int(record(v.used)[i], 1e6)),
+    missed: parts.map((_, i) => int(record(v.missed)[i], 1e6)),
+    busy: workshops.map((_, i) => num(record(v.busy)[i], 1e8)),
+    yardSlots: shopIds.map((_, i) => i),
     dispatch: v.dispatch === true,
     policy: int(v.policy, 3),
     disabled: tasks
@@ -239,16 +252,35 @@ export function normalizeCenter(input: unknown): Center {
     vipCount: int(v.vipCount, 1e9),
     history: [],
   };
+  if (
+    Array.isArray(v.yardSlots) &&
+    v.yardSlots.length === shopIds.length &&
+    shopIds.every((_, i) => (v.yardSlots as unknown[]).includes(i))
+  )
+    data.yardSlots = [...v.yardSlots];
+  const move = record(v.moving);
+  const shop = shopIds.find((id) => move.shop === id);
+  if (
+    shop &&
+    levels[shop] &&
+    typeof move.slot === "number" &&
+    Number.isInteger(move.slot) &&
+    move.slot >= 0 &&
+    move.slot < shopIds.length
+  )
+    data.moving = { shop, slot: move.slot };
   if (Array.isArray(v.history))
-    for (const entry of v.history.slice(0, 8)) {
+    for (const entry of v.history.slice(0, 96)) {
       const h = record(entry);
       if (validTask(h.task))
         data.history.push({
+          day: int(h.day, 1e8),
           task: h.task,
           id: int(h.id, 1e9),
           price: int(h.price, 1e6),
         });
     }
+  for (const h of data.history) data.serial = Math.max(data.serial, h.id);
   if (Array.isArray(v.jobs))
     for (const entry of v.jobs.slice(0, 16)) {
       const j = record(entry);
@@ -423,7 +455,27 @@ function freeBay(c: Center, id: Workshop) {
       return i;
   return -1;
 }
+export function moveShop(c: Center, shop: Shop, slot: number) {
+  if (
+    !c.levels[shop] ||
+    !Number.isInteger(slot) ||
+    slot < 0 ||
+    slot >= shopIds.length
+  )
+    return false;
+  const a = shopIds.indexOf(shop),
+    b = c.yardSlots.indexOf(slot);
+  if (a === b) return false;
+  if (c.jobs.length) {
+    c.moving = { shop, slot };
+    return true;
+  }
+  [c.yardSlots[a], c.yardSlots[b]] = [c.yardSlots[b], c.yardSlots[a]];
+  c.moving = undefined;
+  return true;
+}
 export function admit(c: Center, task: number, pickup = false) {
+  if (c.moving) return false;
   if (!validTask(task)) return false;
   const t = tasks[task];
   if (!c.levels[t.shop] || c.disabled.includes(task)) return false;
@@ -445,6 +497,7 @@ export function admit(c: Center, task: number, pickup = false) {
   }
   if (t.part >= 0 && c.inventory[t.part] < 1) {
     c.today.noStock++;
+    c.missed[t.part]++;
     return false;
   }
   if (t.part >= 0) c.inventory[t.part]--;
@@ -499,6 +552,11 @@ function dispatchQueue(c: Center, id: Workshop) {
     bay = freeBay(c, id);
   }
 }
+export function plate(j: { task: number; id: number }) {
+  return (
+    (tasks[j.task].shop === "heavy" ? "06 TR " : "34 SV ") + (100 + (j.id % 24))
+  );
+}
 export function duration(c: Center, j: Job) {
   const t = tasks[j.task];
   const work =
@@ -524,8 +582,13 @@ export function finish(s: State, j: Job) {
   c.today.sales += amount;
   c.today.materials += partCost(t.part);
   c.today.wait += j.wait;
-  c.history.unshift({ id: j.id, task: j.task, price: amount });
-  c.history.length = Math.min(8, c.history.length);
+  c.history.unshift({
+    day: s.dayCount + 1,
+    id: j.id,
+    task: j.task,
+    price: amount,
+  });
+  c.history.length = Math.min(96, c.history.length);
   return true;
 }
 function visitShop(s: State, j: Job) {
@@ -552,6 +615,9 @@ export function closeCenterDay(s: State) {
   if (s.serviceCenter) {
     s.serviceCenter.yesterday = s.serviceCenter.today;
     s.serviceCenter.today = emptyReport();
+    s.serviceCenter.used.fill(0);
+    s.serviceCenter.missed.fill(0);
+    s.serviceCenter.busy.fill(0);
   }
 }
 export function stepCenter(s: State, dt: number) {
@@ -564,6 +630,13 @@ export function stepCenter(s: State, dt: number) {
   )
     return;
   c.clock += dt;
+  workshops.forEach((id, i) => {
+    if (c.levels[id])
+      c.busy[i] +=
+        (dt *
+          c.jobs.filter((j) => j.phase && tasks[j.task].shop === id).length) /
+        bays(c, id);
+  });
   const wage =
     (shopIds.reduce((sum, id) => sum + dailyWage(c, id), 0) * dt) / 180;
   if (wage && !isGodMode(s)) {
@@ -601,12 +674,16 @@ export function stepCenter(s: State, dt: number) {
     if (j.phase === 7) c.jobs.splice(c.jobs.indexOf(j), 1);
     else if (j.phase === 6) finish(s, j);
     else {
+      if (j.phase === 4 && tasks[j.task].part >= 0)
+        c.used[tasks[j.task].part]++;
       j.phase++;
       j.elapsed = 0;
     }
   }
+  if (c.moving && !c.jobs.length) moveShop(c, c.moving.shop, c.moving.slot);
   if (c.dispatch && c.call) admit(c, 0, true);
   for (const id of workshops) dispatchQueue(c, id);
+  if (c.moving) return;
   c.timer -= dt;
   if (c.timer > 0) return;
   c.timer = 10 / (1 + c.crew.parking * 0.05);
@@ -618,7 +695,13 @@ export function stepCenter(s: State, dt: number) {
     if (!options.length) continue;
     const task = options[Math.floor(c.clock / 10) % options.length];
     const part = tasks[task].part;
-    if (c.auto && part >= 0 && c.inventory[part] <= 1) orderPart(s, part);
+    if (
+      c.auto &&
+      !c.manualParts.includes(part) &&
+      part >= 0 &&
+      c.inventory[part] <= 1
+    )
+      orderPart(s, part);
     if (freeBay(c, id) >= 0 || capacity(c) > 0) admit(c, task);
     else c.today.noRoom++;
   }

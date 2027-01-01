@@ -32,7 +32,9 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   await page.tap(".btn-start");
   await open();
+  await tap("go-mechanic");
   assert.ok(await key("buy").isDisabled());
+  assert.match(await page.locator(".sbody").innerText(), /Mekanik ustası/);
   await tap("x");
   await page.keyboard.press("Escape");
   // Provide an established station. All service investments use the player interface.
@@ -45,24 +47,41 @@ try {
     s.settings.quality = "battery";
   });
   await open();
-  for (let i = 0; i < 3; i++) await tap("buy");
-  await tap("shop-tow");
+  await tap("go-mechanic");
+  const buy = async () => {
+    await tap("buy");
+    await tap("approve");
+  };
   await tap("buy");
+  await tap("back");
+  assert.equal((await state()).levels.mechanic, 0);
+  for (let i = 0; i < 3; i++) await buy();
+  await tap("shop-tow");
+  await buy();
   await tap("tab-0");
   await tap("accept");
   const tow = (await state()).jobs.find((j) => j.pickup);
   assert.ok(tow);
   await tap("tab-3");
+  await tap("manual-7");
+  assert.deepEqual((await state()).manualParts, [7]);
   await tap("part-7");
   assert.ok((await state()).shipments[7] > 0);
   for (const id of ["body", "heavy", "depot", "parking"]) {
+    await tap("tab-1");
     await tap("shop-" + id);
-    await tap("buy");
+    await buy();
     assert.equal((await state()).levels[id], 1);
   }
+  await tap("slot-0");
+  assert.equal((await state()).moving.shop, "parking");
+  await tap("abort");
+  assert.equal((await state()).moving, undefined);
   await tap("tab-4");
   await tap("hire-mechanic");
+  await tap("tab-1");
   await tap("shop-mechanic");
+  await tap("appearance");
   for (let i = 0; i < 4; i++) await tap("style-" + i);
   await tap("level-5");
   assert.equal((await state()).levels.mechanic, 3);
@@ -120,7 +139,10 @@ try {
   assert.equal(after.history.find((h) => h.id === tow.id).price, 7480);
   assert.equal(after.inventory[7], 3);
   await tap("tab-5");
-  await tap("x");
+  await tap("history-" + tow.id);
+  assert.match(await page.locator(".sbody").innerText(), /Servis geçmişi/);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("dialog.service-center", { state: "detached" });
   assert.deepEqual(errors, []);
   console.log("PASS service center, 6 screens, delivery, tow, save and reload");
 } finally {

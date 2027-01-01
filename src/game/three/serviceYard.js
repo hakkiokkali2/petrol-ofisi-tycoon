@@ -1,7 +1,13 @@
 import * as T from "three";
 import { kit } from "./kit.js";
 import { vehicle } from "./vehicles.js";
-import { tasks, bays, duration, capacity } from "../../core/serviceOrders";
+import {
+  shopIds,
+  tasks,
+  bays,
+  duration,
+  capacity,
+} from "../../core/serviceOrders";
 
 const models = ["sedan", "suv", "taxi", "van"];
 const colors = [0x307cd2, 0xd24f38, 0xfabe19, 0xf6f2e4];
@@ -15,14 +21,14 @@ const themes = [
   [0x355476, 0x5ac8ff],
   [0x38323e, 0xf2be5c],
 ];
-function car(k, j, x, z, y = 0) {
+function car(k, j, x, z, y = 0, yaw = Math.PI) {
   const heavy = tasks[j.task].shop === "heavy";
   vehicle(
     k,
     heavy ? "tir" : models[j.model],
     x,
     z,
-    Math.PI,
+    yaw,
     z / 0.35,
     false,
     y + 0.06,
@@ -30,7 +36,24 @@ function car(k, j, x, z, y = 0) {
   );
   k.at();
 }
-function work(k, c, j, x, accent, time) {
+// Local coordinates, measured from the bay. Straight frontage and a quarter turn.
+function approachPose(site, x, f, out = false) {
+  const radius = 3.1,
+    side = site.dir,
+    lane = (7.5 + (out ? 1 : -1) * side) / site.scale;
+  const run = Math.max(0, (site.x - 6) / site.scale + side * x - radius);
+  const arc = (Math.PI * radius) / 2;
+  const distance = f * (lane - radius + arc + run);
+  if (distance <= lane - radius) return [x, distance, Math.PI];
+  const theta = Math.min(Math.PI / 2, (distance - lane + radius) / radius);
+  const line = Math.max(0, distance - lane + radius - arc);
+  return [
+    x - side * (radius * (1 - Math.cos(theta)) + line),
+    lane - radius + radius * Math.sin(theta),
+    Math.PI - side * theta,
+  ];
+}
+function work(k, c, j, x, accent, time, site) {
   const b = k.box,
     p = Math.min(1, j.elapsed / duration(c, j)),
     t = tasks[j.task];
@@ -41,8 +64,99 @@ function work(k, c, j, x, accent, time) {
   const lift =
     repairing && [2, 3].includes(j.task) ? Math.min(1, p * 6, (1 - p) * 6) : 0;
   if (j.phase < 4) return;
+  if (site && (j.phase === 4 || j.phase === 7)) {
+    const [cx, cz, yaw] = approachPose(
+      site,
+      x,
+      j.phase === 4 ? 1 - p : p,
+      j.phase === 7,
+    );
+    car(k, j, cx, cz, 0, yaw);
+    return;
+  }
   car(k, j, x, z, lift);
+  const damaged = j.phase === 4 || (repairing && p < 0.65);
+  if (damaged) {
+    const fade = repairing ? Math.min(1, (0.65 - p) * 6) : 1;
+    if (body) {
+      for (let i = 0; i < 3; i++)
+        b(
+          x + 1.015,
+          0.86 + i * 0.09,
+          z + 0.38,
+          0.04,
+          0.045,
+          fade * (0.95 - i * 0.18),
+          i === 1 ? dark : steel,
+          0.15,
+        );
+      if (j.task === 6)
+        b(x, 0.43, z + 2.17, 1.75, 0.23, 0.14, dark, 0, 0, fade * 0.14);
+    }
+    if (j.task === 0 || j.pickup)
+      for (let i = 0; i < 4; i++) {
+        const t = (time * 0.5 + i * 0.25) % 1,
+          size = (0.17 + t * 0.4) * fade;
+        k.ball(
+          x + 0.16 * Math.sin(5 * t),
+          1.25 + t * 1.6,
+          z - 1.55,
+          size,
+          size,
+          size,
+          steel,
+        );
+      }
+    if (j.task === 8 || j.task === 2)
+      k.tube(x + 1.1, 0.29, z + 1.3, 0.61, 0.36, 0.67, dark, 0, 0, Math.PI / 2);
+  }
+  if (j.phase === 4 || j.phase === 6 || j.phase === 7) {
+    const walk = j.phase === 6 ? p * 3 - 1.5 : 1.5;
+    k.soft(
+      x - 1.8,
+      1,
+      walk,
+      0.55,
+      0.76,
+      0.4,
+      j.phase === 6 ? 0x4099dd : yellow,
+    );
+    k.ball(x - 1.8, 1.62, walk, 0.46, 0.54, 0.46, 0xc98863);
+    for (const sign of [-1, 1])
+      b(
+        x - 1.8 + sign * 0.14,
+        0.36,
+        walk,
+        0.19,
+        0.72,
+        0.24,
+        dark,
+        sign * 0.28 * Math.sin(time * 9),
+      );
+    b(x - 1.52, 1.14, walk + 0.19, 0.33, 0.42, 0.05, white, 0.28);
+  }
   if (!repairing) return;
+  const trolleyZ = 2.8 - Math.min(1, p * 6, (1 - p) * 6) * 1.65;
+  for (const a of [-1, 1])
+    k.tube(
+      x - 1.69,
+      0.18,
+      trolleyZ + a * 0.32,
+      0.27,
+      0.11,
+      0.27,
+      dark,
+      0,
+      0,
+      Math.PI / 2,
+    );
+  b(x - 1.69, 0.57, trolleyZ, 0.7, 0.65, 0.94, 0xb93335);
+  for (let i = 0; i < 3; i++)
+    b(x - 1.69, 0.38 + i * 0.2, trolleyZ + 0.48, 0.47, 0.05, 0.04, steel);
+  if (lift || j.task === 8)
+    k.tube(x - 1.69, 1.08, trolleyZ, 0.75, 0.29, 0.75, dark);
+  if (body)
+    b(x + 1.17, 1 + 0.12 * Math.sin(time * 7), 0.16, 0.4, 0.16, 0.15, steel);
   if (lift) b(x, lift + 0.1, 0, 2.8, 0.12, 3.5, yellow);
   if (t.shop === "mechanic" && !lift)
     b(x, 1.47, -1.64, 1.65, 0.09, 1.15, colors[j.model], 0.94);
@@ -50,7 +164,21 @@ function work(k, c, j, x, accent, time) {
   const u = x + 1.64,
     w = Math.sin(time * 7);
   for (const dx of [-0.15, 0.15]) b(u + dx, 0.38, 0, 0.22, 0.72, 0.29, dark);
-  k.soft(u, 1, 0, 0.6, 0.68, 0.42, accent);
+  k.soft(
+    u,
+    1,
+    0,
+    0.6,
+    0.68,
+    0.42,
+    c.crew[t.shop]
+      ? body
+        ? 0xed7141
+        : t.shop === "heavy"
+          ? yellow
+          : 0x286bcb
+      : accent,
+  );
   k.ball(u, 1.52, 0, 0.47, 0.55, 0.47, 0xcf9168);
   k.tube(u, 1.75, 0, 0.56, 0.18, 0.56, yellow);
   b(u - 0.38, 1.1 + w * 0.12, 0.19, 0.75, 0.17, 0.2, accent, 0, 0, -0.35 * w);
@@ -78,10 +206,10 @@ function work(k, c, j, x, accent, time) {
     }
   }
 }
-function truck(k, c, time) {
+function truck(k, c, time, site) {
   const j = c.jobs.find((j) => j.pickup && j.phase <= 3);
   const p = j ? Math.min(1, j.elapsed / duration(c, j)) : 0;
-  const z = !j
+  let z = !j
     ? 0
     : j.phase === 1
       ? 9 * p
@@ -90,6 +218,25 @@ function truck(k, c, time) {
         : j.phase === 3
           ? 9 * (1 - p)
           : 0;
+  if (site && j) {
+    const [cx, cz, yaw] = approachPose(site, 0, z / 9);
+    k.at(cx, cz, yaw - Math.PI);
+    if (j.phase >= 2) {
+      vehicle(
+        k,
+        models[j.model],
+        cx - Math.sin(yaw),
+        cz - Math.cos(yaw),
+        yaw,
+        0,
+        false,
+        1.06,
+        { paint: colors[j.model] },
+      );
+      k.at(cx, cz, yaw - Math.PI);
+    }
+    z = 0;
+  }
   const slide =
     j?.phase === 2 ? 1 - p : j?.phase === 3 ? Math.max(0, p * 4 - 3) : 0;
   const b = k.box;
@@ -118,9 +265,10 @@ function truck(k, c, time) {
   for (const x of [-1.15, 1.15])
     for (const d of [2.4, -1.65, -2.65])
       k.tube(x, 0.5, z + d, 1, 0.41, 1, dark, 0, 0, Math.PI / 2);
-  if (j && j.phase >= 2) car(k, j, 0, z - 1 - slide * 3, 1 - slide * 0.9);
+  if (!site && j && j.phase >= 2)
+    car(k, j, 0, z - 1 - slide * 3, 1 - slide * 0.9);
 }
-function draw(k, c, id, preview, time) {
+function draw(k, c, id, preview, time, site) {
   k.begin();
   const b = k.box,
     l = preview || c.levels[id] || 1,
@@ -220,13 +368,104 @@ function draw(k, c, id, preview, time) {
       const j = c.jobs.find((j) => !j.phase && j.spot === i);
       if (j && !preview) car(k, j, x, z - 1);
     }
-  if (id === "tow") truck(k, c, time);
+  if (id === "tow") truck(k, c, time, site);
   else if (!preview)
     for (const j of c.jobs)
       if (j.phase && tasks[j.task].shop === id)
-        work(k, c, j, (j.bay - (n - 1) / 2) * 6, accent, time);
+        work(k, c, j, (j.bay - (n - 1) / 2) * 6, accent, time, site);
   k.end();
   return Math.max(w + 6, parking ? 27 : 19);
+}
+
+// Two roadside strips outside the buildable station, with independent access lanes.
+const yardPose = (slot) => ({
+  x: 19 + (slot % 3) * 20,
+  z: slot < 3 ? -62.5 : 62.5,
+  dir: slot < 3 ? 1 : -1,
+});
+export function yardHit(c, hits) {
+  if (!c) return;
+  return shopIds.find((id, i) => {
+    const { x, z } = yardPose(c.yardSlots[i]);
+    return c.levels[id] && hits(x, z, 17, 6, 11);
+  });
+}
+export function mapYard(scene) {
+  const groups = new Map();
+  let lane;
+  function approach(c) {
+    if (!c || !shopIds.some((id) => c.levels[id])) {
+      if (lane) lane.visible = false;
+      return;
+    }
+    if (!lane) {
+      lane = new T.Group();
+      scene.add(lane);
+      const roads = kit(lane, true);
+      roads.begin();
+      for (const d of [-1, 1]) {
+        roads.box(37, 0, 55 * d, 62, 0.08, 5, 0x465463);
+        roads.box(39, 0.02, 62.5 * d, 60, 0.06, 10, 0x647789);
+        for (let i = 0; i < 15; i++)
+          roads.box(8 + i * 4, 0.065, 55 * d, 1.7, 0.02, 0.11, white);
+        for (const x of [9, 29, 49, 69])
+          roads.box(x, 0.09, 62.5 * d, 0.17, 0.06, 10, yellow);
+        for (const x of [19, 39, 59])
+          for (const a of [-1, 1])
+            roads.box(
+              x + a * 0.36,
+              0.085,
+              57 * d,
+              0.16,
+              0.03,
+              1.15,
+              white,
+              0,
+              a * d * 0.7,
+            );
+      }
+      roads.end();
+    }
+    lane.visible = true;
+  }
+  let last = -Infinity,
+    previous;
+  return (c, reduced, quality) => {
+    if (
+      previous === c &&
+      (!c || c.clock - last < (quality === "battery" ? 0.14 : 0.066))
+    )
+      return;
+    previous = c;
+    last = c?.clock ?? -Infinity;
+    approach(c);
+    for (const [index, id] of shopIds.entries()) {
+      let layer = groups.get(id);
+      if (!c?.levels[id]) {
+        if (layer) layer.group.visible = false;
+        continue;
+      }
+      if (!layer) {
+        const group = new T.Group();
+        scene.add(group);
+        layer = { group, k: kit(group) };
+        groups.set(id, layer);
+      }
+      const { group, k } = layer;
+      group.visible = true;
+      const { x, z, dir } = yardPose(c.yardSlots[index]);
+      group.position.set(x, 0.14, z);
+      group.rotation.y = dir === 1 ? 0 : Math.PI;
+      const scale =
+        id === "parking"
+          ? 0.54
+          : id === "mechanic" && c.levels[id] === 5
+            ? 0.79
+            : 0.84;
+      group.scale.setScalar(scale);
+      draw(k, c, id, 0, reduced ? 0 : c.clock, { x, dir, scale });
+    }
+  };
 }
 
 export function mountYard(canvas, s, view) {
@@ -284,7 +523,14 @@ export function mountYard(canvas, s, view) {
     camera.top = camera.right / a;
     camera.bottom = -camera.top;
     camera.position.set(22 * Math.sin(angle), 16, 22 * Math.cos(angle));
-    camera.lookAt(0, 1, 0);
+    const focus = s.serviceCenter.jobs.find((j) => j.id === view.watch);
+    const fx =
+      focus?.phase >= 4 && view.shop === "mechanic"
+        ? (focus.bay - (bays(s.serviceCenter, "mechanic") - 1) / 2) * 6
+        : 0;
+    camera.position.x += fx;
+    camera.zoom = focus ? 1.4 : 1;
+    camera.lookAt(fx, 1, 0);
     camera.updateProjectionMatrix();
     sun.intensity = s.dayTimeHours < 6 || s.dayTimeHours >= 20 ? 0.6 : 2.2;
     renderer.render(scene, camera);

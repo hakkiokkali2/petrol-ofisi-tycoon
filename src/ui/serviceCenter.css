@@ -74,14 +74,18 @@
 }
 .service-center section {
   flex: 1;
-  display: grid;
-  grid-template-columns: 1fr min(50%, 535px);
   min-height: 0;
+  display: grid;
+  grid-template-columns: 144px minmax(0, 1fr) minmax(360px, 43%);
+  padding: 10px;
+  gap: 10px;
 }
 .service-center .yard {
   position: relative;
   overflow: hidden;
-  background: radial-gradient(ellipse at 48% 36%, #477489, #173142 72%);
+  min-width: 0;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at 46% 40%, #456c91, #132b45);
 }
 .service-center canvas {
   position: absolute;
@@ -95,9 +99,9 @@
   position: absolute;
   left: 10px;
   bottom: 10px;
-  background: #081726db;
-  padding: 7px 12px;
-  border-radius: 16px;
+  background: #0b1c33ed;
+  padding: 8px 12px;
+  border-radius: 12px;
   font-size: 12px;
   pointer-events: none;
 }
@@ -106,39 +110,115 @@
   min-width: 0;
 }
 .service-center .sbody {
-  padding: 0 12px 15px;
+  padding: 0 4px 16px;
   overflow: auto;
   overscroll-behavior: contain;
   flex: 1;
 }
 .service-center article {
-  background: #162f40;
-  margin: 6px 0;
+  background: #182f49;
+  margin: 7px 0;
   border-radius: 13px;
   flex-wrap: wrap;
-  line-height: 1.5;
+  line-height: 1.48;
+  border: 1px solid #294666;
 }
 .service-center article div {
-  flex: 1 1 142px;
+  flex: 1 1 155px;
 }
 .service-center small {
   display: block;
-  color: #b6cedf;
+  color: #c3d5e9;
   font-size: 13px;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .service-center progress {
-  accent-color: #55d6b2;
+  accent-color: #66b4ff;
   width: 100%;
   display: block;
   height: 8px;
   margin-top: 7px;
 }
 .service-center footer:not(:empty) {
-  padding: 9px 14px;
-  color: #ffce83;
+  padding: 8px;
+  color: #ffcd85;
 }
-@media (max-width: 760px) and (orientation: portrait) {
+.service-center nav[hidden] {
+  display: none;
+}
+.service-center nav {
+  padding: 0 4px 5px;
+}
+.service-center .stabs {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+}
+.service-center .stabs button {
+  text-align: left;
+  padding: 13px 10px;
+  background: transparent;
+  border-color: transparent;
+  color: #c6daf0;
+}
+.service-center button[aria-pressed="true"],
+.service-center button[data-key="buy"]:enabled,
+.service-center button:hover:enabled {
+  background: #2866b3;
+  color: white;
+  border-color: #538dd7;
+}
+.service-center button:focus-visible {
+  outline: 2px solid #99d7ff;
+  outline-offset: -3px;
+}
+.service-center .kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  font-size: 12px;
+  color: #b4cee9;
+}
+.service-center .kpis div {
+  background: #163658;
+  border-radius: 12px;
+  padding: 10px 8px;
+}
+.service-center .kpis b {
+  display: block;
+  color: white;
+  font-size: clamp(13px, 1.4vw, 18px);
+  margin-top: 4px;
+}
+.service-center i {
+  font-style: normal;
+  color: #93a5bb;
+}
+.service-center i.busy {
+  color: #5bf2b1;
+}
+.service-center i.ready {
+  color: #69baff;
+}
+@media (max-width: 960px) {
+  .service-center section {
+    grid-template-columns: 37% minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 5px;
+    gap: 5px;
+  }
+  .service-center .stabs {
+    grid-column: 1/-1;
+    flex-direction: row;
+    overflow: auto;
+  }
+  .service-center .stabs button {
+    flex: 1;
+    text-align: center;
+    padding: 8px;
+  }
+}
+@media (max-width: 720px) and (orientation: portrait) {
   .service-center {
     width: 100vw;
     height: 100dvh;
@@ -146,24 +226,24 @@
     padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
   }
   .service-center section {
-    grid-template-rows: 28% 1fr;
     grid-template-columns: 100%;
-  }
-  .service-center :is(nav, .stabs) {
-    padding: 5px 8px;
-  }
-  .service-center button {
-    min-height: 42px;
-    padding: 7px 9px;
+    grid-template-rows: auto 23% minmax(0, 1fr);
   }
   .service-center .stabs {
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 1px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0;
+  }
+  .service-center button {
+    min-height: 40px;
+    padding: 7px;
   }
   .service-center .stabs button {
-    flex: 1 1 29%;
-    min-height: 35px;
+    padding: 4px;
+    font-size: 12px;
+  }
+  .service-center .kpis div {
+    padding: 6px;
   }
 }
 @media (max-height: 500px) {
@@ -172,7 +252,7 @@
     width: 100vw;
     border-radius: 0;
   }
-  .service-center :is(header, nav, .stabs) {
+  .service-center header {
     padding: 2px 8px;
   }
 }

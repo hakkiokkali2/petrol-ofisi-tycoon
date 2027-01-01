@@ -947,6 +947,12 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.4.1', date:'1 Ocak 2027', title:'Servis yönetimi',
+    items:['Servis merkezinde günlük sonucu, kapasiteyi ve eksik parçaları tek ekranda gör.',
+    'Kurulumdan önce hizmetleri ve personel etkisini karşılaştır. İş emirlerini plakaya göre takip et.',
+    'Parça bazında otomatik siparişi yönet ve araçların bakım geçmişini incele.'],
+  },
+  {
     version: 'Beta v1.4',
     date: '1 Ocak 2027',
     title: 'Otomotiv Servis Merkezi',
