@@ -1,6 +1,7 @@
 import { starterLayout } from "./game/three/layout";
 import { frozen } from "./core/stationPolicy";
 import './style.css';
+import './ui/serviceCenter.css';
 import { soundEngine } from './core/audio';
 import {
   DYNAMIC_EVENTS,

@@ -1,4 +1,5 @@
-import { buyWestParcel, westParcelCost } from "../core/economy";
+import { tireTasks, tireQuote, vipTasks, vipSeconds } from '../core/serviceOrders';
+import { getFacilityServiceSpeedMultiplier, buyWestParcel, westParcelCost } from "../core/economy";
 import { iconSvg } from '../assets/svgIcons';
 import { normalizeStationName } from '../core/architecture';
 import {
@@ -1173,7 +1174,7 @@ export class UIManager {
 
     // Keyboard Escape dismissal for Management Modal and Daily Z-Report dialog
     window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || document.querySelector('dialog.level-compare[open]')) return;
+      if (e.key !== 'Escape' || document.querySelector('dialog.level-compare[open],dialog.service-center[open]')) return;
       if (this.confirmDialog.open || this.importDialog.open) return;
       if (this.activeZReport) {
         e.preventDefault();
@@ -1191,6 +1192,13 @@ export class UIManager {
       soundEngine.unlock();
       const action = btn.dataset.action;
 
+      if (action === 'service-center') {
+        void import('./serviceCenter').then(({openCenter})=>openCenter(this.state,()=>{
+          this.bus.emit('state:changed');
+          this.callbacks.onManualSave();
+        }));
+        return;
+      }
       if (this.state.activeTab === 'settings') {
         const color = this.appearanceDraft?.color ?? this.state.brandColor;
         const flag = this.appearanceDraft?.flag ?? this.state.settings.flagStyle ?? 'classic';
@@ -2136,6 +2144,26 @@ export class UIManager {
     }
   }
 
+  private renderServiceStatus(): void {
+    const s=this.state, c=s.serviceCenter;
+    for(const el of this.tabContentEl.querySelectorAll<HTMLElement>('[data-service-status]')){
+      const id=el.dataset.serviceStatus;
+      let text='Müşteri bekleniyor';
+      if(id==='office'){
+        text=c ? `Servis · ${c.jobs.length} araç avluda · Bugün ${c.today.count} işlem · ${formatTL(c.today.sales)}` : 'Servis avlusunu incele';
+      } else if(id==='tire' && c?.tireProgress){
+        const [name,seconds]=tireTasks[c.tire];
+        text=`${name} · ${Math.ceil((1-c.tireProgress)*seconds/getFacilityServiceSpeedMultiplier(s))} sn · ${formatTL(tireQuote(s,c.tire))}`;
+      } else if(id==='vip' && c?.vipProgress){
+        text=`${vipTasks[c.vip]} · ${Math.ceil((1-c.vipProgress)*vipSeconds[c.vip])} sn`;
+      } else if(c){
+        const last=id==='vip'?c.lastVip:c.lastTire;
+        if(last)text='Son işlem tamamlandı · +'+formatTL(last);
+      }
+      if(text!==el.textContent)el.textContent=text;
+    }
+  }
+
   public renderStartOverlay(): void {
     const visible = !this.state.started;
     if (!visible) {
@@ -2590,6 +2618,7 @@ export class UIManager {
   }
 
   private renderStationLiveTimers(): void {
+    if(this.modalOpen && (this.state.activeTab==='facilities'||this.state.activeTab==='station'))this.renderServiceStatus();
     if (!this.modalOpen) return;
     if (this.state.activeTab === 'station') {
       const c = this.state.activeContract;
@@ -2698,6 +2727,18 @@ export class UIManager {
           <div class="z-report-kpi">
             <span>Motel Çıkışı</span>
             <strong>${report.motelCheckouts}</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>Servis · tamamlanan / katkı</span>
+            <strong>${this.state.serviceCenter?.yesterday.count ?? 0} / ${formatTL((this.state.serviceCenter?.yesterday.sales??0)-(this.state.serviceCenter?.yesterday.materials??0))}</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>Servis · tahsilat / ort. bekleme</span>
+            <strong>${formatTL(this.state.serviceCenter?.yesterday.sales??0)} / ${Math.round((this.state.serviceCenter?.yesterday.wait??0)/Math.max(1,this.state.serviceCenter?.yesterday.count??0))} sn</strong>
+          </div>
+          <div class="z-report-kpi">
+            <span>Kaçan servis · yer / parça</span>
+            <strong>${this.state.serviceCenter?.yesterday.noRoom??0} / ${this.state.serviceCenter?.yesterday.noStock??0}</strong>
           </div>
           <div class="z-report-kpi">
             <span>En Yüksek Bahşiş</span>
@@ -3622,6 +3663,8 @@ export class UIManager {
           <span class="section-hint">Sv.${officeLevel}/${OFFICE_MAX_LEVEL} • Ana Merkez</span>
         </div>
         <article class="office-hq-card ${officeCheck.ok ? 'is-ready' : ''} ${officeCheck.isMax ? 'is-maxed' : ''}" data-card-id="office-hq" data-max-level="5">
+          <p class="card-desc" data-service-status="office"></p>
+          <button type="button" class="open-service" data-action="service-center">Otomotiv · Servis Merkezi ↗</button>
           <div class="office-hq-top">
             <div class="office-hq-title-wrap">
               <span class="office-hq-badge">${iconSvg('crown', 12)} Sv.${officeLevel}/${OFFICE_MAX_LEVEL} • ${escapeHtml(officeDef.name)}</span>
@@ -4909,6 +4952,7 @@ export class UIManager {
                 <h3>${escapeHtml(def.name)}</h3>
                 <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>
               </div>
+              ${def.id==="detailGarage"&&lvl>0?`<p class="card-desc" data-service-status="vip"></p><button type="button" class="open-service" data-action="service-center">Otomotiv · Servis Merkezi ↗</button>`:""}
               ${!god && !this.state.rearLandUnlocked ? `<div class="office-gate-pill">Kilitli · ${rearName} gerekli · ${formatTL(cost)}</div>` : ''}
               <p class="card-desc">${escapeHtml(def.description)}</p>
               <div class="card-effect">${escapeHtml(def.effectText(lvl))}</div>
@@ -5173,6 +5217,7 @@ export class UIManager {
           <h2 class="section-title">Yan Tesisler &amp; Kompleks</h2>
           <span class="section-hint">Seviyeleri karşılaştırmak için bina görseline dokun</span>
         </div>
+        <button type="button" class="open-service" data-action="service-center">Otomotiv · Servis Merkezi ↗</button>
         <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
       </div>
 
@@ -5523,6 +5568,7 @@ export class UIManager {
         </div>
 
         <section class="shop-detail-card" data-card-id="facility-${facilityId}">
+          ${facilityId==="tireService"?`<p class="card-desc" data-service-status="tire"></p><button type="button" class="open-service" data-action="service-center">Otomotiv · Servis Merkezi ↗</button>`:""}
           <div class="shop-card-head">
             <h3 class="shop-card-title">${iconSvg('building', 15)} Bina Seviyesi &amp; Görünüm</h3>
             <span class="level-tag">Sv.${lvl}/${def.maxLevel}</span>

@@ -1,3 +1,4 @@
+import { center, tireOptions, tireTasks, tireInterval, tireQuote } from '../../core/serviceOrders';
 import type { FacilityId, RuntimeGameState } from "../../core/types";
 import {
   addCash,
@@ -54,7 +55,7 @@ export function settle(s: RuntimeGameState, id: FacilityId, occupied?: number) {
     if (!consumeSupply(s, supply[id], id === "market" ? 1.8 : 2)) return 0;
     amount = getPedestrianShopPayout(s, id, occupied);
   } else {
-    amount = vehicleService[id](s);
+    amount = id === "tireService" && s.serviceCenter ? tireQuote(s,s.serviceCenter.tire) : vehicleService[id](s);
     s.stats[counter[id]]++;
     if (id === "evCharger") recordDailyMetric(s, { evCharged: 1 });
     recordContractProgress(s, "special", 1);
@@ -79,6 +80,7 @@ export function serviceVehicleModel(
 }
 
 export class ServiceVisit {
+  serviceTask = 0;
   readonly id: FacilityId;
   phase: "idle" | "arrival" | "service" | "exit" = "idle";
   progress = 0;
@@ -156,12 +158,12 @@ export class ServiceVisit {
     return this.journey?.trafficFactor ?? 1;
   }
   private interval(s: RuntimeGameState) {
+    if(this.id === "tireService") return tireInterval(s);
     const d = getStationExpansionDef(s.stationExpansion);
     const visits = {
       market: 2.6 * d.trafficMult,
       highwayCafe: 2 * d.trafficMult,
       carWash: 1.8 * d.carWashSlotCount,
-      tireService: 1.5 * d.tireSlotCount,
       evCharger: 1.4 * d.evSlotCount,
     };
     return (
@@ -185,6 +187,12 @@ export class ServiceVisit {
       typeof travel === "number" ? {} : (travel ?? {});
     const demandDt = opts.demandDt ?? dt;
     this.delay -= demandDt;
+    if(id==="tireService" && this.phase==="idle" && s.serviceCenter?.tireProgress){
+      this.phase="service";
+      this.progress=s.serviceCenter.tireProgress;
+      this.txId=nextJourneyId("svc-"+id);
+      this.look=makeLook(this.txId,"sedan");
+    }
     if (this.phase === "idle") {
       if (
         this.delay > 0 ||
@@ -225,16 +233,31 @@ export class ServiceVisit {
 
     if (this.phase === "service") {
       this.journey = undefined;
+      const c=id==="tireService"?center(s):undefined;
+      if(c){
+        if(!this.progress){
+          const available=tireOptions(s);
+          c.tire=available[c.tireCount%available.length];
+        }
+        this.serviceTask=c.tire;
+      }
       const seconds = this.walking
         ? 2
-        : 5 / getFacilityServiceSpeedMultiplier(s);
+        : (c?tireTasks[c.tire][1]:5) / getFacilityServiceSpeedMultiplier(s);
       this.progress = Math.min(1, this.progress + dt / seconds);
+      if(c)c.tireProgress=this.progress<1?this.progress:0;
       if (this.progress < 1) return 0;
       this.progress = 0;
       this.phase = "exit";
       if (this.txId && this.settledTxId === this.txId) return 0;
       this.settledTxId = this.txId || "settled";
       const amount = settle(s, id);
+      if(c){
+        c.lastTire=amount;
+        c.tireCount++;
+        c.today.count++;
+        c.today.sales+=amount;
+      }
       this.settledAmount = amount;
       this.purchaseSuccess = amount > 0;
       return amount;

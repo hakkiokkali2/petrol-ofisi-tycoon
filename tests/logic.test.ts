@@ -6101,3 +6101,4 @@ test('v1.2 regression 3: midnight salary & shift premium split accurately across
   assert.equal(evLock.dailyReportGenerated, null);
   assert.ok(Math.abs(sLock.dailyTracker.staffSalaryExpense - 0.25) < 1e-6);
 });
+import './serviceOrders.test.ts';

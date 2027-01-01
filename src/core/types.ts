@@ -750,6 +750,7 @@ export interface SaveDataV6
   hospitality?: Record<HospitalityFacilityId, number>;
   supplies?: SupplyState;
   architecture?: import('./architecture').Architecture;
+  serviceCenter?: import("./serviceOrders").Center;
   layout3d?: import('../game/three/layout').Layout;
   editing3d?: boolean;
   motelGuestsCheckedIn?: number;

@@ -1069,7 +1069,7 @@ export function animate() {
         );
       } else {
         let lift = 0;
-        if (v.id === "tireService" && v.phase === "service") {
+        if (v.id === "tireService" && v.phase === "service" && v.serviceTask !== 0 && v.serviceTask !== 2) {
           const edgeRamp =
             Math.min(1, v.progress / 0.14) *
             Math.min(1, (1 - v.progress) / 0.14);
@@ -1119,6 +1119,18 @@ export function animate() {
           0.58,
           visitLook,
         );
+        if (v.id === "tireService" && v.phase === "service") {
+          k.at(x, z, g.rotation.y, editLift);
+          if (v.serviceTask === 0 || v.serviceTask === 2) {
+            for (let i=0;i<8;i++) {
+              const f=i/7;
+              k.ball(1+0.78*f,0.35+0.37*f-0.32*Math.sin(pi*f),1.34,0.14,0.085,0.085,v.serviceTask===2?0x34cc90:0xffa739);
+            }
+          } else if (v.serviceTask !== 4) {
+            k.tube(1.55,0.51,1.15,0.79,0.29,0.79,0x212b38,0,0,pi/2);
+            k.tube(1.55,0.51,1.15,0.46,0.31,0.46,0xbecbd5,0,0,pi/2);
+          }
+        }
         if (lift > 0.005) {
           k.at(x, z, g.rotation.y, editLift);
           for (const a of [-1, 1])
@@ -1359,6 +1371,16 @@ export function animate() {
           extraLook,
           extraRiderVisible,
         );
+        if (id === "detailGarage" && v.phase === "service") {
+          k.at(car.mover.position.x,car.mover.position.z,car.mover.rotation.y,vy);
+          const sweep=s.settings.reduceMotion?0:Math.sin((s.serviceCenter?.vipProgress||0)*pi*4);
+          for(const side of [-1,1]){
+            k.box(side*1.4,1.14,0,0.07,0.09,3.6,0xb9fafa);
+            k.box(side*1.4,1.58,0,0.07,0.09,3.6,0xfff8c0);
+          }
+          k.tube(1.02,0.91,sweep,0.42,0.15,0.42,0xf3f0d1,0,0,pi/2);
+          k.box(1.18,0.91,sweep,0.25,0.24,0.36,0xee7845);
+        }
         // Real Air & Water customer exiting car, checking unit & tire, and returning to car.
         if (id === "airWater" && v.phase === "service" && v.customer?.visible) {
           const c = v.customer;

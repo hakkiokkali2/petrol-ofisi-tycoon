@@ -1,3 +1,4 @@
+import { normalizeCenter } from "./serviceOrders";
 import { normalizeArchitecture } from "./architecture";
 import { galleryIds, normalizeGallery } from "./vehicleGallery";
 import {normalizeLayout} from '../game/three/layout';
@@ -1010,6 +1011,7 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     eastWingUnlocked: Boolean(state.eastWingUnlocked) || anyHospitalityBuilt,
     hospitality,
     supplies: normalizeSupplies(state.supplies),
+    serviceCenter: state.serviceCenter ? normalizeCenter(state.serviceCenter) : undefined,
     layout3d: undefined,
     motelGuestsCheckedIn: clampInt(state.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(state.staffRoster, staffCounts, dayTimeHours),
@@ -1250,6 +1252,7 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     eastWingUnlocked,
     hospitality,
     supplies: normalizeSupplies(record.supplies),
+    serviceCenter: record.serviceCenter ? normalizeCenter(record.serviceCenter) : undefined,
     layout3d: undefined,
     motelGuestsCheckedIn: clampInt(record.motelGuestsCheckedIn, 0, 0, 12),
     staffRoster: normalizeStaffRoster(record.staffRoster, normalizedStaff, dayTimeHours),

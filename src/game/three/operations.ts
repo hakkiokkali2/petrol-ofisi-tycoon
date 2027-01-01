@@ -1,3 +1,4 @@
+import { center, orderPart, vipSeconds } from "../../core/serviceOrders";
 import { roadConflict } from "./ambientTraffic.js";
 import { items, resolve, transform } from "./layout";
 import { SHOPS, PUMP_SITES, frontage } from "./sites";
@@ -888,6 +889,18 @@ export class Operations {
       }
 
       if (v.phase === "service") {
+        if(v.siteId==="detailGarage"){
+          const c=center(s);
+          if(!v.serviceElapsed){
+            if(!c.vipProgress){
+              c.vip=c.vipCount%Math.min(4,Math.max(1,s.rearFacilities.detailGarage));
+              if(c.vip>=2 && !c.inventory[7])c.vip=1;
+            }
+            v.serviceDuration=vipSeconds[c.vip];
+            v.serviceElapsed=c.vipProgress*v.serviceDuration;
+          }
+          c.vipProgress=Math.min(0.999999,(v.serviceElapsed+dt)/v.serviceDuration);
+        }
         v.serviceElapsed += dt;
         if (!road) v.specialTime = 3 + Math.min(2, v.serviceElapsed);
         // Real Air & Water customer journey aligned with models/sites.js equipment island (x = -2.25) & car stop (0, 0).
@@ -1087,6 +1100,19 @@ export class Operations {
         return false;
       default:
         amount = getRearFacilityServiceReward(s, id);
+        if(id==="detailGarage" && amount>0){
+          const c=center(s);
+          if(c.vip>=2 && c.inventory[7]){
+            c.inventory[7]--;c.today.materials+=180;
+            amount+=c.vip===2?4500:3500;
+          }
+          if(c.auto&&c.levels.depot&&s.rearFacilities.detailGarage>=3&&c.inventory[7]<=1)orderPart(s,7);
+          c.vipProgress=0;
+          c.lastVip=amount;
+          c.vipCount++;
+          c.today.count++;
+          c.today.sales+=amount;
+        }
     }
     if (model || look) creditModel(s, this.bus, model, look);
     if (amount > 0) {

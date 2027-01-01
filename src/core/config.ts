@@ -947,6 +947,17 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.4',
+    date: '1 Ocak 2027',
+    title: 'Otomotiv Servis Merkezi',
+    items: [
+      'Tesisler veya ofisten 3D servis avlusuna gir. Mekanik, kaporta, ağır vasıta ve yol yardım birimlerini geliştir.',
+      'Servis ceplerini aç, işleri sırala ve çekici çağrılarını yönet.',
+      'Ustalarını eğit, yedek parça sipariş et ve günün katkısını takip et.',
+      'Lastik atölyesi ve VIP garajındaki işlemleri servis ekranından izle.',
+    ],
+  },
+  {
     version: 'Beta v1.3',
     date: '1 Ocak 2027',
     title: 'Binaların gelişimi',
@@ -3605,6 +3616,7 @@ export function createRuntimeState(
 
   return {
     ...save,
+    serviceCenter: "serviceCenter" in save ? save.serviceCenter : undefined,
     vehicleGallery3d: 'vehicleGallery3d' in save ? save.vehicleGallery3d : undefined,
     architecture: normalizeArchitecture("architecture" in save ? save.architecture : undefined),
     westLayout: maybeV5.westLayout,

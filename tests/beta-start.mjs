@@ -118,7 +118,7 @@ try {
   assert.ok(beta[0] && beta[1]);
   await p.click(".release-archive > summary");
   const notes = await p.locator(".release-archive").innerText();
-  assert.match(notes, /Beta v1\.3/);
+  assert.match(notes, /Beta v1\.4/);
   assert.doesNotMatch(notes, /v23.0|Paket 9/);
   await openMode("3d");
   assert.equal(await name(), "Beta Again");

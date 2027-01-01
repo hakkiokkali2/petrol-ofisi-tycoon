@@ -1,3 +1,4 @@
+import { stepCenter, closeCenterDay } from "./serviceOrders";
 import { WEST_FRONT_COST, WEST_BACK_COST, WEST_NORTH_COST, WEST_SOUTH_COST } from "./config";
 import { availableCash, policies } from "./stationPolicy";
 import {
@@ -2783,6 +2784,7 @@ export function expandToNextBranch(state: RuntimeGameState): { ok: boolean; newB
   const nextIndex = state.branchIndex + 1;
   const startingBonus = Math.round(450 * BRANCHES[nextIndex].multiplier);
 
+  state.serviceCenter = undefined;
   state.branchIndex = nextIndex;
   state.cash = startingBonus;
   state.fuels = { ...fresh.fuels };
@@ -3935,13 +3937,17 @@ export function stepEconomy(state: RuntimeGameState, dtSec: number, rng = Math.r
   if (didWrapDay) {
     if (dtBeforeMidnight > 0) {
       chargeStaffPayrollStep(state, dtBeforeMidnight, god);
+      stepCenter(state, dtBeforeMidnight);
     }
+    closeCenterDay(state);
     out.dailyReportGenerated = finalizeDailyZReport(state);
     if (dtAfterMidnight > 0) {
       chargeStaffPayrollStep(state, dtAfterMidnight, god);
+      stepCenter(state, dtAfterMidnight);
     }
   } else if (simDt > 0) {
     chargeStaffPayrollStep(state, simDt, god);
+    stepCenter(state, simDt);
   }
 
   // God Mode keeps all 3 fuel tanks topped off and all 3 shop supply stocks at 100%
