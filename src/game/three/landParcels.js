@@ -224,7 +224,7 @@ function buildPerimeterGeometry(rearUnlocked, eastUnlocked, curbTone, south, sta
 
   // ---- WEST SIDE OWNED BOUNDARY ----
   if (state.westLayout === "parallel") {
-    const edge = south ? -outerX : (rearUnlocked ? front.minX : -8.95) - 0.15;
+    const edge = south ? -outerX : (rearUnlocked ? front.minX : -9.35) - 0.15;
     addWallSpan(b, edge, -outerZ, edge, outerZ, toneColors);
     if (rearUnlocked) for (const z of [-outerZ, outerZ]) addWallSpan(b, edge, z, -11.5, z, toneColors);
   } else if (south !== undefined) {
@@ -355,8 +355,8 @@ function buildForSaleLotGeometry(zone) {
   const b = createBucket();
   const pad = 0.45;
   const x0 = zone.minX + (zone.skipWest ? -pad : pad);
-  // Clear the public sidewalk on the parallel frontage without shrinking its purchase area.
-  const x1 = (zone.maxX === front.maxX ? -8.95 : zone.maxX) - pad;
+  // Clear the public sidewalk and frontage rail on the parallel frontage without shrinking its purchase area.
+  const x1 = (zone.maxX === front.maxX ? -9.35 : zone.maxX) - pad;
   const z0 = zone.minZ + pad;
   const z1 = zone.maxZ - pad;
 

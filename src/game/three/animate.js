@@ -1105,7 +1105,7 @@ export function animate() {
           false,
           false,
           x,
-          Math.abs(x) <= 8.45 ? streetLift(z) : 0,
+          Math.abs(x) <= 8.75 ? streetLift(z) : 0,
           z,
           g.rotation.y,
           moving && v.trafficFactor !== 0,

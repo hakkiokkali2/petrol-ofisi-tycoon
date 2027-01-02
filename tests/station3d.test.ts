@@ -4005,8 +4005,8 @@ test("Paket 6B hotfix: buildWorld initializes cleanly with textured unlit nightE
         const side=i===0?-1:1;
         const entry=mesh.name==="GİRİŞ";
         assert.ok(entry || mesh.name==="ÇIKIŞ");
-        assert.deepEqual([e[12],e[14]],gate(side,entry));
-        assert.ok(Math.abs(e[13]-.085)<1e-6);
+        assert.deepEqual([e[12],e[14]],[side * 10.75, gate(side,entry)[1]]);
+        assert.ok(Math.abs(e[13]-.092)<1e-6);
         assert.ok(e[4]*side*(entry?1:-1)>.99 && matrix.determinant()>0);
         placements.add(mesh.name+side);
       }

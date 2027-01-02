@@ -23,7 +23,7 @@ export type Layout = { current: Blueprint; templates: Blueprint[] };
 export function starterLayout(): Layout {
   return {
     current: {
-      moves: { depot: [29, -35, 3], office: [31, -15, 3], board: [7, -40, 0], pump0: [15, 3, 0] },
+      moves: { depot: [29, -35, 3], office: [31, -15, 3], board: [10, -59, 0], pump0: [15, 3, 0] },
       paint: {},
     },
     templates: [],
@@ -156,6 +156,15 @@ function isValidMoveTuple(p: unknown): p is [number, number, number] {
 }
 
 function isWithinWorldBounds(p: ReturnType<typeof resolve>, state?: StructureOwnershipState | null): boolean {
+  if (
+    p.id === "board" &&
+    Math.abs(p.x) - p.w >= 8 &&
+    Math.abs(p.x) + p.w <= 16 &&
+    Math.abs(p.z) - p.h >= 56 &&
+    Math.abs(p.z) + p.h <= 64
+  ) {
+    return true;
+  }
   return !(
     Math.abs(p.x) - p.w < ROAD_HALF_WIDTH ||
     p.x - p.w < -WORLD_OUTER_X || p.x + p.w > eastOuterX(state) ||

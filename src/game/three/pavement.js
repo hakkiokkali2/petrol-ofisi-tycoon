@@ -311,11 +311,12 @@ export function createPavementLayer(scene) {
               .filter((v) => v > min && v < max),
           ]),
         ].sort((a, b) => a - b);
+      const innerEdge = 8.7;
       const xs = cuts(
         "x",
         "w",
-        side < 0 ? -edge : ROAD_HALF_WIDTH,
-        side < 0 ? -ROAD_HALF_WIDTH : edge,
+        side < 0 ? -edge : innerEdge,
+        side < 0 ? -innerEdge : edge,
       );
       const zs = cuts("z", "h", -limit, limit);
       for (let i = 1; i < xs.length; i++) {

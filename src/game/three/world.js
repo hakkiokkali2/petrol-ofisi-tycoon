@@ -109,8 +109,12 @@ export function buildWorld(r) {
     for (let i = 0; i < 360; i++) {
       let a = rnd() * 138 - 69,
         b = rnd() * 138 - 69;
-      // This scenery persists across saves. Keep the widest east lot clear.
-      if (Math.abs(a) < 10.5 || (Math.abs(b) < 56 && a > -60 && a < 70))
+      // This scenery persists across saves. Keep the widest east lot and roadside board clear.
+      if (
+        Math.abs(a) < 10.5 ||
+        (Math.abs(b) < 56 && a > -60 && a < 70) ||
+        Math.hypot(a - 10, b + 59) < 4.5
+      )
         continue;
       let h = 2 + rnd() * 4;
       if (Math.abs(a) <= 68 && Math.abs(b) <= 64) {
@@ -164,11 +168,11 @@ export function buildWorld(r) {
   buildBoulevard(box, mesh, glow);
   for (let s of [-1, 1])
     for (let z of [-15, 10.15]) {
-      let x = s * 6.87;
+      let x = s * 8.95;
       box(x, 2.9, z, 0.14, 5.8, 0.14, black);
-      box(x - s * 0.85, 5.8, z, 1.8, 0.15, 0.17, black);
-      glow(x - s * 1.7, 5.7, z, 1, 0.13, 0.49, warm);
-      light(x - s * 1.7, 5.45, z, warm, 67, 12);
+      box(x - s * 1.15, 5.8, z, 2.4, 0.15, 0.17, black);
+      glow(x - s * 2.3, 5.7, z, 1, 0.13, 0.49, warm);
+      light(x - s * 2.3, 5.45, z, warm, 67, 12);
     }
   scene.traverse((o) => {
     if (o.material) o.material.color.offsetHSL(0, -0.16, -0.04);
@@ -187,7 +191,7 @@ export function buildWorld(r) {
         continue;
       if (
         parent === scene &&
-        (Math.abs(o.position.x) > 68 || (Math.abs(o.position.z) > 64 && Math.abs(o.position.x) > 8.6))
+        (Math.abs(o.position.x) > 68 || (Math.abs(o.position.z) > 64 && Math.abs(o.position.x) > 9.6))
       ) {
         parent.remove(o);
         o.geometry.dispose();
@@ -197,7 +201,7 @@ export function buildWorld(r) {
       let key =
         parent !== scene
           ? "car"
-          : Math.abs(o.position.x) <= 8.6 ? "station"
+          : Math.abs(o.position.x) <= 9.6 ? "station"
           : Math.abs(o.position.x) > 24 || Math.abs(o.position.z) > 22
             ? "outer" +
               Math.floor(o.position.x / 44) +

@@ -20,18 +20,22 @@ export function grounds(scene, box) {
       for (let z = 1 - limit; z < limit; z += 2) {
         const a = side * x,
           i = verts.length / 3;
+        // Keep the sidewalk band (|x| <= 8.7) recessed so distant cameras never swallow the sidewalk.
+        const gy = x === 7 ? -0.18 : 0.04;
+        const x0 = x === 9 && side > 0 ? 8.7 : a - 1;
+        const x1 = x === 9 && side < 0 ? -8.7 : a + 1;
         verts.push(
-          a - 1,
-          0.04,
+          x0,
+          gy,
           z - 1,
-          a - 1,
-          0.04,
+          x0,
+          gy,
           z + 1,
-          a + 1,
-          0.04,
+          x1,
+          gy,
           z + 1,
-          a + 1,
-          0.04,
+          x1,
+          gy,
           z - 1,
         );
         indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
@@ -229,8 +233,11 @@ function addGatePaint(scene) {
     const mat = new T.MeshStandardMaterial({
       map,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
       roughness: 1,
       emissiveMap: map,
       emissive: 0xffffff,
@@ -240,12 +247,13 @@ function addGatePaint(scene) {
     const mesh = new T.InstancedMesh(new T.PlaneGeometry(3.4, 2.55), mat, 2);
     mesh.name = text;
     for (const side of [-1, 1]) {
-      const [x, z] = gate(side, entry);
+      const [, z] = gate(side, entry);
+      const x = side * 10.75;
       const d = side * (entry ? 1 : -1);
       const matrix = new T.Matrix4()
         .makeRotationY((-d * Math.PI) / 2)
         .multiply(new T.Matrix4().makeRotationX(-Math.PI / 2));
-      mesh.setMatrixAt(side > 0 ? 1 : 0, matrix.setPosition(x, 0.085, z));
+      mesh.setMatrixAt(side > 0 ? 1 : 0, matrix.setPosition(x, 0.092, z));
     }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.userData.west = new T.Matrix4();

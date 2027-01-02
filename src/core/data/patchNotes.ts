@@ -4,6 +4,17 @@ import type {
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.9.1',
+    date: '2 Ocak 2027',
+    title: 'Kaldırım, çevre dekoru ve tabela düzenlemesi',
+    items: [
+      'Giriş ve çıkış zemin işaretleri istasyon iç asfaltına alındı; kapıdaki yaya geçidi çizgileri artık asfaltla üst üste binmeden kesintisiz görünüyor.',
+      'Kaldırımlar yol ile istasyon çiti arasına alınarak genişletildi ve yükseltildi; harita uzaklaştırıldığında da her iki kenarda net görünüyor.',
+      'İstasyon önündeki taş kaide, korkuluk, çiçeklik ve fener hattı büyütülüp ortada ışıklı yaya geçidiyle tek bütün hale getirildi.',
+      'Fiyat tabelası yeni oyunlarda istasyon dışındaki yol kenarında başlıyor; düzenleme modundan istenilen yere taşınabiliyor.',
+    ],
+  },
+  {
     version: 'Beta v1.9',
     date: '2 Ocak 2027',
     title: 'Yaşayan yollar ve istasyon çevresi',

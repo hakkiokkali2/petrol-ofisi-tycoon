@@ -1,15 +1,15 @@
 import { resolveCustomerGroup } from "./customers.js";
 
-// Height relative to the character rig's 0.08 ground plane.
+// Height relative to the character rig's 0.08 ground plane (sidewalk top 0.145, driveway 0.075).
 export function sidewalkLift(z: number) {
   const d = Math.abs(z);
-  return -0.01 + 0.04 * Math.min(1, Math.max(0, 46 - d, d - 57));
+  return -0.005 + 0.07 * Math.min(1, Math.max(0, 46 - d, d - 57));
 }
 
 type Board = { x: number; z: number; r: number };
 
 export function sidewalkX(side: number, z: number, board?: Board) {
-  const center = 7.8;
+  const center = 7.85;
   if (!board || board.x * side <= 0) return center * side;
   const halfX = board.r % 2 ? 0.48 : 1.8;
   const halfZ = board.r % 2 ? 1.8 : 0.48;
@@ -26,7 +26,7 @@ function streetGroup(seed: number, side: number, dir: number, z: number, speed: 
   const { members } = resolveCustomerGroup("sidewalk:" + seed, "suv", {
     sourceKind: "parking", allowGroup: true,
   });
-  return { side, x: side * 7.8 + dir * 0.29, z, dir, speed, members, distance: 0, moving: false };
+  return { side, x: side * 7.85 + dir * 0.29, z, dir, speed, members, distance: 0, moving: false };
 }
 
 // No purchases, reservations for shop service or saved actors.

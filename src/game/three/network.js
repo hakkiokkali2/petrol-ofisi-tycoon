@@ -440,7 +440,7 @@ export function network(moves, revision = 0, state, opts) {
       const side = Math.sign(resolved.x);
       const door = point(...frontage(id, id === "market" ? 5 : 4.6));
       const board = resolve(moves, "board");
-      const openings = [-25, 0, 25].sort((a,b) => Math.abs(door[1]-a) - Math.abs(door[1]-b));
+      const openings = [0];
       shops[id] = inactivePair(id, "shop", true);
       for (const z of openings) {
         const entry = [sidewalkX(side,z,board), z];

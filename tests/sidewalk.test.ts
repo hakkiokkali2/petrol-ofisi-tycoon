@@ -23,7 +23,7 @@ test("v1.9 • fiyat panosu özel yerleşimlerde yayaları panonun dışından g
   const eastDefault = sidewalkX(1, -40, { x: 7, z: -40, r: 0 });
   assert.ok(eastDefault - 0.29 > 8.8 + 0.5, "default board should keep walker clearance");
   // Karşı kaldırım etkilenmez
-  assert.equal(sidewalkX(-1, -40, { x: 7, z: -40, r: 0 }), -7.8);
+  assert.equal(sidewalkX(-1, -40, { x: 7, z: -40, r: 0 }), -7.85);
   // Döndürülmüş pano: [8, -20, 1] -> halfX=0.48, sağ kenar 8.48
   const rotated = sidewalkX(1, -20, { x: 8, z: -20, r: 1 });
   assert.ok(rotated - 0.29 > 8.48 + 0.5, "rotated board should keep walker clearance");
@@ -31,5 +31,5 @@ test("v1.9 • fiyat panosu özel yerleşimlerde yayaları panonun dışından g
   const westMoved = sidewalkX(-1, -40, { x: -7, z: -40, r: 0 });
   assert.ok(westMoved + 0.29 < -8.8 - 0.5, "west board should deflect symmetrically");
   // İçeri taşınmış pano: [20, -20, 0] -> kaldırım merkezine dönmeli
-  assert.equal(sidewalkX(1, -20, { x: 20, z: -20, r: 0 }), 7.8);
+  assert.equal(sidewalkX(1, -20, { x: 20, z: -20, r: 0 }), 7.85);
 });
