@@ -1158,7 +1158,10 @@ export function createView(
       }
       dirty = true;
     }
-    serviceMap(state.serviceCenter, reduced, activeQuality, dt, state.settings.gameSpeed);
+    serviceMap(state.serviceCenter, reduced, activeQuality, dt, state.settings.gameSpeed, {
+      traffic: op.traffic,
+      simTime: op.time,
+    });
     studio.frame(cameraDt,reduced,layoutRevision);
     if (dirty) {
       r.render(scene, cam);

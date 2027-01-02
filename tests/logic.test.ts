@@ -6224,4 +6224,23 @@ test('Corporate Fleet SLA contracts: office gate, signing, service bonus, outage
   assert.equal(cancelCorporateFleetContract(s), true);
   assert.equal(s.corporateSla.active, null);
 });
+
+test('v1.8 • Karma trafik ekonomi denge regresyonu: yakıt kâr payı çekirdek hedefinde ve nakit akışı sağlıklı', async () => {
+  const { runEconomyBalanceSim } = await import('./economy-balance.mjs');
+  const early = runEconomyBalanceSim('early', 360);
+  const mid = runEconomyBalanceSim('mid', 360);
+  const late = runEconomyBalanceSim('late', 360);
+
+  for (const r of [early, mid, late]) {
+    assert.ok(r.carsServed >= 10, `${r.profile} served cars`);
+    assert.ok(r.netCashDelta > 0, `${r.profile} positive cash growth`);
+    assert.ok(r.minCash > 0, `${r.profile} no bankruptcy spiral`);
+    assert.ok(
+      r.fuelContributionSharePct >= 45 && r.fuelContributionSharePct <= 88,
+      `${r.profile} fuel share=${r.fuelContributionSharePct}%`,
+    );
+  }
+  assert.ok(late.totalTruckParkRevenue > 0, 'late profile generates Truck Park revenue');
+  assert.ok(late.corporateSlaPassedDays >= 1, 'late profile passes corporate SLA');
+});
 import './serviceOrders.test.ts';

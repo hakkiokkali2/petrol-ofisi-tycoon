@@ -1,6 +1,7 @@
 import * as T from "three";
 import { kit } from "./kit.js";
 import { vehicle } from "./vehicles.js";
+import { sampleRoadTraffic } from "./ambientTraffic.js";
 import {
   shopIds,
   tasks,
@@ -8,6 +9,87 @@ import {
   duration,
   capacity,
 } from "../../core/serviceOrders";
+
+const MAX_MERGE_YIELD_SEC = 4.5;
+const mergeForecast = [{}, {}];
+
+function exitProgressMetrics(exit) {
+  const { site, bayX } = exit;
+  const age = exit.age ?? 0;
+  const side = site.dir;
+  const r = 3.2;
+  const lane = 7.5 + side;
+  const startX = site.x + side * bayX * site.scale;
+  const straight = startX + r - 7;
+  const worldZ = site.z + side * lane;
+  if (age <= 3) {
+    return {
+      reversing: true,
+      d: 0,
+      straight,
+      worldX: startX + r,
+      worldZ,
+      side,
+    };
+  }
+  const t = age - 3;
+  const d = t < 1 ? 4 * t * t : 8 * t - 4;
+  return {
+    reversing: false,
+    d,
+    straight,
+    worldX: startX + r - d,
+    worldZ,
+    side,
+  };
+}
+
+// Check shared main-road traffic, ambient highway lane, and sibling service exits
+// before committing to the highway merge turn at x = 7 -> 4.
+export function shouldYieldServiceMerge(exit, allExits, mergeCtx) {
+  const m = exitProgressMetrics(exit);
+  if (m.reversing) return false;
+  if ((exit.yieldTime ?? 0) >= MAX_MERGE_YIELD_SEC) return false;
+
+  // Keep safe convoy spacing behind another exiting vehicle on the same strip.
+  if (allExits) {
+    for (const other of allExits) {
+      if (other === exit || other.site.dir !== m.side) continue;
+      const om = exitProgressMetrics(other);
+      if (om.reversing) continue;
+      if (m.d <= m.straight + 0.35 && om.d <= om.straight + 0.35) {
+        const gapX = m.worldX - om.worldX;
+        if (gapX > 0 && gapX < 8.0) return true;
+      }
+      if (
+        m.d >= m.straight - 3.6 &&
+        m.d <= m.straight + 0.35 &&
+        om.d > om.straight + 0.35 &&
+        om.d < om.straight + 9.5
+      ) {
+        return true;
+      }
+    }
+  }
+
+  // Only check main highway traffic while approaching the highway merge threshold.
+  if (m.d < m.straight - 3.6 || m.d > m.straight + 0.35) return false;
+
+  if (mergeCtx?.traffic?.serviceMergeBlocked?.(m.worldX, m.worldZ, m.side)) {
+    return true;
+  }
+
+  if (typeof mergeCtx?.simTime === "number") {
+    const t0 = mergeCtx.simTime;
+    for (const lookAhead of [0, 0.9]) {
+      sampleRoadTraffic(t0 + lookAhead, mergeForecast);
+      const eastLane = mergeForecast[1];
+      if (eastLane && Math.abs(eastLane.z - m.worldZ) < 13) return true;
+    }
+  }
+
+  return false;
+}
 
 const models = ["sedan", "suv", "taxi", "van"];
 const colors = [0x307cd2, 0xd24f38, 0xfabe19, 0xf6f2e4];
@@ -105,7 +187,9 @@ function work(k, c, j, x, accent, time, site) {
         job: j,
         bayX: x,
         site: { x: origin, z, dir, scale },
-        start: c.clock - j.elapsed,
+        age: Math.max(0, j.elapsed),
+        yieldTime: 0,
+        yielding: false,
       });
     }
     return;
@@ -517,11 +601,13 @@ export function mapYard(scene) {
   let previous,
     lastClock = 0,
     visualClock = 0,
+    prevVisualClock = 0,
     outbound;
-  return (c, reduced, quality, dt = 0, speed = 1) => {
+  return (c, reduced, quality, dt = 0, speed = 1, mergeCtx = null) => {
     if (previous !== c) {
       exits.clear();
       visualClock = c?.clock ?? 0;
+      prevVisualClock = visualClock;
       previous = c;
     }
     const clock = c?.clock ?? 0;
@@ -533,6 +619,8 @@ export function mapYard(scene) {
         clock,
         Math.max(clock - 0.12 * speed, visualClock + dt * speed),
       );
+    const stepClock = Math.max(0, visualClock - prevVisualClock);
+    prevVisualClock = visualClock;
     const changed = clock !== lastClock;
     lastClock = clock;
     approach(c);
@@ -584,8 +672,17 @@ export function mapYard(scene) {
     }
     if (outbound) {
       outbound.begin();
+      const activeExits = [...exits.values()];
       for (const [id, exit] of exits) {
-        const age = visualClock - exit.start;
+        const blocked = shouldYieldServiceMerge(exit, activeExits, mergeCtx);
+        if (blocked) {
+          exit.yielding = true;
+          exit.yieldTime += stepClock;
+        } else {
+          exit.yielding = false;
+          exit.age += stepClock;
+        }
+        const age = exit.age;
         if (age > 32) {
           exits.delete(id);
           continue;

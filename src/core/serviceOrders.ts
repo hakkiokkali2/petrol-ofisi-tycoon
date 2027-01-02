@@ -620,6 +620,236 @@ export function closeCenterDay(s: State) {
     s.serviceCenter.busy.fill(0);
   }
 }
+export interface ServiceRecommendation {
+  id: string;
+  title: string;
+  reason: string;
+  cost: number;
+  dailyGain: number;
+  paybackDays: number;
+  actionKey: string;
+  actionLabel: string;
+}
+
+function averageNetPerJob(c: Center, shop?: Workshop): number {
+  if (!shop) {
+    const completed = c.today.count + c.yesterday.count;
+    if (completed > 0) {
+      const net =
+        c.today.sales -
+        c.today.materials +
+        (c.yesterday.sales - c.yesterday.materials);
+      if (net > 0) return net / completed;
+    }
+  }
+  const relevant = tasks.filter(
+    (t) =>
+      (shop ? t.shop === shop : c.levels[t.shop] > 0) &&
+      !c.disabled.includes(tasks.indexOf(t)),
+  );
+  const pool = relevant.length ? relevant : tasks;
+  let totalNet = 0;
+  for (const t of pool) {
+    totalNet += Math.max(200, t.price - partCost(t.part));
+  }
+  return totalNet / pool.length;
+}
+
+export function getServiceRecommendations(s: State): ServiceRecommendation[] {
+  const c = s.serviceCenter;
+  if (!c) return [];
+
+  const roomToday = c.today.noRoom;
+  const roomYesterday = c.yesterday.noRoom;
+  const totalNoRoom = roomToday + roomYesterday;
+  const stockToday = c.today.noStock;
+  const stockYesterday = c.yesterday.noStock;
+  const totalNoStock = stockToday + stockYesterday;
+
+  let topPart = -1;
+  let topPartMissed = 0;
+  let totalPartMissed = 0;
+  for (let i = 0; i < c.missed.length; i++) {
+    const m = c.missed[i] || 0;
+    totalPartMissed += m;
+    if (m > topPartMissed) {
+      topPartMissed = m;
+      topPart = i;
+    }
+  }
+
+  if (totalNoRoom <= 0 && totalNoStock <= 0 && totalPartMissed <= 0) {
+    return [];
+  }
+
+  const recs: ServiceRecommendation[] = [];
+  const avgNet = averageNetPerJob(c);
+
+  if (totalNoRoom > 0) {
+    const roomDays = (roomToday > 0 ? 1 : 0) + (roomYesterday > 0 ? 1 : 0);
+    const missedRoomPerDay = totalNoRoom / Math.max(1, roomDays);
+
+    if (c.levels.parking < 5 && !requirement(s, "parking")) {
+      const cost = price(c, "parking");
+      const recoveredJobsPerDay = Math.max(1, missedRoomPerDay * 0.65);
+      const dailyGain = Math.round(recoveredJobsPerDay * avgNet);
+      const paybackDays =
+        dailyGain > 0 ? Math.max(0.1, Math.round((cost / dailyGain) * 10) / 10) : 0;
+      const nextLv = c.levels.parking + 1;
+      recs.push({
+        id: "upgrade-parking",
+        title:
+          c.levels.parking === 0
+            ? "Servis otoparkı kur"
+            : "Servis otoparkı Sv. " + nextLv,
+        reason:
+          "Yer yetersizliği nedeniyle " +
+          totalNoRoom +
+          " iş kaçtı (+2 bekleme cebi).",
+        cost,
+        dailyGain,
+        paybackDays,
+        actionKey: "go-parking",
+        actionLabel: "Otoparka git",
+      });
+    }
+
+    const upgradableWorkshops = workshops.filter(
+      (w) => c.levels[w] > 0 && c.levels[w] < 5 && !requirement(s, w),
+    );
+    if (upgradableWorkshops.length > 0) {
+      let busiest: Workshop = upgradableWorkshops[0];
+      let maxBusy = -1;
+      for (const w of upgradableWorkshops) {
+        const score = c.busy[workshops.indexOf(w)] ?? 0;
+        if (score > maxBusy) {
+          maxBusy = score;
+          busiest = w;
+        }
+      }
+      const cost = price(c, busiest);
+      const shopNet = averageNetPerJob(c, busiest);
+      const nextLv = c.levels[busiest] + 1;
+      const addsBay = bays({ ...c, levels: { ...c.levels, [busiest]: nextLv } }, busiest) > bays(c, busiest);
+      const captureRate = addsBay ? 0.8 : 0.45;
+      const dailyGain = Math.round(
+        Math.max(1, missedRoomPerDay * captureRate) * shopNet,
+      );
+      const paybackDays =
+        dailyGain > 0 ? Math.max(0.1, Math.round((cost / dailyGain) * 10) / 10) : 0;
+      recs.push({
+        id: "upgrade-" + busiest,
+        title: shops[busiest].name + " Sv. " + nextLv,
+        reason:
+          "Yoğunluk nedeniyle " +
+          totalNoRoom +
+          " iş kaçtı (" +
+          (addsBay ? "+1 çalışma bölmesi" : "+%10 işlem hızı") +
+          ").",
+        cost,
+        dailyGain,
+        paybackDays,
+        actionKey: "go-" + busiest,
+        actionLabel: "Atölyeye git",
+      });
+    } else if (c.levels.parking >= 5) {
+      recs.push({
+        id: "tune-services",
+        title: "Hizmet karmasını sadeleştir",
+        reason:
+          "Tüm kapasite dolu ve " +
+          totalNoRoom +
+          " iş kaçtı; düşük marjlı işleri geçici kapat.",
+        cost: 0,
+        dailyGain: Math.round(missedRoomPerDay * avgNet * 0.35),
+        paybackDays: 0,
+        actionKey: "tab-2",
+        actionLabel: "Hizmetlere git",
+      });
+    }
+  }
+
+  if (totalNoStock > 0 || totalPartMissed > 0) {
+    const stockDays = (stockToday > 0 ? 1 : 0) + (stockYesterday > 0 ? 1 : 0);
+    const missedStockCount = Math.max(totalPartMissed, totalNoStock);
+    const missedStockPerDay =
+      totalPartMissed > 0
+        ? totalPartMissed
+        : totalNoStock / Math.max(1, stockDays);
+
+    let partNet = avgNet;
+    if (topPart >= 0) {
+      const partTasks = tasks.filter((t) => t.part === topPart);
+      if (partTasks.length > 0) {
+        let sumNet = 0;
+        for (const t of partTasks) {
+          sumNet += Math.max(200, t.price - partCost(topPart));
+        }
+        partNet = sumNet / partTasks.length;
+      }
+    }
+    const dailyGain = Math.round(Math.max(1, missedStockPerDay) * partNet);
+    const partLabel = topPart >= 0 ? parts[topPart] : "Parça";
+
+    if (c.levels.depot < 5 && !requirement(s, "depot")) {
+      const cost = price(c, "depot");
+      const paybackDays =
+        dailyGain > 0 ? Math.max(0.1, Math.round((cost / dailyGain) * 10) / 10) : 0;
+      const nextLv = c.levels.depot + 1;
+      recs.push({
+        id: "upgrade-depot",
+        title:
+          c.levels.depot === 0
+            ? "Parça deposu kur"
+            : "Parça deposu Sv. " + nextLv,
+        reason:
+          partLabel +
+          " eksikliği nedeniyle " +
+          missedStockCount +
+          " iş kaçtı (+4 raf kapasitesi, -2 sn teslimat).",
+        cost,
+        dailyGain,
+        paybackDays,
+        actionKey: "go-depot",
+        actionLabel: "Depoya git",
+      });
+    }
+
+    if (
+      !c.auto ||
+      (topPart >= 0 && c.manualParts.includes(topPart)) ||
+      c.levels.depot >= 5 ||
+      Boolean(requirement(s, "depot"))
+    ) {
+      const packCost = topPart >= 0 ? 3 * partCost(topPart) : 0;
+      const paybackDays =
+        packCost > 0 && dailyGain > 0
+          ? Math.max(0.1, Math.round((packCost / dailyGain) * 10) / 10)
+          : 0;
+      recs.push({
+        id: "restock-parts",
+        title:
+          !c.auto || (topPart >= 0 && c.manualParts.includes(topPart))
+            ? partLabel + " otomatik ikmalini aç"
+            : partLabel + " stoğunu yenile",
+        reason:
+          partLabel +
+          " stokta kalmadığı için " +
+          missedStockCount +
+          " iş kaçtı.",
+        cost: packCost,
+        dailyGain,
+        paybackDays,
+        actionKey: "link-3",
+        actionLabel: "Stoklara git",
+      });
+    }
+  }
+
+  recs.sort((a, b) => a.paybackDays - b.paybackDays || a.cost - b.cost);
+  return recs.slice(0, 3);
+}
+
 export function stepCenter(s: State, dt: number) {
   const c = s.serviceCenter;
   if (

@@ -200,6 +200,14 @@
 .service-center i.ready {
   color: #69baff;
 }
+.service-center .sroi-head {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #ffd57a;
+  padding: 6px 4px 2px;
+}
 @media (max-width: 960px) {
   .service-center section {
     grid-template-columns: 37% minmax(0, 1fr);

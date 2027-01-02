@@ -124,6 +124,22 @@ export class Traffic {
         along > -a.halfLength - 0.3 && along < a.halfLength + (a.isStationary ? 0.3 : 2.8);
     });
   }
+  serviceMergeBlocked(worldX: number, worldZ: number, dir: number): boolean {
+    for (let i = 0; i < this.roadUsers.length; i++) {
+      const a = this.roadUsers[i];
+      if (a.x < -1.5 || a.x > 11.5) continue;
+      const dz = a.z - worldZ;
+      const absZ = Math.abs(dz);
+      if (absZ < a.halfLength + 7.5 && Math.abs(a.x - worldX) < 9.5) return true;
+      if (!a.isStationary && absZ < 18 && a.x > 0 && a.x < 8.5) {
+        const closing = dz * a.fz < -0.15;
+        if (closing) return true;
+        // Also yield when a moving vehicle is just ahead in our target highway direction.
+        if (dz * dir > 0 && absZ < 11) return true;
+      }
+    }
+    return false;
+  }
   get supplyStalled() {
     return (this.stallTimers.get("supply") ?? 0) > 3;
   }

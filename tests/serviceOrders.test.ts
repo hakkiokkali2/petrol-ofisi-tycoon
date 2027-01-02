@@ -1,6 +1,7 @@
 import { ServiceVisit } from "../src/game/three/services.ts";
 import { Scene } from "three";
-import { mapYard, yardHit, departurePose } from "../src/game/three/serviceYard.js";
+import { mapYard, yardHit, departurePose, shouldYieldServiceMerge } from "../src/game/three/serviceYard.js";
+import { Traffic } from "../src/game/three/traffic";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -27,6 +28,7 @@ import {
   plate,
   moveShop,
   upgradeShop,
+  getServiceRecommendations,
 } from "../src/core/serviceOrders.ts";
 
 test("v1.4 • lastik hizmeti kayıt sonrası kalan sürede tamamlanır", () => {
@@ -290,4 +292,104 @@ test("Servis çıkışı her alanda kısa manevradan sonra ileri gider ve ana yo
       assert.ok(dir*(b*site.scale-62.5)>200);
     }
   }
+});
+
+test("v1.8 • servis çıkışı ana yol trafiğine ve konvoy sırasına yol verir, kilitlenmez", () => {
+  const site = { x: 19, z: -62.5, dir: 1, scale: 0.84 };
+  // startX = 19, straight = 19 + 3.2 - 7 = 15.2 -> d = 14.0 sits right inside [11.6, 15.55]
+  // For d = 8*t - 4 = 14.0 -> t = 2.25 -> age = 5.25
+  const atMerge = { bayX: 0, site, age: 5.25, yieldTime: 0 };
+  const earlyBay = { bayX: 0, site, age: 2.0, yieldTime: 0 };
+
+  // Still reversing out of bay: never yields to highway yet
+  assert.equal(
+    shouldYieldServiceMerge(earlyBay, [earlyBay], {
+      traffic: { serviceMergeBlocked: () => true },
+    }),
+    false,
+  );
+
+  // Blocked by station road traffic at merge threshold
+  assert.equal(
+    shouldYieldServiceMerge(atMerge, [atMerge], {
+      traffic: { serviceMergeBlocked: () => true },
+    }),
+    true,
+  );
+
+  // Clear when highway is empty
+  assert.equal(
+    shouldYieldServiceMerge(atMerge, [atMerge], {
+      traffic: { serviceMergeBlocked: () => false },
+    }),
+    false,
+  );
+
+  // Anti-deadlock release after max yield cap (4.5 s)
+  assert.equal(
+    shouldYieldServiceMerge({ ...atMerge, yieldTime: 4.6 }, [atMerge], {
+      traffic: { serviceMergeBlocked: () => true },
+    }),
+    false,
+  );
+
+  // Sibling convoy spacing: trailing car yields to car ahead on same strip
+  const leader = { bayX: 0, site, age: 5.3, yieldTime: 0 };
+  const follower = { bayX: 0, site, age: 4.8, yieldTime: 0 };
+  assert.equal(shouldYieldServiceMerge(follower, [leader, follower], null), true);
+  assert.equal(shouldYieldServiceMerge(leader, [leader, follower], null), false);
+
+  // Sibling merge lock: car waiting at threshold yields while leader is mid-turn
+  const turningLeader = { bayX: 0, site, age: 5.8, yieldTime: 0 };
+  assert.equal(
+    shouldYieldServiceMerge(atMerge, [turningLeader, atMerge], null),
+    true,
+  );
+
+  // Live Traffic.serviceMergeBlocked detects vehicles on east merge corridor only
+  const traffic = new Traffic();
+  (traffic as unknown as { roadUsers: Array<Record<string, unknown>> }).roadUsers = [
+    { x: 4.0, z: -53.5, fx: 0, fz: 1, halfWidth: 1.0, halfLength: 2.3, isStationary: false },
+  ];
+  assert.equal(traffic.serviceMergeBlocked(8.2, -54, 1), true);
+  assert.equal(traffic.serviceMergeBlocked(8.2, 56, -1), false);
+});
+
+test("v1.8 • servis yatırım önerileri yalnız gerçek kaçan talepten doğar ve geri dönüş hesabı verir", () => {
+  const s = game();
+  upgradeShop(s, "mechanic");
+  const c = center(s);
+
+  // Kaçan talep yokken öneri listesi boş olmalı
+  assert.deepEqual(getServiceRecommendations(s), []);
+
+  // Yer yetersizliği oluşunca otopark + atölye yükseltme önerisi ve geri dönüş günü hesaplanır
+  c.today.noRoom = 5;
+  c.busy[0] = 95;
+  const roomRecs = getServiceRecommendations(s);
+  assert.ok(roomRecs.length >= 2);
+  const parkRec = roomRecs.find((r) => r.id === "upgrade-parking");
+  const mechRec = roomRecs.find((r) => r.id === "upgrade-mechanic");
+  assert.ok(parkRec && parkRec.cost === 45000 && parkRec.paybackDays > 0 && parkRec.dailyGain > 0);
+  assert.ok(mechRec && mechRec.cost > 0 && mechRec.paybackDays > 0);
+
+  // Stok eksikliği oluşunca depo ve ikmal önerisi görünür
+  c.today.noRoom = 0;
+  c.today.noStock = 3;
+  c.missed[1] = 3;
+  c.auto = false;
+  const stockRecs = getServiceRecommendations(s);
+  assert.ok(stockRecs.some((r) => r.id === "upgrade-depot" && r.cost === 185000 && r.paybackDays > 0));
+  assert.ok(stockRecs.some((r) => r.id === "restock-parts" && r.actionKey === "link-3"));
+
+  // Kapasite tamamen doluysa (Sv.5) hizmet karması önerisine düşer
+  c.today.noStock = 0;
+  c.missed.fill(0);
+  c.today.noRoom = 4;
+  c.levels.parking = 5;
+  c.levels.mechanic = 5;
+  const maxRecs = getServiceRecommendations(s);
+  assert.equal(maxRecs.length, 1);
+  assert.equal(maxRecs[0].id, "tune-services");
+  assert.equal(maxRecs[0].cost, 0);
 });

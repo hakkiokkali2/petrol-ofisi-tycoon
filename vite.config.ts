@@ -49,6 +49,39 @@ export default defineConfig({
   ],
   build: {
     target: 'es2022',
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-three',
+              test: /node_modules[\\/]three[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'station-models',
+              test: /src[\\/]game[\\/]three[\\/]models[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'game-core',
+              test: /[\\/]src[\\/]core[\\/]/,
+              priority: 25,
+            },
+            {
+              name: 'station-engine',
+              test: /[\\/]src[\\/]game[\\/]three[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'game-ui',
+              test: /[\\/]src[\\/]ui[\\/]/,
+              priority: 15,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     host: '127.0.0.1',

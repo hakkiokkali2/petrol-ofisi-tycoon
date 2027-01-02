@@ -32,6 +32,7 @@ import {
   tireQuote,
   tireOptions,
   vipTasks,
+  getServiceRecommendations,
   type Shop,
   type Center,
 } from "../core/serviceOrders";
@@ -128,6 +129,34 @@ export function openCenter(
       def = shops[id],
       req = requirement(s, id);
     const d = c.today;
+    const recommendations = () => {
+      const recs = getServiceRecommendations(s);
+      if (!recs.length) return "";
+      return (
+        '<div class="sroi-head">Yatırım önerileri (kaçan talebe göre)</div>' +
+        recs
+          .map((r) => {
+            const meta =
+              r.cost > 0
+                ? "Maliyet: " +
+                  money(r.cost) +
+                  " · Tahmini geri dönüş: ~" +
+                  r.paybackDays.toFixed(1).replace(".", ",") +
+                  " gün (+" +
+                  money(r.dailyGain) +
+                  "/gün)"
+                : "Ücretsiz ayar · Tahmini kazanç +" +
+                  money(r.dailyGain) +
+                  "/gün";
+            return row(
+              r.title,
+              r.reason + "<br>" + meta,
+              button("rec-" + r.actionKey, r.actionLabel),
+            );
+          })
+          .join("")
+      );
+    };
     const overview = () => {
       const stats = [
         ["Ciro", money(d.sales)],
@@ -166,6 +195,7 @@ export function openCenter(
             )
           : "") +
         warnings +
+        recommendations() +
         (d.noRoom
           ? row(
               "Yer olmadığı için " + d.noRoom + " iş kaçtı",
@@ -512,6 +542,7 @@ export function openCenter(
       return (
         report("Bugün", c.today) +
         report("Dün", c.yesterday) +
+        recommendations() +
         (c.today.noRoom
           ? row(
               "Yer yetersiz",
@@ -762,6 +793,24 @@ export function openCenter(
       case "x":
         el.close();
         return;
+      case "rec": {
+        const partsKey = key.slice(4).split("-");
+        const ra = partsKey[0],
+          rb = partsKey[1];
+        if (ra === "go" && rb) {
+          view.shop = rb as Shop;
+          view.preview = 0;
+          tab = 1;
+          appearance = false;
+          scroll.set(tab, 0);
+          body.scrollTop = 0;
+        } else if (ra === "link" || ra === "tab") {
+          tab = Number(rb);
+          view.preview = 0;
+          body.scrollTop = 0;
+        }
+        break;
+      }
       case "go":
       case "focus":
       case "shop":

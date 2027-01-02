@@ -953,6 +953,17 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.8',
+    date: '2 Ocak 2027',
+    title: 'Servis trafik birleşimi, veri odaklı yatırım önerileri ve hızlı yükleme',
+    items: [
+      'Otomotiv servis avlusundan çıkan araçlar artık ana yol trafiğini, otoyol şeridini ve konvoy sırasını kontrol ederek güvenli biçimde yola katılır; bekleme üst sınırı kilitlenmeyi önler.',
+      'Servis Merkezinde Genel Bakış ve Rapor sekmelerine yalnızca gerçek kaçan talebe (yer veya stok eksikliği) göre maliyet ve tahmini geri dönüş günü hesaplayan yatırım önerileri eklendi.',
+      '30 oyun dakikalık karma trafik ekonomi denge simülasyonu (erken, orta ve ileri istasyon profilleri) ile yakıt kâr payı, Tır Parkı ve Kurumsal Filo SLA dengesi doğrulandı.',
+      'Vite paketleme katmanı Three.js, 3D modeller, motor, çekirdek ve arayüz parçalarına bölünerek ilk yükleme ve önbellek performansı iyileştirildi.',
+    ],
+  },
+  {
     version: 'Beta v1.7',
     date: '2 Ocak 2027',
     title: 'Yaşayan trafik (9H) ve mimari kalite (9I.5)',
