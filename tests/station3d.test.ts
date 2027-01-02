@@ -14889,3 +14889,49 @@ test("9H_4 Plaka ve müşteri kartı: 01-81 formatı, benzersiz tahsis, çakış
   const parkLook = bayLook;
   assert.equal(parkLook.plate, bayLook.plate);
 });
+
+test("9H_5 16 müşteri tipi: 16 tip, 8 profil korunumu, kask-şapka ayrımı, tek koltuk ve çocuk sürücü koruması", async () => {
+  const { TRAVELLER_TRAIT_IDS, traitsFor } = await import("../src/game/three/travellerTraits.js");
+  const { CUSTOMER_PROFILE_IDS, resolveCustomerGroup } = await import("../src/game/three/customers.js");
+  const { getBodyVariant } = await import("../src/game/three/bodyVariants.js");
+  assert.equal(TRAVELLER_TRAIT_IDS.length, 16);
+  assert.equal(CUSTOMER_PROFILE_IDS.length, 8);
+
+  // Single-seat motorcycle never forms a couple and helmet never overlaps headwear
+  for (let i = 0; i < 40; i++) {
+    const bikeTraits = traitsFor({ token: "biker-" + i, base: "motorcycle", bodyId: "scooter" }, "biker", "winter");
+    assert.equal(bikeTraits.headwear, "none", "biker helmet never overlaps hat/beanie");
+    const bikeGroup = resolveCustomerGroup("biker-" + i, "motorcycle", { sourceKind: "parking", bodyId: "scooter" });
+    assert.equal(bikeGroup.members.length, 1);
+    assert.notEqual(bikeGroup.members[0].ageGroup, "child");
+  }
+
+  // Group size strictly <= body.seats and leader is never a child
+  const coupe = getBodyVariant("coupe")!;
+  for (let i = 0; i < 60; i++) {
+    const grp = resolveCustomerGroup("fam-" + i, "sedan", { sourceKind: "parking", bodyId: "coupe" });
+    assert.ok(grp.members.length <= coupe.seats);
+    assert.notEqual(grp.members[0].ageGroup, "child", "child is never driver/leader");
+    assert.ok(grp.members[0].traitId.length > 0 && grp.members[0].traitLabel.length > 0);
+  }
+});
+
+test("9H_6 Araç, grup ve tesis tercihi: 60/40 ağırlık, kapalı tesis koruması ve <=%10 süre dengeleme", async () => {
+  const { chooseStop, splitVisitDurations } = await import("../src/game/three/visitChoice.js");
+  assert.equal(chooseStop([], { profile: "family" }, 0), null);
+  assert.equal(chooseStop(["highwayCafe"], { profile: "family" }, 0), "highwayCafe");
+  assert.equal(chooseStop(["market", "highwayCafe"], { profile: "family" }, 0.59), "market");
+  assert.equal(chooseStop(["market", "highwayCafe"], { profile: "family" }, 0.61), "highwayCafe");
+  assert.equal(chooseStop(["market", "highwayCafe"], { profile: "business", id: "sales_rep" }, 0.39), "market");
+  assert.equal(chooseStop(["market", "highwayCafe"], { profile: "business", id: "sales_rep" }, 0.41), "highwayCafe");
+
+  // Duration split preserves total time and shifts <= 10% of dwellDuration
+  const baseWalk = 4.0;
+  const baseDwell = 5.0;
+  const hurried = splitVisitDurations(baseWalk, baseDwell, { profile: "hurried" });
+  const tourist = splitVisitDurations(baseWalk, baseDwell, { profile: "tourist" });
+  assert.ok(Math.abs(hurried.totalDuration - (baseWalk + baseDwell)) < 1e-9);
+  assert.ok(Math.abs(tourist.totalDuration - (baseWalk + baseDwell)) < 1e-9);
+  assert.ok(Math.abs(hurried.walkDuration - baseWalk) <= baseDwell * 0.1 + 1e-9);
+  assert.ok(Math.abs(tourist.walkDuration - baseWalk) <= baseDwell * 0.1 + 1e-9);
+});

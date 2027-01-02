@@ -10,6 +10,8 @@ import type { EventBus } from "../../core/eventBus";
 import type { Bay } from "./bay";
 import { creditModel } from "./catalog";
 import { makeLook, nextVisitToken, type VisitLook } from "./visitLook.js";
+import { customerHashUnit, resolveCustomerGroup } from "./customers.js";
+import { chooseStop, splitVisitDurations } from "./visitChoice.js";
 import {
   createJourney,
   nextJourneyId,
@@ -471,11 +473,29 @@ export class Operations {
       if (slot !== undefined) {
         const pair = this.net?.parking({ lane: b.index, slot });
         if (pair?.arrival.routeMeta?.blocked || pair?.exit.routeMeta?.blocked) return;
-        const destination: "market" | "highwayCafe" =
-          s.facilities.highwayCafe && !this.net?.pendingPlacement?.has("highwayCafe") &&
-          (!s.facilities.market || slot % 2)
-            ? "highwayCafe"
-            : "market";
+        const moves = s.layout3d?.current.moves ?? {};
+        const visitLook =
+          b.look ?? makeLook(b.txId || nextVisitToken("park"), b.vehicleModel);
+        const groupInfo = resolveCustomerGroup(visitLook.token, b.vehicleModel, {
+          sourceKind: "parking",
+          bodyId: visitLook.bodyId,
+        });
+        const openStops: Array<"market" | "highwayCafe"> = [];
+        for (const cand of ["market", "highwayCafe"] as const) {
+          if (
+            (s.facilities[cand] ?? 0) >= 1 &&
+            !this.net?.pendingPlacement?.has(cand) &&
+            !this.parkingPedPath({ slot, destination: cand }, moves).blocked
+          ) {
+            openStops.push(cand);
+          }
+        }
+        const chosenStop = chooseStop(
+          openStops,
+          groupInfo.traits,
+          customerHashUnit(visitLook.token + ":9h:stop"),
+        );
+        const destination: "market" | "highwayCafe" = chosenStop ?? "market";
         const id = nextJourneyId("park");
         const transferJourney = createJourney({
           id: id + "-transfer",
@@ -489,13 +509,14 @@ export class Operations {
         const exitDuration = pair
           ? routeDuration(pair.exit, b.model, "exit")
           : 17.74;
-        const moves = s.layout3d?.current.moves ?? {};
         const pedPath = this.parkingPedPath({ slot, destination }, moves);
-        const walkDuration = Math.max(1.5, pedPath.length / 1.75);
+        const rawWalkDuration = Math.max(1.5, pedPath.length / 1.75);
         const shopDuration = 2.0;
-        const dwellDuration = Math.max(1.0, 5.0 / getValetTurnoverMultiplier(s));
-        const hasShop = Boolean(s.facilities[destination]);
-        if (hasShop && pedPath.blocked) return;
+        const rawDwellDuration = Math.max(1.0, 5.0 / getValetTurnoverMultiplier(s));
+        const split = splitVisitDurations(rawWalkDuration, rawDwellDuration, groupInfo.traits);
+        const walkDuration = split.walkDuration;
+        const dwellDuration = split.dwellDuration;
+        const hasShop = Boolean(chosenStop);
         b.parking = true;
         b.journey = undefined;
         const preExitDuration =
@@ -503,8 +524,6 @@ export class Operations {
           (hasShop ? walkDuration * 2 + shopDuration : 0) +
           dwellDuration;
         const doorStart = pedPath.sample(0, false);
-        const visitLook =
-          b.look ?? makeLook(b.txId || nextVisitToken("park"), b.vehicleModel);
 
         this.parked.push({
           id,

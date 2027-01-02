@@ -2,6 +2,7 @@ import { contact } from "./clearance.js";
 import { normalizeVisualToken } from "./vehicleDynamics.js";
 import { resolve, slots } from "./layout";
 import { getBodyVariant } from "./bodyVariants.js";
+import { traitsFor } from "./travellerTraits.js";
 
 // ============================================================================
 // Paket 9B.1 — Living Customers, 8 Profiles, Family Groups & Social Behaviors
@@ -378,6 +379,11 @@ export function resolveCustomerGroup(token, modelId = "sedan", context = {}) {
     bodyId: safeBodyId || null,
     maxOcc,
   });
+  const groupTraits = traitsFor(
+    { token: safeToken, base: modelId, bodyId: safeBodyId || null },
+    profileId,
+    season,
+  );
   const allowGroup =
     context.allowGroup !== false &&
     context.sourceKind === "parking" &&
@@ -415,11 +421,42 @@ export function resolveCustomerGroup(token, modelId = "sedan", context = {}) {
       season,
       weather,
     );
+    const memberTraits =
+      roleKind === "child"
+        ? null
+        : idx === 0
+          ? groupTraits
+          : traitsFor(
+              { token: memberSeed, base: modelId, bodyId: safeBodyId || null },
+              profileId,
+              season,
+            );
+    const safeHairStyle =
+      memberTraits && profileId !== "biker" && memberTraits.headwear !== "none"
+        ? memberTraits.headwear
+        : profileId === "biker"
+          ? "short"
+          : appearance.hairStyle;
+    const enriched = {
+      ...appearance,
+      hairStyle: safeHairStyle,
+      traitId: memberTraits ? memberTraits.id : "",
+      traitLabel: memberTraits ? memberTraits.label : "",
+      traitProps: memberTraits ? memberTraits.props : Object.freeze([]),
+      hasBeard: memberTraits ? memberTraits.hasBeard : false,
+      hasBackpack:
+        appearance.hasBackpack ||
+        Boolean(memberTraits?.props.includes("backpack")),
+      hasVest:
+        appearance.hasVest || Boolean(memberTraits?.props.includes("vest")),
+      hasTie:
+        appearance.hasTie || Boolean(memberTraits?.props.includes("tie")),
+    };
     if (idx > 0 && profileId === "family") {
       const sharedLast = pick(LAST_NAMES, sharedSurnameSeed);
-      const firstOnly = appearance.name.split(" ")[0];
+      const firstOnly = enriched.name.split(" ")[0];
       return Object.freeze({
-        ...appearance,
+        ...enriched,
         name: `${firstOnly} ${sharedLast}`,
         memberIndex: idx,
         isLeader: false,
@@ -429,7 +466,7 @@ export function resolveCustomerGroup(token, modelId = "sedan", context = {}) {
       });
     }
     return Object.freeze({
-      ...appearance,
+      ...enriched,
       memberIndex: idx,
       isLeader: idx === 0,
       lagDist: idx === 0 ? 0 : 0.78 + idx * 0.26,
@@ -443,6 +480,7 @@ export function resolveCustomerGroup(token, modelId = "sedan", context = {}) {
     token: safeToken,
     profileId,
     profileLabel: CUSTOMER_PROFILES[profileId].label,
+    traits: groupTraits,
     size: members.length,
     isFamily: profileId === "family" && members.length > 1,
     members: Object.freeze(members),
