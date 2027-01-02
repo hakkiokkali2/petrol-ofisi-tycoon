@@ -953,6 +953,18 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.7',
+    date: '2 Ocak 2027',
+    title: 'Yaşayan trafik (9H) ve mimari kalite (9I.5)',
+    items: [
+      '20+ araç donanımı (tavan kutusu, bisiklet, kayak, sörf, spoiler vb.) ile kir ve aşınma ayrımı eklendi; oto yıkama kiri temizlerken aşınmayı korur.',
+      '01–81 il kodlu benzersiz kurgusal plakalar sahneye, müşteri kartına ve pompa kartına eklendi.',
+      '16 yeni müşteri tipi, 60/40 tesis tercihi, 15 bireysel hareket ve akıllı grup dönüş/binme sistemi eklendi.',
+      '24 kalıcı müdavim ve 10 nadir 3D araç keşfi POT6 kaydı ve koleksiyon alt listesiyle oyuna eklendi.',
+      'Mevsim, saat ve yağmura göre araç çeşitliliği dengelendi; pil modunda mimari lameller sadeleştirildi.',
+    ],
+  },
+  {
     version: 'Beta v1.6',
     date: '2 Ocak 2027',
     title: 'Saha kartları, Tır Parkı ve Kurumsal Filo SLA',

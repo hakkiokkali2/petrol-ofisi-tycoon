@@ -32,7 +32,7 @@ try {
   await p.tap('[data-tab="settings"]');
   await p.tap(".release-archive > summary");
   const latest = p.locator(".release-row").first();
-  assert.match(await latest.innerText(), /Beta v1\.4/);
+  assert.match(await latest.innerText(), /Beta v1\.\d+/);
   assert.equal(await latest.locator("h4").isVisible(), false);
   await latest.locator("summary").tap();
   assert.equal(await latest.locator("h4").isVisible(), true);

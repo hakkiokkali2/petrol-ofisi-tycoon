@@ -66,3 +66,23 @@ Dal `update/paket-9i-2`. Yedek dallar: `backup/pre-paket9i21` (`652da96`), `back
 ## Bir sonraki yapılacak işlem
 
 - **Paket 9I.4 tamamlandı.** Oyuncu onayı ve yeni talimat bekleniyor; ardından **Paket 9I.5** başlatılabilir.
+
+
+## Tamamlanan işler (Paket 9I.5 — Kalite ve Final Performans Kontrolü)
+
+- **Pil modu sadeleştirme (`src/game/three/models/cafe.js`, `office.js`, `market.js`, `shared.js`):** `normalizeQuality("battery") === "low"` zinciri altında 4 mimari ailenin tamamında Kafe pergola/louver/rafter/slat sayıları pil modunda `3`'e indirildi (`tests/station3d.test.ts` içinde 4 aile Kafe + Ofis üçgen düşüşü otomatik doğrulandı).
+- **Kırmızı çizgi & malzeme izolasyonu (`tests/station3d.test.ts`):** `world.js` ve `plots.js` içinde `roof(` yasağı, `models/*.js` içinde `0` yeni `PointLight`/`SpotLight` kuralı ve paylaşılan malzeme izolasyonu otomatik testle sabitlendi.
+- **Test bakımı (`tests/layout.mjs`):** Sürüm arşivi eşleşmesi `/Beta v1\.\d+/` olarak güncellendi.
+- **Sürüm arşivi (`src/core/config.ts`):** `Beta v1.7` (*Yaşayan trafik (9H) ve mimari kalite (9I.5)*) eklendi.
+
+### Doğrulama Sonuçları (9I.5 Final)
+- `npx tsc --noEmit`: **0 hata**.
+- `npm test`: **327 / 327** geçti.
+- Geçici üretim derlemesi (`npx vite build --outDir $env:TEMP\pot-9h-9i5-final`): **214 ms**, geçti (`dist` korundu).
+- **9 / 9 Playwright 3D QA Matrisi (`total=9, failed=0`):**
+  - `station3d.mjs`: `390/844/768/1280` → `113/113/113/110` draw call (`51.7K–51.9K` üçgen).
+  - `architecture.mjs`: 6 ekran boyutu + 24 hedefli tam istasyon (`classic 184 dc / 82.377 tri`, `extraDrawCalls: 0`, `extraTriPct: 4.2%`).
+  - `workshop-brand-gallery.mjs`: 30× tasarım + 20× aç/kapa sonrası `76 → 76` draw call, `75 → 69` geo, `15 → 12` doku (**0 sızıntı**).
+  - `station-roundtrip.mjs`: `120 dc`, `live [192, 49, 107, 12]` << `[3200, 320, 900, 420]`, `fixed [171, 1, 10, 2]` << `[1800, 160, 400, 320]`.
+  - `beta-start.mjs`, `layout.mjs`, `workshop-back.mjs`, `atmosphere.mjs`, `service-center.mjs`: **Tümü geçti.**
+- **Ölçülmemiş nokta:** Fiziksel Android/iOS telefon üzerinde donanımsal GPU FPS ölçümü yapılmamıştır. **Paket 9I.1–9I.5 tamamlandı.**

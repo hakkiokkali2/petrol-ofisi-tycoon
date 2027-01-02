@@ -301,7 +301,7 @@ function buildCafeTier(b, ctx, subRef) {
         b.box(sx, baseY + 1.72, pFront, 0.13, 2.08, 0.13, AEGEAN_WOOD);
       }
       b.box(0, baseY + 2.78, pFront, w + 0.08, 0.18, 0.18, AEGEAN_CANVAS);
-      const slats = lv >= 6 ? 7 : 5;
+      const slats = b.quality === "low" ? 3 : lv >= 6 ? 7 : 5;
       for (let i = 0; i < slats; i++) {
         const bx = -(w - 0.4) / 2 + (i * (w - 0.4)) / (slats - 1);
         b.box(bx, baseY + 2.88, zFront + pDepth / 2, 0.11, 0.11, pDepth + 0.26, AEGEAN_WOOD_LIGHT);
@@ -319,7 +319,7 @@ function buildCafeTier(b, ctx, subRef) {
       }
       b.box(0, baseY + 2.76, pFront, w + 0.12, 0.16, 0.16, URBAN_DARK);
       b.box(0, baseY + 2.82, pFront + 0.08, w + 0.14, 0.05, 0.05, URBAN_METAL);
-      const blades = lv >= 6 ? 6 : 5;
+      const blades = b.quality === "low" ? 3 : lv >= 6 ? 6 : 5;
       for (let i = 0; i < blades; i++) {
         const bz = zFront + 0.28 + (i * (pDepth - 0.42)) / (blades - 1);
         b.box(0, baseY + 2.82, bz, w - 0.24, 0.05, 0.14, URBAN_METAL);
@@ -336,7 +336,7 @@ function buildCafeTier(b, ctx, subRef) {
       }
       b.box(0, baseY + 2.78, pFront, w + 0.16, 0.2, 0.2, ANATOLIA_TIMBER);
       b.box(0, baseY + 2.93, pFront + 0.04, w + 0.24, 0.1, 0.28, ANATOLIA_TILE);
-      const rafters = lv >= 6 ? 7 : 5;
+      const rafters = b.quality === "low" ? 3 : lv >= 6 ? 7 : 5;
       for (let i = 0; i < rafters; i++) {
         const bx = -(w - 0.4) / 2 + (i * (w - 0.4)) / (rafters - 1);
         b.box(bx, baseY + 2.86, zFront + pDepth / 2, 0.12, 0.12, pDepth + 0.32, ANATOLIA_TIMBER);
@@ -350,7 +350,7 @@ function buildCafeTier(b, ctx, subRef) {
         b.box(sx, baseY + 1.38, pFront, 0.11, 2.72, 0.11, PALETTE.woodDark);
       }
       b.box(0, baseY + 2.76, pFront, w - 0.1, 0.14, 0.14, PALETTE.woodDark);
-      const slats = lv >= 6 ? 9 : 7;
+      const slats = b.quality === "low" ? 3 : lv >= 6 ? 9 : 7;
       for (let i = 0; i < slats; i++) {
         const bx = -(w - 0.4) / 2 + (i * (w - 0.4)) / (slats - 1);
         b.box(bx, baseY + 2.86, zFront + pDepth / 2, 0.1, 0.1, pDepth + 0.2, PALETTE.woodLight);

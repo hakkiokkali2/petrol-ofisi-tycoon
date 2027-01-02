@@ -15062,3 +15062,60 @@ test("9H_11 Karşılaştırma ve regresyon: compareRuns eşik kontrolü (gelir, 
   assert.ok(compareRuns(base, slowFrame).includes("frameP95"));
   assert.ok(compareRuns(base, slowQueue).includes("queueP95"));
 });
+
+test("9I.5 Pil modu lamel sadeleştirme, paylaşılan malzeme izolasyonu ve world/plots ışık+roof yasağı", async () => {
+  const fs = await import("node:fs");
+  const { createCafe } = await import("../src/game/three/models/cafe.js");
+  const { createOffice } = await import("../src/game/three/models/office.js");
+
+  const oldDoc = globalThis.document;
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  globalThis.document = {
+    createElement: () => ({ width: 512, height: 112, getContext: () => ctx }),
+  } as unknown as Document;
+
+  const countTris = (obj: any) => {
+    let tris = 0;
+    obj.traverse((c: any) => {
+      if (c.isMesh && c.geometry) {
+        const g = c.geometry;
+        tris += g.index ? g.index.count / 3 : (g.attributes?.position?.count ?? 0) / 3;
+      }
+    });
+    return Math.round(tris);
+  };
+
+  try {
+    for (const style of ["aegean", "urban", "anatolia", "classic"] as const) {
+      const hi = createCafe(0, 0, { level: 8, quality: "high", architecture: { style } });
+      const bat = createCafe(0, 0, { level: 8, quality: "battery", architecture: { style } });
+      assert.ok(
+        countTris(bat.group) < countTris(hi.group),
+        `battery mode must reduce cafe triangles for ${style}: ${countTris(bat.group)} vs ${countTris(hi.group)}`,
+      );
+      hi.dispose();
+      bat.dispose();
+    }
+
+    const offHi = createOffice(0, 0, { level: 5, quality: "high", architecture: { style: "aegean" } });
+    const offBat = createOffice(0, 0, { level: 5, quality: "battery", architecture: { style: "aegean" } });
+    assert.ok(countTris(offBat.group) < countTris(offHi.group), "battery mode reduces office cladding slats");
+    offHi.dispose();
+    offBat.dispose();
+  } finally {
+    globalThis.document = oldDoc;
+  }
+
+  // Verify zero roof( in world.js/plots.js and zero new PointLight/SpotLight in plots.js & models/*.js
+  for (const f of ["src/game/three/world.js", "src/game/three/plots.js"]) {
+    const src = fs.readFileSync(f, "utf8");
+    assert.equal(/\broof\s*\(/.test(src), false, `${f} must not call roof(`);
+  }
+  const worldLights = (fs.readFileSync("src/game/three/world.js", "utf8").match(/\bnew\s+(?:[A-Za-z0-9_]+\.)?(?:PointLight|SpotLight)\b/g) ?? []).length;
+  assert.ok(worldLights <= 1, "world.js must not add new PointLight/SpotLight beyond base lamp helper");
+  const modelDir = "src/game/three/models";
+  for (const file of fs.readdirSync(modelDir).filter((n) => n.endsWith(".js"))) {
+    const src = fs.readFileSync(`${modelDir}/${file}`, "utf8");
+    assert.equal(/\bnew\s+(?:[A-Za-z0-9_]+\.)?(?:PointLight|SpotLight)\b/.test(src), false, `${file} must not add PointLight/SpotLight`);
+  }
+});

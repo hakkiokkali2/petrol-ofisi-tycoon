@@ -274,3 +274,9 @@ StaffPresence görsel geçişleri takip eder. Gerçek görev her zaman öncelikl
 
 
 
+
+## Paket 9H (9H.1–9H.11) & Paket 9I.5 — Yaşayan Trafik ve Final Kalite (Beta v1.7)
+
+- **Yaşayan Trafik & Müşteri Çeşitliliği (`9H.3–9H.11`):** `vehicleTrim.js` (20+ donanım, tek tavan yükü + maks. 2 detay, `cabrio` koruması, kir/aşınma ayrımı), `plates.js` (`01–81 XX 000` benzersiz plaka havuzu + yakın LOD + müşteri/pompa kartları), `travellerTraits.js` (16 yolcu tipi, kask/şapka ayrımı), `visitChoice.js` (açık/erişilebilir tesislerde 60/40 tercih + `<= %10` süre kaydırma), `visitGestures.js` (15 jest + `readyToLeave` grup dönüş kapısı), `regulars.js` (24 kalıcı müdavim, isteğe bağlı POT6 `regulars3d`), `rareLooks.js` (10 nadir 3D keşif, `%2` tek atış, `rareLooks3d` + koleksiyon alt listesi), `trafficMix.js` (mevsim/saat/yağmur giriş ağırlıkları) ve `tests/visit-mix.mjs` (`compareRuns`) tamamlandı.
+- **Mimari Final Kalite (`9I.5`):** `cafe.js` ve `office.js` pil (`battery`→`low`) modunda lamel sadeleştirmesi, `world.js`/`plots.js`/`models/*.js` `roof(` ve `PointLight`/`SpotLight` otomatik koruma testi, `tests/layout.mjs` sürüm notu güncellemesi ve `src/core/config.ts` `Beta v1.7` arşivi tamamlandı.
+- **Doğrulama:** `npx tsc --noEmit` (0 hata), `npm test` (`327/327`), geçici `vite build` (`214 ms`), `visit-mix.mjs` ve 9'lu Playwright 3D QA matrisi (`station3d`, `beta-start`, `layout`, `architecture`, `workshop-back`, `workshop-brand-gallery`, `atmosphere`, `service-center`, `station-roundtrip`) **9/9 geçti** (`extraDrawCalls: 0`, `extraTriPct: 4.2%`, 30×/20× sızıntı `0`). Fiziksel telefon ölçümü yapılmamıştır.

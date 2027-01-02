@@ -220,3 +220,23 @@
 - **Küçük Parça Bağlantıları (`src/game/three/motorcycleBodies.js`):** Ek geometri eklenmeden yalnız konum/uzunluk ayarıyla `sport_bike` egzoz başlığı `(0.22, 0.48, -0.44)` (`0.006982 m → 0 m`), `dirt_bike` arka stop lambası `(0, 0.89, -1.01)` (`0.004463 m → 0 m`) ve `dirt_bike` egzoz başlığı `(0.18, 0.73, -0.34)` (`0.002144 m → 0 m`) tam temaslı hizalandı.
 - **Sıkılaştırılmış 1 mm / 84 Kombinasyon OBB Regresyon Testi (`tests/station3d.test.ts`):** `connectedComponentCount()` toleransı `0.008 m → 0.001 m` indirildi ve 7 motosikletin tamamı `LOD 0/1/2` × `{park, düz sürüş, sağ dönüş +0.28, sol dönüş -0.28}` = **84/84 kombinasyon** üzerinden doğrulandı (önce mevcut `5146ddd` kodunda 20 başarısız kombinasyonla tüm 5 boşluğun yakalandığı doğrulandı).
 - **Doğrulama:** `9H_2D ` (**4/4**), `npx tsc --noEmit` (**0 hata**), `npm test` (**287/287**), `npm run test:3d` (**Geçti**), geçici üretim derlemesi (**Geçti**, `532ms`, `dist/` korundu); `kit.js` tampon tüketimi değişmedi (`+0` parça).
+
+
+## Tamamlanan Paketler: 9H.3 → 9H.11 (Seri Tamamlandı — Beta v1.7)
+
+### Eklenen ve Güncellenen Modüller
+- **9H.3 — Donanım ve kir (`vehicleTrim.js`, `vehicleTrim.d.ts`, `vehicles.js`, `visitLook.js`, `animate.js`):** 20 aksesuar (`6` tavan yükü + `14` ek detay), tek tavan yükü + en fazla 2 ek detay kuralı, `cabrio`/açık kabin tavan yükü koruması, kir (`dirt`) ile aşınma (`wear`: `clean`/`faded`/`scratched`) ayrımı ve oto yıkamada yalnız kirin sıfırlanıp aşınmanın korunması.
+- **9H.4 — Plaka ve kartlar (`plates.js`, `plates.d.ts`, `customerCard.ts`, `customerHitTest.js`, `stationCard.ts`):** `01–81 XX 000` kurgusal Türk plakaları, aktif `Set<string>` ile çakışmasız tahsis, park transferinde plaka korunumu, çıkış/sıfırlamada serbest bırakma, yakın LOD çizimi (`0` ek GPU doku) ve müşteri/pompa kartlarında düz metin gösterimi.
+- **9H.5 — 16 müşteri tipi (`travellerTraits.js`, `travellerTraits.d.ts`, `customers.js`, `customers.d.ts`):** Mevcut 8 profil korunarak 16 yolcu tipi (öğrenci, işçi, çiftçi, fotoğrafçı, kampçı, dağcı, taraftar, müzisyen, teknisyen, kargo çalışanı, satış temsilcisi, emekli çift, kurumsal şoför, bisikletçi, gezgin, sporcu), kask-şapka ayrımı, tek koltuk ve çocuk sürücü koruması.
+- **9H.6 — Araç, grup ve tesis tercihi (`visitChoice.js`, `visitChoice.d.ts`, `operations.ts`):** Yalnız açık ve erişilebilir tesisler üzerinde 60/40 tercih ağırlığı (aile/çiftçi → market, öğrenci/iş insanı → kafe), kapalı/engelli yolda satışsız güvenli çıkış, `<= %10` yürüyüş↔duraklama süre dengelemesi.
+- **9H.7A & 9H.7B — 15 bireysel hareket & grup dönüşü (`visitGestures.js`, `visitGestures.d.ts`, `operations.ts`, `animate.js`):** 15 jest, `reduceMotion` / LOD 0 / hareketli araç kapı koruması, `readyToLeave(returned, expected)` simülasyon bazlı grup dönüş kapısı ve takılma önleyici güvenli tahliye.
+- **9H.8 & 9H.9 — 24 kalıcı müdavim & 10 nadir keşif (`regulars.js`, `rareLooks.js`, `types.ts`, `config.ts`, `saveSystem.ts`, `bay.ts`, `uiManager.ts`, `style.css`):** İsteğe bağlı POT6 `regulars3d` (maks. 24 kayıt, klasik kayda yazılmaz) ve `rareLooks3d` (10 nadir görünüm, `%2` tek atış, ambient hariç), Araç Koleksiyonu altında 3D Nadir Keşifler & Müdavimler alt listesi.
+- **9H.10 & 9H.11 — Mevsim/saat dağılımı & regresyon (`trafficMix.js`, `visitLook.js`, `bay.ts`, `tests/visit-mix.mjs`):** Yaz/kış/sabah/gece `1.5×` ve yağmur açık gövde `0.5×` ağırlık normalizasyonu (yalnız ziyaret girişinde) + `compareRuns(control, candidate)` CLI regresyon denetleyici.
+
+### Final Doğrulama (9H.3–9H.11 + 9I.5)
+- `npx tsc --noEmit`: Geçti (**0 hata**).
+- `npm test`: **327 / 327** geçti.
+- `node tests/visit-mix.mjs`: Geçti (`PASS visit-mix`).
+- Geçici dizine `npx vite build --outDir $env:TEMP\pot-9h-9i5-final`: Geçti (`214 ms`, `dist` korundu).
+- 9'lu Playwright 3D QA matrisi (`station3d`, `beta-start`, `layout`, `architecture`, `workshop-back`, `workshop-brand-gallery`, `atmosphere`, `service-center`, `station-roundtrip`): **9 / 9 geçti (`failed=0`)**.
+- Fiziksel Android/iOS cihaz FPS ve dokunmatik ölçümü yapılmamıştır (masaüstü Edge Playwright emülasyonu kullanılmıştır).
