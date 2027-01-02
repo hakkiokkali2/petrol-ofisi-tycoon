@@ -1101,7 +1101,7 @@ export function createView(
       lighting(dark, activeQuality, raining, activeId.nightLightTone, season);
       dirty = true;
     }
-    if (rain(dt, raining && !reduced, activeQuality)) dirty = true;
+    if (rain(dt, raining, activeQuality, cam, reduced)) dirty = true;
     if (state.started && updateWind(op.time, reduced, activeQuality)) dirty = true;
     zoomFrame(dt, reduced);
     if (state.started || dirty) {

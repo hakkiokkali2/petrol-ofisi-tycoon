@@ -14744,3 +14744,24 @@ test("west convoy clears six pumps without a permanent exit queue", async () => 
   assert.ok(bays.every(b=>b.phase==="idle"),trial+JSON.stringify((t as any).roadUsers.map(({x,z,fx,fz,dist,gateS,priority})=>[x,z,fx,fz,gateS-dist,priority])));
   }
 });
+
+test("rain follows distant camera and respects motion settings", async () => {
+  const {createRain}=await import("../src/game/three/rain.js");
+  const {OrthographicCamera}=await import("three");
+  const scene=new Scene(), update=createRain(scene);
+  const cam=new OrthographicCamera(-70,70,48,-48,1,500);
+  cam.position.set(100,100,100);
+  cam.lookAt(0,0,0);
+  update(0.1,true,"high",cam,false);
+  const rain=scene.children[0] as any;
+  const xyz=rain.geometry.attributes.position.array;
+  for(const axis of [0,2]){
+    const coords=xyz.filter((_:number,i:number)=>i%6===axis);
+    assert.ok(Math.min(...coords)<-70 && Math.max(...coords)>70);
+  }
+  cam.position.x+=400;
+  update(0.1,true,"balanced",cam,false);
+  assert.ok(xyz[0]>200);
+  update(0.1,true,"high",cam,true);
+  assert.equal(rain.visible,false);
+});
