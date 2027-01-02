@@ -326,7 +326,7 @@ export function createStationGame(
               }
               next = (sent + 1) % bays.length;
             }
-            timer = sent < 0 ? 0.4 : Math.max(2, getSpawnIntervalSec(state));
+            timer = sent < 0 ? 0.4 : getSpawnIntervalSec(state);
           }
           op.tick(stepDt, net, false);
           for (const visit of visits) {

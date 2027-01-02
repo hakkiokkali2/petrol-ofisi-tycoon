@@ -2374,7 +2374,7 @@ export function getBaseFillRatePerSec(state: RuntimeGameState, hasAttendant: boo
   const attendantMult = hasAttendant ? 1.55 * getRosterRoleSpeedMultiplier(state, 'attendant') : 1.0;
   const overdriveMult = state.overdriveTimerSec > 0 ? 2.0 : 1.0;
   const staffEff = getStaffEfficiencyMultiplier(state);
-  return 0.19 * turboMult * automationMult * attendantMult * overdriveMult * staffEff;
+  return 0.24 * turboMult * automationMult * attendantMult * overdriveMult * staffEff;
 }
 
 export function getTapFillBoost(state: RuntimeGameState): number {
@@ -2387,7 +2387,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
     1 + state.staff.ledSign * 0.14 * getV12RoleBonusMultiplier(state, 'ledSign');
   const eventMult =
     state.activeEvent?.id === 'holiday_traffic' ? 2.1 : state.activeEvent?.id === 'vip_convoy' ? 1.5 : 1.0;
-  const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.28;
+  const pumpsFactor = 1 + (state.upgrades.pumps - 1) * 0.48;
   const expansionTrafficMult = getExpansionTrafficMultiplier(state);
   const fleetTrafficMult = 1 + state.investments.corporateFleet * 0.18;
   const dualSideTrafficMult = isDualSideFuelingUnlocked(state) ? 1.45 : 1.0;
@@ -2400,7 +2400,7 @@ export function getSpawnIntervalSec(state: RuntimeGameState): number {
   const loyaltyTrafficMult = getLoyaltyModifiers(state).trafficMult;
   const rearParkTrafficMult = getRearParkTrafficMultiplier(state);
   const seasonTrafficMult = getCurrentSeason(state).trafficMult;
-  const baseSec = 4.2;
+  const baseSec = 3.7;
   return Math.max(
     0.55,
     baseSec /

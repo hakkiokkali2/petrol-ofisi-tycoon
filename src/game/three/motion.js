@@ -362,9 +362,12 @@ export function compileSpeedProfile(
       }
     }
 
+    if (!isWalk && zone[i] !== 2) {
+      limit *= mode === "transfer" ? 1.15 : mode === "exit" ? 1.35 : 1.25;
+    }
     const k = curvature[i];
     if (k > 0.015) {
-      const curveLimit = Math.sqrt(profile.lateralAccel / k);
+      const curveLimit = Math.sqrt(profile.lateralAccel / k) * (isWalk ? 1 : 1.1);
       limit = Math.min(limit, Math.max(profile.minTurnSpeed, curveLimit));
     }
     speed[i] = limit;
