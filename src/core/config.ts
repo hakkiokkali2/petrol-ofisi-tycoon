@@ -1,4 +1,6 @@
 import { normalizeArchitecture } from "./architecture";
+import { normalizeRegulars } from "../game/three/regulars.js";
+import { normalizeRareLooks } from "../game/three/rareLooks.js";
 import type {
   AchievementDef,
   AdBudgetTierDef,
@@ -3865,6 +3867,8 @@ export function createRuntimeState(
     ownedDecorations,
     truckPark,
     corporateSla,
+    ...(maybeV5.regulars3d ? { regulars3d: normalizeRegulars(maybeV5.regulars3d) } : {}),
+    ...(maybeV5.rareLooks3d ? { rareLooks3d: normalizeRareLooks(maybeV5.rareLooks3d) } : {}),
     dailyTracker: normalizeDailyTracker(maybeV5.dailyTracker),
     motelGuestsCheckedIn: Math.max(0, Math.min(12, Math.floor(Number(maybeV5.motelGuestsCheckedIn) || 0))),
     supplyTruckActive: false,

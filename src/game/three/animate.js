@@ -8,6 +8,7 @@ import { makeAmbientLook, makeLook, nextVisitToken } from "./visitLook.js";
 import { applyWashToTrim, trimFor } from "./vehicleTrim.js";
 import { ACTIVE_PLATES, releasePlate, reservePlate, resetActivePlates } from "./plates.js";
 import { gestureAt } from "./visitGestures.js";
+import { getRareLookDef } from "./rareLooks.js";
 import { getBodyVariant } from "./bodyVariants.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
@@ -963,7 +964,7 @@ export function animate() {
           parkLook.plate || "",
           leader.traitLabel || "",
           parkLook.regularVisits > 0 ? `Müdavim (${parkLook.regularVisits}. ziyaret)` : "",
-          parkLook.rareId || "",
+          parkLook.rareId ? (getRareLookDef(parkLook.rareId)?.name ?? "") : "",
         );
 
         // Secondary family / companion group members (priority 3) follow leader's SAME cached path
@@ -1028,7 +1029,7 @@ export function animate() {
               parkLook.plate || "",
               member.traitLabel || "",
               parkLook.regularVisits > 0 ? `Müdavim (${parkLook.regularVisits}. ziyaret)` : "",
-              parkLook.rareId || "",
+              parkLook.rareId ? (getRareLookDef(parkLook.rareId)?.name ?? "") : "",
             );
           }
         }

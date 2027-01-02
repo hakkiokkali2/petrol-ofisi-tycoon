@@ -14958,3 +14958,69 @@ test("9H_7B Grup dönüşü ve binme: readyToLeave simülasyon kapısı ve tek t
   assert.equal(readyToLeave(0, 1), false);
   assert.equal(readyToLeave(1, 1), true);
 });
+
+test("9H_8 Kalıcı müdavimler: 24 kayıt sınırı, POT6 dönüşü, bozuk veri arındırma ve klasik izolasyonu", async () => {
+  const { normalizeRegulars, recordCompletedRegular, pickRegularForVisit } = await import("../src/game/three/regulars.js");
+  const { createInitialSaveData, createRuntimeState } = await import("../src/core/config");
+  const { extractSaveData, exportSaveCode, importSaveCode } = await import("../src/core/saveSystem");
+
+  assert.deepEqual(normalizeRegulars(undefined), []);
+  const valid30 = Array.from({ length: 30 }, (_, i) => ({
+    id: "r-" + i,
+    name: "Müşteri " + i,
+    plate: `${String((i % 81) + 1).padStart(2, "0")} AB ${String(100 + i).padStart(3, "0")}`,
+    base: "sedan",
+    bodyId: "hatchback",
+    paint: 0x336699,
+    profile: "regular",
+    visits: 2,
+    lastDay: 3,
+  }));
+  assert.equal(normalizeRegulars(valid30).length, 24);
+
+  // Cancelled visit never increments counter
+  const regs: any[] = [];
+  recordCompletedRegular(regs, { name: "Ali Kaya", base: "sedan", plate: "34 AK 123", cancelled: true }, 1);
+  assert.equal(regs.length, 0);
+  recordCompletedRegular(regs, { name: "Ali Kaya", base: "sedan", plate: "34 AK 123" }, 1);
+  assert.equal(regs.length, 1);
+  assert.equal(regs[0].visits, 1);
+
+  // Active regular cannot spawn twice concurrently
+  const picked = pickRegularForVisit(regs, "sedan", new Set([regs[0].id]), 0.05);
+  assert.equal(picked, null);
+  const pickedFree = pickRegularForVisit(regs, "sedan", new Set(), 0.05);
+  assert.equal(pickedFree?.id, regs[0].id);
+
+  // POT6 round-trip preserves identity & classic initial save has no regulars3d key
+  const classic = createInitialSaveData("Klasik");
+  assert.equal("regulars3d" in classic, false);
+  const st = createRuntimeState(classic, false);
+  st.regulars3d = regs;
+  const imp = importSaveCode(exportSaveCode(extractSaveData(st)));
+  assert.equal(imp.ok, true);
+  assert.equal(imp.data?.regulars3d?.[0]?.plate, "34 AK 123");
+  assert.equal(imp.data?.regulars3d?.[0]?.name, "Ali Kaya");
+});
+
+test("9H_9 10 nadir keşif: %2 tek atış eşiği, tekil keşif kaydı ve POT6 korunumu", async () => {
+  const { RARE_LOOK_IDS, rareLook, discoverRareLook } = await import("../src/game/three/rareLooks.js");
+  const { createInitialSaveData, createRuntimeState } = await import("../src/core/config");
+  const { extractSaveData, exportSaveCode, importSaveCode } = await import("../src/core/saveSystem");
+
+  assert.equal(RARE_LOOK_IDS.length, 10);
+  assert.equal(rareLook("supercar", 0.02), null, "u >= 0.02 never triggers rare look");
+  const hit = rareLook("supercar", 0.005);
+  assert.equal(hit, "gold_sport");
+
+  const discovered: string[] = [];
+  assert.equal(discoverRareLook(discovered, hit).added, true);
+  assert.equal(discoverRareLook(discovered, hit).added, false);
+  assert.equal(discovered.filter((x) => x === hit).length, 1);
+
+  const st = createRuntimeState(createInitialSaveData("Nadir"), false);
+  st.rareLooks3d = discovered;
+  const imp = importSaveCode(exportSaveCode(extractSaveData(st)));
+  assert.equal(imp.ok, true);
+  assert.deepEqual(imp.data?.rareLooks3d, ["gold_sport"]);
+});

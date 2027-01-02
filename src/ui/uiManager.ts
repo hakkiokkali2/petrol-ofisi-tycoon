@@ -10,6 +10,8 @@ import {
   type PurchaseCategory,
 } from '../game/three/buyPlacement';
 import { VehicleGallery } from './vehicleGallery';
+import { RARE_LOOKS } from '../game/three/rareLooks.js';
+import { MAX_REGULARS } from '../game/three/regulars.js';
 import { getDecorationPreviewDataUrl } from '../assets/decorPreviews';
 import { soundEngine } from '../core/audio';
 import {
@@ -6644,7 +6646,44 @@ export class UIManager {
   }
 
   private buildVehicleCatalogSection(): string {
-    return this.gallery.render(this.state);
+    const discovered = new Set(this.state.rareLooks3d ?? []);
+    const regs = Array.isArray(this.state.regulars3d) ? this.state.regulars3d : [];
+    const rareChips = RARE_LOOKS.map((r) => {
+      const unlocked = discovered.has(r.id);
+      return `
+        <div class="rare-look-chip ${unlocked ? 'is-unlocked' : 'is-locked'}" data-rare-id="${r.id}">
+          <span class="rare-look-swatch" style="background:#${r.paint.toString(16).padStart(6, '0')}"></span>
+          <div class="rare-look-info">
+            <strong>${unlocked ? escapeHtml(r.name) : '???'}</strong>
+            <span>${unlocked ? escapeHtml(r.description) : '3D istasyonda nadir keşif (%2)'}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+    const regRows = regs.slice(0, 8).map((r) => `
+      <span class="regular-pill">${escapeHtml(r.name)} · ${escapeHtml(r.plate)} (${r.visits}×)</span>
+    `).join('');
+
+    return `
+      ${this.gallery.render(this.state)}
+      <div class="panel-section rare-3d-section" data-card-id="rare-looks-3d">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('sparkles', 15)} 3D Nadir Keşifler (${discovered.size}/${RARE_LOOKS.length})</h2>
+          <span class="section-hint">Gerçek istasyon ziyaretlerinde açılır</span>
+        </div>
+        <div class="rare-look-grid">${rareChips}</div>
+        ${
+          regs.length > 0
+            ? `
+          <div class="regulars-3d-strip">
+            <span class="section-hint">Kalıcı Müdavimler (${regs.length}/${MAX_REGULARS}):</span>
+            <div class="regulars-pills">${regRows}</div>
+          </div>
+        `
+            : ''
+        }
+      </div>
+    `;
   }
 
   private renderFlagPreviewSvg(style: FlagStyle, colorHex: string): string {

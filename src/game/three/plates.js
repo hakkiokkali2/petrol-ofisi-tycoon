@@ -1,13 +1,19 @@
-import { customerHashUnit } from "./customers.js";
-
 // ============================================================================
 // Paket 9H.4 — Fictional Turkish License Plates (01–81 XX 000)
-// - Deterministic candidate via customerHashUnit(token + ":9h:plate").
+// - Deterministic candidate via FNV-1a hashUnit(token + ":9h:plate").
+// - Zero circular dependencies (safe for core/config & saveSystem imports).
 // - Active Set<string> guarantees zero duplicate plates simultaneously in scene.
-// - Releases reservation cleanly on visit exit or scene reset; never during
-//   pump -> parking transfer.
-// - Close-LOD rendering uses zero extra GPU textures (instanced glyphs).
 // ============================================================================
+
+function hashUnit(seed) {
+  const str = String(seed ?? "");
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 10000) / 10000;
+}
 
 export const PLATE_REGEX = /^(0[1-9]|[1-7][0-9]|8[01]) [A-Z]{2} [0-9]{3}$/;
 
@@ -39,8 +45,8 @@ export function plateFromIndex(index) {
 }
 
 export function candidatePlateIndex(token) {
-  const u1 = customerHashUnit(String(token) + ":9h:plate:a");
-  const u2 = customerHashUnit(String(token) + ":9h:plate:b");
+  const u1 = hashUnit(String(token) + ":9h:plate:a");
+  const u2 = hashUnit(String(token) + ":9h:plate:b");
   const raw = Math.floor(u1 * 81 * LETTERS.length * LETTERS.length) * 1000 + Math.floor(u2 * 1000);
   return raw % TOTAL_COMBOS;
 }

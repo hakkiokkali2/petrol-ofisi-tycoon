@@ -28,6 +28,9 @@ import {
 } from "./motion.js";
 import type { StationNetwork } from "./traffic";
 import { makeLook, nextVisitToken, type VisitLook } from "./visitLook.js";
+import { customerHashUnit, resolveCustomerGroup } from "./customers.js";
+import { pickRegularForVisit, recordCompletedRegular } from "./regulars.js";
+import { discoverRareLook, getRareLookDef, rareLook } from "./rareLooks.js";
 
 export interface BayTickOptions {
   route?: CurveLike | null;
@@ -196,7 +199,30 @@ export class Bay {
       this.phase = "arrival";
       this.progress = 0;
       this.txId = nextJourneyId("bay" + this.index);
-      this.look = makeLook(this.txId, this.vehicleModel);
+      const reg = pickRegularForVisit(
+        s.regulars3d,
+        this.vehicleModel,
+        null,
+        customerHashUnit(this.txId + ":9h:reg"),
+      );
+      if (reg) {
+        this.look = makeLook(this.txId, this.vehicleModel, reg.bodyId, false, {
+          paintOverride: reg.paint,
+          plateOverride: reg.plate,
+          regularId: reg.id,
+          regularName: reg.name,
+          regularVisits: reg.visits + 1,
+        });
+      } else {
+        const rareId = rareLook(
+          this.vehicleModel,
+          customerHashUnit(this.txId + ":9h:rare"),
+        );
+        const rareDef = rareId ? getRareLookDef(rareId) : null;
+        this.look = makeLook(this.txId, this.vehicleModel, undefined, false, {
+          ...(rareDef ? { paintOverride: rareDef.paint, rareId: rareDef.id } : {}),
+        });
+      }
       this.lastSoldLiters = 0;
       this.lastSoldFuel = "";
       this.lastSoldAmount = 0;
@@ -271,6 +297,31 @@ export class Bay {
       if (isSpecialCustomer(kind))
         handleSpecialCustomerServed(s, kind, assisted);
       recordCorporateFleetService(s, kind, sold);
+      if (this.look?.rareId) {
+        if (!Array.isArray(s.rareLooks3d)) s.rareLooks3d = [];
+        discoverRareLook(s.rareLooks3d, this.look.rareId);
+      }
+      if (this.look && !this.heavy) {
+        if (!Array.isArray(s.regulars3d)) s.regulars3d = [];
+        const grp = resolveCustomerGroup(this.look.token, this.vehicleModel, {
+          sourceKind: "parking",
+          bodyId: this.look.bodyId,
+        });
+        recordCompletedRegular(
+          s.regulars3d,
+          {
+            regularId: this.look.regularId,
+            token: this.look.token,
+            name: this.look.regularName || grp.members[0]?.name || "Müşteri",
+            plate: this.look.plate,
+            base: this.vehicleModel,
+            bodyId: this.look.bodyId,
+            paint: this.look.paint,
+            profile: grp.profileId,
+          },
+          s.dayCount,
+        );
+      }
       recordContractProgress(s, "cars", 1);
       recordContractProgress(s, "liters", sold);
       return amount;

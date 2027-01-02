@@ -4672,6 +4672,67 @@ body:has(#decision-dock:not([hidden])) .toast-container {
   margin-bottom: 10px;
 }
 
+/* 9H.8 & 9H.9 — 3D Rare Discoveries & Regulars Sub-list */
+.rare-look-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+.rare-look-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.rare-look-chip.is-locked {
+  opacity: 0.65;
+}
+.rare-look-chip.is-unlocked {
+  border-color: var(--amber-border);
+}
+.rare-look-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+.rare-look-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.rare-look-info strong {
+  color: var(--text-main);
+  font-size: 0.76rem;
+}
+.regulars-3d-strip {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.regulars-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.regular-pill {
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+}
+
 .toast {
   display: inline-flex;
   align-items: center;

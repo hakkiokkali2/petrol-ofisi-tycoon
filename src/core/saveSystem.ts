@@ -1,7 +1,9 @@
 import { normalizeCenter } from "./serviceOrders";
 import { normalizeArchitecture } from "./architecture";
 import { galleryIds, normalizeGallery } from "./vehicleGallery";
-import {normalizeLayout} from '../game/three/layout';
+import { normalizeLayout } from '../game/three/layout';
+import { normalizeRegulars } from '../game/three/regulars.js';
+import { normalizeRareLooks } from '../game/three/rareLooks.js';
 import {
   ACHIEVEMENTS,
   AD_BUDGET_TIERS,
@@ -1128,6 +1130,12 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     ownedDecorations: normalizeOwnedDecorations(state.ownedDecorations, decorations),
     truckPark: normalizeTruckPark(state.truckPark),
     corporateSla: normalizeCorporateSla(state.corporateSla),
+    ...(Array.isArray(state.regulars3d) && state.regulars3d.length > 0
+      ? { regulars3d: normalizeRegulars(state.regulars3d) }
+      : {}),
+    ...(Array.isArray(state.rareLooks3d) && state.rareLooks3d.length > 0
+      ? { rareLooks3d: normalizeRareLooks(state.rareLooks3d) }
+      : {}),
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -1375,6 +1383,12 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
     ),
     truckPark: normalizeTruckPark(record.truckPark),
     corporateSla: normalizeCorporateSla(record.corporateSla),
+    ...(Array.isArray(record.regulars3d) && normalizeRegulars(record.regulars3d).length > 0
+      ? { regulars3d: normalizeRegulars(record.regulars3d) }
+      : {}),
+    ...(Array.isArray(record.rareLooks3d) && normalizeRareLooks(record.rareLooks3d).length > 0
+      ? { rareLooks3d: normalizeRareLooks(record.rareLooks3d) }
+      : {}),
     missionIndex: clampInt(record.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(record.claimedAchievements)
       ? record.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)

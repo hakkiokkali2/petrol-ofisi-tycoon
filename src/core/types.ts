@@ -839,6 +839,8 @@ export interface SaveDataV6
   ownedDecorations?: DecorationId[];
   truckPark?: TruckParkState;
   corporateSla?: CorporateSlaState;
+  regulars3d?: import('../game/three/regulars.js').RegularRecord[];
+  rareLooks3d?: string[];
 }
 
 export type SaveData = SaveDataV6;
