@@ -243,6 +243,7 @@ export class Operations {
   private chase = 0;
   readonly state: RuntimeGameState;
   readonly bus: EventBus;
+  readonly departures: Bay[] = [];
   readonly bays: Bay[];
   constructor(s: RuntimeGameState, bus: EventBus, bays: Bay[]) {
     this.state = s;

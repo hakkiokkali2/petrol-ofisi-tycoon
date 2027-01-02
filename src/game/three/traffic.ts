@@ -500,7 +500,7 @@ export class Traffic {
     const gateCandidates = new Map<string, Actor[]>();
     for (const a of actors) {
       if (a.isStationary || !a.gateKey || this.waiting.has(a.ref)) continue;
-      const enterWindow = a.gateS - (a.halfLength + 5.2);
+      const enterWindow = a.gateS - (a.halfLength + 7);
       const rearCleared = a.gateS + a.halfLength + 1.4;
       if (a.dist >= enterWindow && a.dist <= rearCleared) {
         const list = gateCandidates.get(a.gateKey) ?? [];
@@ -524,7 +524,7 @@ export class Traffic {
         const pool = inside.length ? inside : list;
         pool.sort((a, b) => {
           const distDiff = (a.gateS - a.dist) - (b.gateS - b.dist);
-          if (Math.abs(distDiff) > 1.0) return distDiff;
+          if (Math.abs(distDiff) > 0.01) return distDiff;
           return b.priority - a.priority;
         });
         holder = pool[0];
@@ -551,7 +551,7 @@ export class Traffic {
         if (holder && holder !== a) {
           const headingDot = a.fx * holder.fx + a.fz * holder.fz;
           const isMerging = a.mode === "exit" || headingDot < 0.85;
-          if (isMerging) {
+          if (isMerging && (this.stallTimers.get(holder.ref) ?? 0) < 3) {
             const holdLine = a.gateS - (a.halfLength + 1.4);
             if (a.dist < holdLine + 0.4) {
               const gap = holdLine - a.dist;
@@ -621,7 +621,9 @@ export class Traffic {
         // If a transitive deadlock occurs (e.g. a->b same-direction, b->c crossing, c->a crossing),
         // the longer-stalled higher-priority actor clears the junction cautiously.
         if (!sameDirection) {
-          if (b.priority <= a.priority) continue;
+          const leader = a.gateKey && a.gateKey === b.gateKey
+            ? activeGateHolders.get(a.gateKey) : undefined;
+          if (leader === a || (leader !== b && b.priority <= a.priority)) continue;
           const aStall = this.stallTimers.get(a.ref) ?? 0;
           const bStall = this.stallTimers.get(b.ref) ?? 0;
           if (aStall > 4.0 && bStall > 2.0) continue;

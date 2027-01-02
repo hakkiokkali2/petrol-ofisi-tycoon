@@ -14731,3 +14731,31 @@ test("v1.3: comparing a later level leaves ownership and current thumbnail intac
   assert.equal(state.hospitality.motel,0);
   assert.equal(state.eastWingUnlocked,false);
 });
+
+test("west convoy clears six pumps without a permanent exit queue", async () => {
+  const {s,m}=await trafficBeta();
+  s.westLayout="parallel";
+  s.rearLandUnlocked=s.westSouthUnlocked=true;
+  s.upgrades.pumps=6;
+  const bays=Array.from({length:6},(_,i)=>{
+    m["pump"+i]=[-19-17*(i%2),-22+Math.floor(i/2)*20,0];
+    const b=new Bay(i);
+    b.phase="exit";
+    b.order={kind:"bus",fuel:"dizel",liters:50};
+    b.model=i%2?"bus":"van";
+    return b;
+  });
+  const net=network(m,1,s);
+  for(let trial=0;trial<60;trial++){
+  const t=new Traffic();
+  for(const b of bays){b.phase="exit";b.order={kind:"bus",fuel:"dizel",liters:50}; b.progress=0;b.journey=undefined;}
+  for(const b of bays) assert.ok(!net.lanes[b.index].exit.routeMeta.blocked);
+  for(let frame=0; frame<2400 && bays.some(b=>b.phase==="exit"); frame++){
+    const active=bays.filter(b=>frame>=((trial*(b.index+1)*17)%160));
+    t.step(active,[],0.05,m,{net});
+    for(const b of active) if(b.phase==="exit")
+      b.tick(s,0.05,{net,route:net.lanes[b.index].exit,trafficFactor:t.speedFactor(b),layoutRevision:1});
+  }
+  assert.ok(bays.every(b=>b.phase==="idle"),trial+JSON.stringify(bays.map(b=>b.progress)));
+  }
+});

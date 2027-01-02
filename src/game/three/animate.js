@@ -559,13 +559,14 @@ export function animate() {
     }
 
     // 1. Pump bays (render directly from Bay journey state; fixed fill cars follow move.roots[id])
-    for (const b of op.bays) {
+    for (const b of [...op.bays, ...(op.departures ?? [])]) {
+      const detached = op.bays[b.index] !== b;
       // Detect fill -> exit completion for subtle zero-toast pump confirmation beacon
-      if (bayPrevPhase[b.index] === "fill" && b.phase === "exit") {
+      if (!detached && bayPrevPhase[b.index] === "fill" && b.phase === "exit") {
         bayCompleteFlash[b.index] = 0.85;
       }
-      bayPrevPhase[b.index] = b.phase;
-      if (bayCompleteFlash[b.index] > 0) {
+      if (!detached) bayPrevPhase[b.index] = b.phase;
+      if (!detached && bayCompleteFlash[b.index] > 0) {
         bayCompleteFlash[b.index] = Math.max(
           0,
           bayCompleteFlash[b.index] - stepDt,
@@ -576,7 +577,7 @@ export function animate() {
       const pid = laneId(b.index);
 
       // Subtle completion pulse on dispenser top after sale finishes (1 box, no toast spam)
-      if (bayCompleteFlash[b.index] > 0 && b.enabled(s)) {
+      if (!detached && bayCompleteFlash[b.index] > 0 && b.enabled(s)) {
         const [px, pz, pyaw, py] = pose(pid, l.x, l.z);
         const pulse = reduced
           ? 1
@@ -643,7 +644,8 @@ export function animate() {
         k.at(px, pz, pyaw, py);
         k.box(-0.43 + fillW * 0.5, 2.22, 0, fillW, 0.1, 0.14, fillCol);
       } else {
-        const car = getCar(b.index, token, modelId, "default", undefined, bayLook);
+        const driveKey = detached ? "depart-" + b.txId : b.index;
+        const car = getCar(driveKey, token, modelId, "default", detached ? b.index : undefined, bayLook);
         moveAlong(
           car.mover,
           routes[b.index][b.phase],
@@ -653,7 +655,7 @@ export function animate() {
         );
         const { x, z } = car.mover.position;
         drive(
-          b.index,
+          driveKey,
           modelId,
           x,
           z,

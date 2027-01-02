@@ -273,6 +273,7 @@ export function createStationGame(
     timer = next = 0;
     tipTimer = 0;
     receipt.textContent = "";
+    op.departures.length = 0;
     bays.forEach((b) => b.reset());
     visits.forEach((v) => v.reset());
     view.clearTransientVisuals?.();
@@ -362,12 +363,20 @@ export function createStationGame(
             extraVisits: op.extraVisits,
             parked: op.parked,
           };
-          op.traffic.step(bays, visits, stepDt, moves, trafficCtx);
+          op.traffic.step([...bays, ...op.departures], visits, stepDt, moves, trafficCtx);
           fleet.tick(stepDt, {
             fuel: op.traffic.speedFactor("fuel"),
             supply: op.traffic.speedFactor("supply"),
           });
           fleet.checkProactiveAutoReorder();
+          for (let i = op.departures.length - 1; i >= 0; i--) {
+            const b = op.departures[i];
+            b.tick(state, stepDt, {
+              net, route: net.lanes[b.index].exit, layoutRevision: rev,
+              trafficFactor: op.traffic.speedFactor(b),
+            });
+            if (b.phase === "idle") op.departures.splice(i, 1);
+          }
           timer -= stepDt;
           if (timer <= 0) {
             const sent = dispatchNext(state, bays, next, (idx) => ({
@@ -456,6 +465,13 @@ export function createStationGame(
               layoutRevision: rev,
               net,
             });
+            // Keep the same journey and traffic identity until off the highway.
+            if (b.phase === "exit" && !b.parking && !b.heavy && op.thief !== b.index &&
+                (b.journey?.distance ?? 0) >= 9 && op.departures.length < 6 &&
+                !op.departures.some(other => other.index === b.index)) {
+              op.departures.push(b);
+              bays[b.index] = new Bay(b.index);
+            }
             if (amount && b.order) {
               creditModel(state, bus, b.discovery, b.look);
               op.departing(b);
