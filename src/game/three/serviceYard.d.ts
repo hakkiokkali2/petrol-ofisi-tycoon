@@ -6,6 +6,8 @@ export function mapYard(
   c: RuntimeGameState["serviceCenter"],
   reduced: boolean,
   quality: string,
+  dt?: number,
+  speed?: number,
 ) => void;
 export function yardHit(
   c: RuntimeGameState["serviceCenter"],
@@ -16,3 +18,5 @@ export function mountYard(
   s: RuntimeGameState,
   view: { shop: Shop; preview: number },
 ): () => void;
+
+export function departurePose(site: { x: number; dir: number; scale: number }, bayX: number, seconds: number): [number, number, number];

@@ -1,6 +1,6 @@
 import { ServiceVisit } from "../src/game/three/services.ts";
 import { Scene } from "three";
-import { mapYard, yardHit } from "../src/game/three/serviceYard.js";
+import { mapYard, yardHit, departurePose } from "../src/game/three/serviceYard.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -271,4 +271,23 @@ test("v1.4 • bozuk veya çakışan kayıtlar elenir", () => {
   assert.equal(c.jobs.length, 1);
   assert.equal(c.levels.mechanic, 5);
   assert.equal(c.inventory[1], 0);
+});
+
+test("Servis çıkışı her alanda kısa manevradan sonra ileri gider ve ana yola katılır", () => {
+  for (const dir of [-1,1]) for (const x of [19,39,59]) {
+    const site = {dir,x,scale:0.79};
+    for (const bay of [-6,0,6]) {
+      let [a,b] = departurePose(site,bay,0);
+      assert.ok(Math.abs(a-bay)<1e-6 && Math.abs(b)<1e-6);
+      for(let i=1;i<=640;i++) {
+        const [u,v,yaw] = departurePose(site,bay,i/20);
+        const forward = (u-a)*Math.sin(yaw)+(v-b)*Math.cos(yaw);
+        assert.ok(i<=60 ? forward<=0 : forward>=0);
+        assert.ok(Math.hypot(u-a,v-b)<1);
+        a=u; b=v;
+      }
+      assert.ok(Math.abs(x+dir*a*site.scale-4)<1e-6);
+      assert.ok(dir*(b*site.scale-62.5)>200);
+    }
+  }
 });

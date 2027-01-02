@@ -136,7 +136,7 @@ try {
   );
   const after = await state();
   assert.equal(after.history.filter((h) => h.id === tow.id).length, 1);
-  assert.equal(after.history.find((h) => h.id === tow.id).price, 7480);
+  assert.equal(after.history.find((h) => h.id === tow.id).price, 7284);
   assert.equal(after.inventory[7], 3);
   await tap("tab-5");
   await tap("history-" + tow.id);

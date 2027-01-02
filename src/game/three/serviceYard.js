@@ -53,9 +53,31 @@ function approachPose(site, x, f, out = false) {
     Math.PI - side * theta,
   ];
 }
+// Reverse just far enough to swing the nose toward the highway. Continue
+// independently of the paid order so a free lift can accept another car.
+export function departurePose(site, bayX, seconds) {
+  const side = site.dir, scale = site.scale;
+  const r = 3.2, lane = 7.5 + side;
+  const startX = site.x + side * bayX * scale;
+  const local = (x, z, yaw) => [(x-site.x)*side/scale, z/scale, yaw];
+  if (seconds <= 3) {
+    const f = Math.max(0, seconds / 3);
+    const d = (lane-r + r*Math.PI/2) * f*f*(3-2*f);
+    const a = Math.max(0, d-lane+r)/r;
+    return local(startX+r*(1-Math.cos(a)), Math.min(d,lane-r)+r*Math.sin(a), Math.PI+side*a);
+  }
+  const t = seconds-3;
+  const d = t < 1 ? 4*t*t : 8*t-4;
+  const straight = startX+r-7;
+  if (d <= straight) return local(startX+r-d,lane,-side*Math.PI/2);
+  const turn = Math.min(Math.PI/2, (d-straight)/3);
+  const highway = Math.max(0, d-straight-3*Math.PI/2);
+  return local(7-3*Math.sin(turn),lane+side*(3*(1-Math.cos(turn))+highway*1.9),
+    -side*Math.PI/2 + turn);
+}
 function work(k, c, j, x, accent, time, site) {
   const b = k.box,
-    p = Math.min(1, j.elapsed / duration(c, j)),
+    p = Math.min(1, Math.max(0, j.elapsed + (site?.offset ?? 0)) / duration(c, j)),
     t = tasks[j.task];
   const repairing = j.phase === 5,
     body = t.shop === "body";
@@ -64,13 +86,12 @@ function work(k, c, j, x, accent, time, site) {
   const lift =
     repairing && [2, 3].includes(j.task) ? Math.min(1, p * 6, (1 - p) * 6) : 0;
   if (j.phase < 4) return;
-  if (site && (j.phase === 4 || j.phase === 7)) {
-    const [cx, cz, yaw] = approachPose(
-      site,
-      x,
-      j.phase === 4 ? 1 - p : p,
-      j.phase === 7,
-    );
+  if (site && j.phase === 7) {
+    site.exits.set(j.id, { job:j, bayX:x, site, start:c.clock-j.elapsed });
+    return;
+  }
+  if (site && j.phase === 4) {
+    const [cx, cz, yaw] = approachPose(site, x, 1-p);
     car(k, j, cx, cz, 0, yaw);
     return;
   }
@@ -208,7 +229,7 @@ function work(k, c, j, x, accent, time, site) {
 }
 function truck(k, c, time, site) {
   const j = c.jobs.find((j) => j.pickup && j.phase <= 3);
-  const p = j ? Math.min(1, j.elapsed / duration(c, j)) : 0;
+  const p = j ? Math.min(1, Math.max(0, j.elapsed + (site?.offset ?? 0)) / duration(c, j)) : 0;
   let z = !j
     ? 0
     : j.phase === 1
@@ -268,7 +289,7 @@ function truck(k, c, time, site) {
   if (!site && j && j.phase >= 2)
     car(k, j, 0, z - 1 - slide * 3, 1 - slide * 0.9);
 }
-function draw(k, c, id, preview, time, site) {
+function draw(k, c, id, preview, time, site, part = "all") {
   k.begin();
   const b = k.box,
     l = preview || c.levels[id] || 1,
@@ -283,6 +304,7 @@ function draw(k, c, id, preview, time, site) {
       : 1;
   const w = n * 6 + 2,
     h = heavy ? 6 : 4.4;
+  if (part !== "moving") {
   b(0, -0.33, 0, w + 3, 0.55, parking ? 23 : 16, wall);
   b(0, -0.09, 0, w + 2.8, 0.18, parking ? 22.8 : 15.8, 0x50545c);
   b(0, h / 2, -5.4, w, h, 0.3, wall);
@@ -372,6 +394,8 @@ function draw(k, c, id, preview, time, site) {
       for (let a = 0; a < 4; a++)
         k.tube(x + 2.1, 0.38 + a * 0.69, -3.7, 1.4, 0.64, 1.4, dark);
   }
+  }
+  if (part !== "fixed") {
   if (depot)
     for (let i = 0; i < 8; i++) {
       const x = (i % 4) * 1.42 - 2.1,
@@ -399,6 +423,7 @@ function draw(k, c, id, preview, time, site) {
     for (const j of c.jobs)
       if (j.phase && tasks[j.task].shop === id)
         work(k, c, j, (j.bay - (n - 1) / 2) * 6, accent, time, site);
+  }
   k.end();
   return Math.max(w + 6, parking ? 27 : 19);
 }
@@ -454,16 +479,21 @@ export function mapYard(scene) {
     }
     lane.visible = true;
   }
-  let last = -Infinity,
-    previous;
-  return (c, reduced, quality) => {
-    if (
-      previous === c &&
-      (!c || c.clock - last < (quality === "battery" ? 0.14 : 0.066))
-    )
-      return;
-    previous = c;
-    last = c?.clock ?? -Infinity;
+  const exits = new Map();
+  let previous, lastClock = 0, visualClock = 0, outbound;
+  return (c, reduced, quality, dt = 0, speed = 1) => {
+    if (previous !== c) {
+      exits.clear();
+      visualClock = c?.clock ?? 0;
+      previous = c;
+    }
+    const clock = c?.clock ?? 0;
+    // The economy ticks at 10 Hz. Render slightly behind the latest sample,
+    // never extrapolating into another phase or advancing a paused job.
+    if (!dt || reduced || quality === "battery") visualClock = clock;
+    else visualClock = Math.min(clock, Math.max(clock - 0.12*speed, visualClock + dt*speed));
+    const changed = clock !== lastClock;
+    lastClock = clock;
     approach(c);
     for (const [index, id] of shopIds.entries()) {
       let layer = groups.get(id);
@@ -474,7 +504,7 @@ export function mapYard(scene) {
       if (!layer) {
         const group = new T.Group();
         scene.add(group);
-        layer = { group, k: kit(group) };
+        layer = { group, fixed: kit(group, true), k: kit(group) };
         groups.set(id, layer);
       }
       const { group, k } = layer;
@@ -489,7 +519,34 @@ export function mapYard(scene) {
             ? 0.79
             : 0.84;
       group.scale.setScalar(scale);
-      draw(k, c, id, 0, reduced ? 0 : c.clock, { x, dir, scale });
+      const key = c.levels[id] + ":" + c.styles[id];
+      const rebuild = key !== layer.key;
+      if (rebuild) {
+        draw(layer.fixed, c, id, 0, 0, null, "fixed");
+        layer.key = key;
+      }
+      if (!changed && !rebuild && (id === "parking" || id === "depot" || quality === "battery")) continue;
+      const site = { x, z, dir, scale, exits, offset:visualClock-clock };
+      draw(k, c, id, 0, reduced ? 0 : visualClock, site, "moving");
+    }
+    if (lane && exits.size && !outbound) {
+      const group = new T.Group();
+      lane.add(group);
+      group.scale.setScalar(0.84);
+      group.position.y = 0.14;
+      outbound = kit(group);
+    }
+    if (outbound) {
+      outbound.begin();
+      for (const [id, exit] of exits) {
+        const age = visualClock-exit.start;
+        if (age > 32) { exits.delete(id); continue; }
+        const {site,job,bayX} = exit;
+        const [x,z,yaw] = departurePose(site,bayX,age);
+        car(outbound,job,(site.x+site.dir*x*site.scale)/0.84,
+          (site.z+site.dir*z*site.scale)/0.84,0,yaw+(site.dir<0?Math.PI:0));
+      }
+      outbound.end();
     }
   };
 }

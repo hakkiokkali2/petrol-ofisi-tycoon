@@ -1142,7 +1142,7 @@ export function createView(
       }
       dirty = true;
     }
-    serviceMap(state.serviceCenter,reduced,activeQuality);
+    serviceMap(state.serviceCenter, reduced, activeQuality, dt, state.settings.gameSpeed);
     studio.frame(cameraDt,reduced,layoutRevision);
     if (dirty) {
       r.render(scene, cam);
