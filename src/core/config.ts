@@ -953,7 +953,7 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
-    version: 'Beta v1.7',
+    version: 'Beta v1.7.1',
     date: '2 Ocak 2027',
     title: 'Yaşayan trafik, akıllı servis ve performans',
     items: [
