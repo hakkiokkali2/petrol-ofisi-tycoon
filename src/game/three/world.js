@@ -124,11 +124,13 @@ export function buildWorld(r) {
         continue;
       let h = 2 + rnd() * 4;
       if (Math.abs(a) <= 68 && Math.abs(b) <= 64) {
-        box(a, 0.72, b, 0.38, 1.6, 0.38, 0x825444);
+        const trunk = box(a, 0.72, b, 0.38, 1.6, 0.38, 0x825444);
+        const inYard = a > 6 && Math.abs(b) >= 51;
+        if (inYard) yardTrunks.add(trunk);
         const col = new T.Color([0x267960, 0x548f42, 0x297d4a][i % 3]);
         col.offsetHSL(0, -0.16, -0.04);
         treeCanopySpecs.push({
-          x: a,
+          inYard, x: a,
           y: 1 + h * 0.45,
           z: b,
           h,
@@ -138,6 +140,7 @@ export function buildWorld(r) {
       }
     }
   }
+  const yardTrunks = new T.Group();
   const treeCanopySpecs = [];
   const labels = {};
   build();
@@ -235,6 +238,8 @@ export function buildWorld(r) {
     }
   }
 
+  batch(yardTrunks);
+  scene.add(yardTrunks);
   batch(scene);
   const countryside = createCountryside(scene);
 
@@ -261,7 +266,7 @@ export function buildWorld(r) {
     _windP.set(t.x, t.y - t.h * 0.5, t.z);
     _windE.set(0, 0, 0);
     _windQ.setFromEuler(_windE);
-    _windS.set(t.h, t.h, t.h);
+    _windS.setScalar(t.inYard && !yardTrunks.visible ? 0 : t.h);
     _windM.compose(_windP, _windQ, _windS);
     canopyMesh.setMatrixAt(i, _windM);
     canopyMesh.setColorAt(i, t.col);
@@ -392,17 +397,19 @@ export function buildWorld(r) {
   }
 
   let windWasActive = false;
-  function updateWind(time, reduced, quality) {
+  function updateWind(time, reduced, quality, yardOpen = false) {
+    const changed = yardTrunks.visible === yardOpen;
+    yardTrunks.visible = !yardOpen;
     const off = Boolean(reduced) || quality === "battery";
     if (off) {
-      if (!windWasActive) return false;
+      if (!windWasActive && !changed) return false;
       windWasActive = false;
       for (let i = 0; i < treeCanopySpecs.length; i++) {
         const t = treeCanopySpecs[i];
         _windP.set(t.x, t.y - t.h * 0.5, t.z);
         _windE.set(0, 0, 0);
         _windQ.setFromEuler(_windE);
-        _windS.set(t.h, t.h, t.h);
+        _windS.setScalar(t.inYard && !yardTrunks.visible ? 0 : t.h);
         _windM.compose(_windP, _windQ, _windS);
         canopyMesh.setMatrixAt(i, _windM);
       }
@@ -421,7 +428,7 @@ export function buildWorld(r) {
       _windP.set(t.x, t.y - t.h * 0.5, t.z);
       _windE.set(cross, 0, sway);
       _windQ.setFromEuler(_windE);
-      _windS.set(t.h, t.h, t.h);
+      _windS.setScalar(t.inYard && !yardTrunks.visible ? 0 : t.h);
       _windM.compose(_windP, _windQ, _windS);
       canopyMesh.setMatrixAt(i, _windM);
     }

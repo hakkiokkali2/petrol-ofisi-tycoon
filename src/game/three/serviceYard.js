@@ -284,7 +284,7 @@ function draw(k, c, id, preview, time, site) {
   const w = n * 6 + 2,
     h = heavy ? 6 : 4.4;
   b(0, -0.33, 0, w + 3, 0.55, parking ? 23 : 16, wall);
-  b(0, -0.09, 0, w + 2.8, 0.18, parking ? 22.8 : 15.8, 0x899ca5);
+  b(0, -0.09, 0, w + 2.8, 0.18, parking ? 22.8 : 15.8, 0x50545c);
   b(0, h / 2, -5.4, w, h, 0.3, wall);
   for (const sign of [-1, 1]) {
     b((sign * w) / 2, h / 2, -2.3, 0.25, h, 6.4, wall);
@@ -302,6 +302,32 @@ function draw(k, c, id, preview, time, site) {
   }
   b(0, h, -4.4, w + 0.6, 0.48, 2.6, accent);
   b(0, h - 0.34, -3.18, w, 0.11, 0.16, white);
+  if (!parking) {
+    // Ribbed canopy, glazed fascia and protected door jambs.
+    b(0, h, -1.4, w+0.45, 0.18, 3.65, steel);
+    for (let i=0; i<=w; i++) b(i-w/2,h+0.12,-1.4,0.07,0.08,3.6,wall);
+    b(0,h,0.46,w+0.6,0.68,0.26,wall);
+    b(0,h-0.31,0.62,w+0.6,0.09,0.08,accent);
+    for (let i=0; i<n; i++) {
+      const x = (i-(n-1)/2)*6;
+      b(x,h,0.61,4.7,0.4,0.04,0x608aa0);
+      for (const sign of [-1,1]) {
+        b(x+sign*1.4,h,0.65,0.09,0.43,0.05,steel);
+        b(x+sign*2.55,h/2,0.36,0.27,h,0.4,wall);
+        for (let j=0;j<4;j++)
+          b(x+sign*2.55,0.2+j*0.3,0.42,0.36,0.3,0.44,j%2?dark:yellow);
+      }
+      b(x,h-0.47,0.42,3.85,0.11,0.2,0xfff0bd);
+      if (id==="body") for(const sign of [-1,1])
+        b(x+sign*2.2,1.9,-2,0.12,2.8,0.22,white);
+      if (id==="mechanic") for(const sign of [-1,1])
+        b(x+sign*0.9,0.08,0,0.48,0.08,5.4,accent);
+    }
+    if(l>=2) for(const sign of [-1,1]) {
+      b(sign*(w/2-0.9),h+0.4,-1.4,1.35,0.58,1.45,white);
+      k.tube(sign*(w/2-0.9),h+0.72,-1.4,1,0.08,1,dark);
+    }
+  }
   if (l >= 4) {
     b(0, h + 0.91, -4.4, w - 1, 1.56, 1.85, 0x49788c);
     for (let i = 0; i < n * 4; i++)
@@ -313,7 +339,7 @@ function draw(k, c, id, preview, time, site) {
       k.tube(i * 1.72, h + 2.22, -4.5, 1.25, 0.55, 1.25, steel);
   for (let i = 0; i < n; i++) {
     const x = (i - (n - 1) / 2) * 6;
-    b(x, 0.02, 0, 5.5, 0.04, 9.7, 0x52616e);
+    b(x, 0.02, 0, 5.5, 0.04, 9.7, 0x50545c);
     for (const sign of [-1, 1]) {
       b(x + sign * 2.68, 0.05, 1, 0.09, 0.05, 11, white);
       if (!parking && !depot) {
@@ -404,8 +430,8 @@ export function mapYard(scene) {
       const roads = kit(lane, true);
       roads.begin();
       for (const d of [-1, 1]) {
-        roads.box(37, 0, 55 * d, 62, 0.08, 5, 0x465463);
-        roads.box(39, 0.02, 62.5 * d, 60, 0.06, 10, 0x647789);
+        roads.box(37, 0.025, 55 * d, 62, 0.08, 5, 0x50545c);
+        roads.box(39, 0.035, 62.5 * d, 60, 0.06, 10, 0x50545c);
         for (let i = 0; i < 15; i++)
           roads.box(8 + i * 4, 0.065, 55 * d, 1.7, 0.02, 0.11, white);
         for (const x of [9, 29, 49, 69])

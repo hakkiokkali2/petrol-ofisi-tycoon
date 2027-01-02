@@ -1102,7 +1102,7 @@ export function createView(
       dirty = true;
     }
     if (rain(dt, raining, activeQuality, cam, reduced)) dirty = true;
-    if (state.started && updateWind(op.time, reduced, activeQuality)) dirty = true;
+    if (state.started && updateWind(op.time, reduced, activeQuality, Boolean(state.serviceCenter && Object.values(state.serviceCenter.levels).some(Boolean)))) dirty = true;
     zoomFrame(dt, reduced);
     if (state.started || dirty) {
       draw(
