@@ -14718,50 +14718,89 @@ test("v1.3: comparing a later level leaves ownership and current thumbnail intac
 });
 
 test("west convoy clears six pumps without a permanent exit queue", async () => {
-  const {s,m}=await trafficBeta();
-  s.westLayout="parallel";
-  s.rearLandUnlocked=s.westSouthUnlocked=true;
-  s.upgrades.pumps=6;
-  const bays=Array.from({length:6},(_,i)=>{
-    m["pump"+i]=[-19-17*(i%2),-22+Math.floor(i/2)*20,0];
-    const b=new Bay(i);
-    b.phase="exit";
-    b.order={kind:"bus",fuel:"dizel",liters:50};
-    b.model=i%2?"bus":"van";
+  const { s, m } = await trafficBeta();
+  s.westLayout = "parallel";
+  s.rearLandUnlocked = s.westSouthUnlocked = true;
+  s.upgrades.pumps = 6;
+  const bays = Array.from({ length: 6 }, (_, i) => {
+    m["pump" + i] = [-19 - 17 * (i % 2), -22 + Math.floor(i / 2) * 20, 0];
+    const b = new Bay(i);
+    b.model = i % 2 ? "bus" : "van";
     return b;
   });
-  const net=network(m,1,s);
-  for(let trial=0;trial<60;trial++){
-  const t=new Traffic();
-  for(const b of bays){b.phase="exit";b.order={kind:"bus",fuel:"dizel",liters:50}; b.progress=0;b.journey=undefined;}
-  for(const b of bays) assert.ok(!net.lanes[b.index].exit.routeMeta.blocked);
-  for(let frame=0; frame<2400 && bays.some(b=>b.phase==="exit"); frame++){
-    const active=bays.filter(b=>frame>=((trial*(b.index+1)*17)%160));
-    t.step(active,[],0.05,m,{net});
-    for(const b of active) if(b.phase==="exit")
-      b.tick(s,0.05,{net,route:net.lanes[b.index].exit,trafficFactor:t.speedFactor(b),layoutRevision:1});
-  }
-  assert.ok(bays.every(b=>b.phase==="idle"),trial+JSON.stringify((t as any).roadUsers.map(({x,z,fx,fz,dist,gateS,priority})=>[x,z,fx,fz,gateS-dist,priority])));
+  const net = network(m, 1, s);
+  for (let trial = 0; trial < 60; trial++) {
+    const t = new Traffic();
+    for (const b of bays) {
+      b.phase = "exit";
+      b.order = { kind: "bus", fuel: "dizel", liters: 50 };
+      b.progress = 0;
+      b.journey = undefined;
+    }
+    for (const b of bays) assert.ok(!net.lanes[b.index].exit.routeMeta.blocked);
+    for (
+      let frame = 0;
+      frame < 2400 && bays.some((b) => b.phase === "exit");
+      frame++
+    ) {
+      const active = bays.filter(
+        (b) => frame >= (trial * (b.index + 1) * 17) % 160,
+      );
+      t.step(active, [], 0.05, m, { net });
+      for (const b of active)
+        if (b.phase === "exit")
+          b.tick(s, 0.05, {
+            net,
+            route: net.lanes[b.index].exit,
+            trafficFactor: t.speedFactor(b),
+            layoutRevision: 1,
+          });
+    }
+    assert.ok(
+      bays.every((b) => b.phase === "idle"),
+      JSON.stringify({ trial, progress: bays.map((b) => b.progress) }),
+    );
   }
 });
 
 test("rain follows distant camera and respects motion settings", async () => {
-  const {createRain}=await import("../src/game/three/rain.js");
-  const {OrthographicCamera}=await import("three");
-  const scene=new Scene(), update=createRain(scene);
-  const cam=new OrthographicCamera(-70,70,48,-48,1,500);
-  cam.position.set(100,100,100);
-  cam.lookAt(0,0,0);
-  update(0.1,true,"high",cam,false);
-  const rain=scene.children[0] as any;
-  const xyz=rain.geometry.attributes.position.array;
-  for(const axis of [0,2]){
-    const coords=xyz.filter((_:number,i:number)=>i%6===axis);
-    assert.ok(Math.min(...coords)<-70 && Math.max(...coords)>70);
+  const { createRain } = await import("../src/game/three/rain.js");
+  const { OrthographicCamera } = await import("three");
+  const scene = new Scene(),
+    update = createRain(scene);
+  const cam = new OrthographicCamera(-70, 70, 48, -48, 1, 500);
+  cam.position.set(100, 100, 100);
+  cam.lookAt(0, 0, 0);
+  update(0.1, true, "high", cam, false);
+  const rain = scene.children[0] as any;
+  const xyz = rain.geometry.attributes.position.array;
+  for (const axis of [0, 2]) {
+    const coords = xyz.filter((_: number, i: number) => i % 6 === axis);
+    assert.ok(Math.min(...coords) < -70 && Math.max(...coords) > 70);
   }
-  cam.position.x+=400;
-  update(0.1,true,"balanced",cam,false);
-  assert.ok(xyz[0]>200);
-  update(0.1,true,"high",cam,true);
-  assert.equal(rain.visible,false);
+  cam.position.x += 400;
+  update(0.1, true, "balanced", cam, false);
+  assert.ok(xyz[0] > 200);
+  update(0.1, true, "high", cam, true);
+  assert.equal(rain.visible, false);
+});
+
+test("Only staffed security intercepts a departing thief", async () => {
+  for (const staffed of [false, true]) {
+    const { s } = await trafficBeta();
+    const bay = new Bay(0);
+    const op = new Operations(s, new EventBus(), [bay]);
+    if (staffed) {
+      s.staff.security = 1;
+      s.staffRoster.push({ id: "guard", role: "security", level: 1 } as any);
+    }
+    bay.phase = "exit";
+    op.thief = 0;
+    op.tick(1.3);
+    assert.equal(op.thief, staffed ? -1 : 0);
+    bay.phase = "idle";
+    op.tick(0.1);
+    assert.equal(op.thief, -1);
+    assert.equal(s.stats.theftCaught, Number(staffed));
+  }
 });

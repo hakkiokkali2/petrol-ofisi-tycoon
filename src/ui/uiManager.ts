@@ -723,7 +723,13 @@ export class UIManager {
     }
   }
 
+  private faultyPump = -1;
+
   private subscribeEvents(): void {
+    this.bus.on('pump:fault', ({ index }) => {
+      this.faultyPump = index;
+      if (this.state.activeTab === 'station') this.renderActiveTab(true);
+    });
     this.bus.on('state:changed', () => {
       this.renderTopHud();
       this.renderStageOverlay();
@@ -1580,6 +1586,8 @@ export class UIManager {
           soundEngine.playError();
           this.bus.emit('toast', { text: 'Zaten aktif bir filo kontratı var.', tone: 'warn' });
         }
+      } else if (action === 'repair-pump') {
+        this.bus.emit('pump:repair', { index: this.faultyPump });
       } else if (action === 'buy-station') {
         const id = btn.dataset.id as StationUpgradeId;
         if (this.tryStart3DBuyPlacement('station', id)) return;
@@ -3731,6 +3739,8 @@ export class UIManager {
             </div>
             <p class="card-desc">${def.description}</p>
             <div class="card-effect">${effectLabel}</div>
+            ${def.id === 'pumps' && this.faultyPump >= 0
+              ? '<button type="button" class="buy-btn can-buy" data-action="repair-pump">Pompa ' + (this.faultyPump + 1) + ' · Onar</button>' : ''}
             ${
               officeLocked
                 ? `<div class="office-gate-pill">${iconSvg('building', 11)} <span>Ofis Sv.${reqOffice} Gerekli</span></div>`
@@ -6060,7 +6070,6 @@ export class UIManager {
             <div class="stat-box"><span>Acil Öncelik</span><strong>${this.state.stats.emergencyServed}</strong></div>
             <div class="stat-box"><span>İnfluencer</span><strong>${this.state.stats.influencersServed}</strong></div>
             <div class="stat-box"><span>VIP Müşteri</span><strong>${this.state.stats.vipServed}</strong></div>
-            <div class="stat-box"><span>En Yüksek Kombo</span><strong>x${this.state.stats.maxCombo}</strong></div>
             <div class="stat-box"><span>Pompa Tamiri</span><strong>${this.state.stats.pumpsRepaired}</strong></div>
             <div class="stat-box"><span>Tanker Sevki</span><strong>${this.state.stats.tankersCalled}</strong></div>
             <div class="stat-box"><span>Yıkanan Araç</span><strong>${this.state.stats.carsWashed}</strong></div>

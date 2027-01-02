@@ -241,7 +241,15 @@ export function createStationGame(
   };
   bus.on("game:reset", clear);
   bus.on("game:branchExpanded", clear);
+  let reportedFault = -1;
+  bus.on("pump:repair", ({ index }) => {
+    if (state.started && index === op.broken) op.repair(index, 1);
+  });
   function controls() {
+    if (reportedFault !== op.broken) {
+      reportedFault = op.broken;
+      bus.emit("pump:fault", { index: reportedFault });
+    }
     alert.hidden = !state.started || !op.spill;
     alert.textContent = "Döküntüyü temizle";
     bar.hidden = !state.started;

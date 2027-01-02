@@ -37,10 +37,10 @@ function car(k, j, x, z, y = 0, yaw = Math.PI) {
   k.at();
 }
 // Local coordinates, measured from the bay. Straight frontage and a quarter turn.
-function approachPose(site, x, f, out = false) {
+function approachPose(site, x, f) {
   const radius = 3.1,
     side = site.dir,
-    lane = (7.5 + (out ? 1 : -1) * side) / site.scale;
+    lane = (7.5 - side) / site.scale;
   const run = Math.max(0, (site.x - 6) / site.scale + side * x - radius);
   const arc = (Math.PI * radius) / 2;
   const distance = f * (lane - radius + arc + run);
@@ -56,28 +56,40 @@ function approachPose(site, x, f, out = false) {
 // Reverse just far enough to swing the nose toward the highway. Continue
 // independently of the paid order so a free lift can accept another car.
 export function departurePose(site, bayX, seconds) {
-  const side = site.dir, scale = site.scale;
-  const r = 3.2, lane = 7.5 + side;
+  const side = site.dir,
+    scale = site.scale;
+  const r = 3.2,
+    lane = 7.5 + side;
   const startX = site.x + side * bayX * scale;
-  const local = (x, z, yaw) => [(x-site.x)*side/scale, z/scale, yaw];
+  const local = (x, z, yaw) => [((x - site.x) * side) / scale, z / scale, yaw];
   if (seconds <= 3) {
     const f = Math.max(0, seconds / 3);
-    const d = (lane-r + r*Math.PI/2) * f*f*(3-2*f);
-    const a = Math.max(0, d-lane+r)/r;
-    return local(startX+r*(1-Math.cos(a)), Math.min(d,lane-r)+r*Math.sin(a), Math.PI+side*a);
+    const d = (lane - r + (r * Math.PI) / 2) * f * f * (3 - 2 * f);
+    const a = Math.max(0, d - lane + r) / r;
+    return local(
+      startX + r * (1 - Math.cos(a)),
+      Math.min(d, lane - r) + r * Math.sin(a),
+      Math.PI + side * a,
+    );
   }
-  const t = seconds-3;
-  const d = t < 1 ? 4*t*t : 8*t-4;
-  const straight = startX+r-7;
-  if (d <= straight) return local(startX+r-d,lane,-side*Math.PI/2);
-  const turn = Math.min(Math.PI/2, (d-straight)/3);
-  const highway = Math.max(0, d-straight-3*Math.PI/2);
-  return local(7-3*Math.sin(turn),lane+side*(3*(1-Math.cos(turn))+highway*1.9),
-    -side*Math.PI/2 + turn);
+  const t = seconds - 3;
+  const d = t < 1 ? 4 * t * t : 8 * t - 4;
+  const straight = startX + r - 7;
+  if (d <= straight) return local(startX + r - d, lane, (-side * Math.PI) / 2);
+  const turn = Math.min(Math.PI / 2, (d - straight) / 3);
+  const highway = Math.max(0, d - straight - (3 * Math.PI) / 2);
+  return local(
+    7 - 3 * Math.sin(turn),
+    lane + side * (3 * (1 - Math.cos(turn)) + highway * 1.9),
+    (-side * Math.PI) / 2 + turn,
+  );
 }
 function work(k, c, j, x, accent, time, site) {
   const b = k.box,
-    p = Math.min(1, Math.max(0, j.elapsed + (site?.offset ?? 0)) / duration(c, j)),
+    p = Math.min(
+      1,
+      Math.max(0, j.elapsed + (site?.offset ?? 0)) / duration(c, j),
+    ),
     t = tasks[j.task];
   const repairing = j.phase === 5,
     body = t.shop === "body";
@@ -87,11 +99,19 @@ function work(k, c, j, x, accent, time, site) {
     repairing && [2, 3].includes(j.task) ? Math.min(1, p * 6, (1 - p) * 6) : 0;
   if (j.phase < 4) return;
   if (site && j.phase === 7) {
-    site.exits.set(j.id, { job:j, bayX:x, site, start:c.clock-j.elapsed });
+    if (!site.exits.has(j.id)) {
+      const { x: origin, z, dir, scale } = site;
+      site.exits.set(j.id, {
+        job: j,
+        bayX: x,
+        site: { x: origin, z, dir, scale },
+        start: c.clock - j.elapsed,
+      });
+    }
     return;
   }
   if (site && j.phase === 4) {
-    const [cx, cz, yaw] = approachPose(site, x, 1-p);
+    const [cx, cz, yaw] = approachPose(site, x, 1 - p);
     car(k, j, cx, cz, 0, yaw);
     return;
   }
@@ -229,7 +249,9 @@ function work(k, c, j, x, accent, time, site) {
 }
 function truck(k, c, time, site) {
   const j = c.jobs.find((j) => j.pickup && j.phase <= 3);
-  const p = j ? Math.min(1, Math.max(0, j.elapsed + (site?.offset ?? 0)) / duration(c, j)) : 0;
+  const p = j
+    ? Math.min(1, Math.max(0, j.elapsed + (site?.offset ?? 0)) / duration(c, j))
+    : 0;
   let z = !j
     ? 0
     : j.phase === 1
@@ -305,124 +327,136 @@ function draw(k, c, id, preview, time, site, part = "all") {
   const w = n * 6 + 2,
     h = heavy ? 6 : 4.4;
   if (part !== "moving") {
-  b(0, -0.33, 0, w + 3, 0.55, parking ? 23 : 16, wall);
-  b(0, -0.09, 0, w + 2.8, 0.18, parking ? 22.8 : 15.8, 0x50545c);
-  b(0, h / 2, -5.4, w, h, 0.3, wall);
-  for (const sign of [-1, 1]) {
-    b((sign * w) / 2, h / 2, -2.3, 0.25, h, 6.4, wall);
-    b((sign * w) / 2, h, -2.3, 0.34, 0.19, 6.6, accent);
-    for (let i = 0; i < 7; i++)
-      b(
-        sign * (w / 2 + 0.65),
-        0.1,
-        i * 2 - 6,
-        0.68,
-        0.2,
-        1.95,
-        i % 2 ? white : dark,
-      );
-  }
-  b(0, h, -4.4, w + 0.6, 0.48, 2.6, accent);
-  b(0, h - 0.34, -3.18, w, 0.11, 0.16, white);
-  if (!parking) {
-    // Ribbed canopy, glazed fascia and protected door jambs.
-    b(0, h, -1.4, w+0.45, 0.18, 3.65, steel);
-    for (let i=0; i<=w; i++) b(i-w/2,h+0.12,-1.4,0.07,0.08,3.6,wall);
-    b(0,h,0.46,w+0.6,0.68,0.26,wall);
-    b(0,h-0.31,0.62,w+0.6,0.09,0.08,accent);
-    for (let i=0; i<n; i++) {
-      const x = (i-(n-1)/2)*6;
-      b(x,h,0.61,4.7,0.4,0.04,0x608aa0);
-      for (const sign of [-1,1]) {
-        b(x+sign*1.4,h,0.65,0.09,0.43,0.05,steel);
-        b(x+sign*2.55,h/2,0.36,0.27,h,0.4,wall);
-        for (let j=0;j<4;j++)
-          b(x+sign*2.55,0.2+j*0.3,0.42,0.36,0.3,0.44,j%2?dark:yellow);
-      }
-      b(x,h-0.47,0.42,3.85,0.11,0.2,0xfff0bd);
-      if (id==="body") for(const sign of [-1,1])
-        b(x+sign*2.2,1.9,-2,0.12,2.8,0.22,white);
-      if (id==="mechanic") for(const sign of [-1,1])
-        b(x+sign*0.9,0.08,0,0.48,0.08,5.4,accent);
-    }
-    if(l>=2) for(const sign of [-1,1]) {
-      b(sign*(w/2-0.9),h+0.4,-1.4,1.35,0.58,1.45,white);
-      k.tube(sign*(w/2-0.9),h+0.72,-1.4,1,0.08,1,dark);
-    }
-  }
-  if (l >= 4) {
-    b(0, h + 0.91, -4.4, w - 1, 1.56, 1.85, 0x49788c);
-    for (let i = 0; i < n * 4; i++)
-      b(i * 1.5 - 3 * n, h + 0.92, -3.42, 0.1, 1.7, 0.11, white);
-    b(0, h + 1.8, -4.4, w, 0.2, 2.4, wall);
-  }
-  if (l >= 5)
-    for (let i = -1; i <= 1; i++)
-      k.tube(i * 1.72, h + 2.22, -4.5, 1.25, 0.55, 1.25, steel);
-  for (let i = 0; i < n; i++) {
-    const x = (i - (n - 1) / 2) * 6;
-    b(x, 0.02, 0, 5.5, 0.04, 9.7, 0x50545c);
+    b(0, -0.33, 0, w + 3, 0.55, parking ? 23 : 16, wall);
+    b(0, -0.09, 0, w + 2.8, 0.18, parking ? 22.8 : 15.8, 0x50545c);
+    b(0, h / 2, -5.4, w, h, 0.3, wall);
     for (const sign of [-1, 1]) {
-      b(x + sign * 2.68, 0.05, 1, 0.09, 0.05, 11, white);
-      if (!parking && !depot) {
-        b(x + sign * 2.41, h * 0.42, -1, 0.28, h * 0.84, 0.4, accent);
-        b(x + sign * 2.41, 0.15, -1, 0.68, 0.24, 1, dark);
-      }
-    }
-    for (let a = -4; a <= 4; a++)
-      b(x + a * 0.55, 0.065, 4.75, 0.46, 0.05, 0.4, a % 2 ? yellow : dark);
-    if (heavy) b(x, 0.052, 0, 1.44, 0.02, 7, dark);
-    if (l >= 2) {
-      b(x, 2.66, -5.12, 2.8, 1.48, 0.22, dark);
-      for (let a = 0; a < 4; a++)
+      b((sign * w) / 2, h / 2, -2.3, 0.25, h, 6.4, wall);
+      b((sign * w) / 2, h, -2.3, 0.34, 0.19, 6.6, accent);
+      for (let i = 0; i < 7; i++)
         b(
-          x - 0.55 + a * 0.14,
-          3.08 - 0.26 * a,
-          -4.99,
-          1 + a * 0.28,
+          sign * (w / 2 + 0.65),
           0.1,
-          0.06,
-          a === 2 ? yellow : accent,
+          i * 2 - 6,
+          0.68,
+          0.2,
+          1.95,
+          i % 2 ? white : dark,
         );
     }
-    if (l >= 3) b(x, h - 0.1, -1, 5.3, 0.14, 0.25, white);
-    if (!heavy) {
-      b(x, 0.71, -4.53, 3.3, 1.4, 1.1, 0xc94a33);
-      for (let a = 0; a < 4; a++)
-        b(x, 0.31 + a * 0.29, -3.95, 3, 0.07, 0.06, white);
-    } else
-      for (let a = 0; a < 4; a++)
-        k.tube(x + 2.1, 0.38 + a * 0.69, -3.7, 1.4, 0.64, 1.4, dark);
-  }
+    b(0, h, -4.4, w + 0.6, 0.48, 2.6, accent);
+    b(0, h - 0.34, -3.18, w, 0.11, 0.16, white);
+    if (!parking) {
+      // Ribbed canopy, glazed fascia and protected door jambs.
+      b(0, h, -1.4, w + 0.45, 0.18, 3.65, steel);
+      for (let i = 0; i <= w; i++)
+        b(i - w / 2, h + 0.12, -1.4, 0.07, 0.08, 3.6, wall);
+      b(0, h, 0.46, w + 0.6, 0.68, 0.26, wall);
+      b(0, h - 0.31, 0.62, w + 0.6, 0.09, 0.08, accent);
+      for (let i = 0; i < n; i++) {
+        const x = (i - (n - 1) / 2) * 6;
+        b(x, h, 0.61, 4.7, 0.4, 0.04, 0x608aa0);
+        for (const sign of [-1, 1]) {
+          b(x + sign * 1.4, h, 0.65, 0.09, 0.43, 0.05, steel);
+          b(x + sign * 2.55, h / 2, 0.36, 0.27, h, 0.4, wall);
+          for (let j = 0; j < 4; j++)
+            b(
+              x + sign * 2.55,
+              0.2 + j * 0.3,
+              0.42,
+              0.36,
+              0.3,
+              0.44,
+              j % 2 ? dark : yellow,
+            );
+        }
+        b(x, h - 0.47, 0.42, 3.85, 0.11, 0.2, 0xfff0bd);
+        if (id === "body")
+          for (const sign of [-1, 1])
+            b(x + sign * 2.2, 1.9, -2, 0.12, 2.8, 0.22, white);
+        if (id === "mechanic")
+          for (const sign of [-1, 1])
+            b(x + sign * 0.9, 0.08, 0, 0.48, 0.08, 5.4, accent);
+      }
+      if (l >= 2)
+        for (const sign of [-1, 1]) {
+          b(sign * (w / 2 - 0.9), h + 0.4, -1.4, 1.35, 0.58, 1.45, white);
+          k.tube(sign * (w / 2 - 0.9), h + 0.72, -1.4, 1, 0.08, 1, dark);
+        }
+    }
+    if (l >= 4) {
+      b(0, h + 0.91, -4.4, w - 1, 1.56, 1.85, 0x49788c);
+      for (let i = 0; i < n * 4; i++)
+        b(i * 1.5 - 3 * n, h + 0.92, -3.42, 0.1, 1.7, 0.11, white);
+      b(0, h + 1.8, -4.4, w, 0.2, 2.4, wall);
+    }
+    if (l >= 5)
+      for (let i = -1; i <= 1; i++)
+        k.tube(i * 1.72, h + 2.22, -4.5, 1.25, 0.55, 1.25, steel);
+    for (let i = 0; i < n; i++) {
+      const x = (i - (n - 1) / 2) * 6;
+      b(x, 0.02, 0, 5.5, 0.04, 9.7, 0x50545c);
+      for (const sign of [-1, 1]) {
+        b(x + sign * 2.68, 0.05, 1, 0.09, 0.05, 11, white);
+        if (!parking && !depot) {
+          b(x + sign * 2.41, h * 0.42, -1, 0.28, h * 0.84, 0.4, accent);
+          b(x + sign * 2.41, 0.15, -1, 0.68, 0.24, 1, dark);
+        }
+      }
+      for (let a = -4; a <= 4; a++)
+        b(x + a * 0.55, 0.065, 4.75, 0.46, 0.05, 0.4, a % 2 ? yellow : dark);
+      if (heavy) b(x, 0.052, 0, 1.44, 0.02, 7, dark);
+      if (l >= 2) {
+        b(x, 2.66, -5.12, 2.8, 1.48, 0.22, dark);
+        for (let a = 0; a < 4; a++)
+          b(
+            x - 0.55 + a * 0.14,
+            3.08 - 0.26 * a,
+            -4.99,
+            1 + a * 0.28,
+            0.1,
+            0.06,
+            a === 2 ? yellow : accent,
+          );
+      }
+      if (l >= 3) b(x, h - 0.1, -1, 5.3, 0.14, 0.25, white);
+      if (!heavy) {
+        b(x, 0.71, -4.53, 3.3, 1.4, 1.1, 0xc94a33);
+        for (let a = 0; a < 4; a++)
+          b(x, 0.31 + a * 0.29, -3.95, 3, 0.07, 0.06, white);
+      } else
+        for (let a = 0; a < 4; a++)
+          k.tube(x + 2.1, 0.38 + a * 0.69, -3.7, 1.4, 0.64, 1.4, dark);
+    }
   }
   if (part !== "fixed") {
-  if (depot)
-    for (let i = 0; i < 8; i++) {
-      const x = (i % 4) * 1.42 - 2.1,
-        z = i < 4 ? -1.8 : 1.8;
-      b(x, 0.12, z, 1.35, 0.24, 1.55, 0xb2875e);
-      for (let a = 0; a < Math.min(5, Math.ceil(c.inventory[i] / 3)); a++) {
-        b(x, 0.6 + a * 0.75, z, 1.2, 0.72, 1.26, 0xe2b77c);
-        b(x, 0.6 + a * 0.75, z, 0.17, 0.74, 1.27, white);
+    if (depot)
+      for (let i = 0; i < 8; i++) {
+        const x = (i % 4) * 1.42 - 2.1,
+          z = i < 4 ? -1.8 : 1.8;
+        b(x, 0.12, z, 1.35, 0.24, 1.55, 0xb2875e);
+        for (let a = 0; a < Math.min(5, Math.ceil(c.inventory[i] / 3)); a++) {
+          b(x, 0.6 + a * 0.75, z, 1.2, 0.72, 1.26, 0xe2b77c);
+          b(x, 0.6 + a * 0.75, z, 0.17, 0.74, 1.27, white);
+        }
       }
-    }
-  if (parking)
-    for (
-      let i = 0;
-      i < capacity({ ...c, levels: { ...c.levels, parking: l } });
-      i++
-    ) {
-      const x = ((i % n) - (n - 1) / 2) * 6,
-        z = i < n ? 0 : 9;
-      if (z) b(x, 0.025, z - 1, 5.4, 0.05, 6.4, steel);
-      const j = c.jobs.find((j) => !j.phase && j.spot === i);
-      if (j && !preview) car(k, j, x, z - 1);
-    }
-  if (id === "tow") truck(k, c, time, site);
-  else if (!preview)
-    for (const j of c.jobs)
-      if (j.phase && tasks[j.task].shop === id)
-        work(k, c, j, (j.bay - (n - 1) / 2) * 6, accent, time, site);
+    if (parking)
+      for (
+        let i = 0;
+        i < capacity({ ...c, levels: { ...c.levels, parking: l } });
+        i++
+      ) {
+        const x = ((i % n) - (n - 1) / 2) * 6,
+          z = i < n ? 0 : 9;
+        if (z) b(x, 0.025, z - 1, 5.4, 0.05, 6.4, steel);
+        const j = c.jobs.find((j) => !j.phase && j.spot === i);
+        if (j && !preview) car(k, j, x, z - 1);
+      }
+    if (id === "tow") truck(k, c, time, site);
+    else if (!preview)
+      for (const j of c.jobs)
+        if (j.phase && tasks[j.task].shop === id)
+          work(k, c, j, (j.bay - (n - 1) / 2) * 6, accent, time, site);
   }
   k.end();
   return Math.max(w + 6, parking ? 27 : 19);
@@ -480,7 +514,10 @@ export function mapYard(scene) {
     lane.visible = true;
   }
   const exits = new Map();
-  let previous, lastClock = 0, visualClock = 0, outbound;
+  let previous,
+    lastClock = 0,
+    visualClock = 0,
+    outbound;
   return (c, reduced, quality, dt = 0, speed = 1) => {
     if (previous !== c) {
       exits.clear();
@@ -491,7 +528,11 @@ export function mapYard(scene) {
     // The economy ticks at 10 Hz. Render slightly behind the latest sample,
     // never extrapolating into another phase or advancing a paused job.
     if (!dt || reduced || quality === "battery") visualClock = clock;
-    else visualClock = Math.min(clock, Math.max(clock - 0.12*speed, visualClock + dt*speed));
+    else
+      visualClock = Math.min(
+        clock,
+        Math.max(clock - 0.12 * speed, visualClock + dt * speed),
+      );
     const changed = clock !== lastClock;
     lastClock = clock;
     approach(c);
@@ -519,14 +560,19 @@ export function mapYard(scene) {
             ? 0.79
             : 0.84;
       group.scale.setScalar(scale);
-      const key = c.levels[id] + ":" + c.styles[id];
+      const key = c.levels[id] + ":" + c.styles[id] + ":" + c.yardSlots[index];
       const rebuild = key !== layer.key;
       if (rebuild) {
         draw(layer.fixed, c, id, 0, 0, null, "fixed");
         layer.key = key;
       }
-      if (!changed && !rebuild && (id === "parking" || id === "depot" || quality === "battery")) continue;
-      const site = { x, z, dir, scale, exits, offset:visualClock-clock };
+      if (
+        !changed &&
+        !rebuild &&
+        (id === "parking" || id === "depot" || quality === "battery")
+      )
+        continue;
+      const site = { x, z, dir, scale, exits, offset: visualClock - clock };
       draw(k, c, id, 0, reduced ? 0 : visualClock, site, "moving");
     }
     if (lane && exits.size && !outbound) {
@@ -539,12 +585,21 @@ export function mapYard(scene) {
     if (outbound) {
       outbound.begin();
       for (const [id, exit] of exits) {
-        const age = visualClock-exit.start;
-        if (age > 32) { exits.delete(id); continue; }
-        const {site,job,bayX} = exit;
-        const [x,z,yaw] = departurePose(site,bayX,age);
-        car(outbound,job,(site.x+site.dir*x*site.scale)/0.84,
-          (site.z+site.dir*z*site.scale)/0.84,0,yaw+(site.dir<0?Math.PI:0));
+        const age = visualClock - exit.start;
+        if (age > 32) {
+          exits.delete(id);
+          continue;
+        }
+        const { site, job, bayX } = exit;
+        const [x, z, yaw] = departurePose(site, bayX, age);
+        car(
+          outbound,
+          job,
+          (site.x + site.dir * x * site.scale) / 0.84,
+          (site.z + site.dir * z * site.scale) / 0.84,
+          0,
+          yaw + (site.dir < 0 ? Math.PI : 0),
+        );
       }
       outbound.end();
     }

@@ -20,7 +20,9 @@ export function createRain(scene) {
   scene.add(rain);
   rain.material.opacity = 0;
   const direction = new T.Vector3();
-  let cx = 0, cz = 0, radius = 90;
+  let cx = 0,
+    cz = 0,
+    radius = 90;
   function seed(i, top) {
     const x = (Math.random() * 2 - 1) * radius,
       z = (Math.random() * 2 - 1) * radius,
@@ -37,7 +39,9 @@ export function createRain(scene) {
   return (dt, enabled, preset, camera, reduced) => {
     const off = reduced || preset === "battery";
     const alpha = rain.material.opacity;
-    rain.material.opacity = off ? 0 : Math.max(0, Math.min(0.46, alpha + (enabled ? dt : -dt)));
+    rain.material.opacity = off
+      ? 0
+      : Math.max(0, Math.min(0.46, alpha + (enabled ? dt : -dt)));
     const visible = rain.material.opacity > 0;
     const change = rain.visible !== visible;
     rain.visible = visible;
@@ -59,7 +63,11 @@ export function createRain(scene) {
       lines[i + 3] += 2 * elapsed;
       lines[i + 1] -= 12 * elapsed;
       lines[i + 4] -= 12 * elapsed;
-      if (change || Math.abs(lines[i] - cx) > radius || Math.abs(lines[i + 2] - cz) > radius)
+      if (
+        change ||
+        Math.abs(lines[i] - cx) > radius ||
+        Math.abs(lines[i + 2] - cz) > radius
+      )
         seed(i, false);
       else if (lines[i + 1] < 0) seed(i, true);
     }

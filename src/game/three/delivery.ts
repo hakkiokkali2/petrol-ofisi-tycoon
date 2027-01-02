@@ -552,7 +552,10 @@ export class DeliveryFleet {
   // without breaking 2D game economy constants.
   getAutoFuelThresholdRatio() {
     const leadSec = this.fuelArrival + this.unloadDuration;
-    return Math.min(0.45, 0.28 + Math.max(0, leadSec - 10) * 0.012);
+    const base = Math.min(0.45, 0.28 + Math.max(0, leadSec - 10) * 0.012);
+    const pressure = (this.state.upgrades.pumps - 1) * 0.04 +
+      (this.state.investments.dualSideFueling ? 0.05 : 0);
+    return Math.min(0.7, base + pressure * 300 / getMaxFuelCapacity(this.state));
   }
   getAutoSupplyThreshold() {
     const leadSec = this.supplyArrival + this.unloadDuration;

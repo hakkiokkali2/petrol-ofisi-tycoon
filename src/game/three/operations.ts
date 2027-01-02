@@ -608,8 +608,11 @@ export class Operations {
       s.staffRoster.filter((m) => m.role === role).length;
     if (this.thief >= 0) {
       this.chase += dt;
-      if (this.chase >= 1.2 && active("security")) this.catchThief();
-      else if (this.bays[this.thief]?.phase !== "exit") this.thief = -1;
+      if (this.chase >= 1.2 && s.staff.security > 0 && active("security")) this.catchThief();
+      else if (this.bays[this.thief]?.phase !== "exit") {
+        this.thief = -1;
+        this.notify("Kaçak araç istasyondan ayrıldı.", true);
+      }
     }
     if (
       this.broken < 0 &&

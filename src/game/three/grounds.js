@@ -42,7 +42,7 @@ export function grounds(scene, box) {
       box(side * 5.89, 0.11, z, 0.21, 0.22, 2, 0xe2dfce);
     }
   }
-  addGatePaint(scene);
+  const gates = addGatePaint(scene);
   g.setAttribute("position", new T.Float32BufferAttribute(verts, 3));
   g.setIndex(indices);
   g.computeVertexNormals();
@@ -58,6 +58,11 @@ export function grounds(scene, box) {
   scene.add(group);
   const meadowBase = new T.Color(0x89bb66).offsetHSL(0, -0.16, -0.04);
   return (paint, state = null) => {
+    const hidden = state?.westLayout === "parallel" && !state.rearLandUnlocked;
+    for (const mesh of gates?.children ?? []) {
+      mesh.setMatrixAt(0, hidden ? mesh.userData.hidden : mesh.userData.west);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
     // East columns are appended last, so legacy saves can hide the extension.
     const columns = (WORLD_OUTER_X + eastOuterX(state) - 2 * ROAD_HALF_WIDTH) / 2;
     g.setDrawRange(0, columns * WORLD_HALF_LENGTH * 6);
@@ -247,6 +252,9 @@ function addGatePaint(scene) {
       mesh.setMatrixAt(side > 0 ? 1 : 0, matrix.setPosition(x, 0.085, z));
     }
     mesh.instanceMatrix.needsUpdate = true;
+    mesh.userData.west = new T.Matrix4();
+    mesh.getMatrixAt(0, mesh.userData.west);
+    mesh.userData.hidden = new T.Matrix4().makeTranslation(0,-5,0);
     group.add(mesh);
   }
   group.userData.dispose = () => {
@@ -259,4 +267,5 @@ function addGatePaint(scene) {
     group.clear();
     group.removeFromParent();
   };
+  return group;
 }
