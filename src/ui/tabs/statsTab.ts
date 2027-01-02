@@ -1,3 +1,4 @@
+import { loyaltyLevel, visitLabel } from "../../core/regularLoyalty.js";
 import {
   iconSvg,
 } from '../../assets/svgIcons';
@@ -765,8 +766,12 @@ function buildVehicleCatalogSection(ctx: TabRenderContext): string {
       </div>
     `;
   }).join('');
-  const regRows = regs.slice(0, 8).map((r) => `
-    <span class="regular-pill">${escapeHtml(r.name)} · ${escapeHtml(r.plate)} (${r.visits}×)</span>
+  const regRows = regs.map((r) => `
+    <details class="regular-pill">
+      <summary>${escapeHtml(r.name)} · ${escapeHtml(r.plate)} · ${loyaltyLevel(r.loyalty)} (${r.loyalty}/100)</summary>
+      <p>${r.visits} ziyaret · Son geliş ${r.lastDay}. gün · v1.8 sonrası yakıt harcaması ${Math.round(r.spent).toLocaleString('tr-TR')} TL</p>
+      ${r.recent.slice().reverse().map(v => '<p>' + v.day + '. gün · ' + visitLabel(v) + '</p>').join('') || '<p>Yeni ziyaret bekleniyor.</p>'}
+    </details>
   `).join('');
 
   return `
@@ -782,6 +787,7 @@ function buildVehicleCatalogSection(ctx: TabRenderContext): string {
           ? `
         <div class="regulars-3d-strip">
           <span class="section-hint">Kalıcı Müdavimler (${regs.length}/${MAX_REGULARS}):</span>
+          <p class="section-hint">Tam dolum +5, yardımlı dolum +8, uzun bekleme −5, eksik yakıt −8. Sadık müşterilerin tekrar seçilme şansı artar.</p>
           <div class="regulars-pills">${regRows}</div>
         </div>
       `

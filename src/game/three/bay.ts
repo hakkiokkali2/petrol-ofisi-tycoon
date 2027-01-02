@@ -34,6 +34,7 @@ import { pickRegularForVisit, recordCompletedRegular } from "./regulars.js";
 import { discoverRareLook, getRareLookDef, rareLook } from "./rareLooks.js";
 
 export interface BayTickOptions {
+  activeRegulars?: Set<string>;
   route?: CurveLike | null;
   trafficFactor?: number;
   layoutRevision?: number;
@@ -76,6 +77,7 @@ export class Bay {
   lastSoldAmount = 0;
   corporatePartner = "";
   waitAge = 0;
+  arrivalWait = 0;
   private settledTxId = "";
   readonly index: number;
   constructor(index: number) {
@@ -203,7 +205,7 @@ export class Bay {
       const reg = pickRegularForVisit(
         s.regulars3d,
         this.vehicleModel,
-        null,
+        options?.activeRegulars,
         customerHashUnit(this.txId + ":9h:reg"),
       );
       if (reg) {
@@ -232,6 +234,7 @@ export class Bay {
       this.lastSoldAmount = 0;
       this.corporatePartner = "";
       this.waitAge = 0;
+      this.arrivalWait = 0;
       this.settledTxId = "";
       this.journey = options?.route
         ? createJourney({
@@ -315,6 +318,10 @@ export class Bay {
           s.regulars3d,
           {
             regularId: this.look.regularId,
+            amount,
+            assisted,
+            delayed: this.arrivalWait >= 4.5,
+            partial: sold < liters,
             token: this.look.token,
             name: this.look.regularName || grp.members[0]?.name || "Müşteri",
             plate: this.look.plate,

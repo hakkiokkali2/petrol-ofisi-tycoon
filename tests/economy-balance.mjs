@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  GAME_DAY_DURATION_SEC,
   FACILITY_ID_LIST,
   FUEL_TYPE_LIST,
   VEHICLE_SPECS,
@@ -400,9 +401,10 @@ const isMain =
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isMain) {
-  const durationSec = Number(process.argv[2]) || 1800;
+  const days = Number(process.argv[2]?.split("--days=")[1]);
+  const durationSec = days > 0 ? days * GAME_DAY_DURATION_SEC : Number(process.argv[2]) || 1800;
   const results = runAllBalanceProfiles(durationSec);
-  console.log(`\n=== 30-Min Mixed-Traffic Economy Balance (${durationSec}s) ===`);
+  console.log(`\n=== Mixed-Traffic Economy Balance (${durationSec}s) ===`);
   for (const r of results) {
     console.log(
       `[${r.profile.toUpperCase()}] days=${r.daysElapsed} | cars=${r.carsServed} | liters=${r.litersSold}L | ` +

@@ -8,6 +8,9 @@ export interface RegularRecord {
   profile: string;
   visits: number;
   lastDay: number;
+  loyalty: number;
+  spent: number;
+  recent: import("../../core/regularLoyalty.js").RegularVisit[];
 }
 
 export const MAX_REGULARS: number;
@@ -31,6 +34,10 @@ export function recordCompletedRegular(
     paint?: number;
     profile?: string;
     cancelled?: boolean;
+    delayed?: boolean;
+    assisted?: boolean;
+    partial?: boolean;
+    amount?: number;
   },
   dayNumber?: number,
 ): RegularRecord[];

@@ -355,7 +355,12 @@ export function createStationGame(
           timer -= stepDt;
           corpSpawnTimer = Math.max(0, corpSpawnTimer - stepDt);
           if (timer <= 0) {
+            const activeRegulars = new Set<string>();
+            for (const vehicle of [...bays, ...op.parked, ...op.departures]) {
+              if (vehicle.look?.regularId) activeRegulars.add(vehicle.look.regularId);
+            }
             const sent = dispatchNext(state, bays, next, (idx) => ({
+              activeRegulars,
               route: net.lanes[idx]?.arrival,
               blocked: Boolean(
                 net.lanes[idx]?.arrival?.routeMeta?.blocked ||
@@ -450,12 +455,15 @@ export function createStationGame(
               b.phase === "arrival" &&
               b.progress <= 0 &&
               op.traffic.blocked(b)
-            )
+            ) {
+              b.arrivalWait += stepDt;
               continue;
+            }
             const phase =
               b.phase === "arrival" || b.phase === "exit" ? b.phase : undefined;
             const factor = phase ? op.traffic.speedFactor(b) : 1;
             if (b.phase === "arrival" && factor < 0.25) {
+              b.arrivalWait += stepDt;
               b.waitAge += stepDt;
             } else if (b.waitAge > 0) {
               b.waitAge = Math.max(0, b.waitAge - stepDt * 2);

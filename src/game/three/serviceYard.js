@@ -676,6 +676,9 @@ export function mapYard(scene) {
       for (const [id, exit] of exits) {
         const blocked = shouldYieldServiceMerge(exit, activeExits, mergeCtx);
         if (blocked) {
+          if (!exit.yieldTime && stepClock > 0) mergeCtx?.metrics?.wait(false);
+          if (exit.yieldTime + stepClock >= MAX_MERGE_YIELD_SEC)
+            mergeCtx?.metrics?.wait(true);
           exit.yielding = true;
           exit.yieldTime += stepClock;
         } else {

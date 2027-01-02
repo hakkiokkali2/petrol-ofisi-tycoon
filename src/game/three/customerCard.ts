@@ -1,3 +1,4 @@
+import { loyaltyLevel, visitLabel } from "../../core/regularLoyalty.js";
 import type { RuntimeGameState } from "../../core/types";
 import type { Operations } from "./operations";
 import type { ServiceVisit } from "./services";
@@ -236,7 +237,10 @@ export function createCustomerInspectionCard(
       plateEl.textContent = plateText;
     }
 
-    const badgeParts = [snap.regularBadge, snap.rareLabel].filter(Boolean);
+    const reg = plateText && state.regulars3d?.find(r => r.plate === plateText);
+    const history = reg ? [reg.name, loyaltyLevel(reg.loyalty) + " " + reg.loyalty + "/100",
+      ...reg.recent.slice().reverse().map(visitLabel)].join(" · ") : snap.regularBadge;
+    const badgeParts = [history, snap.rareLabel].filter(Boolean);
     const badgeText = badgeParts.join(" · ");
     if (badgeRow) badgeRow.hidden = !badgeText;
     if (badgeText && badgeEl && rendered.badge !== badgeText) {

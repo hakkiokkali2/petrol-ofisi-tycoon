@@ -393,3 +393,31 @@ test("v1.8 • servis yatırım önerileri yalnız gerçek kaçan talepten doğa
   assert.equal(maxRecs[0].id, "tune-services");
   assert.equal(maxRecs[0].cost, 0);
 });
+
+test("v1.8.1 • kayıpsız günler, yedi günlük pencere ve yatırım ölçümü POT6 ile korunur", () => {
+  const s = game();
+  upgradeShop(s, "mechanic");
+  const c = center(s);
+  c.today.noRoom = 1;
+  c.today.noStock = 1;
+  c.missed[0] = 1;
+  c.today.count = 1;
+  c.today.sales = 7000;
+  const gain = () => getServiceRecommendations(s).find(r => r.id === "upgrade-parking")!.dailyGain;
+  assert.equal(gain(), 4550);
+  for (let i = 0; i < 6; i++) closeCenterDay(s);
+  assert.equal(gain(), 650);
+  assert.equal(center(reload(s)).demandDays[0].missed[0], 1);
+  assert.ok(upgradeShop(s, "parking"));
+  assert.equal(c.investment?.estimate, 650);
+  c.today.sales = 9999;
+  closeCenterDay(s);
+  assert.deepEqual(getServiceRecommendations(s), []);
+  for (let i = 0; i < 9; i++) {
+    c.today.sales = 3000;
+    c.today.materials = 500;
+    closeCenterDay(s);
+  }
+  assert.equal(center(reload(s)).investment?.total, 17500);
+  assert.equal(normalizeCenter({ demandDays: Array(99).fill(null) }).demandDays.length, 6);
+});

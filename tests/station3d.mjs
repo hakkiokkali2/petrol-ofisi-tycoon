@@ -26,7 +26,7 @@ try {
     if (errors.length < 5) errors.push(e.message);
   });
   page.setDefaultTimeout(35000);
-  await page.goto(root + "?view=3d");
+  await page.goto(root + "?view=3d&perf=1");
   await page.waitForFunction(
     () => window.__POT_DEBUG__?.getSceneSnapshot().drawCalls > 0,
   );
@@ -54,6 +54,11 @@ try {
     });
   }
   await page.tap(".btn-start");
+  const metrics = page.getByText(/FPS · p95/);
+  await metrics.waitFor();
+  console.log(await metrics.innerText());
+  assert.ok((await metrics.boundingBox()).width < 390);
+
   await page.tap('[data-tab="station"]');
   await page.tap('[data-subtab="growth"]');
   const office = page.locator('[data-card-id="office-hq"]');

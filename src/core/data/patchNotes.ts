@@ -4,6 +4,18 @@ import type {
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.8',
+    date: '2 Ocak 2027',
+    title: 'Müdavimler, servis yatırımları ve performans',
+    items: [
+      'İstatistiklerde 24 müdavimin sadakatini, son üç dolumunu ve bu sürümden itibaren yakıta harcadığı tutarı görebilirsin.',
+      'Bekleme ve dolum deneyimi sadakati etkiler. Sadık müşterilerin yeniden gelme şansı artar.',
+      'Servis Merkezi bugün dahil son yedi günün kaçan taleplerine göre yatırım önerir ve tahminin güven düzeyini gösterir.',
+      'Önceki gün verisi varsa önerilen yatırımın tahmini getirisini sonraki yedi tam günün servis brüt kazanç değişimiyle karşılaştırabilirsin.',
+      'Adres sonuna ?perf=1 ekleyerek FPS, kare süreleri, çizim yükü ve servis çıkışındaki beklemeleri izleyebilirsin.',
+    ],
+  },
+  {
     version: 'Beta v1.7.2',
     date: '2 Ocak 2027',
     title: 'Modüler kod mimarisi ve temizlik',

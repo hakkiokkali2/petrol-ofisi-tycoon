@@ -69,10 +69,19 @@ try {
   assert.ok((await state()).shipments[7] > 0);
   for (const id of ["body", "heavy", "depot", "parking"]) {
     await tap("tab-1");
-    await tap("shop-" + id);
+    if (id === "parking") {
+      await page.evaluate(() => {
+        const c = window.__POT_DEBUG__.getState().serviceCenter;
+        c.demandDays = Array.from({length:6}, () => ({ ...c.yesterday, noRoom: 2, missed: [...c.missed] }));
+      });
+      await tap("tab-5");
+      await page.getByText(/Güven yüksek/).first().waitFor();
+      await tap("rec-go-parking");
+    } else await tap("shop-" + id);
     await buy();
     assert.equal((await state()).levels[id], 1);
   }
+  assert.equal((await state()).investment.shop, "parking");
   await tap("slot-0");
   assert.equal((await state()).moving.shop, "parking");
   await tap("abort");
@@ -118,6 +127,7 @@ try {
   await page.reload();
   await page.tap(".btn-start");
   const loaded = await state();
+  assert.equal(loaded.investment.shop, "parking");
   assert.equal(loaded.policy, 2);
   assert.equal(loaded.crew.mechanic, 1);
   assert.ok(loaded.jobs.concat(loaded.history).some((j) => j.id === tow.id));

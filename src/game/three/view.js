@@ -1,3 +1,4 @@
+import { performancePanel } from "./performancePanel.js";
 import {mapYard,yardHit} from "./serviceYard.js";
 import { createArchitectureSync } from "../../core/architecture";
 import { createSoundField } from "./atmosphere.js";
@@ -47,6 +48,7 @@ export function createView(
   const r = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const cv = r.domElement;
   host.prepend(cv);
+  const metrics = performancePanel(host, r);
   const budget = new RenderBudget();
   let activeQuality,
     rendered = false;
@@ -1161,10 +1163,12 @@ export function createView(
     serviceMap(state.serviceCenter, reduced, activeQuality, dt, state.settings.gameSpeed, {
       traffic: op.traffic,
       simTime: op.time,
+      metrics,
     });
     studio.frame(cameraDt,reduced,layoutRevision);
     if (dirty) {
       r.render(scene, cam);
+      metrics?.frame(performance.now());
       rendered = true;
       dirty = false;
     }

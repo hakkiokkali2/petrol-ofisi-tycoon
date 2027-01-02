@@ -14992,6 +14992,13 @@ test("9H_8 Kalıcı müdavimler: 24 kayıt sınırı, POT6 dönüşü, bozuk ver
   const pickedFree = pickRegularForVisit(regs, "sedan", new Set(), 0.05);
   assert.equal(pickedFree?.id, regs[0].id);
 
+  assert.equal(normalizeRegulars(valid30)[0].loyalty, 0);
+  for (const flags of [{ assisted: true }, { delayed: true }, { partial: true }])
+    recordCompletedRegular(regs, { regularId: regs[0].id, amount: 120, ...flags }, 3);
+  assert.equal(regs[0].spent, 360);
+  assert.equal(regs[0].loyalty, 0);
+  assert.deepEqual(regs[0].recent.map((v: any) => v.result), ["assisted", "delayed", "partial"]);
+  assert.deepEqual(normalizeRegulars([{ ...regs[0], recent: [null, { result: "bad" }] }])[0].recent, []);
   // POT6 round-trip preserves identity & classic initial save has no regulars3d key
   const classic = createInitialSaveData("Klasik");
   assert.equal("regulars3d" in classic, false);
@@ -14999,6 +15006,7 @@ test("9H_8 Kalıcı müdavimler: 24 kayıt sınırı, POT6 dönüşü, bozuk ver
   st.regulars3d = regs;
   const imp = importSaveCode(exportSaveCode(extractSaveData(st)));
   assert.equal(imp.ok, true);
+  assert.deepEqual(imp.data?.regulars3d?.[0]?.recent, regs[0].recent);
   assert.equal(imp.data?.regulars3d?.[0]?.plate, "34 AK 123");
   assert.equal(imp.data?.regulars3d?.[0]?.name, "Ali Kaya");
 });

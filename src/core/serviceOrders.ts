@@ -180,6 +180,14 @@ export type Center = {
   clock: number;
   today: Summary;
   yesterday: Summary;
+  demandDays: (Summary & { missed: number[] })[];
+  investment?: {
+    shop: Shop;
+    estimate: number;
+    baseline: number;
+    days: number;
+    total: number;
+  };
   tire: number;
   tireProgress: number;
   tireCount: number;
@@ -215,7 +223,16 @@ export function normalizeCenter(input: unknown): Center {
   }
   const inventory = parts.map((_, i) => int(record(v.inventory)[i], 100));
   const shipments = parts.map((_, i) => num(record(v.shipments)[i], 18));
+  const tracking = record(v.investment);
+  const tracked = shopIds.find(id => id === tracking.shop);
+  const signed = (n: unknown) => typeof n === "number" && Number.isFinite(n)
+    ? Math.max(-1e11, Math.min(1e11, n)) : 0;
   const data: Center = {
+    investment: tracked ? {
+      shop: tracked, estimate: num(tracking.estimate, 1e10),
+      baseline: signed(tracking.baseline), total: signed(tracking.total),
+      days: int(tracking.days, 8),
+    } : undefined,
     styles,
     vip: int(v.vip, 3),
     vipProgress: num(v.vipProgress, 0.999999),
@@ -244,6 +261,12 @@ export function normalizeCenter(input: unknown): Center {
     clock: num(v.clock, 1e9),
     today: summary(v.today),
     yesterday: summary(v.yesterday),
+    demandDays: (Array.isArray(v.demandDays) ? v.demandDays.slice(-6)
+      : Object.values(summary(v.yesterday)).some(Boolean) ? [v.yesterday] : [])
+      .map(day => ({
+        ...summary(day),
+        missed: parts.map((_, i) => int(record(record(day).missed)[i], 1e6)),
+      })),
     tire: int(v.tire, 6),
     tireProgress: num(v.tireProgress, 0.999999),
     tireCount: int(v.tireCount, 1e9),
@@ -404,6 +427,13 @@ function pay(s: State, n: number) {
 export function upgradeShop(s: State, id: Shop) {
   const c = center(s);
   if (requirement(s, id) || !pay(s, price(c, id))) return false;
+  const offer = getServiceRecommendations(s).find(r => r.id === "upgrade-" + id);
+  if (offer && c.demandDays.length) {
+    c.investment = {
+      shop: id, estimate: offer.dailyGain, days: 0, total: 0,
+      baseline: c.demandDays.reduce((sum, d) => sum + d.sales - d.materials, 0) / c.demandDays.length,
+    };
+  }
   if (++c.levels[id] === 1) {
     if (id === "tow") c.call = 40;
     for (const t of tasks)
@@ -613,6 +643,15 @@ function visitShop(s: State, j: Job) {
 }
 export function closeCenterDay(s: State) {
   if (s.serviceCenter) {
+    const c = s.serviceCenter;
+    const track = c.investment;
+    // Skip the purchase day, then compare seven full days of service margin.
+    if (track && track.days < 8) {
+      if (track.days > 0) track.total += c.today.sales - c.today.materials;
+      track.days++;
+    }
+    c.demandDays.push({ ...c.today, missed: [...c.missed] });
+    if (c.demandDays.length > 6) c.demandDays.shift();
     s.serviceCenter.yesterday = s.serviceCenter.today;
     s.serviceCenter.today = emptyReport();
     s.serviceCenter.used.fill(0);
@@ -629,16 +668,15 @@ export interface ServiceRecommendation {
   paybackDays: number;
   actionKey: string;
   actionLabel: string;
+  partIndex?: number;
 }
 
 function averageNetPerJob(c: Center, shop?: Workshop): number {
   if (!shop) {
-    const completed = c.today.count + c.yesterday.count;
+    const days = [...c.demandDays, c.today];
+    const completed = days.reduce((sum, d) => sum + d.count, 0);
     if (completed > 0) {
-      const net =
-        c.today.sales -
-        c.today.materials +
-        (c.yesterday.sales - c.yesterday.materials);
+      const net = days.reduce((sum, d) => sum + d.sales - d.materials, 0);
       if (net > 0) return net / completed;
     }
   }
@@ -659,18 +697,15 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
   const c = s.serviceCenter;
   if (!c) return [];
 
-  const roomToday = c.today.noRoom;
-  const roomYesterday = c.yesterday.noRoom;
-  const totalNoRoom = roomToday + roomYesterday;
-  const stockToday = c.today.noStock;
-  const stockYesterday = c.yesterday.noStock;
-  const totalNoStock = stockToday + stockYesterday;
+  const days = [...c.demandDays, { ...c.today, missed: c.missed }];
+  const totalNoRoom = days.reduce((sum, d) => sum + d.noRoom, 0);
+  const totalNoStock = days.reduce((sum, d) => sum + d.noStock, 0);
 
   let topPart = -1;
   let topPartMissed = 0;
   let totalPartMissed = 0;
   for (let i = 0; i < c.missed.length; i++) {
-    const m = c.missed[i] || 0;
+    const m = days.reduce((sum, d) => sum + (d.missed[i] || 0), 0);
     totalPartMissed += m;
     if (m > topPartMissed) {
       topPartMissed = m;
@@ -686,12 +721,11 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
   const avgNet = averageNetPerJob(c);
 
   if (totalNoRoom > 0) {
-    const roomDays = (roomToday > 0 ? 1 : 0) + (roomYesterday > 0 ? 1 : 0);
-    const missedRoomPerDay = totalNoRoom / Math.max(1, roomDays);
+    const missedRoomPerDay = totalNoRoom / days.length;
 
     if (c.levels.parking < 5 && !requirement(s, "parking")) {
       const cost = price(c, "parking");
-      const recoveredJobsPerDay = Math.max(1, missedRoomPerDay * 0.65);
+      const recoveredJobsPerDay = missedRoomPerDay * 0.65;
       const dailyGain = Math.round(recoveredJobsPerDay * avgNet);
       const paybackDays =
         dailyGain > 0 ? Math.max(0.1, Math.round((cost / dailyGain) * 10) / 10) : 0;
@@ -733,7 +767,7 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
       const addsBay = bays({ ...c, levels: { ...c.levels, [busiest]: nextLv } }, busiest) > bays(c, busiest);
       const captureRate = addsBay ? 0.8 : 0.45;
       const dailyGain = Math.round(
-        Math.max(1, missedRoomPerDay * captureRate) * shopNet,
+        missedRoomPerDay * captureRate * shopNet,
       );
       const paybackDays =
         dailyGain > 0 ? Math.max(0.1, Math.round((cost / dailyGain) * 10) / 10) : 0;
@@ -770,12 +804,8 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
   }
 
   if (totalNoStock > 0 || totalPartMissed > 0) {
-    const stockDays = (stockToday > 0 ? 1 : 0) + (stockYesterday > 0 ? 1 : 0);
     const missedStockCount = Math.max(totalPartMissed, totalNoStock);
-    const missedStockPerDay =
-      totalPartMissed > 0
-        ? totalPartMissed
-        : totalNoStock / Math.max(1, stockDays);
+    const missedStockPerDay = (topPartMissed || missedStockCount) / days.length;
 
     let partNet = avgNet;
     if (topPart >= 0) {
@@ -788,7 +818,7 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
         partNet = sumNet / partTasks.length;
       }
     }
-    const dailyGain = Math.round(Math.max(1, missedStockPerDay) * partNet);
+    const dailyGain = Math.round(missedStockPerDay * partNet);
     const partLabel = topPart >= 0 ? parts[topPart] : "Parça";
 
     if (c.levels.depot < 5 && !requirement(s, "depot")) {
@@ -798,6 +828,7 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
       const nextLv = c.levels.depot + 1;
       recs.push({
         id: "upgrade-depot",
+        partIndex: topPart,
         title:
           c.levels.depot === 0
             ? "Parça deposu kur"
@@ -805,7 +836,7 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
         reason:
           partLabel +
           " eksikliği nedeniyle " +
-          missedStockCount +
+          (topPartMissed || missedStockCount) +
           " iş kaçtı (+4 raf kapasitesi, -2 sn teslimat).",
         cost,
         dailyGain,
@@ -828,6 +859,7 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
           : 0;
       recs.push({
         id: "restock-parts",
+        partIndex: topPart,
         title:
           !c.auto || (topPart >= 0 && c.manualParts.includes(topPart))
             ? partLabel + " otomatik ikmalini aç"
@@ -835,7 +867,7 @@ export function getServiceRecommendations(s: State): ServiceRecommendation[] {
         reason:
           partLabel +
           " stokta kalmadığı için " +
-          missedStockCount +
+          (topPartMissed || missedStockCount) +
           " iş kaçtı.",
         cost: packCost,
         dailyGain,

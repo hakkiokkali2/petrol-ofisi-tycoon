@@ -131,11 +131,27 @@ export function openCenter(
     const d = c.today;
     const recommendations = () => {
       const recs = getServiceRecommendations(s);
-      if (!recs.length) return "";
+      const track = c.investment;
+      const measured = track ? Math.max(0, track.days - 1) : 0;
+      const comparison = track ? row(
+        "Son önerilen yatırım · " + shops[track.shop].name,
+        "Tahmin +" + money(track.estimate) + "/gün · " + measured + "/7 tam gün<br>" +
+        (measured ? "Servis genelinde günlük brüt kazanç farkı " +
+          money(Math.round(track.total / measured - track.baseline)) +
+          " (diğer değişiklikler dahil)" : "Ölçüm yatırımı izleyen gün başlar."),
+        "",
+      ) : "";
+      if (!recs.length) return comparison;
+      const days = c.demandDays.length + 1;
       return (
-        '<div class="sroi-head">Yatırım önerileri (kaçan talebe göre)</div>' +
+        comparison + '<div class="sroi-head">Yatırım önerileri · Bugün dahil ' + days + ' gün</div>' +
         recs
           .map((r) => {
+            const part = r.partIndex;
+            const repeated = [...c.demandDays, { ...c.today, missed: c.missed }].filter(d =>
+              part === undefined ? d.noRoom > 0 : part < 0 ? d.noStock > 0 : d.missed[part] > 0,
+            ).length;
+            const confidence = days === 7 && repeated >= 4 ? "yüksek" : days >= 3 && repeated >= 2 ? "orta" : "düşük";
             const meta =
               r.cost > 0
                 ? "Maliyet: " +
@@ -150,7 +166,8 @@ export function openCenter(
                   "/gün";
             return row(
               r.title,
-              r.reason + "<br>" + meta,
+              r.reason + "<br>" + meta + "<br>Güven " + confidence +
+                " · " + repeated + "/" + days + " gün kayıp",
               button("rec-" + r.actionKey, r.actionLabel),
             );
           })

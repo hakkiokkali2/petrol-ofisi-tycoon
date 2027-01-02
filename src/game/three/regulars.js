@@ -1,3 +1,4 @@
+import { loyaltyData, completeVisit } from "../../core/regularLoyalty.js";
 import { isValidPlate, reservePlate } from "./plates.js";
 import { getBodyVariant } from "./bodyVariants.js";
 
@@ -94,6 +95,7 @@ export function normalizeRegulars(raw) {
       profile,
       visits,
       lastDay,
+      ...loyaltyData(item),
     });
   }
   return out;
@@ -123,11 +125,14 @@ export function pickRegularForVisit(regulars, base, activeIds, u = 0.5) {
     eligible.push(reg);
   }
   if (eligible.length === 0) return null;
-  const idx = Math.min(
-    eligible.length - 1,
-    Math.floor((clampedU / 0.22) * eligible.length),
-  );
-  return eligible[idx];
+  // Keep total traffic unchanged. Loyal visitors have more weight within the returning pool.
+  const weight = r => 1 + (r.loyalty ?? 0) / 100;
+  let cursor = clampedU / 0.22 * eligible.reduce((sum, r) => sum + weight(r), 0);
+  for (const r of eligible) {
+    cursor -= weight(r);
+    if (cursor < 0) return r;
+  }
+  return eligible.at(-1);
 }
 
 export function recordCompletedRegular(regulars, info, dayNumber = 0) {
@@ -140,6 +145,7 @@ export function recordCompletedRegular(regulars, info, dayNumber = 0) {
     if (existing) {
       existing.visits = Math.min(99999, existing.visits + 1);
       existing.lastDay = safeDay;
+      completeVisit(existing, info, safeDay);
       return list;
     }
   }
@@ -189,5 +195,6 @@ export function recordCompletedRegular(regulars, info, dayNumber = 0) {
     visits: 1,
     lastDay: safeDay,
   });
+  completeVisit(list.at(-1), info, safeDay);
   return list;
 }

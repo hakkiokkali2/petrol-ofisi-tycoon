@@ -3198,7 +3198,14 @@ export class UIManager {
         const focused = document.activeElement as HTMLElement | null;
         const restore = focused && previous?.contains(focused) ? focused : null;
         const y = previous?.getBoundingClientRect().top;
+        const rows = Array.from(this.tabContentEl.querySelectorAll<HTMLDetailsElement>('.regular-pill'));
+        const openRows = rows.map(row => row.open);
+        const selected = rows.findIndex(row => row.contains(focused));
         this.tabContentEl.innerHTML = this.buildStatsTab();
+        this.tabContentEl.querySelectorAll<HTMLDetailsElement>('.regular-pill').forEach((row, i) => {
+          row.open = !!openRows[i];
+          if (selected === i) row.querySelector('summary')?.focus({ preventScroll: true });
+        });
         const next = this.tabContentEl.querySelector<HTMLElement>('.garage');
         if (previous && next && y !== undefined) {
           const panelY = this.tabContentEl.getBoundingClientRect().top;

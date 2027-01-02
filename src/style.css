@@ -4647,11 +4647,21 @@ body:has(#decision-dock:not([hidden])) .toast-container {
   flex-wrap: wrap;
   gap: 6px;
 }
+.regular-pill summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.regular-pill summary::before { content: "▸"; margin-right: 7px; }
+.regular-pill[open] summary::before { content: "▾"; }
 .regular-pill {
-  font-size: 0.71rem;
+  width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
   font-weight: 700;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
