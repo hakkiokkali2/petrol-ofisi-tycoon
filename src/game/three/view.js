@@ -84,6 +84,9 @@ export function createView(
     updateWind,
     countryside,
   } = buildWorld(r);
+  for (const visit of visits) {
+    if (visit.guestKey !== visit.id) guests[visit.guestKey] = new T.Group();
+  }
   const serviceMap=mapYard(scene);
   const fixed = kit(scene, true),
     live = kit(scene),
@@ -728,7 +731,7 @@ export function createView(
         for (const visit of visits) {
           if (visit.phase === "service") {
             updateGuest(
-              guests[visit.id],
+              guests[visit.guestKey],
               visit,
               customerRoutes[visit.id],
               reduced,
@@ -1080,7 +1083,7 @@ export function createView(
     for (const visit of visits) {
       if (
         updateGuest(
-          guests[visit.id],
+          guests[visit.guestKey],
           visit,
           customerRoutes[visit.id],
           reduced,

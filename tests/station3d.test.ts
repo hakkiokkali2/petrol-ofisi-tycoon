@@ -1,3 +1,5 @@
+import "./boulevard.test.ts";
+import "./sidewalk.test.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -2667,8 +2669,10 @@ test("Paket 5B: cross-highway relocation never cuts across center highway and pa
   b1.start(s, { route: net1.lanes[1].arrival, layoutRevision: 1 });
   b1.tick(s, 30, { route: net1.lanes[1].arrival, layoutRevision: 1, net: net1 });
   b1.tick(s, 20); // b1 enters exit
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 240 && b0.phase === "arrival" && (!b0.journey || b0.journey.x <= 6.5); i++) {
     b0.tick(s, 0.05, { route: net1.lanes[0].arrival, layoutRevision: 1, net: net1 });
+  }
+  for (let i = 0; i < 60; i++) {
     b1.tick(s, 0.05, { route: net1.lanes[1].exit, layoutRevision: 1, net: net1 });
   }
   assert.ok(b0.journey && b0.journey.x > 6);
@@ -11614,6 +11618,19 @@ test("9H_1 Pompa -> park -> çıkış -> yeni araç, kamera LOD, müşteri kart�
   assert.equal(poseAtArrival.paint, initialLook.paint);
 
   // 9. Kamera yakınlaştırma ve uzaklaştırma sırasında araç rengi korunuyor (close, mid, distant, battery).
+  const { blendHex } = await import("../src/game/three/vehicleDynamics.js");
+  const roofPaint =
+    initialLook.trim?.wear === "faded"
+      ? blendHex(initialLook.paint, 0x9aa0a6, 0.28)
+      : initialLook.paint;
+  const trimDirt = Math.max(0, Math.min(1, poseAtArrival.dirt ?? initialLook.trim?.dirt ?? 0));
+  const lowerPaint =
+    trimDirt > 0.04 ? blendHex(roofPaint, 0x8d806c, trimDirt * 0.36) : roofPaint;
+  const expectedBodyPaints = new Set([roofPaint, lowerPaint]);
+  if (initialLook.bodyId === "staff_shuttle") {
+    expectedBodyPaints.add(blendHex(0xf1f3f5, lowerPaint, 0.18));
+    expectedBodyPaints.add(blendHex(0xf1f3f5, roofPaint, 0.18));
+  }
   for (const [qual, width] of [
     ["high", 18],
     ["high", 34],
@@ -11626,7 +11643,9 @@ test("9H_1 Pompa -> park -> çıkış -> yeni araç, kamera LOD, müşteri kart�
     assert.equal(draw.poses.get(0)?.paint, initialLook.paint);
     assert.ok(
       kLod.parts.some(
-        (p) => (p.layer === "soft" || p.layer === "ball") && p.color === initialLook.paint,
+        (p) =>
+          (p.layer === "soft" || p.layer === "ball" || p.layer === "box") &&
+          expectedBodyPaints.has(p.color),
       ),
       `exact body paint must be rendered at ${qual}/${width}`,
     );

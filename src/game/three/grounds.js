@@ -37,10 +37,6 @@ export function grounds(scene, box) {
         indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
         cells.push(a + "," + z);
       }
-    for (let z = -limit + 1; z < limit; z += 2) {
-      if (Math.abs(z) > limit - 6) continue;
-      box(side * 5.89, 0.11, z, 0.21, 0.22, 2, 0xe2dfce);
-    }
   }
   const gates = addGatePaint(scene);
   g.setAttribute("position", new T.Float32BufferAttribute(verts, 3));

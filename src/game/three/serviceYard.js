@@ -119,13 +119,28 @@ function car(k, j, x, z, y = 0, yaw = Math.PI) {
   k.at();
 }
 // Local coordinates, measured from the bay. Straight frontage and a quarter turn.
-function approachPose(site, x, f) {
+export function approachPose(site, x, f) {
   const radius = 3.1,
     side = site.dir,
     lane = (7.5 - side) / site.scale;
   const run = Math.max(0, (site.x - 6) / site.scale + side * x - radius);
   const arc = (Math.PI * radius) / 2;
-  const distance = f * (lane - radius + arc + run);
+  // Extend the approach from the distant road to the existing workshop
+  // driveway. Use local coordinates so both rows share a continuous turn.
+  const driveway = lane - radius + arc + run;
+  const bend = 2 / site.scale;
+  const curveLength = Math.PI * bend / 2;
+  const straight = 56 / site.scale;
+  const distance = f * (driveway + curveLength + straight);
+  if (distance > driveway) {
+    const extra = distance - driveway;
+    const angle = Math.min(Math.PI / 2, extra / bend);
+    return [
+      side * ((6 - site.x) / site.scale - bend * Math.sin(angle)),
+      lane - bend * (1 - Math.cos(angle)) - Math.max(0, extra - curveLength),
+      Math.PI - side * (Math.PI / 2 + angle),
+    ];
+  }
   if (distance <= lane - radius) return [x, distance, Math.PI];
   const theta = Math.min(Math.PI / 2, (distance - lane + radius) / radius);
   const line = Math.max(0, distance - lane + radius - arc);
@@ -196,6 +211,8 @@ function work(k, c, j, x, accent, time, site) {
   }
   if (site && j.phase === 4) {
     const [cx, cz, yaw] = approachPose(site, x, 1 - p);
+    if (Math.abs(site.x + site.dir * cx * site.scale - 7.8) < 4 && Math.abs(cz * site.scale) < 12)
+      site.traffic?.markServiceCrossing?.(site.z + site.dir * cz * site.scale);
     car(k, j, cx, cz, 0, yaw);
     return;
   }
@@ -660,7 +677,7 @@ export function mapYard(scene) {
         (id === "parking" || id === "depot" || quality === "battery")
       )
         continue;
-      const site = { x, z, dir, scale, exits, offset: visualClock - clock };
+      const site = { x, z, dir, scale, exits, traffic: mergeCtx?.traffic, offset: visualClock - clock };
       draw(k, c, id, 0, reduced ? 0 : visualClock, site, "moving");
     }
     if (lane && exits.size && !outbound) {
@@ -692,11 +709,15 @@ export function mapYard(scene) {
         }
         const { site, job, bayX } = exit;
         const [x, z, yaw] = departurePose(site, bayX, age);
+        const worldX = site.x + site.dir * x * site.scale;
+        const worldZ = site.z + site.dir * z * site.scale;
+        if (Math.abs(worldX - 7.8) < 4 && Math.abs(worldZ) < 60)
+          mergeCtx?.traffic?.markServiceCrossing?.(worldZ);
         car(
           outbound,
           job,
-          (site.x + site.dir * x * site.scale) / 0.84,
-          (site.z + site.dir * z * site.scale) / 0.84,
+          worldX / 0.84,
+          worldZ / 0.84,
           0,
           yaw + (site.dir < 0 ? Math.PI : 0),
         );

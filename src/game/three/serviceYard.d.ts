@@ -1,3 +1,4 @@
+export function approachPose(site: {x:number;z:number;dir:number;scale:number}, x:number, f:number): number[];
 import type { RuntimeGameState } from "../../core/types";
 import type { Shop } from "../../core/serviceOrders";
 export interface ServiceMergeContext {

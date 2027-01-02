@@ -25,7 +25,7 @@ import {
   type SpliceNetworkLike,
   type VehicleJourney,
 } from "./motion.js";
-import type { StationNetwork } from "./traffic";
+import type { Traffic, StationNetwork } from "./traffic";
 import { makeEvLook, makeLook, makeWashLook, type VisitLook } from "./visitLook.js";
 
 const supply = { market: "marketStock", highwayCafe: "cafeStock" } as const;
@@ -45,6 +45,7 @@ export interface ServiceTickOptions {
   trafficFactor?: number;
   layoutRevision?: number;
   demandDt?: number;
+  traffic?: Traffic;
   net?: SpliceNetworkLike | null;
 }
 
@@ -79,6 +80,16 @@ export function serviceVehicleModel(
   return "sedan";
 }
 
+// One demand clock per shop, independent travel slots. A long walk home cannot
+// suppress a subsequent purchase or duplicate the shop's arrival frequency.
+export function createServiceVisits(ids: readonly FacilityId[]) {
+  const visits = ids.map(id => new ServiceVisit(id));
+  const shops = visits.filter(v => v.walking);
+  for (const shop of shops)
+    for (let slot = 1; slot < 12; slot++) visits.push(new ServiceVisit(shop.id, shop, slot));
+  return visits;
+}
+
 export class ServiceVisit {
   serviceTask = 0;
   readonly id: FacilityId;
@@ -93,7 +104,11 @@ export class ServiceVisit {
   settledAmount = 0;
   private settledTxId = "";
   private delay = 0;
-  constructor(id: FacilityId) {
+  readonly guestKey: string;
+  private readonly clock?: ServiceVisit;
+  constructor(id: FacilityId, clock?: ServiceVisit, slot = 0) {
+    this.clock = clock;
+    this.guestKey = slot ? id + "-" + slot : id;
     this.id = id;
     this.reset();
   }
@@ -186,7 +201,8 @@ export class ServiceVisit {
     const opts: ServiceTickOptions =
       typeof travel === "number" ? {} : (travel ?? {});
     const demandDt = opts.demandDt ?? dt;
-    this.delay -= demandDt;
+    const clock = this.clock ?? this;
+    if (!this.clock) this.delay -= demandDt;
     if(id==="tireService" && this.phase==="idle" && s.serviceCenter?.tireProgress){
       this.phase="service";
       this.progress=s.serviceCenter.tireProgress;
@@ -195,7 +211,7 @@ export class ServiceVisit {
     }
     if (this.phase === "idle") {
       if (
-        this.delay > 0 ||
+        clock.delay > 0 ||
         ((id === "market" || id === "highwayCafe") &&
           isSupplyEmpty(s, supply[id]))
       )
@@ -215,7 +231,7 @@ export class ServiceVisit {
       this.purchaseSuccess = false;
       this.settledAmount = 0;
       this.settledTxId = "";
-      this.delay = this.interval(s);
+      clock.delay = this.interval(s);
       const route = opts.route ?? null;
       this.journey = route
         ? createJourney({
@@ -296,7 +312,12 @@ export class ServiceVisit {
       syncJourneyRoute(this.journey, null, layoutRev, fallbackSec);
     }
 
-    const finished = stepJourney(this.journey, dt, trafficFactor);
+    let pace = trafficFactor;
+    if (this.walking && opts.traffic) {
+      const { x, z, yaw } = this.journey;
+      if (!opts.traffic.walkerCanAdvance(x,z,x + 0.8*Math.sin(yaw),z + 0.8*Math.cos(yaw))) pace = 0;
+    }
+    const finished = stepJourney(this.journey, dt, pace);
     this.progress = this.journey.progress;
     if (!finished) return 0;
 

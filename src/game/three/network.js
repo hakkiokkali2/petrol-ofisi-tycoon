@@ -1,3 +1,4 @@
+import { sidewalkX } from "./sidewalkCrowd";
 import { obstacles, firstHit, contact, planner } from "./clearance.js";
 import * as T from "three";
 import { getVehicleProfile } from "./motion.js";
@@ -13,6 +14,14 @@ import {
 } from "./layout";
 import { LANES, SHOPS, frontage } from "./sites";
 import { places } from "./operations";
+
+// Extend straight outer lanes well past the widest overview. Retain the
+// intermediate tangent at 22 so gate curvature remains independent of length.
+const highwayEnds = (gateZ, side, direction) => [
+  [4 * side, gateZ + 2 * direction],
+  [4 * side, gateZ + 22 * direction],
+  [4 * side, 110 * direction],
+];
 
 export function trafficLayoutKey(moves = {}, state, opts) {
   const keys = Object.keys(moves)
@@ -218,10 +227,7 @@ export function network(moves, revision = 0, state, opts) {
   }
   function spliceExit(x, z, yaw, side, model = "sedan") {
     const g = gate(side, false);
-    const ends = [
-      [4 * side, g[1] + 2 * side],
-      [4 * side, g[1] + 22 * side],
-    ];
+    const ends = highwayEnds(g[1], side, side);
     const meta = {
       kind: "lane",
       mode: "exit",
@@ -234,7 +240,7 @@ export function network(moves, revision = 0, state, opts) {
       const curve = path(
         [
           [x, z],
-          [4 * side, z + side * Math.max(2, (ends[1][1] - z) * side)],
+          [4 * side, z + side * Math.max(2, (ends.at(-1)[1] - z) * side)],
         ],
         meta,
       );
@@ -325,10 +331,7 @@ export function network(moves, revision = 0, state, opts) {
       };
       const target = p.point(...port);
       const yaw = Math.atan2(target[0] - at[0], target[1] - at[1]);
-      const ends = [
-        [4 * side, g[1] + 2 * dir],
-        [4 * side, g[1] + 22 * dir],
-      ];
+      const ends = highwayEnds(g[1], side, dir);
       const lead =
         kind === "shop"
           ? 5
@@ -422,6 +425,9 @@ export function network(moves, revision = 0, state, opts) {
       i === 12,
     );
   });
+  // Built once per layout. Walking customers and parked drivers share the same obstacle grid.
+  const pedestrianCache = new Map();
+  let pedBfsCount = 0;
   const shops = {};
   for (const [id, p] of Object.entries(SHOPS)) {
     if (state && !isStructureActive(state, id, opts)) {
@@ -431,32 +437,34 @@ export function network(moves, revision = 0, state, opts) {
     if (p.x > 0) {
       const resolved = resolve(moves, id);
       const { point } = resolved;
-      const a = [
-        point(...frontage(id, 7)),
-        point(...frontage(id, 5)),
-        point(...frontage(id)),
-      ];
-      shops[id] = {
-        walk: true,
-        arrival: path(a, {
-          kind: "shop",
-          mode: "arrival",
+      const side = Math.sign(resolved.x);
+      const door = point(...frontage(id, id === "market" ? 5 : 4.6));
+      const board = resolve(moves, "board");
+      const openings = [-25, 0, 25].sort((a,b) => Math.abs(door[1]-a) - Math.abs(door[1]-b));
+      shops[id] = inactivePair(id, "shop", true);
+      for (const z of openings) {
+        const entry = [sidewalkX(side,z,board), z];
+        const link = pedestrianPath(null, entry, door);
+        if (link.blocked || !isClear(...door, 0.16)) continue;
+        const direction = z ? Math.sign(z) : id === "market" ? -1 : 1;
+        // Short control-point spacing keeps the curved path on the sidewalk at corners.
+        const a = [];
+        for (let u = 105 * direction; Math.abs(u - z) > 2; u -= direction * 2)
+          a.push([sidewalkX(side,u,board), u]);
+        for (let i = 0; i < link.points.length; i++) {
+          const [x, y] = link.points[i];
+          const [nx, ny] = link.points[i+1] ?? [x,y];
+          const pieces = Math.max(1, Math.ceil(Math.hypot(x-nx, y-ny) / 1.5));
+          for (let j = 0; j < pieces; j++) a.push([x+(nx-x)*j/pieces, y+(ny-y)*j/pieces]);
+        }
+        const meta = { kind: "shop", walk: true, hasHighway: false, gatePoint: null, servicePoint: door, side };
+        shops[id] = {
           walk: true,
-          hasHighway: false,
-          gatePoint: null,
-          servicePoint: a[a.length - 1],
-          side: Math.sign(resolved.x),
-        }),
-        exit: path(a.slice().reverse(), {
-          kind: "shop",
-          mode: "exit",
-          walk: true,
-          hasHighway: false,
-          gatePoint: null,
-          servicePoint: a[a.length - 1],
-          side: Math.sign(resolved.x),
-        }),
-      };
+          arrival: path(a, { ...meta, mode: "arrival" }),
+          exit: path(a.slice().reverse(), { ...meta, mode: "exit" }),
+        };
+        break;
+      }
     } else
       shops[id] = route(id, [p.x, p.z], [p.x, p.z + 7], [p.x, p.z - 7], "shop");
   }
@@ -526,10 +534,7 @@ export function network(moves, revision = 0, state, opts) {
       ]);
     const endLine = line(end, approach).reverse();
     // Reverse on an arc into the aisle, then pull away facing along it.
-    const tail = [
-      [4 * lotSide, g[1] + 2 * lotSide],
-      [4 * lotSide, g[1] + 22 * lotSide],
-    ];
+    const tail = highwayEnds(g[1], lotSide, lotSide);
     let departure;
     for (const sign of [p.slot < 3 ? 1 : -1, p.slot < 3 ? -1 : 1]) {
       const turn = lot.point(x + sign * 2, 23);
@@ -569,9 +574,6 @@ export function network(moves, revision = 0, state, opts) {
   }
 
   // Cached obstacle-free pedestrian paths (built lazily once per layoutRevision, never BFS per frame).
-  const pedestrianCache = new Map();
-  let pedBfsCount = 0;
-
   function makePedPath(pts) {
     const clean = [];
     for (const pt of pts) {
@@ -713,7 +715,7 @@ export function network(moves, revision = 0, state, opts) {
           v > GATE_OFFSET
         )
           continue;
-        if (Math.abs(u) < 6 && (!allowHighwayCross || v !== 0)) continue;
+        if (Math.abs(u) < 8 && (!allowHighwayCross || v !== 0)) continue;
         prev[b] = a;
         if (b === startCell) {
           found = true;

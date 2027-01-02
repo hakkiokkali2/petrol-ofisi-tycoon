@@ -22,7 +22,7 @@ import { DeliveryFleet } from "../src/game/three/delivery.ts";
 import { starterLayout } from "../src/game/three/layout.ts";
 import { network } from "../src/game/three/network.js";
 import { Operations } from "../src/game/three/operations.ts";
-import { ServiceVisit } from "../src/game/three/services.ts";
+import { createServiceVisits } from "../src/game/three/services.ts";
 import { LANES } from "../src/game/three/sites.ts";
 import { catalogId } from "../src/game/three/catalog.ts";
 import { rosterJobs } from "../src/game/three/staff.ts";
@@ -131,10 +131,10 @@ export function runEconomyBalanceSim(profile = "mid", durationSec = 1800, seed =
     const startCash = state.cash;
     const bus = new EventBus();
     const bays = LANES.map((_, i) => new Bay(i));
-    const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+    const visits = createServiceVisits(FACILITY_ID_LIST);
     const fleet = new DeliveryFleet(state, bus);
     const op = new Operations(state, bus, bays);
-    const net = network(state);
+    const net = network(state.layout3d?.current.moves ?? {}, 0, state);
 
     let fuelWholesaleCost = 0;
     let supplyWholesaleCost = 0;
@@ -309,7 +309,8 @@ export function runEconomyBalanceSim(profile = "mid", durationSec = 1800, seed =
         const service = net.shops[visit.id];
         if (!service) continue;
         visit.tick(state, dt, {
-          route: phase ? service?.[phase] : undefined,
+          traffic: op.traffic,
+          route: phase ? service[phase] : service.arrival,
           trafficFactor: factor,
           layoutRevision: net.revision ?? 0,
           demandDt: dt,

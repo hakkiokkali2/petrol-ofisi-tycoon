@@ -1,3 +1,4 @@
+import { sidewalkLift as streetLift, sidewalkX } from "./sidewalkCrowd";
 import { weatherDetails } from "./atmosphere.js";
 import { getCurrentSeason } from "../../core/economy";
 import { transform, laneId, slots } from "./layout";
@@ -1049,7 +1050,7 @@ export function animate() {
 
     // 3. Core shop & drive-in service visitors
     for (const v of visits) {
-      const g = guests[v.id];
+      const g = guests[v.guestKey ?? v.id];
       if (
         !g.visible ||
         v.phase === "idle" ||
@@ -1104,10 +1105,10 @@ export function animate() {
           false,
           false,
           x,
-          0,
+          Math.abs(x) <= 8.45 ? streetLift(z) : 0,
           z,
           g.rotation.y,
-          moving,
+          moving && v.trafficFactor !== 0,
           0,
           v.phase === "service" ? 0.55 : 0,
           0,
@@ -1895,6 +1896,43 @@ export function animate() {
       k.tube(0,.935,0,.49,.08,.49,0x192e30);
     }
     if (detail) weatherDetails(k,poses,s,season,raining,time,reduced,pose,isNight);
+    // Keep overflow shop visitors visible with the low-detail rig, even when
+    // all interactive customer slots are occupied by nearer customers.
+    if (custCount > MAX_VISIBLE_CUSTOMERS) {
+      const counts = k.counts?.();
+      const room = counts ? Math.min(Math.floor((3200 - counts[0]) / 20),
+        900 - counts[2], Math.floor((420 - counts[3]) / 5)) : 0;
+      let drawn = 0;
+      for (let i = MAX_VISIBLE_CUSTOMERS; i < custCount && drawn < room; i++) {
+        const item = _custSorted[i];
+        if (item.sourceKind !== "shop") continue;
+        const stride = item.moving && !reduced ? Math.sin(time * 8 + i) * 0.36 : 0;
+        customerPerson(k, item.x, item.z, item.yaw, stride, 0, item.member, { y: item.y, reduced });
+        drawn++;
+      }
+    }
+    // Passing pedestrians use the existing instanced geometry and never enter the shop queue.
+    if (op.streetGroups) {
+      const counts = k.counts?.();
+      let budget = counts ? Math.min(Math.floor((3200 - counts[0]) / 28),
+        900 - counts[2], Math.floor((420 - counts[3]) / 6)) : 12;
+      for (const g of op.streetGroups) {
+        if (Math.abs(g.z) > 145 || g.members.length > budget) continue;
+        budget -= g.members.length;
+        for (let i = 0; i < g.members.length; i++) {
+          const m = g.members[i];
+          const z = g.z - g.dir * i * 0.86;
+          const phase = g.distance * m.strideFreq + m.phaseSeed * 6.28;
+          const walking = g.moving && !reduced;
+          const x = sidewalkX(g.side, z, op.streetBoard);
+          const dx = sidewalkX(g.side, z + 0.3 * g.dir, op.streetBoard) - x;
+          customerPerson(k, x + g.dir * 0.29, z, Math.atan2(dx, 0.3 * g.dir),
+            walking ? Math.sin(phase) * m.strideAmp : 0, Math.min(lod, 1), m, {
+              y: streetLift(z), swing: walking ? -Math.cos(phase) : 0, reduced,
+            });
+        }
+      }
+    }
     k.end();
   };
   render.staff = [];

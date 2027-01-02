@@ -1,3 +1,4 @@
+import { buildBoulevard, frontageMasks, bindFrontage } from "./boulevard.js";
 import { createCountryside } from "./countryside.js";
 import { grounds, attach } from "./grounds.js";
 import { createPavementLayer } from "./pavement.js";
@@ -103,24 +104,13 @@ export function buildWorld(r) {
     sun.shadow.normalBias = 0.035;
     scene.add(sun);
     box(0, -0.28, 0, 1280, 0.4, 1280, 0x89bb66);
-    let road = 0;
-    // Highway asphalt top at y = 0.065; lane stripes at y = 0.085 (zero Z-fighting).
-    box(road, -0.01, 0, 12, 0.15, 1280, 0x50545c);
-    for (let i of [-1, 1]) {
-      box(road + i * 5.4, 0.085, 0, 0.13, 0.012, 1280, white);
-      box(road + i * 0.15, 0.085, 0, 0.09, 0.012, 1280, yellow);
-    }
-    for (let j = -175; j < 180; j += 5)
-      for (let i of [-1, 1])
-        box(road + i * 2.51, 0.085, j, 0.1, 0.012, 2.4, white);
-
     seed = 27;
     let rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 360; i++) {
       let a = rnd() * 138 - 69,
         b = rnd() * 138 - 69;
       // This scenery persists across saves. Keep the widest east lot clear.
-      if (Math.abs(a - road) < 8 || (Math.abs(b) < 56 && a > -60 && a < 70))
+      if (Math.abs(a) < 10.5 || (Math.abs(b) < 56 && a > -60 && a < 70))
         continue;
       let h = 2 + rnd() * 4;
       if (Math.abs(a) <= 68 && Math.abs(b) <= 64) {
@@ -144,7 +134,13 @@ export function buildWorld(r) {
   const treeCanopySpecs = [];
   const labels = {};
   build();
-  const paint = grounds(scene, box);
+  const groundPaint = grounds(scene, box);
+  const frontage = [];
+  function paint(colors, state) {
+    groundPaint(colors, state);
+    const masks = frontageMasks(state);
+    for (const sync of frontage) if (sync(masks)) r.shadowMap.needsUpdate = true;
+  }
   for (const id of Object.keys(places)) {
     // Outlying sites use dedicated modular 3D signage; avoid allocating unused 512x96 GPU textures.
     labels[id] = { visible: false };
@@ -165,9 +161,10 @@ export function buildWorld(r) {
     scene.add(l);
     lamps.push([l, c]);
   }
+  buildBoulevard(box, mesh, glow);
   for (let s of [-1, 1])
     for (let z of [-15, 10.15]) {
-      let x = s * 5.7;
+      let x = s * 6.87;
       box(x, 2.9, z, 0.14, 5.8, 0.14, black);
       box(x - s * 0.85, 5.8, z, 1.8, 0.15, 0.17, black);
       glow(x - s * 1.7, 5.7, z, 1, 0.13, 0.49, warm);
@@ -190,7 +187,7 @@ export function buildWorld(r) {
         continue;
       if (
         parent === scene &&
-        (Math.abs(o.position.x) > 68 || (Math.abs(o.position.z) > 64 && Math.abs(o.position.x) > 6))
+        (Math.abs(o.position.x) > 68 || (Math.abs(o.position.z) > 64 && Math.abs(o.position.x) > 8.6))
       ) {
         parent.remove(o);
         o.geometry.dispose();
@@ -200,7 +197,7 @@ export function buildWorld(r) {
       let key =
         parent !== scene
           ? "car"
-          : Math.abs(o.position.x) <= 6 ? "station"
+          : Math.abs(o.position.x) <= 8.6 ? "station"
           : Math.abs(o.position.x) > 24 || Math.abs(o.position.z) > 22
             ? "outer" +
               Math.floor(o.position.x / 44) +
@@ -208,7 +205,7 @@ export function buildWorld(r) {
               Math.floor(o.position.z / 44)
             : "station";
       if (!buckets.has(key))
-        buckets.set(key, { position: [], normal: [], color: [], index: [] });
+        buckets.set(key, { position: [], normal: [], color: [], index: [], frontage: [] });
       const a = buckets.get(key),
         base = a.position.length / 3;
       o.updateMatrix();
@@ -218,10 +215,17 @@ export function buildWorld(r) {
       a.normal.push(...g.attributes.normal.array);
       for (let j = 0; j < g.attributes.position.count; j++)
         a.color.push(c.r, c.g, c.b);
+      const start = a.index.length;
       if (g.index) for (let n of g.index.array) a.index.push(n + base);
       else
         for (let j = 0; j < g.attributes.position.count; j++)
           a.index.push(j + base);
+      if (o.userData.frontage) {
+        const anchor = o.userData.planterZ;
+        g.computeBoundingBox();
+        a.frontage.push({ start, end: a.index.length, x: o.position.x, z: anchor ?? o.position.z,
+          radius: anchor !== undefined ? 1.22 : (g.boundingBox.max.z - g.boundingBox.min.z) / 2, hidden: false });
+      }
       parent.remove(o);
       o.geometry.dispose();
       o.material.dispose();
@@ -231,6 +235,7 @@ export function buildWorld(r) {
       for (let key of ["position", "normal", "color"])
         g.setAttribute(key, new T.Float32BufferAttribute(a[key], 3));
       g.setIndex(a.index);
+      if (a.frontage.length) frontage.push(bindFrontage(g, a.frontage));
       let m = new T.Mesh(g, new T.MeshStandardMaterial({ vertexColors: true }));
       m.castShadow = parent === scene;
       m.receiveShadow = true;

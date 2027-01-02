@@ -320,7 +320,7 @@ export function createStationInspectionCard(
         return;
       }
       const def = FACILITY_UPGRADES.find((f) => f.id === fid);
-      const visit = visits.find((v) => v.id === fid);
+      const visit = visits.find(v => v.id === fid && v.phase === "service") ?? visits.find(v => v.id === fid && v.phase !== "idle");
       const perMin = getFacilityIncomePerMinute(state, fid);
       const maxed = !def || lvl >= def.maxLevel;
       const cost = def ? getUpgradeCost(def, lvl) : 0;

@@ -265,7 +265,7 @@ export function computeTaskPlan(
 ): TaskPlanSpec {
   const s = op.state;
   const i = job.slot;
-  const shopVisit = (id: string) => visits.find((v) => v.id === id);
+  const shopVisit = (id: string) => visits.find(v => v.id === id && v.phase === "service") ?? visits.find(v => v.id === id && v.phase !== "idle");
 
   switch (job.role) {
     case "attendant": {

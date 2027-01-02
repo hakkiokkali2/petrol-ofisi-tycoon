@@ -4,6 +4,17 @@ import type {
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.9',
+    date: '2 Ocak 2027',
+    title: 'Yaşayan yollar ve istasyon çevresi',
+    items: [
+      'Araçlar ana yola daha uzaktan yaklaşıyor. Yol genişledi, giriş ve çıkışlar aynı yerde kaldı.',
+      'Kaldırımlar, yaya geçitleri, ışıklı çitler ve çiçeklikler yolun iki kenarına eklendi.',
+      'Market ve kafe müşterileri kaldırımdan yürüyerek geliyor. Yoldan geçen aileler ve arkadaşlar da çevreye katıldı.',
+      'Haritada hareket eden durum etiketleri kaldırıldı. Bilgi kartlarını dokunarak açabilir, arızalı pompayı İstasyon menüsünden onarabilirsin.',
+    ],
+  },
+  {
     version: 'Beta v1.8',
     date: '2 Ocak 2027',
     title: 'Müdavimler, servis yatırımları ve performans',

@@ -185,23 +185,31 @@ try {
     null,
     { timeout: 90000 },
   );
-  await page.waitForFunction(() =>
-    Object.values(window.__POT_DEBUG__.getState().facilityStats).every(
-      (r) => r.customers >= 1,
-    ),
-  );
   await page.waitForFunction(
     () => window.__POT_DEBUG__.getSceneSnapshot().bays[12].phase === "exit",
   );
+  // The 135 m walk from the far sidewalk alone takes about 75 simulation seconds.
+  await page.waitForFunction(() =>
+    Object.values(window.__POT_DEBUG__.getState().facilityStats).every(
+      (r) => r.customers >= 1,
+    ), null, { timeout: 130000 },
+  ).catch(async error => {
+    console.log(await page.evaluate(() => Object.entries(window.__POT_DEBUG__.getState().facilityStats)
+      .filter(([, value]) => !value.customers).map(([id]) => id)));
+    throw error;
+  });
+  await page.evaluate(() => { window.__POT_DEBUG__.getState().settings.gameSpeed = 1; });
   await page.getByText("Tüm alan", { exact: true }).tap();
   await page.getByText("Yakın", { exact: true }).tap();
   await page.waitForFunction(
     () => window.__POT_DEBUG__.getSceneSnapshot().zoom > 1.4,
   );
+  assert.equal(await page.locator(".scene-bubbles-layer, .scene-bubble").count(), 0);
   await page.getByText("Tüm alan", { exact: true }).tap();
   await page.waitForFunction(
     () => window.__POT_DEBUG__.getSceneSnapshot().zoom === 1,
   );
+  assert.equal(await page.locator(".scene-bubbles-layer, .scene-bubble").count(), 0);
   // Paket 9E.7-B: Real browser tap on moving tanker + tanker -> staff -> customer -> tanker
   // triple-card mutual exclusion verification (strictly 1 card open at every step).
   await page.evaluate(() => {

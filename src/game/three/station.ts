@@ -10,7 +10,7 @@ import { getSpawnIntervalSec } from "../../core/economy";
 import { formatTL } from "../../core/format";
 import type { EventBus } from "../../core/eventBus";
 import type { RuntimeGameState } from "../../core/types";
-import { ServiceVisit } from "./services";
+import { createServiceVisits } from "./services";
 import { LANES, SHOPS } from "./sites";
 import { FACILITY_ID_LIST } from "../../core/config";
 import { Bay, dispatchNext } from "./bay";
@@ -33,10 +33,6 @@ import {
   createStationInspectionCard,
   type StationInspectionCardController,
 } from "./stationCard";
-import {
-  createSceneBubbles,
-  type SceneBubblesController,
-} from "./sceneBubbles";
 import { catalogId } from "./catalog";
 import { VEHICLE_SPECS } from "../../core/config";
 import "./station.css";
@@ -49,14 +45,13 @@ export function createStationGame(
 ) {
   const host = document.getElementById(parentId)!;
   const bays = LANES.map((_, i) => new Bay(i));
-  const visits = FACILITY_ID_LIST.map((id) => new ServiceVisit(id));
+  const visits = createServiceVisits(FACILITY_ID_LIST);
   const fleet = new DeliveryFleet(state, bus);
   const op = new Operations(state, bus, bays);
   let jobs: Duty[] = [];
   let customerCard: CustomerInspectionCardController | null = null;
   let deliveryCard: DeliveryInspectionCardController | null = null;
   let stationCard: StationInspectionCardController | null = null;
-  let bubbles: SceneBubblesController | null = null;
   const view = createView(
     canvas,
     host,
@@ -127,7 +122,6 @@ export function createStationGame(
     fleet,
     (el) => view.trackButton?.(el),
   );
-  bubbles = createSceneBubbles(host, state, bays, visits, op);
   const closeAllCards = () => {
     customerCard?.close();
     deliveryCard?.close();
@@ -272,7 +266,6 @@ export function createStationGame(
     op.departures.length = 0;
     bays.forEach((b) => b.reset());
     visits.forEach((v) => v.reset());
-    bubbles?.hideAll();
     stationCard?.close();
     view.clearTransientVisuals?.();
     view.reset(false);
@@ -317,7 +310,6 @@ export function createStationGame(
     editButton.disabled = false;
     if (state.editing3d) {
       stationCard?.close();
-      bubbles?.hideAll();
       view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);
       return;
     }
@@ -426,8 +418,9 @@ export function createStationGame(
                   service.exit?.routeMeta?.blocked))
             )
               continue;
-            const route = phase ? service?.[phase] : undefined;
+            const route = phase ? service[phase] : service.arrival;
             const amount = visit.tick(state, stepDt, {
+              traffic: op.traffic,
               route,
               trafficFactor: factor,
               layoutRevision: rev,
@@ -509,7 +502,6 @@ export function createStationGame(
       customerCard?.sync();
       deliveryCard?.sync();
       stationCard?.sync();
-      bubbles?.sync(view);
       hud = 0.1;
     }
     view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);

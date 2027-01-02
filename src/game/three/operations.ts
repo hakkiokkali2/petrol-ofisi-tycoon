@@ -1,3 +1,4 @@
+import { createStreetGroups, stepStreetGroups } from "./sidewalkCrowd";
 import { center, orderPart, vipSeconds } from "../../core/serviceOrders";
 import { roadConflict } from "./ambientTraffic.js";
 import { items, resolve, transform } from "./layout";
@@ -235,6 +236,8 @@ function clock(): SiteCycle[] {
 export class Operations {
   reveal?: { x: number; z: number; y: number; until: number };
   readonly traffic = new Traffic();
+  streetBoard?: ReturnType<typeof resolve>;
+  streetGroups = createStreetGroups();
   readonly staffTasks = new StaffTaskEngine();
   parked: ParkedVehicle[] = [];
   extraVisits: ExtraFacilityVisit[] = [];
@@ -265,6 +268,7 @@ export class Operations {
     this.bays = bays;
     const reset = () => {
       this.traffic.reset();
+      this.streetGroups = createStreetGroups();
       this.staffTasks.reset();
       this.reveal = undefined;
       this.time =
@@ -376,6 +380,7 @@ export class Operations {
       syncJourneyRoute(v.journey, curve, rev, undefined, net);
     }
     const moves = movesOverride ?? this.state.layout3d?.current.moves ?? {};
+    this.streetBoard = resolve(moves, "board");
     for (const p of this.parked) {
       const pair = net.parking(p);
       p.transferDuration = routeDuration(pair.arrival, p.model, "transfer");
@@ -658,6 +663,7 @@ export class Operations {
     if (net) this.setNetwork(net);
     const s = this.state;
     this.time += dt;
+    if (net) stepStreetGroups(this.streetGroups, dt, this.traffic, this.streetBoard);
     if (this.reveal && this.time >= this.reveal.until) this.reveal = undefined;
     // Grant a 75-second breakdown-free warranty window to newly constructed pumps.
     const currentPumps = Math.max(1, Math.min(6, Math.floor(s.upgrades.pumps)));

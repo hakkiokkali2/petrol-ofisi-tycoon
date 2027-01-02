@@ -116,6 +116,37 @@ function modelForCustomer(c: LegacyCustomer): string {
 
 export class Traffic {
   private roadUsers: Actor[] = [];
+  private crossings: number[] = [];
+  private serviceCrossings = [0, 0];
+  private serviceZ = [0, 0];
+
+  markServiceCrossing(worldZ: number) {
+    const side = worldZ < 0 ? 0 : 1;
+    this.serviceCrossings[side] = 0.4;
+    this.serviceZ[side] = worldZ;
+  }
+
+  reserveWalker(x: number, z: number) {
+    this.crossings.push(x,z);
+  }
+
+  walkerCanAdvance(x: number, z: number, nextX: number, nextZ: number) {
+    const side = z < 0 ? 0 : 1;
+    if (x > 6 && x < 11 && this.serviceCrossings[side] > 0 &&
+        Math.abs(nextZ - this.serviceZ[side]) < 1.8 && Math.abs(z - this.serviceZ[side]) >= 1.8)
+      return false;
+    for (const a of this.roadUsers) {
+      const dx = nextX - a.x, dz = nextZ - a.z;
+      if (Math.abs(dx * a.fz - dz * a.fx) >= a.halfWidth + 0.32) continue;
+      const along = dx * a.fx + dz * a.fz;
+      if (along < -a.halfLength - 0.3 || along > a.halfLength + (a.isStationary ? 0.3 : 2.8)) continue;
+      // A walker already crossing has priority over approaching vehicles.
+      if (!a.isStationary && Math.abs((x-a.x)*a.fz - (z-a.z)*a.fx) < a.halfWidth + 0.32 && along > a.halfLength + 0.3) continue;
+      return false;
+    }
+    this.reserveWalker(x,z);
+    return true;
+  }
   pedestrianMustWait(x: number, z: number) {
     return this.roadUsers.some(a => {
       const dx = x - a.x, dz = z - a.z;
@@ -153,6 +184,8 @@ export class Traffic {
 
   reset() {
     this.roadUsers = [];
+    this.crossings.length = 0;
+    this.serviceCrossings.fill(0);
     this.waiting.clear();
     this.queue = [];
     this.factors.clear();
@@ -666,6 +699,12 @@ export class Traffic {
         }
       }
 
+      for (let i = 0; i < this.crossings.length; i += 2) {
+        const dx = this.crossings[i] - a.x, dz = this.crossings[i+1] - a.z;
+        const gap = dx * a.fx + dz * a.fz - a.halfLength;
+        if (gap > -0.3 && gap < 3.5 && Math.abs(dx*a.fz - dz*a.fx) < a.halfWidth + 0.32)
+          target = Math.min(target, Math.max(0, (gap - 1) / 2.5));
+      }
       const prev = this.factors.get(a.ref) ?? 1;
       // Asymmetric damping: responsive braking, smooth acceleration — prevents 0->1 jumps & oscillation.
       const rate = target < prev ? 3.8 : 1.6;
@@ -684,5 +723,7 @@ export class Traffic {
         this.stallTimers.set(a.ref, Math.max(0, prevStall - stepDt * 2));
       }
     }
+    this.crossings.length = 0;
+    for (let i = 0; i < 2; i++) this.serviceCrossings[i] = Math.max(0, this.serviceCrossings[i] - stepDt);
   }
 }
