@@ -23,6 +23,8 @@ export interface VisitLook {
 
 export interface MakeLookOptions {
   season?: string;
+  hour?: number;
+  weather?: string;
   skipPlate?: boolean;
   usedPlates?: Set<string>;
   plateOverride?: string | null;

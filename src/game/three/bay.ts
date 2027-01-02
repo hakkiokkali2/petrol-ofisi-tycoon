@@ -4,6 +4,7 @@ import {
   addCash,
   adjustStarRating,
   getBaseFillRatePerSec,
+  getCurrentSeason,
   getFuelRevenueForVehicle,
   getHeavyTruckRevenue,
   isDualSideFuelingUnlocked,
@@ -220,6 +221,9 @@ export class Bay {
         );
         const rareDef = rareId ? getRareLookDef(rareId) : null;
         this.look = makeLook(this.txId, this.vehicleModel, undefined, false, {
+          season: getCurrentSeason(s).id,
+          hour: s.dayTimeHours,
+          weather: s.activeWeather,
           ...(rareDef ? { paintOverride: rareDef.paint, rareId: rareDef.id } : {}),
         });
       }

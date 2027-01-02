@@ -10,6 +10,7 @@ import {
 import { makeHeavyLoad } from "./heavyLoads.js";
 import { trimFor } from "./vehicleTrim.js";
 import { candidatePlateIndex, isValidPlate, plateFromIndex, reservePlate } from "./plates.js";
+import { pickWeightedBody } from "./trafficMix.js";
 
 // ============================================================================
 // Paket 9H.1 — Persistent Visit Identity & 32-Color Vehicle Paint Variations
@@ -326,7 +327,12 @@ export function pickPaintForModel(token, base) {
   return pool.colors[pool.colors.length - 1];
 }
 
-export function pickBodyForModel(token, base, allowElectric = false) {
+export function pickBodyForModel(
+  token,
+  base,
+  allowElectric = false,
+  mixCtx = undefined,
+) {
   if (typeof base !== "string" || base.length === 0) return null;
   if (PRESERVED_MODELS.has(base)) return null;
   const pool =
@@ -339,6 +345,15 @@ export function pickBodyForModel(token, base, allowElectric = false) {
   const u = customerHashUnit(String(token) + ":9h:body");
   // 40% original base model, 60% compatible new body variants
   if (u < 0.4) return null;
+  if (mixCtx && (mixCtx.hour !== undefined || mixCtx.weather !== undefined)) {
+    return pickWeightedBody(
+      pool,
+      token,
+      mixCtx.season ?? "spring",
+      mixCtx.hour ?? 12,
+      mixCtx.weather ?? "sunny",
+    );
+  }
   const idx = Math.min(
     pool.length - 1,
     Math.floor(((u - 0.4) / 0.6) * pool.length),
@@ -366,7 +381,14 @@ export function makeLook(
     const overrideBody = getBodyVariant(bodyOverride);
     bodyId = overrideBody && overrideBody.base === safeBase ? overrideBody.id : null;
   } else {
-    bodyId = pickBodyForModel(safeToken, safeBase, allowElectric);
+    bodyId = pickBodyForModel(
+      safeToken,
+      safeBase,
+      allowElectric,
+      opts && (opts.hour !== undefined || opts.weather !== undefined)
+        ? { season: opts.season, hour: opts.hour, weather: opts.weather }
+        : undefined,
+    );
   }
   const paintBase = bodyId === "electric_bike" ? "ev" : safeBase;
   const paint =

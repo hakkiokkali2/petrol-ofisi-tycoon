@@ -15024,3 +15024,41 @@ test("9H_9 10 nadir keşif: %2 tek atış eşiği, tekil keşif kaydı ve POT6 k
   assert.equal(imp.ok, true);
   assert.deepEqual(imp.data?.rareLooks3d, ["gold_sport"]);
 });
+
+test("9H_10 Mevsim ve saat dağılımı: yaz/kış/yağmur ağırlıkları, gece ağır yük ve sabit giriş seçimi", async () => {
+  const { mixWeight, pickWeightedBody } = await import("../src/game/three/trafficMix.js");
+  const { getBodyVariant } = await import("../src/game/three/bodyVariants.js");
+  const cabrio = getBodyVariant("cabrio")!;
+  const offroad = getBodyVariant("offroad")!;
+  const shuttle = getBodyVariant("staff_shuttle")!;
+  const dump = getBodyVariant("dump_truck")!;
+
+  const summerCabrio = mixWeight(cabrio, "summer", 14, "sunny");
+  const winterCabrio = mixWeight(cabrio, "winter", 14, "sunny");
+  const dryCabrio = mixWeight(cabrio, "summer", 14, "sunny");
+  const rainCabrio = mixWeight(cabrio, "summer", 14, "rain");
+
+  assert.ok(summerCabrio > winterCabrio, "summer boosts cabrio over winter");
+  assert.ok(rainCabrio < dryCabrio, "rain halves open-top weight");
+  assert.ok(mixWeight(offroad, "winter", 14, "sunny") > mixWeight(offroad, "summer", 14, "sunny"));
+  assert.ok(mixWeight(shuttle, "spring", 8, "sunny") > mixWeight(shuttle, "spring", 15, "sunny"));
+  assert.ok(mixWeight(dump, "spring", 23, "sunny") > mixWeight(dump, "spring", 14, "sunny"));
+  assert.equal(pickWeightedBody([], "tok", "summer", 12, "sunny"), null, "empty pool returns null");
+});
+
+test("9H_11 Karşılaştırma ve regresyon: compareRuns eşik kontrolü (gelir, ziyaret, kuyruk, FPS, takılma)", async () => {
+  const { compareRuns } = await import("./visit-mix.mjs");
+  const base = { income: 10000, completed: 100, queueP95: 4.0, frameP95: 16.0, stuck: 0 };
+  const within = { income: 10200, completed: 98, queueP95: 4.15, frameP95: 17.2, stuck: 0 };
+  const loss10 = { ...base, income: 9000 };
+  const stalled = { ...base, stuck: 1 };
+  const slowFrame = { ...base, frameP95: 18.5 };
+  const slowQueue = { ...base, queueP95: 4.5 };
+
+  assert.deepEqual(compareRuns(base, base), []);
+  assert.deepEqual(compareRuns(base, within), []);
+  assert.ok(compareRuns(base, loss10).includes("income"));
+  assert.ok(compareRuns(base, stalled).includes("stuck"));
+  assert.ok(compareRuns(base, slowFrame).includes("frameP95"));
+  assert.ok(compareRuns(base, slowQueue).includes("queueP95"));
+});
