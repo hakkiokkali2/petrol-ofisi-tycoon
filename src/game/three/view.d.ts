@@ -52,6 +52,7 @@ export function createView(
   onPanel: (target: "prices" | "pumps") => void,
   onCustomer?: (snapshot: CustomerRuntimeRecord | null) => void,
   onDelivery?: (hit: import("./deliveryCard").DeliveryHitResult | null) => void,
+  onInspect?: (target: import("./stationCard").StationCardTarget | null) => void,
 ): {
   edit(
     fn: (
@@ -88,6 +89,7 @@ export function createView(
   getCustomers(): readonly CustomerRuntimeRecord[];
   getStaff?(): readonly ReturnType<typeof import('./staffCard').staffRecord>[];
   getDeliveryTrucks(): import("./deliveryCard").DeliveryTruckSet;
+  projectWorld(x: number, y: number, z: number, out: [number, number]): boolean;
   setSelectedCustomerId(id: string | null): void;
   clearTransientVisuals?(): void;
   resetSamples(): void;

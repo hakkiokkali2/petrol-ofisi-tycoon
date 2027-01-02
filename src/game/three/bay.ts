@@ -11,6 +11,7 @@ import {
   handleSpecialCustomerServed,
   isSpecialCustomer,
   pickFuelVehicleAndType,
+  recordCorporateFleetService,
   recordDailyMetric,
   recordContractProgress,
   recordLoyaltyVisit,
@@ -69,6 +70,8 @@ export class Bay {
   lastSoldLiters = 0;
   lastSoldFuel = "";
   lastSoldAmount = 0;
+  corporatePartner = "";
+  waitAge = 0;
   private settledTxId = "";
   readonly index: number;
   constructor(index: number) {
@@ -95,6 +98,8 @@ export class Bay {
     this.lastSoldLiters = 0;
     this.lastSoldFuel = "";
     this.lastSoldAmount = 0;
+    this.corporatePartner = "";
+    this.waitAge = 0;
     this.settledTxId = "";
   }
   transitionToNetwork(net: StationNetwork) {
@@ -195,6 +200,8 @@ export class Bay {
       this.lastSoldLiters = 0;
       this.lastSoldFuel = "";
       this.lastSoldAmount = 0;
+      this.corporatePartner = "";
+      this.waitAge = 0;
       this.settledTxId = "";
       this.journey = options?.route
         ? createJourney({
@@ -263,6 +270,7 @@ export class Bay {
       if (s.loyalty.tier > 0) recordLoyaltyVisit(s, sold);
       if (isSpecialCustomer(kind))
         handleSpecialCustomerServed(s, kind, assisted);
+      recordCorporateFleetService(s, kind, sold);
       recordContractProgress(s, "cars", 1);
       recordContractProgress(s, "liters", sold);
       return amount;

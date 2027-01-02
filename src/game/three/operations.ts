@@ -41,8 +41,11 @@ import {
   getRearFacilityServiceReward,
   getRepairBonus,
   getSpillCleanBonus,
+  getTruckParkCapacity,
+  isTruckParkUnlocked,
   recordContractProgress,
   recordDailyMetric,
+  settleTruckParkVisit,
   getValetTurnoverMultiplier,
 } from "../../core/economy";
 
@@ -186,8 +189,12 @@ function modelForExtraSite(s: RuntimeGameState, id: Site): string {
   switch (id) {
     case "fuelSilo":
       return "supply_truck";
-    case "driverRest":
-      return "van";
+    case "driverRest": {
+      const isNight = s.dayTimeHours >= 20 || s.dayTimeHours < 6;
+      const tpLvl = s.truckPark?.level ?? 0;
+      const tirChance = isNight || tpLvl >= 1 ? 0.8 : 0.6;
+      return Math.random() < tirChance ? "tir" : "van";
+    }
     case "detailGarage":
       return "supercar";
     case "motel":
@@ -241,6 +248,8 @@ export class Operations {
   private faultAge = 0;
   private spillAge = 0;
   private chase = 0;
+  private knownPumpCount = 1;
+  private readonly pumpWarrantyUntil = new Float64Array(6);
   readonly state: RuntimeGameState;
   readonly bus: EventBus;
   readonly departures: Bay[] = [];
@@ -268,6 +277,8 @@ export class Operations {
       this.faultAt = 51;
       this.spillAt = 38;
       this.theftAt = FUEL_THEFT_MIN_INTERVAL_SEC;
+      this.knownPumpCount = Math.max(1, s.upgrades.pumps);
+      this.pumpWarrantyUntil.fill(0);
       for (const b of bays) b.broken = false;
     };
     bus.on("scene:giftReveal", ({ id, kind, pumpIndex }) => {
@@ -539,11 +550,27 @@ export class Operations {
     this.bus.emit("security:theftCaught", { amount, autoCaught: true });
     this.notify("Araç durduruldu");
   }
+  isPumpUnderWarranty(pumpIndex: number): boolean {
+    if (pumpIndex < 0 || pumpIndex >= 6) return false;
+    return this.time < this.pumpWarrantyUntil[pumpIndex];
+  }
+  getPumpWarrantyRemaining(pumpIndex: number): number {
+    if (pumpIndex < 0 || pumpIndex >= 6) return 0;
+    return Math.max(0, this.pumpWarrantyUntil[pumpIndex] - this.time);
+  }
   private siteInterval(id: Site, lv: number) {
     let seconds = Math.max(8, interval[id] - (lv - 1) * 0.65);
     if (id === "helipad") seconds = Math.max(24, 36 - (lv - 1) * 4.5);
     if (id === "diner" && this.state.activeEvent?.id === "biker_convoy")
       seconds *= 0.85;
+    if (id === "driverRest") {
+      const isNight =
+        this.state.dayTimeHours >= 20 || this.state.dayTimeHours < 6;
+      const tpLvl = this.state.truckPark?.level ?? 0;
+      if (isNight) seconds *= 0.72;
+      if (tpLvl >= 1) seconds *= Math.max(0.65, 1 - tpLvl * 0.1);
+      seconds = Math.max(6.5, seconds);
+    }
     return seconds;
   }
   private canSpawnExtra(id: Site) {
@@ -551,7 +578,11 @@ export class Operations {
     if (!isRoadSite(id)) return perSite < 2;
     const pair=this.net?.extra[id];
     if(pair?.arrival.routeMeta?.blocked || pair?.exit.routeMeta?.blocked) return false;
-    if (perSite >= MAX_ACTIVE_PER_ROAD_SITE) return false;
+    const maxForSite =
+      id === "driverRest"
+        ? Math.min(4, Math.max(MAX_ACTIVE_PER_ROAD_SITE, getTruckParkCapacity(this.state)))
+        : MAX_ACTIVE_PER_ROAD_SITE;
+    if (perSite >= maxForSite) return false;
     // Do not pile up extra cars at diner while stock is completely empty.
     if (
       id === "diner" &&
@@ -591,7 +622,7 @@ export class Operations {
       phase: "arrival",
       elapsed: 0,
       serviceElapsed: 0,
-      serviceDuration: id === "airWater" ? 4.2 : 2.0,
+      serviceDuration: id === "airWater" ? 4.2 : id === "driverRest" ? 5.2 : 2.0,
       waitingForStock: false,
       settled: false,
       journey,
@@ -604,6 +635,16 @@ export class Operations {
     const s = this.state;
     this.time += dt;
     if (this.reveal && this.time >= this.reveal.until) this.reveal = undefined;
+    // Grant a 75-second breakdown-free warranty window to newly constructed pumps.
+    const currentPumps = Math.max(1, Math.min(6, Math.floor(s.upgrades.pumps)));
+    if (currentPumps > this.knownPumpCount) {
+      for (let i = this.knownPumpCount; i < currentPumps; i++) {
+        this.pumpWarrantyUntil[i] = this.time + 75;
+      }
+      this.knownPumpCount = currentPumps;
+    } else if (currentPumps < this.knownPumpCount) {
+      this.knownPumpCount = currentPumps;
+    }
     const active = (role: string) =>
       s.staffRoster.filter((m) => m.role === role).length;
     if (this.thief >= 0) {
@@ -623,6 +664,7 @@ export class Operations {
         (b) =>
           b.index < 6 &&
           b.enabled(s) &&
+          this.time >= this.pumpWarrantyUntil[b.index] &&
           this.bays.every(
             (x) => x.heavy || x.pump !== b.index || x.phase === "idle",
           ),
@@ -1069,6 +1111,11 @@ export class Operations {
         (v) => v.siteId === c.id && v.waitingForStock,
       );
     }
+    if (s.truckPark) {
+      s.truckPark.overnightActive = this.extraVisits.filter(
+        (v) => v.siteId === "driverRest" && (v.phase === "queued" || v.phase === "service"),
+      ).length;
+    }
   }
   private serve(id: Site, fixedModel?: string, look?: VisitLook): boolean {
     const s = this.state;
@@ -1100,6 +1147,27 @@ export class Operations {
         amount = getAirWaterFee(s);
         adjustStarRating(s, 0.015);
         break;
+      case "driverRest": {
+        model = fixedModel === "tir" ? "tir" : "van";
+        if (isTruckParkUnlocked(s)) {
+          const res = settleTruckParkVisit(s);
+          if (model || look) creditModel(s, this.bus, model, look);
+          if (res.total > 0) {
+            const chainLabel =
+              res.chains.length > 1
+                ? `Tır Parkı (${res.chains.join(" + ")})`
+                : "Tır Parkı Mola";
+            this.bus.emit("toast", {
+              text: `${chainLabel} · +₺${res.total.toLocaleString("tr-TR")}`,
+              tone: "success",
+            });
+          }
+          this.bus.emit("state:changed");
+          return true;
+        }
+        amount = getRearFacilityServiceReward(s, id);
+        break;
+      }
       case "parkingLot":
         return false;
       default:

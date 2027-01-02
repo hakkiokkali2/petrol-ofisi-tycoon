@@ -6101,4 +6101,127 @@ test('v1.2 regression 3: midnight salary & shift premium split accurately across
   assert.equal(evLock.dailyReportGenerated, null);
   assert.ok(Math.abs(sLock.dailyTracker.staffSalaryExpense - 0.25) < 1e-6);
 });
+
+test('Truck Park long-haul logistics chain: unlock, upgrade, night combo, real stock consumption, Z-Report & POT6 round-trip', async () => {
+  const {
+    canUpgradeTruckPark,
+    upgradeTruckPark,
+    getTruckParkCapacity,
+    settleTruckParkVisit,
+    finalizeDailyZReport,
+  } = await import('../src/core/economy');
+  const { extractSaveData, exportSaveCode, importSaveCode } = await import('../src/core/saveSystem');
+
+  const s = createRuntimeState(createInitialSaveData('Tır Lojistik'), false);
+  assert.equal(getTruckParkCapacity(s), 0);
+  assert.equal(canUpgradeTruckPark(s).ok, false);
+
+  // Unlock via driverRest
+  s.rearLandUnlocked = true;
+  s.rearFacilities.driverRest = 1;
+  s.cash = 100_000;
+  assert.equal(getTruckParkCapacity(s), 2);
+  assert.equal(canUpgradeTruckPark(s).ok, true);
+
+  const up = upgradeTruckPark(s);
+  assert.equal(up.ok, true);
+  assert.equal(s.truckPark.level, 1);
+  assert.equal(getTruckParkCapacity(s), 4);
+  assert.equal(s.cash, 100_000 - 48_000);
+
+  // Add cafe + tireService for full logistics combo and test real stock consumption at night
+  s.facilities.highwayCafe = 2;
+  s.facilities.tireService = 2;
+  s.supplies.cafeStock = 50;
+  const cashBefore = s.cash;
+  const visit = settleTruckParkVisit(s, true);
+  assert.ok(visit.total > visit.baseFee);
+  assert.ok(visit.mealBonus > 0);
+  assert.ok(visit.serviceBonus > 0);
+  assert.ok(visit.comboBonus > 0);
+  assert.equal(s.supplies.cafeStock, 48);
+  assert.equal(s.cash, cashBefore + visit.total);
+  assert.equal(s.truckPark.todayTrucks, 1);
+  assert.equal(s.truckPark.comboCompleted, 1);
+
+  // POT6 round-trip preserves truckPark progress
+  const code = exportSaveCode(extractSaveData(s));
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(imp.data?.truckPark?.level, 1);
+  assert.equal(imp.data?.truckPark?.comboCompleted, 1);
+
+  // Z-Report captures truckPark summary and resets daily counters
+  const rep = finalizeDailyZReport(s);
+  assert.equal(rep.truckParkTrucks, 1);
+  assert.equal(rep.truckParkRevenue, visit.total);
+  assert.equal(s.truckPark.todayTrucks, 0);
+  assert.equal(s.truckPark.todayRevenue, 0);
+});
+
+test('Corporate Fleet SLA contracts: office gate, signing, service bonus, outage tracking, Z-Report pass/fail & POT6 round-trip', async () => {
+  const {
+    signCorporateFleetContract,
+    cancelCorporateFleetContract,
+    recordCorporateFleetService,
+    tickCorporateFleetOutage,
+    finalizeDailyZReport,
+  } = await import('../src/core/economy');
+  const { extractSaveData, exportSaveCode, importSaveCode } = await import('../src/core/saveSystem');
+
+  const s = createRuntimeState(createInitialSaveData('Filo SLA'), false);
+  s.officeLevel = 1;
+  s.cash = 5_000;
+
+  // Office Sv.3 offer is gated at Office Sv.1
+  assert.equal(signCorporateFleetContract(s, 'ege_lojistik').ok, false);
+
+  // Office Sv.1 offer succeeds
+  const signed = signCorporateFleetContract(s, 'anadolu_kargo');
+  assert.equal(signed.ok, true);
+  assert.equal(s.corporateSla.active?.dailyQuota, 4);
+  assert.equal(s.corporateSla.active?.daysRemaining, 3);
+
+  // Cannot sign a second contract while active
+  assert.equal(signCorporateFleetContract(s, 'anadolu_kargo').ok, false);
+
+  // Record 4 matching courier/minibus services -> quota reached + fuel card bonuses
+  const cashBefore = s.cash;
+  for (let i = 0; i < 4; i++) {
+    const res = recordCorporateFleetService(s, i === 3 ? 'minibus' : 'courier', 40);
+    assert.equal(res.matched, true);
+    assert.ok(res.cardBonus > 0);
+  }
+  assert.equal(s.corporateSla.active?.servedToday, 4);
+  assert.ok(s.cash > cashBefore);
+
+  // POT6 round-trip preserves active corporate SLA
+  const imp = importSaveCode(exportSaveCode(extractSaveData(s)));
+  assert.equal(imp.ok, true);
+  assert.equal(imp.data?.corporateSla?.active?.offerId, 'anadolu_kargo');
+  assert.equal(imp.data?.corporateSla?.active?.servedToday, 4);
+
+  // Day 1 rollover passes SLA -> daily reward paid, daysRemaining decrements to 2
+  const cashBeforeDay1 = s.cash;
+  const rep1 = finalizeDailyZReport(s);
+  assert.equal(rep1.corporateSla?.passed, true);
+  assert.equal(rep1.corporateSla?.cashDelta, 650);
+  assert.equal(s.cash, cashBeforeDay1 + 650);
+  assert.equal(s.corporateSla.active?.daysRemaining, 2);
+  assert.equal(s.corporateSla.active?.servedToday, 0);
+
+  // Day 2: simulate fuel outage exceeding limit -> SLA violation & penalty
+  s.fuels.dizel = 0;
+  tickCorporateFleetOutage(s, 30);
+  const cashBeforeDay2 = s.cash;
+  const rep2 = finalizeDailyZReport(s);
+  assert.equal(rep2.corporateSla?.passed, false);
+  assert.equal(rep2.corporateSla?.cashDelta, -220);
+  assert.equal(s.cash, cashBeforeDay2 - 220);
+  assert.equal(s.corporateSla.active?.slaViolations, 1);
+
+  // Cancel works cleanly
+  assert.equal(cancelCorporateFleetContract(s), true);
+  assert.equal(s.corporateSla.active, null);
+});
 import './serviceOrders.test.ts';

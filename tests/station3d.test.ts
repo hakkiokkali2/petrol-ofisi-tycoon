@@ -14804,3 +14804,23 @@ test("Only staffed security intercepts a departing thief", async () => {
     assert.equal(s.stats.theftCaught, Number(staffed));
   }
 });
+
+test("Newly built pump receives a 75s breakdown-free warranty window", async () => {
+  const { s } = await trafficBeta();
+  const bays = [new Bay(0), new Bay(1)];
+  const op = new Operations(s, new EventBus(), bays);
+  s.stats.carsServed = 10;
+  // Advance past initial faultAt while bay 0 is busy so no fault occurs yet
+  bays[0].phase = "fill";
+  op.tick(60);
+  assert.equal(op.broken, -1);
+  // Build pump 2: it gets a 75s warranty (until t=135)
+  s.upgrades.pumps = 2;
+  op.tick(0.1);
+  assert.equal(op.isPumpUnderWarranty(1), true);
+  assert.equal(op.broken, -1, "brand-new pump 2 must not break immediately during warranty");
+  // After warranty expires, pump 2 becomes eligible for breakdown
+  op.tick(76);
+  assert.equal(op.isPumpUnderWarranty(1), false);
+  assert.equal(op.broken, 1);
+});

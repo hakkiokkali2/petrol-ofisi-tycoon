@@ -8,6 +8,9 @@ import type {
   CampaignDef,
   CampaignId,
   CompetitorState,
+  CorporateFleetOfferDef,
+  CorporateFleetOfferId,
+  CorporateSlaState,
   DailyTrackerState,
   DailyZReport,
   DecorSlotDef,
@@ -56,6 +59,7 @@ import type {
   StationUpgradeId,
   SupplyId,
   SupplyState,
+  TruckParkState,
   UpgradeDef,
   VehicleCatalogDef,
   VehicleCatalogEntry,
@@ -946,6 +950,19 @@ export const LOAN_OFFERS: readonly LoanOfferDef[] = [
 ];
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'Beta v1.6',
+    date: '2 Ocak 2027',
+    title: 'Saha kartları, Tır Parkı ve Kurumsal Filo SLA',
+    items: [
+      '3D sahnede pompa ve kurulu tesislere dokununca ekranı kapatmayan hızlı saha kartı açılıyor.',
+      'Sahada arıza, filo SLA, kuyruk bekleme, stok uyarısı ve TIR mola durum baloncukları eklendi.',
+      'Yeni kurulan pompalar 75 saniye arıza garantisiyle başlıyor.',
+      'Tır Parkı ve Uzun Yol Lojistik Zinciri eklendi: gece TIR molaları lokanta, kafe ve servisle kombo fatura üretiyor.',
+      'Pazar sekmesine 4 ortaklı, günlük kotalı ve Z-Raporu takipli Kurumsal Filo & Yakıt Kartı (SLA) sözleşmeleri eklendi.',
+      'Tesisler sekmesi gruplara ayrıldı ve bildirimlerin Yönetici Kararı butonlarını kapatması düzeltildi.',
+    ],
+  },
   {
     version: 'Beta v1.5',
     date: '2 Ocak 2027',
@@ -2506,6 +2523,145 @@ export const CONTRACT_TEMPLATES: FleetContractTemplate[] = [
   },
 ];
 
+export interface TruckParkLevelDef {
+  level: number;
+  name: string;
+  description: string;
+  cost: number;
+  capacity: number;
+  nightMult: number;
+  comboBonusPct: number;
+}
+
+export const TRUCK_PARK_MAX_LEVEL = 3;
+
+export const TRUCK_PARK_LEVEL_DEFS: readonly TruckParkLevelDef[] = [
+  {
+    level: 1,
+    name: 'Gece TIR Parkı & Duş',
+    description: '4 TIR mola kapasitesi, gece şoför duş/dinlenme ücreti ve %25 mola kombo primi.',
+    cost: 48_000,
+    capacity: 4,
+    nightMult: 1.35,
+    comboBonusPct: 25,
+  },
+  {
+    level: 2,
+    name: 'Şoför Yemek & Kafe Zinciri',
+    description: '5 TIR kapasitesi, lokanta/kafe sıcak yemek bağlantısı ve %45 lojistik zincir primi.',
+    cost: 145_000,
+    capacity: 5,
+    nightMult: 1.45,
+    comboBonusPct: 45,
+  },
+  {
+    level: 3,
+    name: 'Uluslararası Lojistik Merkezi',
+    description: '6 TIR kapasitesi, ağır vasıta hızlı kontrol bonusu ve %70 uzun yol kombo geliri.',
+    cost: 360_000,
+    capacity: 6,
+    nightMult: 1.6,
+    comboBonusPct: 70,
+  },
+];
+
+export const CORPORATE_FLEET_OFFER_IDS: readonly CorporateFleetOfferId[] = [
+  'anadolu_kargo',
+  'metro_otobus',
+  'ege_lojistik',
+  'belediye_filo',
+];
+
+export const CORPORATE_FLEET_OFFERS: readonly CorporateFleetOfferDef[] = [
+  {
+    id: 'anadolu_kargo',
+    partnerName: 'Anadolu Kargo Filosu',
+    tagline: 'Günlük hızlı kurye ve dağıtım filosu — istikrarlı dizel talebi.',
+    icon: 'truck',
+    requiredOfficeLevel: 1,
+    daysTotal: 3,
+    dailyQuota: 4,
+    vehicleKind: 'courier',
+    fuelType: 'dizel',
+    rewardPerDay: 650,
+    completionBonus: 1_200,
+    penaltyPerDay: 220,
+    starReward: 0.08,
+    shareReward: 1.2,
+    maxFuelOutageSec: 25,
+  },
+  {
+    id: 'belediye_filo',
+    partnerName: 'Belediye & Acil Yakıt Kartı',
+    tagline: 'Öncelikli resmi araç ve ticari taksi kartı — yüksek prestij.',
+    icon: 'shield',
+    requiredOfficeLevel: 2,
+    daysTotal: 3,
+    dailyQuota: 5,
+    vehicleKind: 'taxi',
+    fuelType: 'benzin',
+    rewardPerDay: 1_350,
+    completionBonus: 2_400,
+    penaltyPerDay: 420,
+    starReward: 0.14,
+    shareReward: 1.8,
+    maxFuelOutageSec: 20,
+  },
+  {
+    id: 'metro_otobus',
+    partnerName: 'Metro Şehirlerarası Otobüs',
+    tagline: 'Uzun yol yolcu otobüsleri — yüksek litre ve pazar payı artışı.',
+    icon: 'bus',
+    requiredOfficeLevel: 2,
+    daysTotal: 3,
+    dailyQuota: 4,
+    vehicleKind: 'bus',
+    fuelType: 'dizel',
+    rewardPerDay: 1_650,
+    completionBonus: 3_100,
+    penaltyPerDay: 520,
+    starReward: 0.12,
+    shareReward: 2.2,
+    maxFuelOutageSec: 20,
+  },
+  {
+    id: 'ege_lojistik',
+    partnerName: 'Ege Lojistik TIR Filosu',
+    tagline: '4 günlük ağır vasıta kurumsal sözleşmesi — zirve yakıt cirosu.',
+    icon: 'truck',
+    requiredOfficeLevel: 3,
+    daysTotal: 4,
+    dailyQuota: 4,
+    vehicleKind: 'truck',
+    fuelType: 'dizel',
+    rewardPerDay: 2_800,
+    completionBonus: 5_500,
+    penaltyPerDay: 900,
+    starReward: 0.16,
+    shareReward: 2.6,
+    maxFuelOutageSec: 18,
+  },
+];
+
+export function createInitialTruckParkState(): TruckParkState {
+  return {
+    level: 0,
+    totalRested: 0,
+    comboCompleted: 0,
+    todayTrucks: 0,
+    todayRevenue: 0,
+    overnightActive: 0,
+  };
+}
+
+export function createInitialCorporateSlaState(): CorporateSlaState {
+  return {
+    active: null,
+    completedCount: 0,
+    lastSettlement: null,
+  };
+}
+
 export const BRANCHES: BranchDef[] = [
   {
     id: 'istanbul',
@@ -3301,6 +3457,8 @@ export function createInitialSaveData(stationName = 'Yıldız Petrol'): SaveData
     achievementUnlockedAt: {},
     decorations: {},
     ownedDecorations: [],
+    truckPark: createInitialTruckParkState(),
+    corporateSla: createInitialCorporateSlaState(),
     missionIndex: 0,
     claimedAchievements: [],
     stats: {
@@ -3584,6 +3742,11 @@ export function createRuntimeState(
       ...(optNum(rawRep.adExpense) !== undefined ? { adExpense: optNum(rawRep.adExpense) } : {}),
       ...(optNum(rawRep.loanExpense) !== undefined ? { loanExpense: optNum(rawRep.loanExpense) } : {}),
       ...(optNum(rawRep.otherOperatingExpense) !== undefined ? { otherOperatingExpense: optNum(rawRep.otherOperatingExpense) } : {}),
+      ...(optNum(rawRep.truckParkTrucks) !== undefined ? { truckParkTrucks: optNum(rawRep.truckParkTrucks) } : {}),
+      ...(optNum(rawRep.truckParkRevenue) !== undefined ? { truckParkRevenue: optNum(rawRep.truckParkRevenue) } : {}),
+      ...(rawRep.corporateSla && typeof rawRep.corporateSla === 'object'
+        ? { corporateSla: { ...rawRep.corporateSla } }
+        : {}),
     };
   };
 
@@ -3631,6 +3794,37 @@ export function createRuntimeState(
   const placedDecorIds = Object.values(decorations).filter((v): v is DecorationId => Boolean(v));
   const ownedDecorations: DecorationId[] = Array.from(new Set<DecorationId>([...rawOwnedDecor, ...placedDecorIds]));
 
+  const rawTruckPark = maybeV5.truckPark;
+  const truckPark: TruckParkState = rawTruckPark && typeof rawTruckPark === 'object'
+    ? {
+        level: Number.isFinite(rawTruckPark.level) ? Math.max(0, Math.min(TRUCK_PARK_MAX_LEVEL, Math.floor(rawTruckPark.level))) : 0,
+        totalRested: Number.isFinite(rawTruckPark.totalRested) ? Math.max(0, Math.floor(rawTruckPark.totalRested)) : 0,
+        comboCompleted: Number.isFinite(rawTruckPark.comboCompleted) ? Math.max(0, Math.floor(rawTruckPark.comboCompleted)) : 0,
+        todayTrucks: Number.isFinite(rawTruckPark.todayTrucks) ? Math.max(0, Math.floor(rawTruckPark.todayTrucks)) : 0,
+        todayRevenue: Number.isFinite(rawTruckPark.todayRevenue) ? Math.max(0, Math.round(rawTruckPark.todayRevenue)) : 0,
+        overnightActive: 0,
+      }
+    : createInitialTruckParkState();
+
+  const rawCorp = maybeV5.corporateSla;
+  const corporateSla: CorporateSlaState = rawCorp && typeof rawCorp === 'object'
+    ? {
+        active:
+          rawCorp.active &&
+          typeof rawCorp.active === 'object' &&
+          CORPORATE_FLEET_OFFER_IDS.includes(rawCorp.active.offerId)
+            ? { ...rawCorp.active }
+            : null,
+        completedCount: Number.isFinite(rawCorp.completedCount)
+          ? Math.max(0, Math.floor(rawCorp.completedCount))
+          : 0,
+        lastSettlement:
+          rawCorp.lastSettlement && typeof rawCorp.lastSettlement === 'object'
+            ? { ...rawCorp.lastSettlement }
+            : null,
+      }
+    : createInitialCorporateSlaState();
+
   const dayTime = Number.isFinite(save.dayTimeHours) ? save.dayTimeHours : 10.5;
 
   return {
@@ -3669,6 +3863,8 @@ export function createRuntimeState(
     achievementUnlockedAt,
     decorations,
     ownedDecorations,
+    truckPark,
+    corporateSla,
     dailyTracker: normalizeDailyTracker(maybeV5.dailyTracker),
     motelGuestsCheckedIn: Math.max(0, Math.min(12, Math.floor(Number(maybeV5.motelGuestsCheckedIn) || 0))),
     supplyTruckActive: false,

@@ -295,6 +295,80 @@ export interface DailyZReport {
   adExpense?: number;
   loanExpense?: number;
   otherOperatingExpense?: number;
+  truckParkTrucks?: number;
+  truckParkRevenue?: number;
+  corporateSla?: CorporateSlaSettlement | null;
+}
+
+export interface TruckParkState {
+  level: number; // 0..3
+  totalRested: number;
+  comboCompleted: number;
+  todayTrucks: number;
+  todayRevenue: number;
+  overnightActive: number;
+}
+
+export type CorporateFleetOfferId =
+  | 'anadolu_kargo'
+  | 'metro_otobus'
+  | 'ege_lojistik'
+  | 'belediye_filo';
+
+export interface CorporateFleetOfferDef {
+  id: CorporateFleetOfferId;
+  partnerName: string;
+  tagline: string;
+  icon: string;
+  requiredOfficeLevel: number;
+  daysTotal: number;
+  dailyQuota: number;
+  vehicleKind: VehicleKind;
+  fuelType: FuelType;
+  rewardPerDay: number;
+  completionBonus: number;
+  penaltyPerDay: number;
+  starReward: number;
+  shareReward: number;
+  maxFuelOutageSec: number;
+}
+
+export interface CorporateSlaSettlement {
+  dayNumber: number;
+  partnerName: string;
+  passed: boolean;
+  served: number;
+  quota: number;
+  outageSec: number;
+  cashDelta: number;
+  completedAll: boolean;
+  terminated: boolean;
+}
+
+export interface CorporateFleetContract {
+  offerId: CorporateFleetOfferId;
+  partnerName: string;
+  vehicleKind: VehicleKind;
+  fuelType: FuelType;
+  daysTotal: number;
+  daysRemaining: number;
+  dailyQuota: number;
+  servedToday: number;
+  fuelOutageSecToday: number;
+  maxFuelOutageSec: number;
+  slaViolations: number;
+  rewardPerDay: number;
+  completionBonus: number;
+  penaltyPerDay: number;
+  starReward: number;
+  shareReward: number;
+  totalBonusEarned: number;
+}
+
+export interface CorporateSlaState {
+  active: CorporateFleetContract | null;
+  completedCount: number;
+  lastSettlement: CorporateSlaSettlement | null;
 }
 
 export interface DailyTrackerState {
@@ -763,6 +837,8 @@ export interface SaveDataV6
   achievementUnlockedAt?: Record<string, string>;
   decorations?: Partial<Record<DecorSlotId, DecorationId>>;
   ownedDecorations?: DecorationId[];
+  truckPark?: TruckParkState;
+  corporateSla?: CorporateSlaState;
 }
 
 export type SaveData = SaveDataV6;
@@ -779,6 +855,8 @@ export interface RuntimeGameState extends SaveDataV6 {
   achievementUnlockedAt: Record<string, string>;
   decorations: Partial<Record<DecorSlotId, DecorationId>>;
   ownedDecorations: DecorationId[];
+  truckPark: TruckParkState;
+  corporateSla: CorporateSlaState;
   dailyTracker: DailyTrackerState;
   motelGuestsCheckedIn: number;
   supplyTruckActive: boolean;

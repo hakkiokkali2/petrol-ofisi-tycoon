@@ -29,6 +29,16 @@ import {
   createDeliveryInspectionCard,
   type DeliveryInspectionCardController,
 } from "./deliveryCard";
+import {
+  createStationInspectionCard,
+  type StationInspectionCardController,
+} from "./stationCard";
+import {
+  createSceneBubbles,
+  type SceneBubblesController,
+} from "./sceneBubbles";
+import { catalogId } from "./catalog";
+import { VEHICLE_SPECS } from "../../core/config";
 import "./station.css";
 
 export function createStationGame(
@@ -45,6 +55,8 @@ export function createStationGame(
   let jobs: Duty[] = [];
   let customerCard: CustomerInspectionCardController | null = null;
   let deliveryCard: DeliveryInspectionCardController | null = null;
+  let stationCard: StationInspectionCardController | null = null;
+  let bubbles: SceneBubblesController | null = null;
   const view = createView(
     canvas,
     host,
@@ -69,7 +81,10 @@ export function createStationGame(
             : '[data-card-id="station-pumps"]',
       }),
     (snap) => {
-      if (snap) deliveryCard?.close();
+      if (snap) {
+        deliveryCard?.close();
+        stationCard?.close();
+      }
       if (!customerCard) return;
       if (snap) customerCard.open(snap);
       else customerCard.close();
@@ -77,11 +92,22 @@ export function createStationGame(
     (hit) => {
       if (hit) {
         customerCard?.close();
+        stationCard?.close();
         view.setSelectedCustomerId(null);
       }
       if (!deliveryCard) return;
       if (hit) deliveryCard.open(hit);
       else deliveryCard.close();
+    },
+    (target) => {
+      if (target) {
+        customerCard?.close();
+        deliveryCard?.close();
+        view.setSelectedCustomerId(null);
+        stationCard?.open(target);
+      } else {
+        stationCard?.close();
+      }
     },
   );
   customerCard = createCustomerInspectionCard(host, view, op, visits, state);
@@ -91,9 +117,21 @@ export function createStationGame(
     () => view.getDeliveryTrucks(),
     state,
   );
+  stationCard = createStationInspectionCard(
+    host,
+    state,
+    bus,
+    bays,
+    visits,
+    op,
+    fleet,
+    (el) => view.trackButton?.(el),
+  );
+  bubbles = createSceneBubbles(host, state, bays, visits, op);
   const closeAllCards = () => {
     customerCard?.close();
     deliveryCard?.close();
+    stationCard?.close();
     view.setSelectedCustomerId(null);
   };
   bus.on("game:reset", closeAllCards);
@@ -203,6 +241,7 @@ export function createStationGame(
     // Paket 9B.2/9E.5 card lock: close customer/staff/delivery cards & clear selection before placement mode.
     customerCard?.close();
     deliveryCard?.close();
+    stationCard?.close();
     view.setSelectedCustomerId(null);
     view.startBuyPlacement(req);
   });
@@ -226,15 +265,19 @@ export function createStationGame(
   });
 
   let timer = 0,
+    corpSpawnTimer = 14,
     next = 0,
     last = performance.now(),
     hud = 0;
   const clear = () => {
     jobs = [];
     timer = next = 0;
+    corpSpawnTimer = 14;
     op.departures.length = 0;
     bays.forEach((b) => b.reset());
     visits.forEach((v) => v.reset());
+    bubbles?.hideAll();
+    stationCard?.close();
     view.clearTransientVisuals?.();
     view.reset(false);
     reset.textContent = "Tüm alan";
@@ -277,6 +320,8 @@ export function createStationGame(
     editButton.hidden = !state.started;
     editButton.disabled = false;
     if (state.editing3d) {
+      stationCard?.close();
+      bubbles?.hideAll();
       view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);
       return;
     }
@@ -312,6 +357,7 @@ export function createStationGame(
             if (b.phase === "idle") op.departures.splice(i, 1);
           }
           timer -= stepDt;
+          corpSpawnTimer = Math.max(0, corpSpawnTimer - stepDt);
           if (timer <= 0) {
             const sent = dispatchNext(state, bays, next, (idx) => ({
               route: net.lanes[idx]?.arrival,
@@ -323,6 +369,7 @@ export function createStationGame(
             }));
             if (sent >= 0) {
               const b = bays[sent];
+              const activeSla = state.corporateSla?.active;
               if (op.buses > 0 && !b.heavy && b.order) {
                 b.order.kind = "bus";
                 b.model = "bus";
@@ -331,6 +378,26 @@ export function createStationGame(
                 op.buses--;
                 b.journey = undefined;
                 b.syncLook();
+              } else if (
+                activeSla &&
+                corpSpawnTimer <= 0 &&
+                !b.heavy &&
+                b.order &&
+                activeSla.servedToday < activeSla.dailyQuota &&
+                state.fuels[activeSla.fuelType] >= 15
+              ) {
+                const spec = VEHICLE_SPECS[activeSla.vehicleKind];
+                b.order.kind = activeSla.vehicleKind;
+                b.order.fuel = activeSla.fuelType;
+                b.order.liters = Math.floor(
+                  spec.fuelMin + Math.random() * (spec.fuelMax - spec.fuelMin + 1),
+                );
+                b.model = activeSla.vehicleKind;
+                b.discovery = catalogId(activeSla.vehicleKind);
+                b.corporatePartner = activeSla.partnerName;
+                b.journey = undefined;
+                b.syncLook();
+                corpSpawnTimer = Math.max(12, Math.floor(130 / Math.max(1, activeSla.dailyQuota)));
               }
               next = (sent + 1) % bays.length;
             }
@@ -392,6 +459,11 @@ export function createStationGame(
             const phase =
               b.phase === "arrival" || b.phase === "exit" ? b.phase : undefined;
             const factor = phase ? op.traffic.speedFactor(b) : 1;
+            if (b.phase === "arrival" && factor < 0.25) {
+              b.waitAge += stepDt;
+            } else if (b.waitAge > 0) {
+              b.waitAge = Math.max(0, b.waitAge - stepDt * 2);
+            }
             const route = phase ? net.lanes[b.index]?.[phase] : undefined;
             const amount = b.tick(state, stepDt, {
               route,
@@ -432,6 +504,8 @@ export function createStationGame(
       controls();
       customerCard?.sync();
       deliveryCard?.sync();
+      stationCard?.sync();
+      bubbles?.sync(view);
       hud = 0.1;
     }
     view.update(dt, computeNightFactor(state.dayTimeHours), jobs, state);

@@ -42,6 +42,7 @@ export function createView(
   onPanel,
   onCustomer,
   onDelivery,
+  onInspect,
 ) {
   const r = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const cv = r.domElement;
@@ -450,15 +451,17 @@ export function createView(
       }
 
       const shop=yardHit(s.serviceCenter,hits);
-      if(shop){fleet.bus.emit("scene:service",{shop});return}
+      if(shop){onInspect?.(null);fleet.bus.emit("scene:service",{shop});return}
       if (plotHit("board", 6.6)) {
+        onInspect?.(null);
         onPanel("prices");
         return;
       }
       for (const [j, pad] of pads.entries()) {
         if (!pad.visible) continue;
         if (plotHit("pump" + j, 2.6)) {
-          onPanel("pumps");
+          if (onInspect) onInspect({ kind: "pump", pumpIndex: j });
+          else onPanel("pumps");
           return;
         }
       }
@@ -496,11 +499,16 @@ export function createView(
           : Infinity;
       })();
       if (officeHit < nearest) {
+        onInspect?.(null);
         panel({ openOffice: true });
         return;
       }
       if (target) {
-        onShop(target);
+        if (onInspect && (s.facilities[target] ?? 0) >= 1) {
+          onInspect({ kind: "facility", facilityId: target });
+        } else {
+          onShop(target);
+        }
         return;
       }
       for (const id of sites) {
@@ -509,6 +517,10 @@ export function createView(
         const h =
           id === "motel" ? 4 + 3 * Math.ceil(Math.max(1, level(s, id)) / 2) : 4;
         if (!plotHit(id, h)) continue;
+        if (onInspect) {
+          onInspect({ kind: "extra", siteId: id });
+          return;
+        }
         if (id === "airWater" || id === "parkingLot")
           panel({ selector: '[data-card-id="upgrade-' + id + '"]' });
         else
@@ -519,18 +531,22 @@ export function createView(
       }
       for (const id of Object.keys(slots))
         if (isStructureActive(s, id) && plotHit(id, 2)) {
+          onInspect?.(null);
           panel({ openDecorSlot: id });
           return;
         }
       const lockedHit = landParcels.hitTest(ray.ray);
       if (lockedHit === "rearLand" || lockedHit === "westNorth" || lockedHit === "westSouth") {
+        onInspect?.(null);
         panel({ openRearLand: true });
         return;
       }
       if (lockedHit === "eastWing") {
+        onInspect?.(null);
         panel({ openEastWing: true });
         return;
       }
+      onInspect?.(null);
     }
     tap = null;
   };
@@ -1265,6 +1281,16 @@ export function createView(
     getCustomers() { return draw.customers; },
     getStaff() { return draw.staff; },
     getDeliveryTrucks() { return { fuel: trucks.fuel, supply: trucks.supply }; },
+    projectWorld: (() => {
+      const scratch = new T.Vector3();
+      return (x, y, z, out) => {
+        scratch.set(x, y, z).project(cam);
+        if (scratch.z < -1 || scratch.z > 1) return false;
+        out[0] = (1 + scratch.x) / 2;
+        out[1] = (1 - scratch.y) / 2;
+        return Number.isFinite(out[0]) && Number.isFinite(out[1]);
+      };
+    })(),
     setSelectedCustomerId(id) { draw.setSelectedCustomerId?.(id); },
     clearTransientVisuals() {
       archSync.invalidate();

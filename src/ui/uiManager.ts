@@ -84,6 +84,8 @@ import {
   canBuyRearFacilityUpgrade,
   canBuyRearLand,
   canExpandStation,
+  canUpgradeTruckPark,
+  cancelCorporateFleetContract,
   claimAchievement,
   claimActiveMission,
   expandStation,
@@ -93,6 +95,7 @@ import {
   getAvailableContracts,
   getBranchMultiplier,
   getBulkStaffPromotePlan,
+  getCorporateFleetOffers,
   getCurrentSeason,
   getCustomerReviews,
   getDecorationStarBonus,
@@ -131,6 +134,8 @@ import {
   getSupplyOrderQuote,
   getTankerRefillQuote,
   getTotalActiveFuelingLanes,
+  getTruckParkCapacity,
+  getTruckParkNightMultiplier,
   getUnclaimedAchievementCount,
   getUpgradeCost,
   getUrgentTankTarget,
@@ -139,6 +144,7 @@ import {
   isGodMode,
   isHeavyTruckBayUnlocked,
   isSupplyEmpty,
+  isTruckParkUnlocked,
   launchCampaign,
   promoteStaffBulk,
   promoteStaffMember,
@@ -150,9 +156,11 @@ import {
   setFacilityPriceTier,
   setPricingPolicy,
   setShiftMode,
+  signCorporateFleetContract,
   takeLoan,
   trainStaffRole,
   upgradeLoyaltyTier,
+  upgradeTruckPark,
 } from '../core/economy';
 import type { EventBus } from '../core/eventBus';
 import {
@@ -168,6 +176,7 @@ import { exportSaveCode, extractSaveData, importSaveCode } from '../core/saveSys
 import type {
   BrandColorId,
   CampaignId,
+  CorporateFleetOfferId,
   DailyZReport,
   DecorSlotId,
   DecorZone,
@@ -270,6 +279,7 @@ export class UIManager {
   private lastFtueStepRendered = -1;
   private appearanceDraft?: { color: BrandColorId; flag: FlagStyle };
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
+  private facilitiesGroup: 'all' | 'core' | 'logistics' | 'land' | 'decor' = 'all';
   private staffSubTab: 'hire' | 'team' | 'training' = 'hire';
   private staffRoleFilter: StaffId | 'all' = 'all';
   private statsSubTab: 'overview' | 'finance' | 'operations' = 'overview';
@@ -811,6 +821,17 @@ export class UIManager {
         } else {
           this.selectedShopId = null;
         }
+        if (openDecorSlot || targetSelector.includes('decor-shop')) {
+          this.facilitiesGroup = 'decor';
+        } else if (openEastWing || openRearLand || targetSelector.includes('east-wing') || targetSelector.includes('rear-land')) {
+          this.facilitiesGroup = 'land';
+        } else if (targetSelector.includes('truck-park') || targetSelector.includes('supply-chain')) {
+          this.facilitiesGroup = 'logistics';
+        } else if (openShopId || targetSelector.includes('facility-') || targetSelector.includes('parkingLot') || targetSelector.includes('airWater')) {
+          this.facilitiesGroup = 'core';
+        } else {
+          this.facilitiesGroup = 'all';
+        }
       } else {
         this.selectedShopId = null;
       }
@@ -835,7 +856,8 @@ export class UIManager {
           this.stationSubTab = 'growth';
         } else if (
           targetSelector.includes('competitor-section') ||
-          targetSelector.includes('loyalty-section')
+          targetSelector.includes('loyalty-section') ||
+          targetSelector.includes('corporate-sla')
         ) {
           this.stationSubTab = 'market';
         }
@@ -1256,6 +1278,50 @@ export class UIManager {
           this.tabContentEl.scrollTop = 0;
           this.renderActiveTab(true);
           this.renderStationLiveTimers();
+        }
+      } else if (action === 'set-facilities-group') {
+        const grp = btn.dataset.group;
+        if (
+          (grp === 'all' || grp === 'core' || grp === 'logistics' || grp === 'land' || grp === 'decor') &&
+          grp !== this.facilitiesGroup
+        ) {
+          this.facilitiesGroup = grp;
+          soundEngine.playUiClick();
+          soundEngine.triggerHaptic(8);
+          this.tabContentEl.scrollTop = 0;
+          this.renderActiveTab(true);
+        }
+      } else if (action === 'upgrade-truck-park') {
+        const res = upgradeTruckPark(this.state);
+        if (res.ok) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic([10, 18, 10]);
+          this.bus.emit('state:changed');
+          this.showToast(`Tır Parkı yükseldi: Sv.${res.level} • ${res.name}`, 'gold');
+          this.renderActiveTab(true);
+        } else {
+          soundEngine.playError();
+          this.showToast('Tır Parkı yükseltilemedi.', 'warn');
+        }
+      } else if (action === 'sign-corporate-sla') {
+        const offerId = btn.dataset.id as CorporateFleetOfferId;
+        const res = signCorporateFleetContract(this.state, offerId);
+        if (res.ok && res.contract) {
+          soundEngine.playUpgradeBuy();
+          soundEngine.triggerHaptic(10);
+          this.bus.emit('state:changed');
+          this.showToast(`Kurumsal sözleşme imzalandı: ${res.contract.partnerName}`, 'success');
+          this.renderActiveTab(true);
+        } else {
+          soundEngine.playError();
+          this.showToast(res.reason ?? 'Sözleşme imzalanamadı.', 'warn');
+        }
+      } else if (action === 'cancel-corporate-sla') {
+        if (cancelCorporateFleetContract(this.state)) {
+          soundEngine.playUiClick();
+          this.bus.emit('state:changed');
+          this.showToast('Kurumsal filo sözleşmesi feshedildi.', 'warn');
+          this.renderActiveTab(true);
         }
       } else if (action === 'set-policy') {
         const policy = btn.dataset.policy as PricingPolicy;
@@ -2542,11 +2608,20 @@ export class UIManager {
     const decision = this.state.pendingDecision;
     if (!decision) {
       this.decisionCardEl.hidden = true;
+      document.body.classList.remove('has-decision-card');
+      document.documentElement.style.removeProperty('--decision-dock-h');
       return;
     }
 
     this.decisionCardEl.hidden = false;
+    document.body.classList.add('has-decision-card');
     this.decisionCardEl.classList.toggle('is-urgent', decision.remainingSec <= 6);
+    requestAnimationFrame(() => {
+      if (!this.decisionCardEl.hidden) {
+        const h = Math.max(120, Math.ceil(this.decisionCardEl.offsetHeight));
+        document.documentElement.style.setProperty('--decision-dock-h', `${h}px`);
+      }
+    });
 
     const q = <T extends HTMLElement>(bind: string) =>
       this.decisionCardEl.querySelector<T>(`[data-bind="${bind}"]`);
@@ -2712,7 +2787,34 @@ export class UIManager {
             <span>Yeni Keşfedilen Araç</span>
             <strong>${report.newVehiclesUnlocked}</strong>
           </div>
+          ${
+            (report.truckParkTrucks ?? 0) > 0
+              ? `
+            <div class="z-report-kpi">
+              <span>Tır Parkı Mola</span>
+              <strong>${report.truckParkTrucks} TIR · ${formatTL(report.truckParkRevenue ?? 0)}</strong>
+            </div>
+          `
+              : ''
+          }
         </div>
+
+        ${
+          report.corporateSla
+            ? `
+          <div class="z-report-sla-row ${report.corporateSla.passed ? 'is-pass' : 'is-fail'}">
+            <span>Kurumsal Filo SLA · ${escapeHtml(report.corporateSla.partnerName)} (${report.corporateSla.served}/${report.corporateSla.quota})</span>
+            <strong>${
+              report.corporateSla.completedAll
+                ? `Tamamlandı! +${formatTL(report.corporateSla.cashDelta)}`
+                : report.corporateSla.passed
+                  ? `Başarılı +${formatTL(report.corporateSla.cashDelta)}`
+                  : `${report.corporateSla.terminated ? 'Feshedildi' : 'İhlal'} ${report.corporateSla.cashDelta < 0 ? '-' : ''}${formatTL(Math.abs(report.corporateSla.cashDelta))}`
+            }</strong>
+          </div>
+        `
+            : ''
+        }
 
         <div class="z-report-top-facility">
           <div class="z-report-top-left">
@@ -2923,7 +3025,11 @@ export class UIManager {
       const expPctBucket = expCheck.next
         ? Math.min(20, Math.floor((s.cash / Math.max(1, expCheck.next.cost)) * 20))
         : 20;
-      return `st|${godSig}|sub:${this.stationSubTab}|off:${officeLvl}:${officeAff}:${officePctBucket}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
+      const csla = s.corporateSla?.active;
+      const cslaSig = csla
+        ? `${csla.offerId}:${csla.daysRemaining}:${csla.servedToday}:${Math.floor(csla.fuelOutageSecToday)}:${csla.slaViolations}`
+        : `none:${s.corporateSla?.completedCount ?? 0}:${s.corporateSla?.lastSettlement?.dayNumber ?? 0}`;
+      return `st|${godSig}|sub:${this.stationSubTab}|off:${officeLvl}:${officeAff}:${officePctBucket}|${afford}|inv:${invAfford}:${invLevels}|${s.pricingPolicy}|${fuelsSig}|h:${histSig}|all:${allAff}|${s.tankerActive}|${s.tankerStage}|${s.tankerFuelTarget}|${s.activeEvent?.id ?? ''}|c:${contractSig}|b:${buffActive}|sr:${starTenths}|cc:${s.stats.contractsCompleted}|rp:${comp.rivalPolicy}|pw:${comp.priceWarActive ? 1 : 0}|ad:${comp.adBudgetLevel}|cp:${campSig}:${campAff}|ly:${s.loyalty.tier}:${s.loyalty.members}:${loyAff}|csla:${cslaSig}|exp:${s.stationExpansion}:${expAff}:${expPctBucket}|${Object.values(s.upgrades).join(',')}`;
     }
     if (s.activeTab === 'staff') {
       const afford = STAFF_UPGRADES.map((u) => {
@@ -3043,7 +3149,9 @@ export class UIManager {
       const decorPlacedEntries = Object.entries(s.decorations ?? {});
       const decorPlacedSig = DECOR_SLOT_IDS.map((sid) => `${sid}:${s.decorations?.[sid] ?? ''}`).join(',');
       const decorAffSig = DECORATION_IDS.map((did) => (god || s.cash >= DECORATION_DEFS[did].cost ? '1' : '0')).join('');
-      return `fc|${godSig}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|ew:${eastWingSig}|hp:${hospSig}|sup:${s.supplyTruckActive ? 1 : 0}:${s.staff.warehouseClerk ?? 0}:${supplySig}:${supplyAllCan}|dec:${this.selectedDecorSlotId}:${decorPlacedEntries.length}:${decorAffSig}:${decorPlacedSig}|${Object.values(s.facilities).join(',')}`;
+      const tpCheck = canUpgradeTruckPark(s);
+      const tpSig = `${tpCheck.level}:${tpCheck.ok ? 1 : 0}:${s.truckPark?.todayTrucks ?? 0}:${s.truckPark?.overnightActive ?? 0}:${s.truckPark?.todayRevenue ?? 0}`;
+      return `fc|${godSig}|fg:${this.facilitiesGroup}|off:${officeLvl}|shop:${this.selectedShopId ?? 'list'}|${afford}|pr:${pricingSig}|sub:${subSig}|pm:${perMinSig}|ds:${detailStatsSig}|pk:${parkingLvl}:${parkingAff}|aw:${airWaterLvl}:${airWaterAff}|rl:${rearLandSig}|rf:${rearFacSig}|ew:${eastWingSig}|hp:${hospSig}|sup:${s.supplyTruckActive ? 1 : 0}:${s.staff.warehouseClerk ?? 0}:${supplySig}:${supplyAllCan}|tp:${tpSig}|dec:${this.selectedDecorSlotId}:${decorPlacedEntries.length}:${decorAffSig}:${decorPlacedSig}|${Object.values(s.facilities).join(',')}`;
     }
     if (s.activeTab === 'stats') {
       const starTenths = Math.round(getEffectiveStarRating(s) * 10);
@@ -4016,6 +4124,101 @@ export class UIManager {
               : `<div class="loyalty-max-badge">${iconSvg('check', 15)} <span>MAKS</span></div>`
           }
         </div>
+      </div>
+
+      ${this.buildCorporateSlaSection()}
+    `;
+  }
+
+  private buildCorporateSlaSection(): string {
+    const sla = this.state.corporateSla;
+    const active = sla?.active ?? null;
+    const god = isGodMode(this.state);
+    const officeLevel = Math.max(1, Math.min(OFFICE_MAX_LEVEL, Math.floor(this.state.officeLevel ?? 1)));
+    const fuelNames: Record<FuelType, string> = { benzin: 'Benzin', dizel: 'Dizel', lpg: 'LPG' };
+
+    let bodyHtml = '';
+    if (active) {
+      const pct = Math.min(100, Math.round((active.servedToday / Math.max(1, active.dailyQuota)) * 100));
+      const outageWarn = active.fuelOutageSecToday > active.maxFuelOutageSec * 0.6;
+      bodyHtml = `
+        <article class="corp-sla-active-card" data-card-id="corporate-sla-active">
+          <div class="corp-sla-head">
+            <div>
+              <strong>${escapeHtml(active.partnerName)}</strong>
+              <span class="corp-sla-meta">Kalan: ${active.daysRemaining}/${active.daysTotal} gün · Yakıt: ${fuelNames[active.fuelType]}</span>
+            </div>
+            <span class="corp-sla-badge ${active.servedToday >= active.dailyQuota ? 'is-ok' : ''}">
+              ${active.servedToday}/${active.dailyQuota} Araç
+            </span>
+          </div>
+          <div class="fuel-bar-track">
+            <div class="fuel-bar-fill ${active.servedToday >= active.dailyQuota ? 'tone-ok' : 'tone-gold'}" style="width:${pct}%"></div>
+          </div>
+          <div class="corp-sla-kpis">
+            <span>Günlük Prim: <strong>+${formatTL(active.rewardPerDay)}</strong></span>
+            <span>Final Bonusu: <strong>+${formatTL(active.completionBonus)}</strong></span>
+            <span class="${outageWarn ? 'is-warn' : ''}">Kesinti: <strong>${Math.round(active.fuelOutageSecToday)}/${active.maxFuelOutageSec}sn</strong></span>
+            <span>İhlal: <strong>${active.slaViolations}/2</strong></span>
+          </div>
+          <div class="corp-sla-foot">
+            <span class="section-hint">Sözleşmeli araçlar düzenli gelir ve +%12 kart primi bırakır.</span>
+            <button type="button" class="btn btn-secondary corp-sla-cancel-btn" data-action="cancel-corporate-sla">Feshet</button>
+          </div>
+        </article>
+      `;
+    } else {
+      const offers = getCorporateFleetOffers(this.state);
+      const cardsHtml = offers
+        .map((offer) => {
+          const locked = !god && officeLevel < offer.requiredOfficeLevel;
+          return `
+            <article class="corp-offer-card ${locked ? 'is-locked' : ''}" data-card-id="corp-offer-${offer.id}">
+              <div class="corp-offer-top">
+                <span class="card-icon card-icon-cyan">${iconSvg(offer.icon, 18)}</span>
+                <div class="corp-offer-info">
+                  <div class="card-head">
+                    <h3>${escapeHtml(offer.partnerName)}</h3>
+                    <span class="level-tag">${offer.daysTotal} Gün</span>
+                  </div>
+                  <p class="card-desc">${escapeHtml(offer.tagline)}</p>
+                </div>
+              </div>
+              <div class="corp-offer-stats">
+                <span>Kota: <strong>${offer.dailyQuota}/gün</strong> (${fuelNames[offer.fuelType]})</span>
+                <span>Prim: <strong>+${formatTL(offer.rewardPerDay)}/gün</strong></span>
+                <span>Final: <strong>+${formatTL(offer.completionBonus)}</strong></span>
+                <span>Ceza: <strong>-${formatTL(offer.penaltyPerDay)}</strong></span>
+              </div>
+              <button
+                type="button"
+                class="btn ${locked ? 'btn-secondary' : 'btn-primary'} corp-sign-btn"
+                data-action="sign-corporate-sla"
+                data-id="${offer.id}"
+                ${locked ? 'disabled' : ''}
+              >
+                ${locked ? `Ofis Sv.${offer.requiredOfficeLevel} Gerekli` : 'Sözleşme İmzala'}
+              </button>
+            </article>
+          `;
+        })
+        .join('');
+      bodyHtml = `<div class="corp-offer-grid">${cardsHtml}</div>`;
+    }
+
+    const lastS = sla?.lastSettlement;
+    const lastHtml = lastS
+      ? `<div class="corp-last-settlement ${lastS.passed ? 'is-pass' : 'is-fail'}">Son Z-Raporu (Gün ${lastS.dayNumber}): ${escapeHtml(lastS.partnerName)} · ${lastS.passed ? `Başarılı (+${formatTL(lastS.cashDelta)})` : `İhlal (${lastS.cashDelta < 0 ? '-' : ''}${formatTL(Math.abs(lastS.cashDelta))})`}</div>`
+      : '';
+
+    return `
+      <div id="corporate-sla-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('clipboard', 15)} Kurumsal Filo &amp; Yakıt Kartı (SLA)</h2>
+          <span class="section-hint">Tamamlanan: ${sla?.completedCount ?? 0}</span>
+        </div>
+        ${lastHtml}
+        ${bodyHtml}
       </div>
     `;
   }
@@ -5178,38 +5381,181 @@ export class UIManager {
       hospitalityCardsHtml = `<div class="cards-grid">${hCards}</div>`;
     }
 
+    const coreBuiltCount =
+      FACILITY_UPGRADES.filter((u) => (this.state.facilities[u.id] ?? 0) >= 1).length +
+      ((this.state.upgrades.parkingLot ?? 0) >= 1 ? 1 : 0) +
+      ((this.state.upgrades.airWater ?? 0) >= 1 ? 1 : 0);
+    const landBuiltCount =
+      REAR_FACILITY_IDS.filter((id) => (this.state.rearFacilities[id] ?? 0) >= 1).length +
+      HOSPITALITY_FACILITY_IDS.filter((id) => (this.state.hospitality?.[id] ?? 0) >= 1).length;
+    const decorPlacedCount = DECOR_SLOT_IDS.filter((sid) => Boolean(this.state.decorations?.[sid])).length;
+    const truckParkHtml = this.buildTruckParkSection();
+
+    const groupTabs: Array<{ id: 'all' | 'core' | 'logistics' | 'land' | 'decor'; label: string }> = [
+      { id: 'all', label: 'Tümü' },
+      { id: 'core', label: `Yan Tesisler (${coreBuiltCount}/7)` },
+      { id: 'logistics', label: 'Tedarik & Tır' },
+      { id: 'land', label: `Arazi & Plaza (${landBuiltCount}/7)` },
+      { id: 'decor', label: `Dekorasyon (${decorPlacedCount}/14)` },
+    ];
+    const groupBarHtml = `
+      <div class="subtab-bar facilities-group-bar" role="tablist" aria-label="Tesis Grupları">
+        ${groupTabs
+          .map(
+            (g) => `
+          <button
+            type="button"
+            role="tab"
+            class="subtab-btn ${this.facilitiesGroup === g.id ? 'is-active' : ''}"
+            data-action="set-facilities-group"
+            data-group="${g.id}"
+            aria-selected="${this.facilitiesGroup === g.id ? 'true' : 'false'}"
+          >${g.label}</button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+
+    const showCore = this.facilitiesGroup === 'all' || this.facilitiesGroup === 'core';
+    const showLogistics = this.facilitiesGroup === 'all' || this.facilitiesGroup === 'logistics';
+    const showLand = this.facilitiesGroup === 'all' || this.facilitiesGroup === 'land';
+    const showDecor = this.facilitiesGroup === 'all' || this.facilitiesGroup === 'decor';
+
     return `
-      <div class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">Yan Tesisler &amp; Kompleks</h2>
-          <span class="section-hint">Seviyeleri karşılaştırmak için bina görseline dokun</span>
+      ${groupBarHtml}
+      ${
+        showCore
+          ? `
+        <div class="panel-section facility-group-block" data-facility-group="core">
+          <div class="section-row">
+            <h2 class="section-title">Yan Tesisler &amp; Kompleks</h2>
+            <span class="section-hint">Seviyeleri karşılaştırmak için bina görseline dokun</span>
+          </div>
+          <button type="button" class="open-service" data-action="service-center">Otomotiv · Servis Merkezi ↗</button>
+          <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
         </div>
-        <button type="button" class="open-service" data-action="service-center">Otomotiv · Servis Merkezi ↗</button>
-        <div class="cards-grid">${cardsHtml}${parkingCardHtml}${airWaterCardHtml}</div>
-      </div>
+      `
+          : ''
+      }
 
-      ${supplySectionHtml}
-
-      <div id="rear-land-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('expand', 15)} ${splitWest ? 'Karşı Yaka' : 'Arka Arazi Kompleksi'}</h2>
-          <span class="section-hint">${parallel ? 'Önce yol kenarı, ardından arka parsel' : splitWest ? 'İki bağımsız parsel' : this.state.rearLandUnlocked ? '4 tesis · 5 seviye' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
+      ${
+        showLogistics
+          ? `
+        <div class="facility-group-block" data-facility-group="logistics">
+          ${supplySectionHtml}
+          ${truckParkHtml}
         </div>
-        ${splitWest && this.state.rearLandUnlocked ? parcelCard(false) : ''}
-        ${rearLandSectionContentHtml}
-        ${splitWest && !this.state.rearLandUnlocked ? parcelCard(false) : ''}
-      </div>
+      `
+          : ''
+      }
 
-      <div id="east-wing-section" class="panel-section">
-        <div class="section-row">
-          <h2 class="section-title">${iconSvg('crown', 15)} Konaklama &amp; Yaşam Plazası</h2>
-          <span class="section-hint">${this.state.eastWingUnlocked ? '3 tesis · Otel ve lokanta 5, pist 3 seviye' : `${rearName} + Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL}`}</span>
+      ${
+        showLand
+          ? `
+        <div class="facility-group-block" data-facility-group="land">
+          <div id="rear-land-section" class="panel-section">
+            <div class="section-row">
+              <h2 class="section-title">${iconSvg('expand', 15)} ${splitWest ? 'Karşı Yaka' : 'Arka Arazi Kompleksi'}</h2>
+              <span class="section-hint">${parallel ? 'Önce yol kenarı, ardından arka parsel' : splitWest ? 'İki bağımsız parsel' : this.state.rearLandUnlocked ? '4 tesis · 5 seviye' : `Ofis Sv.${REAR_LAND_REQUIRED_OFFICE} ile açılır`}</span>
+            </div>
+            ${splitWest && this.state.rearLandUnlocked ? parcelCard(false) : ''}
+            ${rearLandSectionContentHtml}
+            ${splitWest && !this.state.rearLandUnlocked ? parcelCard(false) : ''}
+          </div>
+
+          <div id="east-wing-section" class="panel-section">
+            <div class="section-row">
+              <h2 class="section-title">${iconSvg('crown', 15)} Konaklama &amp; Yaşam Plazası</h2>
+              <span class="section-hint">${this.state.eastWingUnlocked ? '3 tesis · Otel ve lokanta 5, pist 3 seviye' : `${rearName} + Ofis Sv.${EAST_WING_REQUIRED_OFFICE_LEVEL}`}</span>
+            </div>
+            ${eastWingBannerHtml}
+            ${hospitalityCardsHtml}
+          </div>
         </div>
-        ${eastWingBannerHtml}
-        ${hospitalityCardsHtml}
-      </div>
+      `
+          : ''
+      }
 
-      ${this.buildDecorShopSection()}
+      ${
+        showDecor
+          ? `
+        <div class="facility-group-block" data-facility-group="decor">
+          ${this.buildDecorShopSection()}
+        </div>
+      `
+          : ''
+      }
+    `;
+  }
+
+  private buildTruckParkSection(): string {
+    const unlocked = isTruckParkUnlocked(this.state);
+    const tp = this.state.truckPark;
+    const check = canUpgradeTruckPark(this.state);
+    const cap = getTruckParkCapacity(this.state);
+    const nightMult = getTruckParkNightMultiplier(this.state);
+    const isNight = this.state.dayTimeHours >= 20 || this.state.dayTimeHours < 6;
+    const hasMeal =
+      (this.state.eastWingUnlocked && (this.state.hospitality?.diner ?? 0) >= 1) ||
+      (this.state.facilities?.highwayCafe ?? 0) >= 1;
+    const hasService =
+      (this.state.serviceCenter?.levels?.heavy ?? 0) >= 1 ||
+      (this.state.facilities?.tireService ?? 0) >= 1;
+
+    return `
+      <div id="truck-park-section" class="panel-section">
+        <div class="section-row">
+          <h2 class="section-title">${iconSvg('truck', 15)} Tır Parkı &amp; Uzun Yol Lojistik Zinciri</h2>
+          <span class="section-hint">${isNight ? `Gece Mola Bonusu (${nightMult.toFixed(2)}×)` : `Kapasite: ${cap} TIR`}</span>
+        </div>
+        <article class="truck-park-card ${unlocked ? 'is-unlocked' : 'is-locked'}" data-card-id="truck-park-panel">
+          <div class="truck-park-top">
+            <div>
+              <strong>Uzun Yol Mola Kompleksi · Sv.${check.level}/${check.maxLevel}</strong>
+              <p class="card-desc">
+                ${
+                  unlocked
+                    ? 'Gece ve gündüz gelen uzun yol TIR araçları dinlenme, sıcak yemek ve ağır vasıta kontrol zincirini birleştirerek kombo fatura bırakır.'
+                    : 'Aktifleştirmek için Arazi & Plaza bölümünden TIR & Şoför Dinlenme tesisini veya Ağır Vasıta Peronunu aç.'
+                }
+              </p>
+            </div>
+            <span class="level-tag">${tp?.overnightActive ?? 0}/${cap} Molada</span>
+          </div>
+          <div class="truck-park-chains">
+            <span class="truck-chain-chip ${unlocked ? 'is-on' : ''}">Park &amp; Duş</span>
+            <span class="truck-chain-chip ${hasMeal ? 'is-on' : ''}">Lokanta / Kafe</span>
+            <span class="truck-chain-chip ${hasService ? 'is-on' : ''}">Ağır Vasıta / Lastik</span>
+            <span class="truck-chain-chip ${isNight ? 'is-night' : ''}">Gece ${nightMult.toFixed(2)}×</span>
+          </div>
+          <div class="truck-park-kpis">
+            <span>Bugün: <strong>${tp?.todayTrucks ?? 0} TIR</strong></span>
+            <span>Günlük Gelir: <strong>${formatTL(tp?.todayRevenue ?? 0)}</strong></span>
+            <span>Toplam Kombo: <strong>${tp?.comboCompleted ?? 0}</strong></span>
+          </div>
+          ${
+            check.nextDef
+              ? `
+            <div class="truck-park-upgrade-row">
+              <div class="truck-park-next">
+                <strong>Sonraki: ${escapeHtml(check.nextDef.name)}</strong>
+                <span>${escapeHtml(check.nextDef.description)}</span>
+              </div>
+              <button
+                type="button"
+                class="btn ${check.ok ? 'btn-gold' : 'btn-secondary'}"
+                data-action="upgrade-truck-park"
+                ${!check.ok ? 'disabled' : ''}
+              >
+                ${check.ok ? `Yükselt (${formatTL(check.nextDef.cost)})` : escapeHtml(check.lockedReason ?? formatTL(check.nextDef.cost))}
+              </button>
+            </div>
+          `
+              : `<div class="supply-clerk-badge">${iconSvg('check', 13)} <span>Uluslararası Lojistik Merkezi Maksimum Seviyede</span></div>`
+          }
+        </article>
+      </div>
     `;
   }
 

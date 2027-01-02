@@ -7,6 +7,7 @@ import {
   AD_BUDGET_TIERS,
   BRAND_COLOR_IDS,
   CAMPAIGN_DEFS,
+  CORPORATE_FLEET_OFFER_IDS,
   DAILY_HISTORY_MAX_DAYS,
   DECORATION_IDS,
   DECOR_SLOT_IDS,
@@ -26,9 +27,11 @@ import {
   STAFF_ID_LIST,
   STAFF_TRAINING_MAX_LEVEL,
   SUPPLY_IDS,
+  TRUCK_PARK_MAX_LEVEL,
   VEHICLE_CATALOG_IDS,
   buildSyncedStaffRoster,
   createInitialCompetitorState,
+  createInitialCorporateSlaState,
   createInitialFacilityPricing,
   createInitialFacilityStats,
   createInitialFacilitySubUpgrades,
@@ -40,6 +43,7 @@ import {
   createInitialSaveData,
   createInitialStaffOpsState,
   createInitialSupplyState,
+  createInitialTruckParkState,
   createInitialVehicleCatalog,
   createSeededMarketHistory,
   normalizeDailyTracker,
@@ -49,6 +53,10 @@ import type {
   BrandColorId,
   CampaignId,
   CompetitorState,
+  CorporateFleetContract,
+  CorporateFleetOfferId,
+  CorporateSlaSettlement,
+  CorporateSlaState,
   DailyZReport,
   DecorSlotId,
   DecorationId,
@@ -83,8 +91,10 @@ import type {
   StationExpansionTier,
   SupplyState,
   ThemeMode,
+  TruckParkState,
   VehicleCatalogEntry,
   VehicleCatalogId,
+  VehicleKind,
 } from './types';
 
 export const SAVE_PRIMARY_KEY = 'petrol_ofisi_tycoon_save_v6';
@@ -504,6 +514,8 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
     'adExpense',
     'loanExpense',
     'otherOperatingExpense',
+    'truckParkTrucks',
+    'truckParkRevenue',
   ] as const;
   for (const key of optionalKeys) {
     const val = optNonNeg(r[key]);
@@ -511,7 +523,98 @@ function normalizeDailyZReport(raw: unknown): DailyZReport | null {
       report[key] = val;
     }
   }
+  const sla = normalizeCorporateSlaSettlement(r.corporateSla);
+  if (sla) {
+    report.corporateSla = sla;
+  }
   return report;
+}
+
+function normalizeTruckPark(raw: unknown): TruckParkState {
+  const base = createInitialTruckParkState();
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Record<string, unknown>;
+  return {
+    level: clampInt(r.level, 0, 0, TRUCK_PARK_MAX_LEVEL),
+    totalRested: clampInt(r.totalRested, 0, 0, 1e9),
+    comboCompleted: clampInt(r.comboCompleted, 0, 0, 1e9),
+    todayTrucks: clampInt(r.todayTrucks, 0, 0, 1e6),
+    todayRevenue: Math.round(clampFinite(r.todayRevenue, 0, 0, 1e12)),
+    overnightActive: 0,
+  };
+}
+
+function normalizeCorporateSlaSettlement(raw: unknown): CorporateSlaSettlement | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const dayNumber = clampInt(r.dayNumber, 0, 0, 1e9);
+  if (dayNumber <= 0) return null;
+  return {
+    dayNumber,
+    partnerName:
+      typeof r.partnerName === 'string' && r.partnerName.trim().length > 0
+        ? r.partnerName.trim().slice(0, 64)
+        : 'Kurumsal Filo',
+    passed: Boolean(r.passed),
+    served: clampInt(r.served, 0, 0, 1e6),
+    quota: clampInt(r.quota, 1, 1, 1e6),
+    outageSec: Math.round(clampFinite(r.outageSec, 0, 0, 1e6)),
+    cashDelta: Math.round(clampFinite(r.cashDelta, 0, -1e12, 1e12)),
+    completedAll: Boolean(r.completedAll),
+    terminated: Boolean(r.terminated),
+  };
+}
+
+function normalizeCorporateSla(raw: unknown): CorporateSlaState {
+  const base = createInitialCorporateSlaState();
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Record<string, unknown>;
+  const rawActive = r.active && typeof r.active === 'object' ? (r.active as Record<string, unknown>) : null;
+  let active: CorporateFleetContract | null = null;
+  if (
+    rawActive &&
+    typeof rawActive.offerId === 'string' &&
+    CORPORATE_FLEET_OFFER_IDS.includes(rawActive.offerId as CorporateFleetOfferId)
+  ) {
+    const validFuel: FuelType =
+      rawActive.fuelType === 'benzin' || rawActive.fuelType === 'lpg' ? rawActive.fuelType : 'dizel';
+    const validKind: VehicleKind =
+      typeof rawActive.vehicleKind === 'string' &&
+      ['sedan', 'suv', 'minibus', 'vip', 'bus', 'truck', 'ev', 'taxi', 'courier', 'influencer', 'ambulance', 'police'].includes(
+        rawActive.vehicleKind
+      )
+        ? (rawActive.vehicleKind as VehicleKind)
+        : 'courier';
+    const daysTotal = clampInt(rawActive.daysTotal, 3, 1, 14);
+    const daysRemaining = clampInt(rawActive.daysRemaining, daysTotal, 1, daysTotal);
+    active = {
+      offerId: rawActive.offerId as CorporateFleetOfferId,
+      partnerName:
+        typeof rawActive.partnerName === 'string' && rawActive.partnerName.trim().length > 0
+          ? rawActive.partnerName.trim().slice(0, 64)
+          : 'Kurumsal Filo',
+      vehicleKind: validKind,
+      fuelType: validFuel,
+      daysTotal,
+      daysRemaining,
+      dailyQuota: clampInt(rawActive.dailyQuota, 4, 1, 50),
+      servedToday: clampInt(rawActive.servedToday, 0, 0, 1000),
+      fuelOutageSecToday: clampFinite(rawActive.fuelOutageSecToday, 0, 0, 3600),
+      maxFuelOutageSec: clampFinite(rawActive.maxFuelOutageSec, 20, 5, 300),
+      slaViolations: clampInt(rawActive.slaViolations, 0, 0, 10),
+      rewardPerDay: Math.round(clampFinite(rawActive.rewardPerDay, 500, 0, 1e9)),
+      completionBonus: Math.round(clampFinite(rawActive.completionBonus, 1000, 0, 1e9)),
+      penaltyPerDay: Math.round(clampFinite(rawActive.penaltyPerDay, 200, 0, 1e9)),
+      starReward: clampFinite(rawActive.starReward, 0.08, 0, 1),
+      shareReward: clampFinite(rawActive.shareReward, 1.0, 0, 15),
+      totalBonusEarned: Math.round(clampFinite(rawActive.totalBonusEarned, 0, 0, 1e12)),
+    };
+  }
+  return {
+    active,
+    completedCount: clampInt(r.completedCount, 0, 0, 1e6),
+    lastSettlement: normalizeCorporateSlaSettlement(r.lastSettlement),
+  };
 }
 
 function normalizeDailyHistory(raw: unknown, fallbackReport: DailyZReport | null): DailyZReport[] {
@@ -1023,6 +1126,8 @@ export function extractSaveData(state: RuntimeGameState): SaveDataV6 {
     achievementUnlockedAt: normalizeAchievementUnlockedAt(state.achievementUnlockedAt),
     decorations,
     ownedDecorations: normalizeOwnedDecorations(state.ownedDecorations, decorations),
+    truckPark: normalizeTruckPark(state.truckPark),
+    corporateSla: normalizeCorporateSla(state.corporateSla),
     missionIndex: clampInt(state.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(state.claimedAchievements)
       ? state.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)
@@ -1268,6 +1373,8 @@ function validateAndNormalize(raw: unknown): ValidationOutcome {
       record.ownedDecorations,
       normalizeDecorations(record.decorations)
     ),
+    truckPark: normalizeTruckPark(record.truckPark),
+    corporateSla: normalizeCorporateSla(record.corporateSla),
     missionIndex: clampInt(record.missionIndex, 0, 0, 99),
     claimedAchievements: Array.isArray(record.claimedAchievements)
       ? record.claimedAchievements.filter((x): x is string => typeof x === 'string').slice(0, 50)

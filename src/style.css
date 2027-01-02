@@ -4440,6 +4440,236 @@ body.lock-portrait .app-shell {
   gap: 6px;
   pointer-events: none;
   z-index: 80;
+  transition: bottom 0.18s ease;
+}
+
+/* Keep toasts strictly above the Manager Decision card so action buttons stay clear */
+body.has-decision-card .toast-container,
+body:has(#decision-dock:not([hidden])) .toast-container {
+  bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + var(--decision-dock-h, 158px) + 12px);
+}
+
+/* Facilities group filter bar */
+.facilities-group-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  background: var(--bg-panel, var(--bg-surface));
+  padding: 5px 2px 9px;
+  margin-bottom: 8px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.facilities-group-bar::-webkit-scrollbar {
+  display: none;
+}
+.facilities-group-bar .subtab-btn {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  padding: 7px 11px;
+}
+
+/* Truck Park & Logistics Chain */
+.truck-park-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.truck-park-card.is-unlocked {
+  border-color: var(--emerald-border);
+}
+.truck-park-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.truck-park-chains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.truck-chain-chip {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated, rgba(148, 163, 184, 0.14));
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+.truck-chain-chip.is-on {
+  background: var(--emerald-soft);
+  color: var(--emerald-text);
+  border-color: var(--emerald-border);
+}
+.truck-chain-chip.is-night {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border-color: var(--amber-border);
+}
+.truck-park-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+.truck-park-kpis strong {
+  color: var(--text-main);
+}
+.truck-park-upgrade-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.truck-park-next {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+.truck-park-next strong {
+  color: var(--text-main);
+}
+
+/* Corporate Fleet SLA Section */
+.corp-sla-active-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--emerald-border);
+}
+.corp-sla-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.corp-sla-meta {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.corp-sla-badge {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 800;
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border: 1px solid var(--amber-border);
+  white-space: nowrap;
+}
+.corp-sla-badge.is-ok {
+  background: var(--emerald-soft);
+  color: var(--emerald-text);
+  border-color: var(--emerald-border);
+}
+.corp-sla-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.corp-sla-kpis strong {
+  color: var(--text-main);
+}
+.corp-sla-kpis .is-warn strong {
+  color: var(--crimson-text);
+}
+.corp-sla-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.corp-offer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.corp-offer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  border-radius: 13px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.corp-offer-card.is-locked {
+  opacity: 0.72;
+}
+.corp-offer-top {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+.corp-offer-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.corp-offer-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.corp-offer-stats strong {
+  color: var(--text-main);
+}
+.corp-sign-btn {
+  width: 100%;
+  min-height: 36px;
+}
+.corp-last-settlement {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 7px 10px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+}
+.corp-last-settlement.is-pass,
+.z-report-sla-row.is-pass {
+  background: var(--emerald-soft);
+  color: var(--emerald-text);
+  border: 1px solid var(--emerald-border);
+}
+.corp-last-settlement.is-fail,
+.z-report-sla-row.is-fail {
+  background: var(--crimson-soft);
+  color: var(--crimson-text);
+  border: 1px solid var(--border-accent);
+}
+.z-report-sla-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 0.75rem;
+  margin-bottom: 10px;
 }
 
 .toast {
