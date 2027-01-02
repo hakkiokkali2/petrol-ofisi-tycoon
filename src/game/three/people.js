@@ -30,6 +30,16 @@ const shirts = {
   warehouseClerk: 0x627c44,
 };
 
+// Connect hip, knee and ankle in the character's local YZ plane.
+function walkingLeg(box, x, hip, ankle, reach, lift, width, depth, color) {
+  const kneeY = (hip + ankle) / 2;
+  const kneeZ = reach * 0.5 + lift * 1.35 + 0.026;
+  const segment = (y, z, dy, dz) => box(x, y - dy / 2, z + dz / 2,
+    width, Math.hypot(dy, dz) + 0.025, depth, color, -Math.atan2(dz, dy));
+  segment(hip, 0, hip - kneeY, kneeZ);
+  segment(kneeY, kneeZ, kneeY - ankle, reach - kneeZ);
+}
+
 export function person(
   k,
   role,
@@ -59,10 +69,12 @@ export function person(
   // Legs & arms ALWAYS animate with stride (even in distant camera / battery mode; reduced is handled by caller).
   for (const s of [-1, 1]) {
     const reach = !stride ? 0 : stride * s * (role === 'attendant' ? 0.255 : 0.3);
-    const lift = Math.max(0, s * (pose?.swing ?? 0)) * 0.045;
+    const lift = Math.max(0, s * (pose?.swing ?? 0)) * 0.105;
     const legPitch = pose?.seated ? -1.25 : Math.atan2(reach, 0.73 - lift) + crouch * 0.42;
     const legZ = pose?.seated ? 0.24 : -reach * 0.5 - crouch * 0.08;
-    b(s * 0.122, 0.43 - drop * 0.45 + lift * 0.5, legZ, 0.194, Math.hypot(0.76 - drop * 0.5 - lift, reach), 0.236, ink, legPitch);
+    if (detail && !pose?.seated && (stride || lift))
+      walkingLeg(b, s * 0.122, 0.81 - drop, 0.1 + lift, -reach, lift, 0.194, 0.22, ink);
+    else b(s * 0.122, 0.43 - drop * 0.45 + lift * 0.5, legZ, 0.194, Math.hypot(0.76 - drop * 0.5 - lift, reach), 0.236, ink, legPitch);
     if (detail)
       b(
         s * 0.122,
@@ -223,7 +235,7 @@ export function customerPerson(
   const effStride = seated || reduced ? 0 : stride;
   const drop = seated ? 0.34 * hs : crouch * 0.24 * hs;
   const torsoZ = crouch * 0.06 * hs;
-  const hipY = (0.76 * legSc) * hs - drop * 0.65;
+  const hipY = (0.76 * legSc - 0.035 * effStride ** 2) * hs - drop * 0.65;
   const legLen = (0.74 * legSc) * hs - drop * 0.45;
   const torsoH = 0.64 * hs;
   const torsoY = hipY + torsoH * 0.52;
@@ -259,19 +271,17 @@ export function customerPerson(
         b(legX, 0.06 * hs, 0.42 * hs, 0.18 * ws * hs, 0.11 * hs, 0.28 * hs, shoeCol);
       }
     } else {
-      const legPitch = -effStride * s * 0.47 + crouch * 0.4;
-      const legZ = -effStride * s * 0.16 * hs - crouch * 0.07 * hs;
-      b(legX, legLen * 0.52, legZ, 0.175 * ws * hs, legLen, 0.21 * hs, botCol, legPitch);
+      const lift = Math.max(0, s * (state?.swing ?? 0)) * 0.115 * hs;
+      const reach = -effStride * s * 0.31 * hs;
+      if (lod && (lift || effStride)) {
+        walkingLeg(b, legX, hipY, 0.09 * hs + lift, reach, lift, 0.175 * ws * hs, 0.19 * hs, botCol);
+      } else {
+        b(legX, legLen * 0.52, reach / 2 - crouch * 0.07 * hs, 0.175 * ws * hs,
+          legLen, 0.21 * hs, botCol, -Math.atan2(reach, legLen) + crouch * 0.4);
+      }
       if (lod >= 1) {
-        b(
-          legX,
-          0.068 * hs,
-          0.04 * hs - effStride * s * 0.31 * hs,
-          0.185 * ws * hs,
-          0.125 * hs,
-          0.32 * hs,
-          shoeCol,
-        );
+        b(legX, 0.068 * hs + lift, 0.04 * hs + reach, 0.185 * ws * hs,
+          0.125 * hs, 0.32 * hs, shoeCol, lift * 1.3);
       }
     }
   }

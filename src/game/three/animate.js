@@ -1741,11 +1741,12 @@ export function animate() {
           _carryScratch,
         );
 
-        const stride =
-          actuallyMoving && !reduced
-            ? Math.sin(cs.stepDist * item.member.strideFreq) *
-              item.member.strideAmp
-            : 0;
+        const gaitTarget = actuallyMoving && !reduced ? 1 : 0;
+        cs.gait = reduced || layoutJumped || item.benchSlotId ? 0 :
+          (cs.gait ?? 0) + (gaitTarget - (cs.gait ?? 0)) * (1 - Math.exp(-14 * stepDt));
+        const phase = cs.stepDist * item.member.strideFreq + item.member.phaseSeed * 6.28;
+        const stride = Math.sin(phase) * item.member.strideAmp * cs.gait;
+        _custDrawState.swing = -Math.cos(phase) * cs.gait;
 
         if (bin && _carryScratch.right === "coffee_cup") {
           const distance=Math.hypot(drawX-bin[0],drawZ-bin[1]);
