@@ -4,6 +4,16 @@ import type {
 
 export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
+    version: 'Beta v1.7.2',
+    date: '2 Ocak 2027',
+    title: 'Modüler kod mimarisi ve temizlik',
+    items: [
+      'Arayüz sekmeleri, yapılandırma katalogları, ekonomi çekirdeği ve 3D Tasarım Atölyesi bağımsız modüllere ayrıldı.',
+      'Kullanılmayan eski CSS kuralları, yetim dosyalar ve tetiklenmeyen olay dinleyicileri temizlenerek paket boyutu küçültüldü.',
+      'Ekonomi ve servis çekirdeği arasındaki döngüsel bağımlılık giderildi; tüm POT6 kayıtları ve 330 birim testi korundu.',
+    ],
+  },
+  {
     version: 'Beta v1.7.1',
     date: '2 Ocak 2027',
     title: 'Yaşayan trafik, akıllı servis ve performans',
