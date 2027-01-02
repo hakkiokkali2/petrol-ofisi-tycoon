@@ -947,7 +947,7 @@ export function getDinerOrderPayout(state: RuntimeGameState): number {
   const baristaMult =
     1 + (state.staff?.barista ?? 0) * 0.12 * getV12RoleBonusMultiplier(state, 'barista');
   const seasonMult = getCurrentSeason(state).cafeMarketMult;
-  const base = 165 + lvl * 95;
+  const base = 88 + lvl * 51;
   return Math.max(
     40,
     Math.round(base * bikerMult * baristaMult * seasonMult * getGlobalProfitMultiplier(state))
@@ -1912,6 +1912,8 @@ export function recordFacilityTransaction(
   }
 }
 
+// Passive turnover supplements customer receipts, including in forecasts.
+const PASSIVE_SHARE = 0.15;
 function getPassiveIncomeBreakdownPerSec(state: RuntimeGameState): {
   market: number;
   cafe: number;
@@ -1961,7 +1963,7 @@ function getPassiveIncomeBreakdownPerSec(state: RuntimeGameState): {
   if (rawTotal <= 0) {
     return { market: 0, cafe: 0, vehicleService: 0, other: 0, total: 0 };
   }
-  const mult = getGlobalProfitMultiplier(state);
+  const mult = getGlobalProfitMultiplier(state) * PASSIVE_SHARE;
   return {
     market: rawMarket * mult,
     cafe: rawCafe * mult,
@@ -2005,7 +2007,7 @@ export function getFuelRevenueForVehicle(
 
   const amount =
     liters *
-    fuelDef.baseRevenuePerLiter *
+    fuelDef.baseRevenuePerLiter * (3 + state.upgrades.pumps) *
     spec.revenueBonus *
     policy.revenueMult *
     qualityMult *
@@ -2033,7 +2035,7 @@ export function getCarWashPayout(state: RuntimeGameState): number {
   const detailerMult =
     1 + state.staff.detailer * 0.15 * getV12RoleBonusMultiplier(state, 'detailer');
   const facilityRevMult = getFacilityRevenueMultiplier(state, 'carWash');
-  const raw = (48 + level * 28) * detailerMult * facilityRevMult * getGlobalProfitMultiplier(state);
+  const raw = (36 + level * 21) * detailerMult * facilityRevMult * getGlobalProfitMultiplier(state);
   return Math.max(15, Math.round(raw));
 }
 
@@ -2044,7 +2046,7 @@ export function getEvChargePayout(state: RuntimeGameState): number {
   const solarFarmEvMult = 1 + state.investments.solarFarm * 0.25;
   const facilityRevMult = getFacilityRevenueMultiplier(state, 'evCharger');
   const raw =
-    (115 + level * 58) *
+    (86 + level * 44) *
     VEHICLE_SPECS.ev.revenueBonus *
     detailerMult *
     solarFarmEvMult *
@@ -2058,7 +2060,7 @@ export function getTireServicePayout(state: RuntimeGameState): number {
   const detailerMult =
     1 + state.staff.detailer * 0.15 * getV12RoleBonusMultiplier(state, 'detailer');
   const facilityRevMult = getFacilityRevenueMultiplier(state, 'tireService');
-  const raw = (78 + level * 42) * detailerMult * facilityRevMult * getGlobalProfitMultiplier(state);
+  const raw = (49 + level * 26) * detailerMult * facilityRevMult * getGlobalProfitMultiplier(state);
   return Math.max(25, Math.round(raw));
 }
 
@@ -2068,7 +2070,7 @@ export function getPedestrianShopPayout(
   occupiedParkingCount?: number
 ): number {
   const level = Math.max(1, state.facilities[facility]);
-  const base = facility === 'market' ? 24 + level * 14 : 68 + level * 36;
+  const base = facility === 'market' ? 14 + level * 8 : 34 + level * 18;
   const baristaMult =
     1 + state.staff.barista * 0.18 * getV12RoleBonusMultiplier(state, 'barista');
   const parkingMult = getParkingMarketBonus(state, occupiedParkingCount);
@@ -2121,7 +2123,7 @@ export function getFacilityIncomePerMinute(state: RuntimeGameState, facilityId: 
       break;
   }
 
-  return Math.max(0, Math.round(passivePerSec * 60 + activePerMin));
+  return Math.max(0, Math.round(passivePerSec * PASSIVE_SHARE * 60 + activePerMin));
 }
 
 export function tryResolveCrossSellCombo(
@@ -3488,14 +3490,14 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
   const cashierLevelMult = getV12RoleBonusMultiplier(state, 'cashier');
   const baristaLevelMult = getV12RoleBonusMultiplier(state, 'barista');
   const baristaPassivePerMin =
-    state.staff.barista * 14 * baristaTrainingMult * baristaLevelMult * staffEff * globalMult * 60;
+    state.staff.barista * 14 * baristaTrainingMult * baristaLevelMult * staffEff * globalMult * PASSIVE_SHARE * 60;
   const cafeRawPerMin = cafeFacilityPerMin + baristaPassivePerMin;
   const cafeIncomePerMin = Math.max(0, Math.round(cafeRawPerMin));
   const otherShopPassivePerMin =
     (state.staff.cashier * 6 * cashierTrainingMult * cashierLevelMult * staffEff +
       state.upgrades.solarRoof * 8 +
       (state.investments?.solarFarm ?? 0) * 120) *
-    globalMult *
+    globalMult * PASSIVE_SHARE *
     60;
   const shopIncomePerMin = Math.max(
     0,
@@ -3521,7 +3523,7 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
   const detailGarageLvl = Math.max(0, Math.min(5, Math.floor(state.rearFacilities?.detailGarage ?? 0)));
   const rearIncomePerMin = Math.max(
     0,
-    Math.round((driverRestLvl * 240 + detailGarageLvl * 360) * globalMult * 60)
+    Math.round((driverRestLvl * 240 + detailGarageLvl * 360) * globalMult * PASSIVE_SHARE * 60)
   );
 
   const motelLvl = Math.max(0, Math.min(5, Math.floor(state.hospitality?.motel ?? 0)));
@@ -3539,7 +3541,7 @@ export function getFinanceSummary(state: RuntimeGameState): FinanceSummary {
         ? dinerLvl * 185 * bikerMult * seasonCafeMult
         : 0) +
       helipadLvl * 320) *
-    globalMult *
+    globalMult * PASSIVE_SHARE *
     60;
   const hospitalityIncomePerMin = Math.max(
     0,

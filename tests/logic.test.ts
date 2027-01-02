@@ -1978,7 +1978,7 @@ test('v5.0 6 investments: cost scaling, purchase guards, and economy effects', (
   const passiveBeforeSolar = getPassiveIncomePerSec(state);
   const evBeforeSolar = getEvChargePayout(state);
   assert.equal(buyInvestmentUpgrade(state, 'solarFarm').ok, true);
-  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeSolar + 100);
+  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeSolar + 15);
   assert.ok(getEvChargePayout(state) > evBeforeSolar);
 
   // 5. corporateFleet: faster traffic spawn & +18% fuel revenue
@@ -3129,7 +3129,7 @@ test('v17.0 Rear Land (₺2.500.000, Ofis Sv.3+), EV Rear Land gate, and all 4 R
   const heavyRevBefore = getHeavyTruckRevenue(state, 200);
   const effStarBeforeRest = getEffectiveStarRating(state);
   assert.equal(buyRearFacilityUpgrade(state, 'driverRest').ok, true);
-  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeRest + 200);
+  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeRest + 30);
   assert.ok(getFuelRevenueForVehicle(state, 'truck', 'dizel', 90) > truckRevBefore);
   assert.ok(getHeavyTruckRevenue(state, 200) > heavyRevBefore);
   assert.ok(getEffectiveStarRating(state) > effStarBeforeRest);
@@ -3138,7 +3138,7 @@ test('v17.0 Rear Land (₺2.500.000, Ofis Sv.3+), EV Rear Land gate, and all 4 R
   const passiveBeforeDetail = getPassiveIncomePerSec(state);
   const vipRevBefore = getFuelRevenueForVehicle(state, 'vip', 'benzin', 30);
   assert.equal(buyRearFacilityUpgrade(state, 'detailGarage').ok, true);
-  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeDetail + 300);
+  assert.ok(getPassiveIncomePerSec(state) > passiveBeforeDetail + 45);
   assert.ok(getFuelRevenueForVehicle(state, 'vip', 'benzin', 30) > vipRevBefore);
 
   // 4. greenPark: effective star boost & rearParkTrafficMultiplier (+8%/lvl) speeds spawn

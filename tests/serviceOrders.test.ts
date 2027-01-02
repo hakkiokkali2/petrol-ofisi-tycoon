@@ -174,7 +174,7 @@ test("v1.4 • POT6 iş ortasında ve çıkışta tahsilatı tekrarlamaz", () =>
   const cash = next.cash;
   stepCenter(next, 14);
   stepCenter(next, 2);
-  assert.equal(next.cash, cash + 2900);
+  assert.equal(next.cash, cash + 2320);
   assert.equal(finish(next, d.jobs[0]), false);
   const back = reload(next);
   stepCenter(back, 3);
@@ -241,7 +241,7 @@ test("v1.4 • çekici bölme ayırır, doluyken çıkmaz, tek ücret alır", ()
   c.jobs.pop();
   for (const dt of [10, 4, 10, 3, 10, 2]) stepCenter(s, dt);
   assert.equal(c.today.count, 1);
-  assert.equal(s.cash, cash + 7480);
+  assert.equal(s.cash, cash + 7284);
 });
 test("v1.4 • personel ve uzun işte tek alışveriş", () => {
   const s = game(),
