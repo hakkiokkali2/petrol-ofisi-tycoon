@@ -894,13 +894,6 @@ export class UIManager {
       });
     });
 
-    this.bus.on('game:branchExpanded', () => {
-      this.dismissZReport(true);
-      this.closeModal();
-      this.applyDisplayPreferences();
-      this.renderAll(true);
-    });
-
     this.bus.on('game:reset', () => {
       this.dismissZReport(true);
       this.closeModal();

@@ -1063,65 +1063,6 @@ body:has(#start-overlay:not([hidden]):not(.is-hidden)) #game-container {
   color: var(--on-amber);
 }
 
-.combo-pill {
-  margin-left: auto;
-  display: inline-flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
-  min-width: 112px;
-  padding: 5px 11px 6px;
-  border-radius: 11px;
-  background: var(--crimson);
-  border: 1px solid var(--crimson-dark);
-  color: #ffffff;
-  font-size: 0.74rem;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  line-height: 1.1;
-  box-shadow: var(--shadow-sm);
-}
-
-.combo-pill.is-charged {
-  background: #ea580c;
-  border-color: #c2410c;
-}
-
-.combo-pill.is-overdrive {
-  background: var(--amber);
-  border-color: var(--amber-dark);
-  color: var(--on-amber);
-}
-
-.combo-pill-head {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.combo-icon {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-.combo-bar {
-  height: 4px;
-  width: 100%;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.3);
-  overflow: hidden;
-}
-
-.combo-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: #ffffff;
-  transition: width 0.2s linear;
-}
-
 /* FLOATING MANAGER DECISION CARD OVER STAGE BOTTOM-CENTER */
 .decision-card {
   position: absolute;
@@ -2860,14 +2801,6 @@ body.lock-portrait .app-shell {
   color: var(--blue);
 }
 
-.upgrade-card.staff-upgrade-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 7px;
-  padding: 9px 11px;
-}
-
 .staff-card-top {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr);
@@ -2901,15 +2834,6 @@ body.lock-portrait .app-shell {
 
 .staff-lock-hint {
   margin-top: 0;
-}
-
-.staff-card-actions {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  margin-left: auto;
 }
 
 .staff-hire-btn {
@@ -5003,7 +4927,6 @@ body.reduce-motion .toast.is-leaving {
 
 body.reduce-motion .fuel-mini-fill,
 body.reduce-motion .fuel-bar-fill,
-body.reduce-motion .combo-bar-fill,
 body.reduce-motion .decision-bar-fill,
 body.reduce-motion .share-split-you {
   transition: none;
@@ -5145,12 +5068,6 @@ body.reduce-motion .share-split-you {
   .shift-mode-grid {
     flex: 1 1 100%;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .break-actions-row {
-    flex: 1 1 100%;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .export-actions-grid {
@@ -6679,90 +6596,6 @@ body.reduce-motion .shop-perf-bar-fill {
   color: var(--text-secondary);
 }
 
-/* Patch Notes Card (Settings Tab) */
-.patch-notes-card {
-  gap: 8px;
-}
-
-.patch-notes-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-
-.patch-note-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 9px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  min-width: 0;
-}
-
-.patch-note-entry.is-latest {
-  border-color: var(--amber-border);
-  background: linear-gradient(155deg, var(--amber-soft) 0%, var(--bg-panel) 40%);
-}
-
-.patch-note-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.patch-version-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-strong);
-  color: var(--text-secondary);
-  font-size: 0.68rem;
-  font-weight: 800;
-}
-
-.patch-version-pill.is-latest {
-  background: var(--crimson);
-  border-color: var(--crimson-dark);
-  color: #ffffff;
-}
-
-.patch-note-date {
-  font-size: 0.67rem;
-  font-weight: 700;
-  color: var(--text-muted);
-}
-
-.patch-note-title {
-  margin: 0;
-  font-size: 0.78rem;
-  font-weight: 800;
-  color: var(--text-main);
-  line-height: 1.25;
-}
-
-.patch-note-items {
-  margin: 0;
-  padding-left: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 0.71rem;
-  line-height: 1.38;
-  color: var(--text-secondary);
-}
-
-.patch-note-items li {
-  overflow-wrap: break-word;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .shop-perf-bar-fill {
     transition: none;
@@ -6899,22 +6732,6 @@ body.reduce-motion .shop-perf-bar-fill {
   background: var(--amber);
   border-color: var(--amber-dark);
   color: var(--on-amber);
-}
-
-.season-status-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-block-size: 30px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-strong);
-  color: var(--text-main);
-  font-size: 0.72rem;
-  font-weight: 800;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .flag-style-grid {
@@ -8516,16 +8333,13 @@ html[data-theme="dark"] .decor-img-wrap,
   .east-wing-banner,
   .supply-chain-card,
   .roster-card,
-  .catalog-card,
   .z-report-card,
   .finance-card,
   .review-card,
-  .patch-note-entry,
   .fuel-card,
   .contract-card,
   .competitor-card,
   .loyalty-card,
-  .shift-ops-card,
   .export-stats-card,
   .stat-box,
   .setting-row,

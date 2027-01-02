@@ -46,7 +46,6 @@ function bootstrap(createStationGame: StationFactory): void {
   state.settings.showDailyReport = true;
   if (!loaded.found) initializeSite();
   const bus = new EventBus();
-  bus.on('game:branchExpanded', initializeSite);
 
   // Compute offline earnings only for genuinely played saves (never fresh reset saves)
   if (
