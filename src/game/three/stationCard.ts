@@ -264,8 +264,9 @@ export function createStationInspectionCard(
                 ? `Müsait · Garanti (${warrantySec} sn)`
                 : "Müsait";
 
+      const plateTag = activeBay?.look?.plate ? ` · ${activeBay.look.plate}` : "";
       const vehText = activeBay?.order
-        ? `${VEHICLE_SPECS[activeBay.order.kind]?.label ?? activeBay.model} · ${FUEL_NAMES[activeBay.order.fuel] ?? activeBay.order.fuel} (${activeBay.order.liters} L)`
+        ? `${VEHICLE_SPECS[activeBay.order.kind]?.label ?? activeBay.model}${plateTag} · ${FUEL_NAMES[activeBay.order.fuel] ?? activeBay.order.fuel} (${activeBay.order.liters} L)`
         : "";
       const corpText = activeBay?.corporatePartner
         ? `Kurumsal: ${activeBay.corporatePartner}`

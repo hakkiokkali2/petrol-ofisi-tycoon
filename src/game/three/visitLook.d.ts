@@ -1,4 +1,5 @@
 import type { HeavyLoad } from "./heavyLoads.js";
+import type { VehicleTrim } from "./vehicleTrim.js";
 
 export interface PaintSwatch {
   readonly id: string;
@@ -12,6 +13,24 @@ export interface VisitLook {
   readonly paint: number;
   readonly bodyId: string | null;
   readonly load: HeavyLoad | null;
+  readonly trim?: VehicleTrim | null;
+  readonly plate?: string | null;
+  readonly regularId?: string | null;
+  readonly regularName?: string | null;
+  readonly regularVisits?: number;
+  readonly rareId?: string | null;
+}
+
+export interface MakeLookOptions {
+  season?: string;
+  skipPlate?: boolean;
+  usedPlates?: Set<string>;
+  plateOverride?: string | null;
+  paintOverride?: number;
+  regularId?: string | null;
+  regularName?: string | null;
+  regularVisits?: number;
+  rareId?: string | null;
 }
 
 export type Look = VisitLook;
@@ -32,10 +51,12 @@ export function makeLook(
   base: string,
   bodyOverride?: string | null,
   allowElectric?: boolean,
+  opts?: MakeLookOptions,
 ): VisitLook;
 export function makeAmbientLook(
   token: string | number | undefined,
   base: string,
+  season?: string,
 ): VisitLook;
 export function makeEvLook(
   token: string | number | undefined,

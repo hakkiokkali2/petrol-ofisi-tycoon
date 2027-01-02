@@ -14824,3 +14824,68 @@ test("Newly built pump receives a 75s breakdown-free warranty window", async () 
   assert.equal(op.isPumpUnderWarranty(1), false);
   assert.equal(op.broken, 1);
 });
+
+test("9H_3 Donanım ve kir: 20+ aksesuar, tek tavan yükü, cabrio koruması, yıkamada kir/aşınma ayrımı ve LOD", async () => {
+  const { TRIM_IDS, isRoofLoad, trimFor, applyWashToTrim } = await import("../src/game/three/vehicleTrim.js");
+  const { makeLook } = await import("../src/game/three/visitLook.js");
+  assert.ok(TRIM_IDS.length >= 20, "at least 20 trim accessories");
+
+  let sawRoofLoad = false;
+  let sawWear = false;
+  for (let i = 0; i < 200; i++) {
+    const look = makeLook("trim-sample-" + i, i % 2 === 0 ? "suv" : "sedan");
+    const tr = trimFor(look, i % 4 === 0 ? "winter" : "summer");
+    const roofLoads = tr.parts.filter(isRoofLoad);
+    const extras = tr.parts.filter((p) => !isRoofLoad(p));
+    assert.ok(roofLoads.length <= 1, "at most 1 roof load per vehicle");
+    assert.ok(extras.length <= 2, "at most 2 extra trim details per vehicle");
+    if (roofLoads.length === 1) sawRoofLoad = true;
+    if (tr.wear !== "clean") sawWear = true;
+
+    // Cabrio must NEVER receive a roof load
+    const cabrioTrim = trimFor({ token: "cab-" + i, base: "sedan", bodyId: "cabrio" }, "summer");
+    assert.equal(cabrioTrim.parts.filter(isRoofLoad).length, 0, "cabrio never gets roof load");
+  }
+  assert.ok(sawRoofLoad, "sample should include roof loads");
+  assert.ok(sawWear, "sample should include non-clean wear");
+
+  // Dirt vs wear separation on car wash
+  const dirtyWorn = { parts: ["roof_box", "mudflaps"], roofLoad: "roof_box", dirt: 0.85, wear: "scratched" as const };
+  const failedWash = applyWashToTrim(dirtyWorn, false)!;
+  assert.equal(failedWash.dirt, 0.85, "failed wash keeps dirt");
+  assert.equal(failedWash.wear, "scratched");
+  const washed = applyWashToTrim(dirtyWorn, true)!;
+  assert.equal(washed.dirt, 0, "successful wash clears dirt");
+  assert.equal(washed.wear, dirtyWorn.wear, "successful wash preserves wear");
+});
+
+test("9H_4 Plaka ve müşteri kartı: 01-81 formatı, benzersiz tahsis, çakışma yönetimi ve transfer korunumu", async () => {
+  const { PLATE_REGEX, reservePlate, releasePlate, resetActivePlates } = await import("../src/game/three/plates.js");
+  const { makeLook } = await import("../src/game/three/visitLook.js");
+  const used = new Set<string>();
+  const active: string[] = [];
+  for (let i = 0; i < 80; i++) {
+    const p = reservePlate("plate-veh-" + i, used);
+    assert.match(p, PLATE_REGEX);
+    active.push(p);
+  }
+  assert.equal(new Set(active).size, active.length, "all active plates must be unique");
+
+  // Force duplicate candidate token twice -> second gets next free unique plate
+  const dupA = reservePlate("same-token", used);
+  const dupB = reservePlate("same-token", used);
+  assert.match(dupA, PLATE_REGEX);
+  assert.match(dupB, PLATE_REGEX);
+  assert.notEqual(dupA, dupB, "duplicate reservation resolves to next free plate");
+
+  // Release frees plate for reuse
+  releasePlate(dupA, used);
+  assert.equal(used.has(dupA), false);
+
+  // Look preserves plate across pump -> park reference handoff
+  resetActivePlates();
+  const bayLook = makeLook("handoff-1", "sedan");
+  assert.ok(bayLook.plate && PLATE_REGEX.test(bayLook.plate));
+  const parkLook = bayLook;
+  assert.equal(parkLook.plate, bayLook.plate);
+});

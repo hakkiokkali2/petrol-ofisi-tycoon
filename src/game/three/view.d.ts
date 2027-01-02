@@ -22,6 +22,10 @@ export interface CustomerRuntimeRecord {
   linkedVehicleKey: string | null;
   vehicleModel: string;
   vehicleColorHex: number;
+  plate?: string;
+  traitLabel?: string;
+  regularBadge?: string;
+  rareLabel?: string;
   destination: string | null;
   activity: string;
   spentAmount: number;

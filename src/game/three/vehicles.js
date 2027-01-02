@@ -3,6 +3,8 @@ import { getBodyVariant } from "./bodyVariants.js";
 import { drawCustomBody } from "./vehicleBodies.js";
 import { drawHeavyBody } from "./heavyVehicleBodies.js";
 import { drawBikeKickstand, drawMotorcycleBody } from "./motorcycleBodies.js";
+import { drawVehicleTrim } from "./vehicleTrim.js";
+import { drawPlateDetail } from "./plates.js";
 
 // paint, length, roof height, body family
 export const models = {
@@ -131,13 +133,17 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
   const w = body ? body.width : 1.89;
   const h = body ? body.height : baseH;
   const halfW = w * 0.5;
-  const c =
+  const rawPaint =
     fx &&
     Number.isInteger(fx.paint) &&
     fx.paint >= 0 &&
     fx.paint <= 0xffffff
       ? fx.paint
       : defaultPaint;
+  const c =
+    fx?.trim?.wear === "faded"
+      ? blendHex(rawPaint, 0x9aa0a6, 0.28)
+      : rawPaint;
   const { box: b, soft: r, tube: t, ball } = k;
   if (type === "air") {
     k.at(x, z, yaw, y);
@@ -534,6 +540,9 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
     if (lod === 2) {
       b(0, 0.63, -a - 0.035, 0.49, 0.13, 0.035, white);
       b(-0.21, 0.63, -a - 0.055, 0.065, 0.13, 0.012, 0x25588a);
+      if (fx?.plate) {
+        drawPlateDetail(k, fx.plate, a, 0.63, lod, false);
+      }
       for (const side of PAIR_SIDES) {
         b(side * 0.967, 1.015, 0.22, 0.045, 0.055, 0.23, metal);
         b(side * 1.005, 1.14, 0.755, 0.15, 0.092, 0.022, 0xa4bdc9);
@@ -614,5 +623,18 @@ export function vehicle(k, id, x, z, yaw, roll, detail = true, y = 0.06, fx = nu
         0,
       );
     }
+  }
+  // 9H.3 Vehicle trim accessories & wear scratches (only when fx.trim is supplied)
+  if (fx?.trim) {
+    drawVehicleTrim(k, fx.trim, {
+      lod,
+      w,
+      l,
+      h,
+      halfW,
+      a,
+      bodyColor: c,
+      bike,
+    });
   }
 }

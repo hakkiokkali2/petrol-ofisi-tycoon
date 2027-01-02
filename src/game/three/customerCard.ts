@@ -44,6 +44,10 @@ export interface CustomerCardSnapshot {
   linkedVehicleKey: string | null;
   vehicleModel: string;
   vehicleColorHex: number;
+  plate?: string;
+  traitLabel?: string;
+  regularBadge?: string;
+  rareLabel?: string;
   destination: string | null;
   activity: string;
   spentAmount: number;
@@ -116,6 +120,14 @@ export function createCustomerInspectionCard(
           <span data-val="vehicle"></span>
         </span>
       </div>
+      <div class="customer-card-row" data-row="plate" hidden>
+        <span class="customer-card-label">Plaka</span>
+        <span class="customer-card-val" data-val="plate"></span>
+      </div>
+      <div class="customer-card-row" data-row="badge" hidden>
+        <span class="customer-card-label">Not</span>
+        <span class="customer-card-val" data-val="badge"></span>
+      </div>
       <div class="customer-card-row" data-row="group" hidden>
         <span class="customer-card-label">Grup</span>
         <span class="customer-card-val" data-val="group"></span>
@@ -144,6 +156,10 @@ export function createCustomerInspectionCard(
   const vehicleRow = card.querySelector<HTMLElement>('[data-row="vehicle"]')!;
   const vehicleSwatch = card.querySelector<HTMLElement>(".customer-card-swatch")!;
   const vehicleEl = card.querySelector<HTMLElement>('[data-val="vehicle"]')!;
+  const plateRow = card.querySelector<HTMLElement>('[data-row="plate"]');
+  const plateEl = card.querySelector<HTMLElement>('[data-val="plate"]');
+  const badgeRow = card.querySelector<HTMLElement>('[data-row="badge"]');
+  const badgeEl = card.querySelector<HTMLElement>('[data-val="badge"]');
   const groupRow = card.querySelector<HTMLElement>('[data-row="group"]')!;
   const groupEl = card.querySelector<HTMLElement>('[data-val="group"]')!;
   const servicesRow = card.querySelector<HTMLElement>('[data-row="services"]')!;
@@ -161,6 +177,8 @@ export function createCustomerInspectionCard(
     activity: "",
     vehicle: "",
     swatch: "",
+    plate: "",
+    badge: "",
     group: "",
     services: "",
     fuel: "",
@@ -180,9 +198,12 @@ export function createCustomerInspectionCard(
       rendered.name = titleName;
       nameEl.textContent = titleName;
     }
-    if (rendered.profile !== snap.profileLabel) {
-      rendered.profile = snap.profileLabel;
-      profileEl.textContent = snap.profileLabel;
+    const profText = snap.traitLabel
+      ? `${snap.profileLabel} · ${snap.traitLabel}`
+      : snap.profileLabel;
+    if (rendered.profile !== profText) {
+      rendered.profile = profText;
+      profileEl.textContent = profText;
     }
     if (rendered.activity !== snap.activity) {
       rendered.activity = snap.activity;
@@ -206,6 +227,21 @@ export function createCustomerInspectionCard(
         rendered.swatch = sw;
         vehicleSwatch.style.backgroundColor = sw;
       }
+    }
+
+    const plateText = snap.plate ? String(snap.plate) : "";
+    if (plateRow) plateRow.hidden = !plateText;
+    if (plateText && plateEl && rendered.plate !== plateText) {
+      rendered.plate = plateText;
+      plateEl.textContent = plateText;
+    }
+
+    const badgeParts = [snap.regularBadge, snap.rareLabel].filter(Boolean);
+    const badgeText = badgeParts.join(" · ");
+    if (badgeRow) badgeRow.hidden = !badgeText;
+    if (badgeText && badgeEl && rendered.badge !== badgeText) {
+      rendered.badge = badgeText;
+      badgeEl.textContent = badgeText;
     }
 
     const groupText =

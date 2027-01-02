@@ -5,6 +5,8 @@ import * as T from "three";
 import { crew, customerPerson } from "./people.js";
 import { models, vehicle } from "./vehicles.js";
 import { makeAmbientLook, makeLook, nextVisitToken } from "./visitLook.js";
+import { applyWashToTrim, trimFor } from "./vehicleTrim.js";
+import { ACTIVE_PLATES, releasePlate, reservePlate, resetActivePlates } from "./plates.js";
 import { getBodyVariant } from "./bodyVariants.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
@@ -81,6 +83,8 @@ const _fx = {
   paint: -1,
   bodyId: null,
   load: null,
+  trim: null,
+  plate: null,
   simTime: 0,
   riderVisible: true,
 };
@@ -159,6 +163,10 @@ const _custQueue = Array.from({ length: MAX_CUSTOMER_CANDIDATES }, () => ({
   linkedVehicleKey: null,
   vehicleModel: "",
   vehicleColorHex: 0,
+  plate: "",
+  traitLabel: "",
+  regularBadge: "",
+  rareLabel: "",
   destination: null,
   activity: "",
   spentAmount: 0,
@@ -199,6 +207,10 @@ function makeCustomerRecord() {
     linkedVehicleKey: null,
     vehicleModel: "",
     vehicleColorHex: 0,
+    plate: "",
+    traitLabel: "",
+    regularBadge: "",
+    rareLabel: "",
     destination: null,
     activity: "",
     spentAmount: 0,
@@ -336,6 +348,10 @@ export function animate() {
       fuelType = "",
       fuelSpentAmount = 0,
       vehicleColorHex = -1,
+      plate = "",
+      traitLabel = "",
+      regularBadge = "",
+      rareLabel = "",
     ) {
       if (custCount >= MAX_CUSTOMER_CANDIDATES) return;
       activeCustomerIds.add(id);
@@ -370,6 +386,10 @@ export function animate() {
       slot.fuelLiters = fuelLiters || 0;
       slot.fuelType = fuelType || "";
       slot.fuelSpentAmount = fuelSpentAmount || 0;
+      slot.plate = plate || "";
+      slot.traitLabel = traitLabel || "";
+      slot.regularBadge = regularBadge || "";
+      slot.rareLabel = rareLabel || "";
       slot.returning = Boolean(returning);
       slot.outdoors = Boolean(outdoors);
       slot.isBiker = Boolean(isBiker);
@@ -424,11 +444,20 @@ export function animate() {
           }
         }
         car = createVehicleAnimState(key, safeToken ?? key, modelId, context);
-        const initialLook = look ?? makeLook(car.token, modelId);
+        const initialLook = look ?? makeLook(car.token, modelId, undefined, false, { season });
         car.look = initialLook;
         car.paint = initialLook.paint;
         car.bodyId = initialLook.bodyId ?? null;
         car.load = initialLook.load ?? null;
+        car.trim = initialLook.trim ?? trimFor(initialLook, season);
+        car.plate =
+          initialLook.plate !== null
+            ? reservePlate(car.token, ACTIVE_PLATES, initialLook.plate ?? null)
+            : null;
+        if (car.trim && typeof car.trim.dirt === "number") {
+          car.baseDirt = Math.max(car.baseDirt, car.trim.dirt);
+          car.dirt = car.baseDirt;
+        }
         car.modelId = modelId;
         car.mover = makeMover();
         poses.set(key, car);
@@ -438,6 +467,8 @@ export function animate() {
           car.paint = look.paint;
           car.bodyId = look.bodyId ?? null;
           car.load = look.load ?? null;
+          if (look.trim) car.trim = look.trim;
+          if (look.plate !== undefined) car.plate = look.plate;
         }
         car.modelId = modelId;
       }
@@ -480,6 +511,7 @@ export function animate() {
         car.dirt = 0;
         car.wasWashed = true;
         car.cleanShine = Math.max(car.cleanShine, 0.72);
+        if (car.trim) car.trim = applyWashToTrim(car.trim, true);
       } else if (washProgress >= 0) {
         const cleanFactor = computeWashCleanFactor(washProgress);
         const targetDirt = car.baseDirt * (1 - cleanFactor);
@@ -490,6 +522,7 @@ export function animate() {
         if (washProgress >= 0.98) {
           car.dirt = 0;
           car.wasWashed = true;
+          if (car.trim) car.trim = applyWashToTrim(car.trim, true);
         }
       } else if (car.wasWashed) {
         car.dirt = 0;
@@ -540,6 +573,8 @@ export function animate() {
       _fx.paint = car.paint;
       _fx.bodyId = car.bodyId ?? null;
       _fx.load = car.load ?? null;
+      _fx.trim = car.trim ?? null;
+      _fx.plate = car.plate ?? null;
       _fx.simTime = time;
       _fx.riderVisible = riderVisible;
 
@@ -924,6 +959,10 @@ export function animate() {
           p.fuelType || "",
           p.fuelSpentAmount || 0,
           parkLook.paint,
+          parkLook.plate || "",
+          leader.traitLabel || "",
+          parkLook.regularVisits > 0 ? `Müdavim (${parkLook.regularVisits}. ziyaret)` : "",
+          parkLook.rareId || "",
         );
 
         // Secondary family / companion group members (priority 3) follow leader's SAME cached path
@@ -985,6 +1024,10 @@ export function animate() {
               p.fuelType || "",
               p.fuelSpentAmount || 0,
               parkLook.paint,
+              parkLook.plate || "",
+              member.traitLabel || "",
+              parkLook.regularVisits > 0 ? `Müdavim (${parkLook.regularVisits}. ziyaret)` : "",
+              parkLook.rareId || "",
             );
           }
         }
@@ -1558,8 +1601,11 @@ export function animate() {
     }
 
     // Prune stale vehicle poses BEFORE customer yield checks so departed vehicles never trigger a 1-frame ghost yield.
-    for (const key of poses.keys()) {
-      if (!activeKeys.has(key)) poses.delete(key);
+    for (const [key, car] of poses.entries()) {
+      if (!activeKeys.has(key)) {
+        if (car?.plate) releasePlate(car.plate);
+        poses.delete(key);
+      }
     }
 
     // Render prioritized living customers up to strict MAX_VISIBLE_CUSTOMERS = 16 cap
@@ -1801,6 +1847,10 @@ export function animate() {
         rec.linkedVehicleKey = item.linkedVehicleKey;
         rec.vehicleModel = item.vehicleModel;
         rec.vehicleColorHex = item.vehicleColorHex;
+        rec.plate = item.plate;
+        rec.traitLabel = item.traitLabel;
+        rec.regularBadge = item.regularBadge;
+        rec.rareLabel = item.rareLabel;
         rec.destination = item.destination;
         rec.activity = yielding ? "Araca yol veriyor" : item.activity;
         rec.spentAmount = item.spentAmount;
@@ -1848,6 +1898,7 @@ export function animate() {
     customerAnim.clear();
     motelLooks.fill(null);
     lastMotelCheckoutDay = undefined;
+    resetActivePlates();
   };
   return render;
 }

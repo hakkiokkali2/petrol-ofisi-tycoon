@@ -8,6 +8,8 @@ import {
   washBodies,
 } from "./bodyVariants.js";
 import { makeHeavyLoad } from "./heavyLoads.js";
+import { trimFor } from "./vehicleTrim.js";
+import { candidatePlateIndex, isValidPlate, plateFromIndex, reservePlate } from "./plates.js";
 
 // ============================================================================
 // Paket 9H.1 — Persistent Visit Identity & 32-Color Vehicle Paint Variations
@@ -349,6 +351,7 @@ export function makeLook(
   base,
   bodyOverride = undefined,
   allowElectric = false,
+  opts = undefined,
 ) {
   const safeBase =
     typeof base === "string" && base.length > 0 ? base : "sedan";
@@ -366,20 +369,38 @@ export function makeLook(
     bodyId = pickBodyForModel(safeToken, safeBase, allowElectric);
   }
   const paintBase = bodyId === "electric_bike" ? "ev" : safeBase;
-  const paint = pickPaintForModel(safeToken, paintBase);
+  const paint =
+    opts && Number.isInteger(opts.paintOverride)
+      ? opts.paintOverride
+      : pickPaintForModel(safeToken, paintBase);
   const load = bodyId ? makeHeavyLoad(safeToken, bodyId) : null;
+  const trim = trimFor({ token: safeToken, base: safeBase, bodyId }, opts?.season);
+  const plate =
+    opts?.skipPlate || safeBase === "helicopter"
+      ? null
+      : opts?.usedPlates
+        ? reservePlate(safeToken, opts.usedPlates, opts?.plateOverride ?? null)
+        : isValidPlate(opts?.plateOverride)
+          ? opts.plateOverride
+          : plateFromIndex(candidatePlateIndex(safeToken));
   return Object.freeze({
     token: safeToken,
     base: safeBase,
     paint,
     bodyId,
     load,
+    trim,
+    plate,
+    regularId: opts?.regularId ?? null,
+    regularName: opts?.regularName ?? null,
+    regularVisits: opts?.regularVisits ?? 0,
+    rareId: opts?.rareId ?? null,
   });
 }
 
 // Decorative highway traffic look: allows all 6 motorcycle variants (including electric_bike).
-export function makeAmbientLook(token, base) {
-  return makeLook(token, base, undefined, true);
+export function makeAmbientLook(token, base, season = undefined) {
+  return makeLook(token, base, undefined, true, { skipPlate: true, season });
 }
 
 // EV charger look selection: ~82% EV car (ev_sedan/ev_suv) + ~18% electric_bike (zero Math.random()).
