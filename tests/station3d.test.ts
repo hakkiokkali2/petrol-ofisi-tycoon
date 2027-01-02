@@ -14935,3 +14935,26 @@ test("9H_6 Araç, grup ve tesis tercihi: 60/40 ağırlık, kapalı tesis korumas
   assert.ok(Math.abs(hurried.walkDuration - baseWalk) <= baseDwell * 0.1 + 1e-9);
   assert.ok(Math.abs(tourist.walkDuration - baseWalk) <= baseDwell * 0.1 + 1e-9);
 });
+
+test("9H_7A 15 bireysel hareket: reduceMotion, LOD 0 ve hareketli araç kapı koruması", async () => {
+  const { NEW_GESTURE_IDS, VEHICLE_CONTACT_GESTURES, gestureAt } = await import("../src/game/three/visitGestures.js");
+  assert.equal(NEW_GESTURE_IDS.length, 15);
+  assert.equal(new Set(NEW_GESTURE_IDS).size, 15);
+  assert.equal(gestureAt("idle", { profile: "tourist" }, 1, true), "none", "reduced motion disables gestures");
+  assert.equal(gestureAt("idle", { profile: "tourist" }, 1, false, { lod: 0 }), "none", "LOD 0 disables gestures");
+  assert.equal(gestureAt("driving", { profile: "business" }, 1, false), "none", "driving never triggers gestures");
+
+  // Moving vehicle never receives door/vehicle-contact gesture
+  for (let t = 0; t < 20; t += 1) {
+    const g = gestureAt("idle", { profile: "regular" }, t, false, { vehicleStopped: false, sideClear: true });
+    assert.equal(VEHICLE_CONTACT_GESTURES.has(g), false, "moving vehicle never opens door or contacts body");
+  }
+});
+
+test("9H_7B Grup dönüşü ve binme: readyToLeave simülasyon kapısı ve tek tahsilat", async () => {
+  const { readyToLeave } = await import("../src/game/three/visitGestures.js");
+  assert.equal(readyToLeave(2, 3), false);
+  assert.equal(readyToLeave(3, 3), true);
+  assert.equal(readyToLeave(0, 1), false);
+  assert.equal(readyToLeave(1, 1), true);
+});

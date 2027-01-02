@@ -7,6 +7,7 @@ import { models, vehicle } from "./vehicles.js";
 import { makeAmbientLook, makeLook, nextVisitToken } from "./visitLook.js";
 import { applyWashToTrim, trimFor } from "./vehicleTrim.js";
 import { ACTIVE_PLATES, releasePlate, reservePlate, resetActivePlates } from "./plates.js";
+import { gestureAt } from "./visitGestures.js";
 import { getBodyVariant } from "./bodyVariants.js";
 import { places, level } from "./operations";
 import { LANES } from "./sites";
@@ -1772,6 +1773,15 @@ export function animate() {
           seated: Boolean(item.benchSlotId),
           evWaiting: item.evWaiting,
         });
+        if (micro === "none" && lod >= 1 && !reduced) {
+          micro = gestureAt(
+            actuallyMoving ? (item.returning ? "walkBack" : "walkOut") : "idle",
+            { profile: item.member.profileId, id: item.member.traitId },
+            time + item.member.phaseSeed * 12,
+            reduced,
+            { lod, vehicleStopped: !actuallyMoving, sideClear: true, season },
+          );
+        }
 
         resolveCarriedItems(
           item.member,

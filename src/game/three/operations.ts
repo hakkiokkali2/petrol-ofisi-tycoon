@@ -12,6 +12,7 @@ import { creditModel } from "./catalog";
 import { makeLook, nextVisitToken, type VisitLook } from "./visitLook.js";
 import { customerHashUnit, resolveCustomerGroup } from "./customers.js";
 import { chooseStop, splitVisitDurations } from "./visitChoice.js";
+import { readyToLeave } from "./visitGestures.js";
 import {
   createJourney,
   nextJourneyId,
@@ -151,6 +152,8 @@ export interface ParkedVehicle {
   pedYaw: number;
   pedStepDist: number;
   pedPathLength: number;
+  groupExpected?: number;
+  groupReturned?: number;
 }
 
 export function level(s: RuntimeGameState, id: Site) {
@@ -558,6 +561,8 @@ export class Operations {
           pedYaw: doorStart.yaw,
           pedStepDist: 0,
           pedPathLength: pedPath.length,
+          groupExpected: groupInfo.size,
+          groupReturned: hasShop ? 0 : groupInfo.size,
         });
       }
     }
@@ -775,6 +780,7 @@ export class Operations {
         if (pedPath.blocked) {
           p.stage = "parked";
           p.pedestrianVisible = false;
+          p.groupReturned = p.groupExpected ?? 1;
           p.stageTime = 0;
           continue;
         }
@@ -793,6 +799,18 @@ export class Operations {
         p.pedX = sample.x;
         p.pedZ = sample.z;
         p.pedYaw = sample.yaw;
+        if (reverse) {
+          const expected = Math.max(1, p.groupExpected ?? 1);
+          // Stagger companion boarding within the final 25% of walkBack without stalling departure.
+          if (fraction >= 1) {
+            p.groupReturned = expected;
+          } else if (fraction >= 0.75) {
+            p.groupReturned = Math.min(
+              expected - 1,
+              Math.floor(((fraction - 0.75) / 0.25) * expected),
+            );
+          }
+        }
         if (fraction >= 1) {
           p.stage = reverse ? "parked" : "shopping";
           p.stageTime = 0;
@@ -821,6 +839,13 @@ export class Operations {
         }
       } else if (p.stage === "parked") {
         p.pedestrianVisible = false;
+        const expected = Math.max(1, p.groupExpected ?? 1);
+        const returned = p.groupReturned ?? expected;
+        if (!readyToLeave(returned, expected)) {
+          // Catch-up safeguard so a group can never deadlock off-camera or after layout edits
+          if (p.stageTime >= 2.0) p.groupReturned = expected;
+          continue;
+        }
         if (p.stageTime >= p.dwellDuration) {
           if (lotExitReserved) continue;
           lotExitReserved = true;
