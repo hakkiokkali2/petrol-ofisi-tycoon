@@ -63,13 +63,6 @@ test("3D pump settles only once and never overdraws a shared tank", () => {
   for (const bay of [a, b]) {
     bay.tick(state, 10);
     assert.equal(bay.phase, "fill");
-    const beforeTap = state.cash;
-    bay.boost(state);
-    if (bay === a) assert.ok(bay.progress > 0);
-    else {
-      assert.equal(bay.progress, 0);
-      assert.equal(state.cash, beforeTap);
-    }
     bay.tick(state, 20);
     bay.tick(state, 10);
   }
@@ -329,24 +322,15 @@ test("3D visits count each vehicle, awarding the discovery bonus only once", () 
   assert.equal(s.vehicleCatalog.taxi.count, 2);
 });
 
-test("3D taps credit tips and overdrive once per effective boost", () => {
+test("3D fueling completes automatically without manual boosting", () => {
   const s = createRuntimeState(createInitialSaveData("Test"), false);
   const b = new Bay(0);
-  const start = s.cash;
   b.start(s);
-  b.boost(s);
-  assert.equal(s.cash, start);
   b.tick(s, 10);
-  s.comboCount = 4;
-  s.overdriveCharge = 75;
-  const result = b.boost(s);
-  assert.ok(result?.triggeredOverdrive);
-  assert.equal(s.cash, start + result!.tip);
-  assert.equal(s.overdriveTimerSec, 10);
-  for (let n = 0; n < 8; n++) b.boost(s);
-  const cash = s.cash;
-  assert.equal(b.boost(s), undefined);
-  assert.equal(s.cash, cash);
+  assert.equal("boost" in b, false);
+  b.tick(s, 20);
+  assert.equal(s.stats.carsServed, 1);
+  assert.equal(s.overdriveCharge, 0);
 });
 
 test("3D light and ambience share continuous dawn and dusk", () => {
@@ -11757,7 +11741,7 @@ test("9H_1 Pompa -> park -> çıkış -> yeni araç, kamera LOD, müşteri kart�
   bay.phase = "exit";
   op.departing(bay);
   if (op.thief >= 0) {
-    op.catch();
+    op.thief = -1;
     op.departing(bay);
   }
   assert.equal(op.parked.length, 1);

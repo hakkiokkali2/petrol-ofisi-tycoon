@@ -38,7 +38,6 @@ export function createView(
   visits,
   fleet,
   op,
-  onTap,
   onShop,
   onPanel,
   onCustomer,
@@ -383,18 +382,6 @@ export function createView(
             op.repair(bay.pump);
             return;
           }
-        }
-        if (bay.phase !== "fill") continue;
-        const p = LANES[bay.index];
-        const [u, v] = transform(m, laneId(bay.index), p.stop, p.z);
-        const center = new T.Vector3(u, 1, v);
-        if (
-          ray.ray.intersectsBox(
-            new T.Box3().setFromCenterAndSize(center, new T.Vector3(4.6, 3, 5)),
-          )
-        ) {
-          onTap(bay.index);
-          return;
         }
       }
 

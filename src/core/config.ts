@@ -1676,7 +1676,7 @@ export const STATION_UPGRADES: UpgradeDef<StationUpgradeId>[] = [
   {
     id: 'turboNozzle',
     name: 'Turbo Yakıt Başlığı',
-    description: 'Pompa dolum hızını ve dokunma turbo gücünü artırır.',
+    description: 'Pompa dolum hızını artırır.',
     icon: 'bolt',
     baseCost: 140,
     costMultiplier: 1.65,
@@ -2567,10 +2567,10 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: 'm_combo_4',
-    title: '4x Turbo Komboya ulaş',
+    title: '10 araca yakıt sat',
     reward: 350,
-    target: 4,
-    progress: (s) => s.stats.maxCombo,
+    target: 10,
+    progress: (s) => s.stats.carsServed,
   },
   {
     id: 'm_tanker_1',
@@ -2702,12 +2702,12 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     id: 'ach_combo_5',
-    title: 'Turbo Usta',
-    description: 'Maksimum 5x Turbo Komboya ulaş.',
+    title: 'Pompa Ustası',
+    description: '500 litre yakıt sat.',
     icon: 'bolt',
     reward: 500,
-    check: (s) => s.stats.maxCombo >= 5,
-    progress: (s) => ({ current: s.stats.maxCombo, target: 5, unit: 'x' }),
+    check: (s) => s.stats.litersSold >= 500,
+    progress: (s) => ({ current: s.stats.litersSold, target: 500, unit: 'L' }),
   },
   {
     id: 'ach_mechanic',

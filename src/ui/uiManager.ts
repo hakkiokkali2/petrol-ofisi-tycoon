@@ -215,7 +215,7 @@ export interface UiCallbacks {
 const COLOR_SCHEME_STORAGE_KEY = 'pot_color_scheme';
 
 const FTUE_HINTS: readonly string[] = [
-  'İpucu 1/3: Dolum yapan bir araca dokunarak turbo hız ve bahşiş kazan.',
+  'İpucu 1/3: Pompacı işe alarak dolumları hızlandır.',
   'İpucu 2/3: Üst bardaki yakıt depolarına dokunarak ucuz borsada tanker çağır.',
   'İpucu 3/3: Sol menüden pompa, sadakat kartı veya personelini geliştir.',
 ];
@@ -266,7 +266,7 @@ export class UIManager {
   private lastWeatherIconName = '';
   private lastEventIconName = '';
   private lastDecisionIconName = '';
-  private lastComboIconName = '';
+
   private lastFtueStepRendered = -1;
   private appearanceDraft?: { color: BrandColorId; flag: FlagStyle };
   private stationSubTab: 'ops' | 'growth' | 'market' = 'ops';
@@ -559,16 +559,6 @@ export class UIManager {
           <div class="ftue-actions">
             <button type="button" class="ftue-btn ftue-btn-skip" data-action="ftue-skip">Atla</button>
             <button type="button" class="ftue-btn ftue-btn-next" data-action="ftue-next">Anladım</button>
-          </div>
-        </div>
-
-        <div class="combo-pill" data-bind="combo-pill" hidden>
-          <div class="combo-pill-head">
-            <span class="combo-icon" data-bind="combo-icon"></span>
-            <span class="combo-text" data-bind="combo-text"></span>
-          </div>
-          <div class="combo-bar" aria-hidden="true">
-            <div class="combo-bar-fill" data-bind="combo-bar-fill" style="width:0%"></div>
           </div>
         </div>
 
@@ -2538,47 +2528,6 @@ export class UIManager {
       }
     }
 
-    // Persistent Turbo Combo / Overdrive ("Altın Akış") pill
-    const comboPill = q('combo-pill');
-    if (comboPill) {
-      const overdriveSec = this.state.overdriveTimerSec;
-      const comboCount = this.state.comboCount;
-      if (overdriveSec > 0) {
-        comboPill.hidden = false;
-        comboPill.className = 'combo-pill is-overdrive';
-        if (this.lastComboIconName !== 'flame') {
-          this.lastComboIconName = 'flame';
-          const ic = q('combo-icon');
-          if (ic) ic.innerHTML = iconSvg('flame', 14);
-        }
-        const ct = q('combo-text');
-        if (ct) ct.textContent = `ALTIN AKIŞ • ${Math.ceil(overdriveSec)}sn`;
-        const barFill = q('combo-bar-fill');
-        if (barFill) {
-          const pct = Math.max(0, Math.min(100, (overdriveSec / 10) * 100));
-          barFill.style.width = `${pct.toFixed(1)}%`;
-        }
-      } else if (comboCount >= 2) {
-        comboPill.hidden = false;
-        comboPill.className = comboCount >= 5 ? 'combo-pill is-charged' : 'combo-pill';
-        if (this.lastComboIconName !== 'bolt') {
-          this.lastComboIconName = 'bolt';
-          const ic = q('combo-icon');
-          if (ic) ic.innerHTML = iconSvg('bolt', 14);
-        }
-        const ct = q('combo-text');
-        if (ct) ct.textContent = `TURBO x${comboCount}`;
-        const barFill = q('combo-bar-fill');
-        if (barFill) {
-          const charge = Number.isFinite(this.state.overdriveCharge) ? this.state.overdriveCharge : 0;
-          const pct = Math.max(0, Math.min(100, charge));
-          barFill.style.width = `${pct.toFixed(1)}%`;
-        }
-      } else {
-        comboPill.hidden = true;
-        comboPill.className = 'combo-pill';
-      }
-    }
   }
 
   private renderDecisionCard(): void {

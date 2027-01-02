@@ -152,7 +152,7 @@ try {
     await page.waitForFunction(
       () =>
         document.querySelectorAll(".pump-controls button:not([hidden])")
-          .length === 8,
+          .length === 1,
     );
     await page.waitForFunction(() =>
       [...document.querySelectorAll(".pump-controls button")].every((el) => {
@@ -179,10 +179,6 @@ try {
     () => window.__POT_DEBUG__.getSceneSnapshot().bays[12].phase === "fill",
     null,
     { timeout: 90000 },
-  );
-  await page.tap(".pump-controls button:nth-child(7)");
-  await page.waitForFunction(
-    () => window.__POT_DEBUG__.getSceneSnapshot().bays[12].boosted,
   );
   await page.waitForFunction(() =>
     Object.values(window.__POT_DEBUG__.getState().facilityStats).every(

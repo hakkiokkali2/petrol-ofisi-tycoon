@@ -48,7 +48,6 @@ export function createView(
   visits: ServiceVisit[],
   fleet: DeliveryFleet,
   op: Operations,
-  onTap: (index: number) => void,
   onShop: (id: FacilityId) => void,
   onPanel: (target: "prices" | "pumps") => void,
   onCustomer?: (snapshot: CustomerRuntimeRecord | null) => void,

@@ -435,7 +435,7 @@ export class Operations {
         FUEL_THEFT_MIN_INTERVAL_SEC +
         Math.random() *
           (FUEL_THEFT_MAX_INTERVAL_SEC - FUEL_THEFT_MIN_INTERVAL_SEC);
-      this.notify("Kaçan aracı yakala!", true);
+      this.notify("Yakıt hırsızlığı! Güvenlik görevlisi müdahale edebilir.", true);
       return;
     }
     const s = this.state;
@@ -532,11 +532,11 @@ export class Operations {
       }
     }
   }
-  catch(autoCaught = false) {
+  private catchThief() {
     if (this.thief < 0) return;
     this.thief = -1;
     const amount = awardFuelTheftCaught(this.state);
-    this.bus.emit("security:theftCaught", { amount, autoCaught });
+    this.bus.emit("security:theftCaught", { amount, autoCaught: true });
     this.notify("Araç durduruldu");
   }
   private siteInterval(id: Site, lv: number) {
@@ -608,7 +608,7 @@ export class Operations {
       s.staffRoster.filter((m) => m.role === role).length;
     if (this.thief >= 0) {
       this.chase += dt;
-      if (this.chase >= 1.2 && active("security")) this.catch(true);
+      if (this.chase >= 1.2 && active("security")) this.catchThief();
       else if (this.bays[this.thief]?.phase !== "exit") this.thief = -1;
     }
     if (

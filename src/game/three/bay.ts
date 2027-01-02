@@ -8,9 +8,6 @@ import {
   getHeavyTruckRevenue,
   isDualSideFuelingUnlocked,
   isHeavyTruckBayUnlocked,
-  getTapFillBoost,
-  getTapTipAmount,
-  registerComboTapWithOverdrive,
   handleSpecialCustomerServed,
   isSpecialCustomer,
   pickFuelVehicleAndType,
@@ -60,7 +57,6 @@ export class Bay {
   phase: "idle" | "arrival" | "fill" | "exit" = "idle";
   progress = 0;
   order: ReturnType<typeof nextOrder>;
-  boosted = false;
   assisted = false;
   broken = false;
   parking = false;
@@ -93,7 +89,6 @@ export class Bay {
     this.phase = "idle";
     this.progress = 0;
     this.order = undefined;
-    this.boosted = false;
     this.journey = undefined;
     this.txId = "";
     this.look = undefined;
@@ -142,7 +137,6 @@ export class Bay {
     this.phase = "idle";
     this.progress = 0;
     this.order = undefined;
-    this.boosted = false;
     this.journey = undefined;
     this.look = undefined;
   }
@@ -196,7 +190,6 @@ export class Bay {
         this.model = this.discovery = "limousine";
       this.phase = "arrival";
       this.progress = 0;
-      this.boosted = false;
       this.txId = nextJourneyId("bay" + this.index);
       this.look = makeLook(this.txId, this.vehicleModel);
       this.lastSoldLiters = 0;
@@ -221,22 +214,6 @@ export class Bay {
       1.5,
       override ?? (this.heavy ? 8.2 : 5 + (this.index % 2) * 0.5),
     );
-  }
-  boost(s: RuntimeGameState) {
-    if (
-      this.phase !== "fill" ||
-      this.progress >= 1 ||
-      !this.order ||
-      s.fuels[this.order.fuel] < 1
-    )
-      return;
-    const result = registerComboTapWithOverdrive(s);
-    const tip = getTapTipAmount(s, this.order.kind, result.combo);
-    addCash(s, tip);
-    recordDailyMetric(s, { tip });
-    this.boosted = true;
-    this.progress = Math.min(1, this.progress + getTapFillBoost(s));
-    return { ...result, tip };
   }
   tick(
     s: RuntimeGameState,
@@ -285,7 +262,7 @@ export class Bay {
       if (kind === "vip") s.stats.vipServed++;
       if (s.loyalty.tier > 0) recordLoyaltyVisit(s, sold);
       if (isSpecialCustomer(kind))
-        handleSpecialCustomerServed(s, kind, this.boosted);
+        handleSpecialCustomerServed(s, kind, assisted);
       recordContractProgress(s, "cars", 1);
       recordContractProgress(s, "liters", sold);
       return amount;

@@ -6,14 +6,13 @@ import { Operations } from "./operations";
 import { rosterJobs, type Duty } from "./staff";
 import { creditModel } from "./catalog";
 import { DeliveryFleet } from "./delivery";
-import { FUEL_TYPES } from "../../core/config";
 import { getSpawnIntervalSec } from "../../core/economy";
 import { formatTL } from "../../core/format";
 import type { EventBus } from "../../core/eventBus";
 import type { RuntimeGameState } from "../../core/types";
 import { ServiceVisit } from "./services";
 import { LANES, SHOPS } from "./sites";
-import { FACILITY_ID_LIST, FUEL_TYPE_LIST } from "../../core/config";
+import { FACILITY_ID_LIST } from "../../core/config";
 import { Bay, dispatchNext } from "./bay";
 import { createView } from "./view.js";
 import type { StationNetwork } from "./traffic";
@@ -53,7 +52,6 @@ export function createStationGame(
     visits,
     fleet,
     op,
-    (index) => tap(bays[index]),
     (id) => {
       if (state.started)
         bus.emit("scene:focusUpgrade", {
@@ -110,43 +108,6 @@ export function createStationGame(
   const bar = document.createElement("div");
   bar.className = "pump-controls";
   host.after(bar);
-  // One control per physical island. Prefer the lane still waiting for a boost.
-  const groups = [0, 1, 2, 3, 4, 5, 12].map((j) =>
-    j === 12 ? [bays[j]] : [bays[j], bays[j + 6]],
-  );
-  function primary(group: Bay[]) {
-    return (
-      group.find((b) => b.phase === "fill" && !b.boosted) ??
-      group.find((b) => b.phase === "fill") ??
-      group.find((b) => b.phase !== "idle") ??
-      group[0]
-    );
-  }
-  const receipt = document.createElement("output");
-  receipt.className = "pump-tip";
-  host.after(receipt);
-  let tipTimer = 0;
-  function tap(b: Bay) {
-    if (!state.started) return;
-    if (b.broken) {
-      op.repair(b.pump);
-      return;
-    }
-    const hit = b.boost(state);
-    if (!hit) return;
-    soundEngine.playFuelTap(hit.combo);
-    soundEngine.triggerHaptic(8);
-    receipt.textContent = "+" + formatTL(hit.tip) + " · ×" + hit.combo;
-    tipTimer = 1.2;
-    if (hit.triggeredOverdrive) bus.emit("overdrive:started");
-    bus.emit("hud:tick");
-  }
-  const buttons = groups.map((group) => {
-    const button = document.createElement("button");
-    button.onclick = () => tap(primary(group));
-    bar.append(button);
-    return button;
-  });
   const reset = document.createElement("button");
   reset.textContent = "Tüm alan";
   reset.onclick = () => {
@@ -163,7 +124,7 @@ export function createStationGame(
   alert.className = "scene-alert";
   alert.hidden = true;
   host.after(alert);
-  alert.onclick = () => (op.thief >= 0 ? op.catch() : op.clean());
+  alert.onclick = () => op.clean();
 
   // Instant atomic layout application + interactive Buy-to-Place commit.
   const dismissedFreeRelocations = new Set<string>();
@@ -271,8 +232,6 @@ export function createStationGame(
   const clear = () => {
     jobs = [];
     timer = next = 0;
-    tipTimer = 0;
-    receipt.textContent = "";
     op.departures.length = 0;
     bays.forEach((b) => b.reset());
     visits.forEach((v) => v.reset());
@@ -283,42 +242,9 @@ export function createStationGame(
   bus.on("game:reset", clear);
   bus.on("game:branchExpanded", clear);
   function controls() {
-    alert.hidden = !state.started || (!op.spill && op.thief < 0);
-    if (!alert.hidden)
-      alert.textContent = op.thief >= 0 ? "Aracı yakala" : "Döküntüyü temizle";
+    alert.hidden = !state.started || !op.spill;
+    alert.textContent = "Döküntüyü temizle";
     bar.hidden = !state.started;
-    const empty = FUEL_TYPE_LIST.every((id) => state.fuels[id] < 15);
-    for (const [j, group] of groups.entries()) {
-      const b = primary(group);
-      const btn = buttons[j],
-        active = b.phase === "fill";
-      btn.hidden = !group[0].enabled(state);
-      if (btn.hidden) continue;
-      btn.disabled = !active && !b.broken;
-      const text =
-        b.phase === "idle"
-          ? (b.heavy ? state.fuels.dizel < 80 : empty)
-            ? "Stok yok"
-            : "Hazır"
-          : b.phase === "arrival"
-            ? "Geliyor"
-            : b.phase === "exit"
-              ? "Çıkış"
-              : FUEL_TYPES[b.order!.fuel].short + " · Hızlandır";
-      const prefix = b.heavy
-        ? "TIR"
-        : String(b.pump + 1) +
-          (group[1]?.enabled(state) ? (b.index >= 6 ? "B" : "A") : "");
-      const label =
-        prefix +
-        " · " +
-        (b.broken ? "Onar " + Math.round(op.repairProgress * 100) + "%" : text);
-      if (btn.textContent !== label) btn.textContent = label;
-      btn.style.setProperty(
-        "--fill",
-        active ? Math.floor(b.progress * 100) + "%" : "0%",
-      );
-    }
   }
   const loop = {
     running: true,
@@ -492,10 +418,6 @@ export function createStationGame(
           }
         }
       }
-    }
-    if (tipTimer > 0) {
-      tipTimer -= dt;
-      if (tipTimer <= 0) receipt.textContent = "";
     }
     hud -= dt;
     if (hud <= 0) {

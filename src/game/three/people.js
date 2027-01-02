@@ -578,7 +578,7 @@ export function crew() {
             const [gx, gz, gyaw, gy] = poseAt(pumpId, q.pumpX + q.side * 0.05, q.pumpZ, 0);
             k.at(gx, gz, gyaw, gy);
             const fillW = Math.max(0.08, 0.52 * b.progress);
-            k.box(0, 1.88, 0, 0.04, 0.1, fillW, b.boosted ? 0xf5be41 : 0x2ec47b);
+            k.box(0, 1.88, 0, 0.04, 0.1, fillW, 0x2ec47b);
           }
         }
       }
