@@ -574,9 +574,11 @@ export class Traffic {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const forward = dx * a.fx + dz * a.fz;
-        if (forward < -0.15) continue;
+        // A car alongside the rear axle cannot be a leader. A negative
+        // tolerance here creates a circular wait at 45-degree merges.
+        if (forward < 0) continue;
         // If two actors are nearly coincident, strict priority lets the higher-priority one pull away.
-        if (forward <= 0.25 && b.priority <= a.priority) continue;
+        if (forward < 0.001 && b.priority <= a.priority) continue;
 
         const lateral = Math.abs(dx * a.fz - dz * a.fx);
         const headingDot = a.fx * b.fx + a.fz * b.fz;
