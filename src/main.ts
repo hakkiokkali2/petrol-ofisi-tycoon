@@ -245,13 +245,6 @@ function bootstrap(createStationGame: StationFactory): void {
     },
   });
 
-  bus.on('overdrive:started', () => {
-    bus.emit('toast', {
-      text: 'Altın Akış aktif! 10 sn boyunca 2x dolum ve +%35 gelir!',
-      tone: 'gold',
-    });
-  });
-
   bus.on('station:expanded', (tier) => {
     performSave();
     bus.emit('toast', {

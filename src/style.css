@@ -5277,39 +5277,8 @@ body.reduce-motion .share-split-you {
 }
 
 /* ==========================================================================
-   v4.0: Single-Station Expansion Card, Pump Cap Hint & Camera Reset Control
+   v4.0: Single-Station Expansion Card & Pump Cap Hint
    ========================================================================== */
-
-.camera-reset-btn {
-  pointer-events: auto;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 36px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-glass);
-  background: var(--bg-surface-alpha);
-  color: var(--text-main);
-  font-size: 0.72rem;
-  font-weight: 800;
-  line-height: 1;
-  box-shadow: var(--shadow-sm);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
-}
-
-.camera-reset-btn:hover {
-  background: var(--bg-surface);
-  border-color: var(--border-strong);
-}
-
-.camera-reset-btn:active {
-  transform: scale(0.96);
-}
 
 .expansion-card {
   display: flex;
@@ -6801,15 +6770,6 @@ body.reduce-motion .shop-perf-bar-fill {
 }
 
 @media (max-width: 480px) {
-  .camera-reset-btn span {
-    display: none;
-  }
-
-  .camera-reset-btn {
-    min-width: 36px;
-    padding: 5px 9px;
-  }
-
   .exp-step-label {
     display: none;
   }
@@ -8513,55 +8473,6 @@ html[data-theme="dark"] .decor-img-wrap,
   cursor: not-allowed;
 }
 
-/* Settings: Special Day & Festival Theme Selector */
-.festival-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-}
-
-.festival-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1 1 calc(33.333% - 6px);
-  min-block-size: 38px;
-  min-width: 0;
-  padding: 6px 9px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  border: 1.5px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: 0.73rem;
-  font-weight: 800;
-  line-height: 1.15;
-  text-align: center;
-  cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-
-.festival-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  color: var(--text-main);
-}
-
-.festival-btn.is-active {
-  background: var(--bg-surface);
-  border-color: var(--crimson);
-  box-shadow: 0 0 0 1px var(--crimson);
-  color: var(--text-main);
-}
-
-.festival-btn-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
 @media (max-width: 540px) {
   .decor-shop-card {
     padding: 10px;
@@ -8591,11 +8502,6 @@ html[data-theme="dark"] .decor-img-wrap,
     padding: 5px 8px;
     font-size: 0.69rem;
   }
-
-  .festival-btn {
-    flex: 1 1 calc(50% - 6px);
-    font-size: 0.72rem;
-  }
 }
 
 @media (forced-colors: active) {
@@ -8615,7 +8521,6 @@ html[data-theme="dark"] .decor-img-wrap,
   .finance-card,
   .review-card,
   .patch-note-entry,
-  .camera-reset-btn,
   .fuel-card,
   .contract-card,
   .competitor-card,
@@ -8626,7 +8531,6 @@ html[data-theme="dark"] .decor-img-wrap,
   .setting-row,
   .god-mode-card,
   .flag-style-btn,
-  .festival-btn,
   .decor-shop-card,
   .decor-slot-chip,
   .decor-item-card,

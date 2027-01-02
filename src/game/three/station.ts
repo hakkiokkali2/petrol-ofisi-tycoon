@@ -154,10 +154,6 @@ export function createStationGame(
     reset.textContent = all ? "Yakın" : "Tüm alan";
   };
   bar.append(reset);
-  bus.on("camera:resetView", () => {
-    view.reset(true);
-    reset.textContent = "Yakın";
-  });
   const alert = document.createElement("button");
   alert.className = "scene-alert";
   alert.hidden = true;

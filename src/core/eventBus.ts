@@ -33,8 +33,6 @@ export interface GameEvents {
   'rearLand:unlocked': void;
   'rearFacility:bought': { id: RearFacilityId; level: number };
   'loan:changed': void;
-  'camera:resetView': void;
-  'camera:zoomChanged': { zoomed: boolean; zoomFactor: number };
   'policy:changed': PricingPolicy;
   'upgrade:bought': {
     category: 'station' | 'staff' | 'facility' | 'investment';
@@ -83,7 +81,6 @@ export interface GameEvents {
     tier: FacilityPriceTier;
   };
   'decision:spawnBuses': number;
-  'overdrive:started': void;
   'spill:cleaned': { amount: number };
   'event:started': DynamicEventId;
   'event:ended': DynamicEventId;

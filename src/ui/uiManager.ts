@@ -573,19 +573,6 @@ export class UIManager {
             <button type="button" class="ftue-btn ftue-btn-next" data-action="ftue-next">Anladım</button>
           </div>
         </div>
-
-        <button
-          type="button"
-          class="camera-reset-btn"
-          data-action="reset-camera"
-          data-bind="camera-reset-btn"
-          aria-label="Kamerayı sıfırla ve tüm istasyonu gör"
-          title="Tümünü Gör"
-          hidden
-        >
-          ${iconSvg('fitView', 15)}
-          <span>Tümünü Gör</span>
-        </button>
       </div>
     `;
 
@@ -769,10 +756,6 @@ export class UIManager {
       this.renderActiveTabIfNeeded(false);
     });
 
-    this.bus.on('festival:changed', () => {
-      this.renderActiveTabIfNeeded(false);
-    });
-
     this.bus.on('scene:service',({shop})=>{
       if(!this.state.started||this.state.editing3d)return;
       void import('./serviceCenter').then(({openCenter})=>openCenter(this.state,()=>{
@@ -909,13 +892,6 @@ export class UIManager {
           this.focusPulseTimer = null;
         }, 1600);
       });
-    });
-
-    this.bus.on('camera:zoomChanged', ({ zoomed }) => {
-      const resetBtn = this.stageOverlayEl.querySelector<HTMLButtonElement>('[data-bind="camera-reset-btn"]');
-      if (resetBtn) {
-        resetBtn.hidden = !zoomed;
-      }
     });
 
     this.bus.on('game:branchExpanded', () => {
@@ -1121,10 +1097,6 @@ export class UIManager {
         soundEngine.playUiClick();
         soundEngine.triggerHaptic(10);
         this.advanceFtue(true);
-      } else if (action === 'reset-camera') {
-        soundEngine.playUiClick();
-        soundEngine.triggerHaptic(8);
-        this.bus.emit('camera:resetView');
       }
     });
 
