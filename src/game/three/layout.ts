@@ -39,7 +39,7 @@ const legacyPlots = [
   { ...westBounds, id: "westSouth", minZ: 0 },
 ] as const;
 const parallelPlots = [
-  { ...westBounds, id: "westNorth", minX: -35 },
+  { ...westBounds, id: "westNorth", minX: -35, maxX: -ROAD_HALF_WIDTH },
   { ...westBounds, id: "westSouth", maxX: -35 },
 ] as const;
 

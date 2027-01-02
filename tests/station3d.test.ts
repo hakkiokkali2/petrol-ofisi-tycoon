@@ -14610,7 +14610,7 @@ test("parallel west strips share a longitudinal boundary and retain old saves", 
   const { getLockedLandRects } = await import("../src/game/three/landParcels.js");
   s.westLayout = "parallel";
   assert.deepEqual(getLockedLandRects(s).slice(0, 2).map(({x,z,w,h}) => [x,z,w,h]),
-    [[-24.5,0,10.5,52],[-45.5,0,10.5,52]]);
+    [[-20.5,0,14.5,52],[-45.5,0,10.5,52]]);
   s.rearLandUnlocked = true;
   m.pump0 = [-32,20,0];
   assert.equal(validatePlan(m,s), "");
@@ -14645,6 +14645,7 @@ test("parallel lots update price badges, hit targets and heavy vehicle clearance
     assert.equal(lots.getBillboardState().westSouth.cost, 90000);
     assert.match(lots.getBillboardState().westSouth.badge, /YOL KENARI/);
     for (const z of [-49,0,49]) {
+      assert.equal(tap(-8,z), "westNorth");
       assert.equal(tap(-24.5,z), "westNorth");
       assert.equal(tap(-45.5,z), "westSouth");
       assert.equal(tap(64,z), "eastWing");

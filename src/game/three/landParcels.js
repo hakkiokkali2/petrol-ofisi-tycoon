@@ -226,7 +226,7 @@ function buildPerimeterGeometry(rearUnlocked, eastUnlocked, curbTone, south, sta
   if (state.westLayout === "parallel") {
     const edge = south ? -outerX : (rearUnlocked ? front.minX : front.maxX) - 0.15;
     addWallSpan(b, edge, -outerZ, edge, outerZ, toneColors);
-    for (const z of [-outerZ, outerZ]) addWallSpan(b, edge, z, -11.5, z, toneColors);
+    if (rearUnlocked) for (const z of [-outerZ, outerZ]) addWallSpan(b, edge, z, -11.5, z, toneColors);
   } else if (south !== undefined) {
     for (const side of [-1, 1]) {
       const owned = side < 0 ? rearUnlocked : south;
