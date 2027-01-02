@@ -11,7 +11,7 @@ import {
   recordDailyMetric,
   recordFacilityTransaction,
   spendCash,
-} from "./economy";
+} from "./economy/core";
 
 export const shops = {
   mechanic: {

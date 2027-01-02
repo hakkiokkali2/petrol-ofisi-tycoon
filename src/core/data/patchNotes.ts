@@ -1,0 +1,161 @@
+import type {
+  PatchNoteEntry,
+} from '../types';
+
+export const PATCH_NOTES: readonly PatchNoteEntry[] = [
+  {
+    version: 'Beta v1.7.1',
+    date: '2 Ocak 2027',
+    title: 'Yaşayan trafik, akıllı servis ve performans',
+    items: [
+      '20+ araç donanımı (tavan kutusu, bisiklet, kayak, sörf, spoiler vb.) ile kir ve aşınma ayrımı eklendi; oto yıkama kiri temizlerken aşınmayı korur.',
+      '01–81 il kodlu benzersiz kurgusal plakalar 3D sahneye, müşteri kartına ve pompa kartına eklendi.',
+      '16 yeni müşteri tipi, 60/40 tesis tercihi, 15 bireysel hareket ve akıllı grup dönüş/binme sistemi eklendi.',
+      '24 kalıcı müdavim ve 10 nadir 3D araç keşfi POT6 kaydı ve koleksiyon alt listesiyle oyuna eklendi.',
+      'Mevsim, saat ve yağmura göre araç çeşitliliği dengelendi; pil modunda mimari lameller sadeleştirildi.',
+      'Otomotiv servis avlusundan çıkan araçlar artık ana yol trafiğini, otoyol şeridini ve konvoy sırasını kontrol ederek güvenli biçimde yola katılır; bekleme üst sınırı kilitlenmeyi önler.',
+      'Servis Merkezinde Genel Bakış ve Rapor sekmelerine yalnızca gerçek kaçan talebe (yer veya stok eksikliği) göre maliyet ve tahmini geri dönüş günü hesaplayan yatırım önerileri eklendi.',
+      '30 oyun dakikalık karma trafik simülasyonu ile erken, orta ve ileri istasyon profillerinde yakıt kâr payı, Tır Parkı ve Kurumsal Filo SLA dengesi doğrulandı.',
+      'Paketleme katmanı Three.js, 3D modeller, motor, çekirdek ve arayüz parçalarına bölünerek ilk yükleme ve önbellek performansı iyileştirildi.',
+    ],
+  },
+  {
+    version: 'Beta v1.6',
+    date: '2 Ocak 2027',
+    title: 'Saha kartları, Tır Parkı ve Kurumsal Filo SLA',
+    items: [
+      '3D sahnede pompa ve kurulu tesislere dokununca ekranı kapatmayan hızlı saha kartı açılıyor.',
+      'Sahada arıza, filo SLA, kuyruk bekleme, stok uyarısı ve TIR mola durum baloncukları eklendi.',
+      'Yeni kurulan pompalar 75 saniye arıza garantisiyle başlıyor.',
+      'Tır Parkı ve Uzun Yol Lojistik Zinciri eklendi: gece TIR molaları lokanta, kafe ve servisle kombo fatura üretiyor.',
+      'Pazar sekmesine 4 ortaklı, günlük kotalı ve Z-Raporu takipli Kurumsal Filo & Yakıt Kartı (SLA) sözleşmeleri eklendi.',
+      'Tesisler sekmesi gruplara ayrıldı ve bildirimlerin Yönetici Kararı butonlarını kapatması düzeltildi.',
+    ],
+  },
+  {
+    version: 'Beta v1.5',
+    date: '2 Ocak 2027',
+    title: 'İstasyon ve trafik',
+    items: [
+      'Yol Kenarı parseli 30.000 TL karşılığında ana yola kadar açılıyor.',
+      'Pompalar daha erken boşalıyor. Araçlar hızlandı ve çıkışlarda geçiş öncelikleri değişti.',
+      'Yakıt satışları daha çok kazandırıyor. Tesislerin müşteri başına ve pasif gelirleri azaldı.',
+      'Dolumlar otomatik ilerliyor. Kaçak araçları yalnızca güvenlik yakalayabiliyor. Arızaları pompa kartından onarabilirsin.',
+      'Yağmur kameranın gördüğü alana yayıldı. Yaya adımları ve servis merkezi görünümü yenilendi.',
+      'Servisten çıkan araçlar manevra yapıp ana yola katılıyor.',
+    ],
+  },
+  {
+    version: 'Beta v1.4.1', date:'1 Ocak 2027', title:'Servis yönetimi',
+    items:['Servis merkezinde günlük sonucu, kapasiteyi ve eksik parçaları tek ekranda gör.',
+    'Kurulumdan önce hizmetleri ve personel etkisini karşılaştır. İş emirlerini plakaya göre takip et.',
+    'Parça bazında otomatik siparişi yönet ve araçların bakım geçmişini incele.'],
+  },
+  {
+    version: 'Beta v1.4',
+    date: '1 Ocak 2027',
+    title: 'Otomotiv Servis Merkezi',
+    items: [
+      'Tesisler veya ofisten 3D servis avlusuna gir. Mekanik, kaporta, ağır vasıta ve yol yardım birimlerini geliştir.',
+      'Servis ceplerini aç, işleri sırala ve çekici çağrılarını yönet.',
+      'Ustalarını eğit, yedek parça sipariş et ve günün katkısını takip et.',
+      'Lastik atölyesi ve VIP garajındaki işlemleri servis ekranından izle.',
+    ],
+  },
+  {
+    version: 'Beta v1.3',
+    date: '1 Ocak 2027',
+    title: 'Binaların gelişimi',
+    items: [
+      'Tesisler menüsünde kilitli binaları ve açılma koşullarını görebilirsin.',
+      'Bina görseline dokunarak seviyeleri satın almadan yan yana karşılaştırabilirsin.',
+      'Yıkama tüneli, servisler, şarj alanı, teraslar ve yardımcı tesislerin seviye modelleri yenilendi.',
+      'İnşaat önerileri, yakın noktalar doluysa arazinin farklı bölgelerinde de uygun yol bağlantısı arıyor.',
+    ],
+  },
+  {
+    version: 'Beta v1.2.1',
+    date: '1 Ocak 2027',
+    title: 'Tek oyun, tek başlangıç',
+    items: [
+      'Oyun artık her bağlantıdan doğrudan 3D istasyonda açılıyor. Klasik sürüm ve görünüm değiştirme düğmesi kaldırıldı.',
+      'Mevcut 3D kayıtlar ve yedekleri korunuyor. Grafikler başlatılamazsa yeniden deneme ekranı gösteriliyor.',
+    ],
+  },
+  {
+    version: 'Beta v1.2',
+    date: '31 Aralık 2026',
+    title: 'Personel Yönetimi ve Arayüz Yenilemesi',
+    items: [
+      'Personel yorgunluk sistemi kaldırıldı; çalışanlar artık yorgunluk nedeniyle yavaşlamaz veya molaya ayrılmaz.',
+      'Günlük personel maaşları eklendi; maaşlar simülasyon süresine orantılı tahsil edilir ve vardiya primleri şeffaf biçimde ayrılır.',
+      'Toplu personel geliştirme sistemi eklendi: tekli, mesleğe göre ve tüm kadroyu onay penceresiyle bir seviye yükseltebilirsin.',
+      'Personel seviyelerinin avantajları geliştirildi; 10 mesleğin tamamında Sv.1–Sv.5 bireysel seviye verimi gerçek ekonomiye yansır.',
+      'İşçiler ekranı özet kartı, kompakt vardiya çubuğu ve İşe Al / Ekibim / Eğitim alt sekmeleriyle yenilendi.',
+      'İstatistik ve finans ekranları Genel / Finans / İşletme sekmeleri ve gerçekleşmiş gider ayrımıyla yenilendi.',
+      'Son 7 oyun gününü karşılaştıran günlük performans grafikleri eklendi.',
+      'Başarımlar ana menüde bağımsız bir sekmeye taşındı; filtreler ve ölçülebilir ilerleme çubukları eklendi.',
+      'Araç koleksiyonunun görsel tasarımı tok çerçeveli kartlar, ortalanmış fotoğraflar ve yenilenen başlık/filtrelerle iyileştirildi.',
+      'Mobil arayüz ve dar ekran yerleşimleri iyileştirildi.',
+    ],
+  },
+  {
+    version: 'Beta v1.1.1',
+    date: '31 Aralık 2026',
+    title: 'Geleneksel Anadolu köyü ve 6 ürünlü tarlalar',
+    items: [
+      'İstasyon çevresindeki köy evleri cumbalı Anadolu konağı, avlulu köy evleri, köy kahvesi, taş çeşme ve ulu çınarlı köy meydanıyla baştan çizildi.',
+      'Doğu çiftlik bölgesine tahıl silolu büyük ambar, tarım serası, kırsal su deposu kulesi ve park etmiş saman römorklu traktör eklendi.',
+      'Tarlalar 6 farklı tarım ürünüyle (buğday, sürülmüş toprak, sebze, ayçiçeği, üzüm bağı ve zeytinlik) kuru taş duvarlar ve ahşap çitlerle zenginleştirildi.',
+      'Gece sıcak yanan köy sokak lambaları, pencere ve fener ışıkları ile 4 mevsim renk geçişleri mevcut performans bütçesi korunarak eklendi.',
+    ],
+  },
+  {
+    version: 'Beta v1.1',
+    date: '31 Aralık 2026',
+    title: 'Karşı Yaka ve yenilenen kır manzarası',
+    items: [
+      'Yeni istasyonlarda yol kenarını 30.000 TL’ye, ardından arka parseli 90.000 TL’ye alabilirsin. Doğu Kanadı 10 metre genişledi.',
+      'Uzak tarlalar, köy evleri ve çiftlikler yenilendi. Mevcut kayıtların arazi sınırları korundu.',
+      'Saha kapasitesini Yönetim Ofisinden, renk ve bayrağı Ayarlar → Görünüm bölümünden yönetebilirsin.',
+      'Stil kartlarında seçtiğin yapıyı görürsün. Gün sonu Z raporu artık otomatik açılır.',
+    ],
+  },
+  {
+    version: 'Beta v1.0.3',
+    date: '31 Aralık 2026',
+    title: '61 araçlık koleksiyon',
+    items: [
+      'İstatistikler ekranında 61 aracın görselini inceleyebilir, kategoriye göre filtreleyebilir ve eksik araçları nerede bulacağını görebilirsin.',
+      'Önceki keşiflerin korundu. Yeni araç gövdeleri artık ayrı ayrı sayılıyor.',
+      'Elektrikli Coupé artık şarj istasyonuna da uğruyor.',
+    ],
+  },
+  {
+    version: 'Beta v1.0.2',
+    date: '31 Aralık 2026',
+    title: '36 yeni araç görünümü ve 32 renk',
+    items: [
+      'Trafiğe 10 binek otomobil, 6 arazi ve özel kullanım aracı, 7 ticari araç, 7 ağır vasıta ve 6 motosiklet görünümü eklendi.',
+      'Araçlar istasyona girişten çıkışa kadar aynı rengi ve gövdeyi korur. Müşteri kartında aracın modelini ve rengini görebilirsin.',
+      'Ağır vasıta pompasında dönen beton mikserlerine, otomobil taşıyıcılarına ve farklı miktarlarda yük taşıyan kamyonlara rastlayabilirsin.',
+      'Oto yıkamaya artık farklı araçlar geliyor. Elektrikli motosikletler şarj istasyonuna uğruyor. Parkta sürücüsü inen motosikletler ayaklık üzerinde duruyor.',
+    ],
+  },
+  {
+    version: 'Beta v1.0.1',
+    date: '31 Aralık 2026',
+    title: 'İstasyon trafiği ve yaya yolları',
+    items: [
+      'Araçlar satılık parsellerin çevresinden dolaşır. Otoparka açık taraftan girer ve geri çıkar.',
+      'Müşteriler park sıralarının arasından yürür, yaklaşan araçları bekler ve ana yolu belirlenen noktadan geçer.',
+      'Ek tesis kuyrukları kısaltıldı. Stok bekleyen lokanta müşterileri teslimat yolunu uzun süre kapatırsa ücret ödemeden ayrılır.',
+    ],
+  },
+  {
+    version: 'Beta v1.0',
+    date: '30 Aralık 2026',
+    title: 'Tek taraftan başlayan istasyon',
+    items: ['Klasik ve 3D artık ayrı kaydedilir. Sıfırlama yalnız açık oyunu etkiler.', 'Yeni istasyonda ofis, depo, fiyat tabelası ve ilk pompa aynı tarafta.', 'Karşı yakadaki iki eşit parseli ayrı ayrı satın alabilirsin.', 'Marketin yerini ilk inşaatta seçebilirsin.'],
+  },
+];
